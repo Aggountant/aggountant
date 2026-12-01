@@ -277,7 +277,8 @@ pub struct VatExpandInput {
 /// either side of it. One cent is therefore the smallest tolerance that accepts
 /// every correctly rounded invoice. A larger difference is not rounding of this
 /// amount: a supplier that rounds item by item states those items' VAT, and they
-/// are entered as their own lines, each checked against this same cent.
+/// are entered as their own lines, each checked against this same cent. At a 0 %
+/// rate nothing is rounded, and the tolerance is zero.
 pub const SOURCE_VAT_TOLERANCE: &str = "0.01";
 
 /// One line of a multi-line receipt: its own amount, net account and treatment,
@@ -935,9 +936,14 @@ fn invoice_vat(
             gross
         )));
     }
-    let tolerance: Decimal = SOURCE_VAT_TOLERANCE
-        .parse()
-        .expect("tolerance is a decimal");
+    // At 0 % nothing is rounded, so the only figure an invoice can state is zero.
+    let tolerance: Decimal = if percent.is_zero() {
+        Decimal::ZERO
+    } else {
+        SOURCE_VAT_TOLERANCE
+            .parse()
+            .expect("tolerance is a decimal")
+    };
     let difference = eur_2dp(stated - derived);
     if difference.abs() > tolerance {
         return Err(DomainError::VatSourceOutsideRounding(format!(
@@ -950,7 +956,7 @@ fn invoice_vat(
             percent,
             derived,
             difference,
-            SOURCE_VAT_TOLERANCE
+            eur_2dp(tolerance)
         )));
     }
     Ok(eur_2dp(stated))

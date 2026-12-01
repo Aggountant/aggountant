@@ -128,6 +128,27 @@ fn an_invoice_vat_beyond_a_cent_is_refused_with_both_figures_and_the_difference(
     }
 }
 
+/// Passenger transport was taxed at 0 % from January to April 2023. Nothing is
+/// rounded at 0 %, so a stated cent is not rounding and is refused.
+#[test]
+fn at_a_zero_rate_only_a_zero_invoice_vat_is_accepted() {
+    let treatment = VatTreatment::DomesticInput {
+        rate_class: "domestic-passenger-transport".into(),
+    };
+    let mut zero = expand_input("12.00", "7300", "2700", treatment, "2023-02-15");
+    zero.source_vat = Some(eur_money("0.00"));
+    let draft = vat_expand(&zero).unwrap();
+    assert!(draft.vat_expansions()[0].source_vat().is_none());
+    let mut cent = zero.clone();
+    cent.source_vat = Some(eur_money("0.01"));
+    let error = vat_expand(&cent).unwrap_err();
+    assert_eq!(error.error_code(), "VAT_SOURCE_OUTSIDE_ROUNDING");
+    assert!(
+        error.to_string().contains("permitted rounding is 0.00"),
+        "{error}"
+    );
+}
+
 #[test]
 fn an_invoice_vat_on_a_treatment_without_invoice_vat_is_refused() {
     for treatment in [
