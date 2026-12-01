@@ -1,13 +1,13 @@
 ---
 created: 2026-11-11
-updated: 2026-11-28
+updated: 2026-12-01
 type: feature
 reporter: jari
 status: open
 priority: normal
 preparation: ready
 lane: capture
-lane_seq: 1
+lane_seq: 2
 collision: [crates/process, skills/capture-receipt]
 ---
 
