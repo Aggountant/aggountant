@@ -1,0 +1,61 @@
+---
+// The four commitments as a numbered sheet, in the hero voucher's paper.
+// Used by the manifesto page and by the front page's § 1.
+import { manifesto, type Lang } from './manifesto';
+
+interface Props {
+  lang: Lang;
+}
+const m = manifesto[Astro.props.lang];
+---
+
+<ol class="agg-sheet">
+  {m.points.map(([head, body], i) => (
+    <li>
+      <span class="agg-n">{i + 1}</span>
+      <span><strong>{head}</strong>{body}</span>
+    </li>
+  ))}
+</ol>
+
+<style>
+  .agg-sheet {
+    background: var(--agg-card);
+    border: 1px solid var(--agg-edge);
+    box-shadow: 0 1px 0 var(--agg-edge), 0 12px 30px -18px rgba(31, 42, 51, 0.35);
+    margin: 0;
+    padding: 0.5rem 1.5rem 1.25rem;
+    list-style: none;
+    color: var(--sl-color-gray-2);
+  }
+  .agg-sheet li {
+    display: grid;
+    grid-template-columns: 2.25rem 1fr;
+    gap: 0.25rem;
+    padding-block: 0.875rem;
+    margin: 0;
+    border-bottom: 1px dotted var(--agg-edge);
+  }
+  .agg-sheet li:last-child {
+    border-bottom: 3px double var(--sl-color-white);
+  }
+  .agg-sheet strong {
+    display: block;
+    margin-bottom: 0.2rem;
+    font-size: 1.1875rem;
+    font-weight: 600;
+    line-height: 1.35;
+    color: var(--sl-color-white);
+  }
+  .agg-n {
+    padding-top: 0.15rem;
+    font-family: var(--sl-font-mono);
+    font-variant-numeric: tabular-nums;
+    color: var(--agg-margin);
+  }
+  @media (width <= 30rem) {
+    .agg-sheet {
+      padding-inline: 1rem;
+    }
+  }
+</style>

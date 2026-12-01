@@ -4,6 +4,7 @@
 // docs/user/; this page only points into it. Esimerkki Oy and its figures
 // are made up.
 import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
+import ManifestoSheet from './ManifestoSheet.astro';
 
 interface Props {
   lang: 'fi' | 'en';
@@ -21,8 +22,9 @@ const text = {
     description: 'Hoida firmasi kirjanpito omalla agentillasi: Claude Code, Codex, OpenCode, Pi tai muu.',
     title: 'Hoida firmasi kirjanpito omalla agentillasi.',
     tagline:
-      'Agentti valmistelee tositteet tiliotteesta ja kuiteista. Sinä katsot ja hyväksyt. aggountant tallentaa kirjanpidon pysyvästi ja tekee ilmoitukset. Puhtaasti avointa lähdekoodia (MIT).',
-    guide: 'Lue käyttäjän opas',
+      'Agentti valmistelee tositteet tiliotteesta ja kuiteista. Sinä katsot ja hyväksyt. aggountant tallentaa kirjanpidon pysyvästi ja tekee ilmoitukset. Avointa lähdekoodia (MIT).',
+    tryIt: 'Kokeile',
+    readManifesto: 'Lue manifesti',
     early: 'Lähde mukaan',
     voucher: {
       label: 'Esimerkkitosite',
@@ -46,7 +48,7 @@ const text = {
     quote:
       'Agenttien aikana kenenkään ei pitäisi joutua maksamaan kirjanpidon kaltaisesta perustoiminnosta.',
     whyBody:
-      'Tavoite on, että pieni suomalainen yritys hoitaa kirjanpitonsa alusta loppuun ilman tilitoimistoa, kaikki lakisääteiset ilmoitukset mukaan lukien, muutamalla vartilla kuukaudessa. Kirjanpito on tavallisia tiedostoja omalla koneellasi, ja aggountant on avointa lähdekoodia.',
+      'Tavoite on, että kuka tahansa voi hoitaa kirjanpidon tällä projektilla, osittain tai kokonaan: nykyisen ohjelmistonsa rinnalla tai sen tilalla. Tänään sillä hoidetaan pienen suomalaisen osakeyhtiön kuukausi: tositteet, kuukauden lukitus ja ALV-ilmoitus. Kirjanpito on omalla koneellasi, säännöt ovat testattua koodia, ja kaikki on avointa lähdekoodia.',
     monthTitle: 'Yksi kuukausi: Esimerkki Oy, maaliskuu',
     who: { both: 'Yhdessä', agent: 'Agentti', you: 'Sinä' } as Record<Who, string>,
     steps: [
@@ -57,9 +59,19 @@ const text = {
       ['2.4. klo 9.50', 'agent', 'ALV ilmoitetaan', 'ALV-ilmoitus lasketaan suljetusta kuukaudesta. Hyväksynnälläsi se lähtee suoraan Verohallinnolle, tai syötät luvut OmaVeroon itse. Veron maksat tavalliseen tapaan.', '1 342,60 €', 'maksettava ALV'],
     ] as [string, Who, string, string, string, string][],
     guarantee: 'Mitään ei tallenneta eikä lähetetä viranomaiselle ilman hyväksyntääsi.',
+    video: {
+      label: 'Demovideo: Esimerkki Oy:n maaliskuun kirjanpito agentin kanssa, 45 s',
+      caption: 'Video 0:45 · aika on tiivistetty · Esimerkki Oy ja luvut ovat keksittyjä',
+    },
+    tryTitle: 'Kokeile puolessa tunnissa',
+    tryInstall: 'Asenna ohjelma ja sen skillit:',
+    tryThen: 'Käynnistä agenttisi uudelleen ja tee harjoituskuukausi. Kirjaat keksityn Esimerkki Oy:n maaliskuun erillisessä harjoituskodissa, joka ei koske omaan kirjanpitoosi.',
+    tryPlatforms: 'Valmis paketti on Apple Silicon -Macille ja Linuxille. Windowsia ei ole testattu.',
+    fitYes: ['Sinulle, jos', 'yrityksesi on pieni suomalainen osakeyhtiö, saat pankista tiliotteen camt.053- tai camt.052-tiedostona, käytät jo päätteessä toimivaa agenttia, kuten Claude Codea, ja tiedät suunnilleen, mitä tosite, ALV ja tase ovat.'],
+    fitNo: ['Ei vielä, jos', 'maksat palkkoja, myyt muihin EU-maihin tai haluat, että kirjanpitoa käyttää useampi ihminen.'],
     statusTitle: 'Missä ollaan',
     status:
-      'Varhainen 0.x-versio, ja jo oikeassa käytössä: aggountantilla pidetään muutaman tilitoimistottoman yrityksen kirjanpitoa. Ominaisuuksia lisätään sitä mukaa kuin nämä yritykset kohtaavat uusia tilanteita, joten tavallinen kuukausityö on hyvässä kunnossa ja harvinaisemmat tapaukset täydentyvät. Komennot ja tiedostomuodot voivat vielä muuttua.',
+      'Varhainen 0.x-versio, ja jo oikeassa käytössä: sillä pidetään muutaman sellaisen yrityksen kirjanpitoa, jolla ei ole tilitoimistoa. Ominaisuuksia lisätään sitä mukaa kuin nämä yritykset kohtaavat uusia tilanteita, joten tavallinen kuukausityö on hyvässä kunnossa ja harvinaisemmat tapaukset täydentyvät. Komennot ja tiedostomuodot voivat vielä muuttua.',
     readyTitle: 'Valmis oikeaan kirjanpitoon',
     ready: ['Pankkitiliotteen tuonti', 'Ostokuitit ALV-käsittelyineen', 'Kuukauden sulku ja kuukausiraportit', 'ALV-ilmoitus suoraan tai OmaVerossa', 'Matkakorvaukset Tulorekisteriin'],
     notYetTitle: 'Ei vielä',
@@ -75,8 +87,9 @@ const text = {
     description: "Do your company's books with your own agent: Claude Code, Codex, OpenCode, Pi or another.",
     title: "Do your company's books with your own agent.",
     tagline:
-      'The agent prepares the vouchers from the bank statement and receipts. You review and approve. aggountant records the books permanently and makes the filings. Purely open source (MIT).',
-    guide: 'Read the user guide',
+      'The agent prepares the vouchers from the bank statement and receipts. You review and approve. aggountant records the books permanently and makes the filings. Open source (MIT).',
+    tryIt: 'Try it',
+    readManifesto: 'Read the manifesto',
     early: 'Join as an early user',
     voucher: {
       label: 'Voucher example',
@@ -100,7 +113,7 @@ const text = {
     quote:
       'In the age of AI agents, nobody should have to pay for a basic service like bookkeeping.',
     whyBody:
-      "The goal is that a small Finnish company runs its bookkeeping from start to finish without an accounting firm, every statutory filing included, in a few quarter-hours of work a month. The books are plain files on your own computer, and aggountant is open source.",
+      "The goal is that anyone can do bookkeeping with this project, in part or in full: alongside the software they use now or in place of it. Today it handles a small Finnish limited company's month: vouchers, the month close and the VAT return. The books stay on your own computer, the rules are tested code, and all of it is open source.",
     monthTitle: 'One month: Esimerkki Oy, March',
     who: { both: 'Together', agent: 'Agent', you: 'You' } as Record<Who, string>,
     steps: [
@@ -111,6 +124,16 @@ const text = {
       ['2 Apr 9:50', 'agent', 'VAT is filed', 'The VAT return is computed from the closed month. With your approval it goes straight to the Finnish Tax Administration, or you enter the figures in OmaVero yourself. You pay the tax as usual.', '€1,342.60', 'VAT payable'],
     ] as [string, Who, string, string, string, string][],
     guarantee: 'Nothing is recorded or sent to an authority without your approval.',
+    video: {
+      label: 'Demo video in Finnish: Esimerkki Oy’s March books with an agent, 45 s',
+      caption: 'Video 0:45, in Finnish · time is compressed · Esimerkki Oy and its figures are made up',
+    },
+    tryTitle: 'Try it in half an hour',
+    tryInstall: 'Install the program and its skills:',
+    tryThen: 'Restart your agent and do the practice month. You book the fictional Esimerkki Oy’s March in a separate practice home that does not touch your own books.',
+    tryPlatforms: 'There is a prebuilt package for Apple Silicon Macs and Linux. Windows is untested.',
+    fitYes: ['For you if', 'your company is a small Finnish limited company, your bank gives you the statement as a camt.053 or camt.052 file, you already use an agent that runs in a terminal, such as Claude Code, and you know roughly what a voucher, VAT and a balance sheet are.'],
+    fitNo: ['Not yet if', 'you pay wages, sell to other EU countries, or want several people in the same books.'],
     statusTitle: 'Where it stands',
     status:
       'An early 0.x version, and already in real use: aggountant keeps the books of a few Finnish companies that have no accounting firm. Features are added as these companies run into new situations, so the common monthly work is in good shape and the rarer cases are filled in as they come up. Commands and file formats can still change.',
@@ -128,6 +151,8 @@ const text = {
 }[Astro.props.lang];
 const href = (target: string) => (target.startsWith('/') ? target : prefix + target);
 const github = 'https://github.com/aggountant/aggountant';
+const install =
+  "curl --proto '=https' --tlsv1.2 -LsSf https://github.com/aggountant/aggountant/releases/latest/download/aggountant-installer.sh | sh\naggountant skill install";
 const v = text.voucher;
 const voucher = `
 <aside class="agg-voucher" aria-label="${v.label}">
@@ -159,8 +184,8 @@ const voucher = `
       tagline: text.tagline,
       image: { html: voucher },
       actions: [
-        { text: text.guide, link: `${prefix}guide/`, variant: 'primary' },
-        { text: text.early, link: `${prefix}start/early-users/`, variant: 'secondary' },
+        { text: text.tryIt, link: `${prefix}start/practice-month/`, variant: 'primary' },
+        { text: 'GitHub', link: github, variant: 'secondary' },
       ],
     },
   }}
@@ -174,12 +199,22 @@ const voucher = `
       <div>
         <blockquote>{text.quote}</blockquote>
         <p>{text.whyBody}</p>
+        <div class="agg-philo-sheet"><ManifestoSheet lang={Astro.props.lang} /></div>
+        <p class="agg-small"><a href={href('manifesto/')}>{text.readManifesto}</a></p>
       </div>
     </section>
 
     <section aria-labelledby="agg-month">
       <div class="agg-no">§ 2</div>
       <h2 id="agg-month">{text.monthTitle}</h2>
+      {Astro.props.lang === 'fi' && (
+        <figure class="agg-video">
+          <video controls preload="none" playsinline poster="/video/aggountant-kuukausi-poster.jpg" aria-label={text.video.label}>
+            <source src="/video/aggountant-kuukausi.mp4" type="video/mp4" />
+          </video>
+          <figcaption>{text.video.caption}</figcaption>
+        </figure>
+      )}
       <ol class="agg-journal">
         {text.steps.map(([when, who, title, body, fig, sub]) => (
           <li>
@@ -196,8 +231,18 @@ const voucher = `
       </div>
     </section>
 
-    <section aria-labelledby="agg-status">
+    <section aria-labelledby="agg-try">
       <div class="agg-no">§ 3</div>
+      <h2 id="agg-try">{text.tryTitle}</h2>
+      <p>{text.tryInstall}</p>
+      <pre class="agg-cmd"><code>{install}</code></pre>
+      <p>{text.tryThen}</p>
+      <p class="agg-small">{text.tryPlatforms}</p>
+      <a class="agg-btn agg-primary" href={href('start/practice-month/')}>{text.tryIt}</a>
+    </section>
+
+    <section aria-labelledby="agg-status">
+      <div class="agg-no">§ 4</div>
       <h2 id="agg-status">{text.statusTitle}</h2>
       <p>{text.status}</p>
       <div class="agg-status">
@@ -211,18 +256,22 @@ const voucher = `
           <p class="agg-small"><a href={href('reference/status/')}>{text.statusLink[0]}</a> {text.statusLink[1]}</p>
         </div>
       </div>
+      <div class="agg-fit">
+        <p><strong>{text.fitYes[0]}</strong> {text.fitYes[1]}</p>
+        <p><strong>{text.fitNo[0]}</strong> {text.fitNo[1]}</p>
+        <p class="agg-small"><a href={href('start/is-it-for-you/')}>{text.isItForYou}</a></p>
+      </div>
     </section>
 
     <section class="agg-join" aria-labelledby="agg-join">
       <div>
-        <div class="agg-no">§ 4</div>
+        <div class="agg-no">§ 5</div>
         <h2 id="agg-join">{text.joinTitle}</h2>
         <p>{text.join}</p>
-        <p class="agg-small"><a href={href('start/is-it-for-you/')}>{text.isItForYou}</a></p>
       </div>
       <div class="agg-actions">
-        <a class="agg-btn agg-primary" href={href('start/early-users/')}>{text.early}</a>
-        <a class="agg-btn" href={github}>GitHub</a>
+        <a class="agg-btn agg-primary" href={href('start/practice-month/')}>{text.tryIt}</a>
+        <a class="agg-btn" href={href('start/early-users/')}>{text.early}</a>
       </div>
     </section>
 
@@ -691,6 +740,44 @@ const voucher = `
     border-color: var(--agg-seal);
   }
 
+  .agg-philo-sheet {
+    margin: 1.75rem 0 1rem;
+  }
+  .agg-video {
+    margin: 1.25rem 0 1.75rem;
+  }
+  .agg-video video {
+    display: block;
+    width: 100%;
+    height: auto;
+    border: 1px solid var(--agg-edge);
+    background: var(--agg-paper);
+    box-shadow: 0 1px 0 var(--agg-edge), 0 12px 30px -18px rgba(31, 42, 51, 0.35);
+  }
+  .agg-video figcaption {
+    margin-top: 0.45rem;
+    font: 0.8125rem/1.4 var(--agg-sans);
+    color: var(--agg-ink-soft);
+  }
+  .agg-cmd {
+    box-sizing: border-box;
+    max-width: 100%;
+    margin: 0 0 1.25rem;
+    padding: 0.875rem 1.125rem;
+    overflow-x: auto;
+    background: var(--agg-card);
+    border: 1px solid var(--agg-edge);
+    font-family: var(--sl-font-mono);
+    font-size: 0.875rem;
+    line-height: 1.7;
+    color: var(--sl-color-white);
+  }
+  .agg-fit {
+    margin-top: 2rem;
+  }
+  .agg-fit strong {
+    color: var(--sl-color-white);
+  }
   .agg-foot {
     border-top: 2px solid var(--sl-color-white);
     padding: 1.5rem 0 1rem;

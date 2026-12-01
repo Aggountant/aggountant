@@ -1,0 +1,70 @@
+---
+// The manifesto page in both languages: the lead, the four commitments, and
+// a link to the longer text (ManifestoWhy.astro).
+import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
+import ManifestoSheet from './ManifestoSheet.astro';
+import { manifesto, prefixOf, type Lang } from './manifesto';
+
+interface Props {
+  lang: Lang;
+}
+const { lang } = Astro.props;
+const m = manifesto[lang];
+const prefix = prefixOf(lang);
+---
+
+<StarlightPage frontmatter={{ title: m.title, description: m.description, template: 'splash' }}>
+  <div class="not-content agg-manifesto">
+    <p class="agg-lead">{m.lead}</p>
+    <ManifestoSheet lang={lang} />
+    <p class="agg-short">{m.short}</p>
+    <p class="agg-why"><a href={`${prefix}manifesto/why/`}>{m.why} →</a></p>
+    <footer>
+      {m.footer.map(([label, target]) => <a href={target}>{label}</a>)}
+      <a href="https://github.com/aggountant/aggountant">GitHub</a>
+    </footer>
+  </div>
+</StarlightPage>
+
+<style>
+  .agg-manifesto {
+    color: var(--sl-color-gray-2);
+  }
+  .agg-lead {
+    max-width: 32em;
+    margin: 0 0 2rem;
+    font-size: clamp(1.3rem, 2.6vw, 1.75rem);
+    line-height: 1.38;
+    color: var(--sl-color-white);
+  }
+  .agg-short {
+    margin: 1.75rem 0 0;
+    padding: 0.25rem 0 0.25rem 1rem;
+    border-inline-start: 3px solid var(--agg-margin);
+    font-style: italic;
+    color: var(--sl-color-white);
+  }
+  .agg-why {
+    margin: 1.5rem 0 0;
+  }
+  .agg-why a {
+    color: var(--sl-color-white);
+    text-decoration-color: var(--agg-margin);
+    text-underline-offset: 0.2em;
+  }
+  .agg-manifesto footer {
+    margin-top: 3rem;
+    padding-top: 1.25rem;
+    border-top: 2px solid var(--sl-color-white);
+    font-family: var(--agg-sans);
+    font-size: 0.875rem;
+  }
+  .agg-manifesto footer a {
+    margin-inline-end: 1rem;
+    color: var(--agg-ink-soft);
+    text-underline-offset: 0.2em;
+  }
+  .agg-manifesto footer a:hover {
+    color: var(--agg-margin);
+  }
+</style>

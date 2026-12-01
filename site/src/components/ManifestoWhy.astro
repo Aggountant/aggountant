@@ -1,0 +1,58 @@
+---
+// The longer text behind the manifesto, in both languages: why the project
+// exists, what it aims at, and how to join. Jari's text; the English is a
+// translation of it.
+import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
+import { manifesto, prefixOf, type Lang } from './manifesto';
+
+interface Props {
+  lang: Lang;
+}
+const { lang } = Astro.props;
+const m = manifesto[lang];
+const body = {
+  fi: `<p>Haluamme tuoda avoimen lähdekoodin ohjelmoijien lisäksi muidenkin ammattilaisten käyttöön. Kutsumme suomalaiset ohjelmistoyrittäjät ja taloushallinnon asiantuntijayritykset kehittämään kanssamme avoimen lähdekoodin kirjanpito-ohjelmistoa.</p>
+<p>Avoin lähdekoodi on levinnyt ohjelmoijien keskuudessa viimeisen 50 vuoden ajan, ja nykyään se muodostaa pohjan, jolle lähes kaikki ohjelmistot rakennetaan. Näemme, että agenttien kanssa avoin lähdekoodi voi olla pohjana myös asiantuntija-alojen rutiinityölle.</p>
+<p>Agenttisessa maailmassa jokaisella on käytössään korkeatasoinen, älykäs asiantuntija. Kun agentti tukeutuu oikeanlaiseen avoimeen ohjelmistoon, se pystyy hoitamaan kokonaisia tehtäviä alusta loppuun. Yrityksen kirjanpito on tällainen tehtävä: avoimeen lähdekoodiin tukeutuvan agentin pitäisi pystyä hoitamaan se käytännössä kaikille yrityksille.</p>
+<h2 id="mita-yrittaja-saa">Mitä yrittäjä saa</h2>
+<p>Visiomme on, että yrittäjällä on yhden promptin päässä koko yrityksensä taloushallinto ja reaaliaikainen, täydellinen kuva yrityksen taloudellisesta tilanteesta. Agentit ylläpitävät tilinpäätöstasoista aineistoa jatkuvasti, jopa sitä mukaa kuin tapahtumat syntyvät. Yrittäjä, controller tai muu taloushallinnon asiantuntija pystyy porautumaan yrityksen kaikkeen tietoon. Kirjanpito toimii yhdessä yrityksen muiden tietovarantojen kanssa: jokainen kuitti ja tosite tarkistetaan ja poikkeamat havaitaan viipymättä, oli aineistoa kuinka paljon tahansa.</p>
+<h2 id="kuka-tata-yllapitaa">Kuka tätä ylläpitää</h2>
+<p>Tulevaisuudessa yrittäjät ja kirjanpitäjät ylläpitävät yhdessä avoimen lähdekoodin kokonaisuutta, jonka avulla mikä tahansa agentti pystyy toimimaan kirjanpitäjänä. Mukana ovat myös valtionhallinto ja sääntelijät: sääntelijä jalkauttaa säädökset muokkaamalla suoraan laajalti käytössä olevia avoimen lähdekoodin kirjastoja. Silloin kirjastojen käyttäjät toimivat aina ajantasaisesti ja niin kuin sääntelijä on tarkoittanut.</p>
+<h2 id="ammattilaiset-eivat-katoa">Ammattilaiset eivät katoa</h2>
+<p>Tämä ei poista tarvetta kirjanpitäjille, muille taloushallinnon asiantuntijoille eikä edistyneille kirjanpito-ohjelmille. Kirjanpitäjien rooli muuttuu perustyön tekemisestä lisäarvoa tuottavien asiantuntijapalveluiden myymiseen, ja se tekee heistä yrityksille huomattavasti arvokkaampia.</p>
+<p>Kannattaa huomata, että ohjelmistokehityksessä avoin lähdekoodi ei ole vähentänyt ohjelmistokehittäjien määrää. Se on antanut heille rikkaamman työnkuvan, jossa jokainen pystyy keskittymään isompiin ongelmiin.</p>
+<p>Kun yrittämisen kynnys madaltuu, yritysten määrä kasvaa, ja se itsessään luo markkinoita taloushallinnon asiantuntijoille.</p>
+<h2 id="miten-rakennamme">Miten rakennamme</h2>
+<p>Haluamme rakentaa tätä aidosti avoimessa hengessä. Hyväksymme sen, että jotkut haluavat käyttää ja tehdä myös suljetun lähdekoodin ohjelmistoja, ja pyrimme tekemään heidän kanssaan yhteistyötä ja integroitumaan. Tarjoamme pieniä, modulaarisia kokonaisuuksia, niin että aggountantia voi käyttää nykyisen kirjanpito-ohjelman rinnalla tai sen tilalla, ja myös suljetun kaupallisen ohjelmiston tekijä voi halutessaan rakentaa aggountantin tai sen moduulien päälle.</p>
+<p>Uudet jurisdiktiot kytketään mukaan omina moduuleinaan, niin että kokonaisuus lopulta kattaa kaikki maat.</p>
+<h2 id="kutsu">Kutsu</h2>
+<p>Tekoälyn tuoma avoimen lähdekoodin vallankumous alkaa kirjanpidosta ja taloushallinnosta.</p>
+<p>Kutsumme ensin suomalaiset ohjelmistoyrittäjät ja taloushallinnon asiantuntijayritykset. Muissa maissa työskentelevät ohjelmistoalan ja taloushallinnon asiantuntijat ovat tervetulleita jo nyt, ja uudet maat tulevat mukaan omina moduuleinaan, kun Suomi on kunnossa. Näin pystymme rakentamaan kokonaisuuden, joka tarjoaa luotettavaa kirjanpitopalvelua myös yrittäjille, joilla ei ole ohjelmisto- tai kirjanpitotaustaa.</p>
+<p>Mukaan pääsee kolmea tietä. Kehittäjä aloittaa <a href="https://github.com/aggountant/aggountant">GitHubista</a>. Yrittäjä kokeilee <a href="/start/practice-month/">harjoituskuukautta</a> ja <a href="/start/early-users/">lähtee mukaan varhaisena käyttäjänä</a>. Kirjanpitäjä tai taloushallinnon yritys ottaa yhteyttä samalta sivulta.</p>`,
+  en: `<p>We want to bring open source to other professionals, not only to programmers. We invite Finnish software entrepreneurs and accounting firms to build open source bookkeeping software with us.</p>
+<p>Open source has spread among programmers over the past fifty years, and today it is the base on which almost all software is built. We believe that with agents, open source can also be the base for the routine work of other expert fields.</p>
+<p>In a world of agents, everyone has a capable, intelligent expert at hand. When the agent relies on the right kind of open software, it can carry whole tasks from start to finish. A company's bookkeeping is such a task: an agent relying on open source should be able to do it for practically every company.</p>
+<h2 id="what-the-entrepreneur-gets">What the entrepreneur gets</h2>
+<p>Our vision is that an entrepreneur has the company's entire financial administration one prompt away, with a real-time, complete picture of its finances. Agents keep the material at financial-statement quality all the time, even as the transactions happen. The entrepreneur, a controller or any other financial expert can drill into all of the company's data. The books work together with the company's other data: every receipt and voucher is checked, and discrepancies are found at once, however much material there is.</p>
+<h2 id="who-maintains-it">Who maintains it</h2>
+<p>In the future, entrepreneurs and accountants maintain together an open source whole that lets any agent work as a bookkeeper. Government and regulators take part too: a regulator implements a regulation by changing the widely used open source libraries directly. Their users then always act on current rules, exactly as the regulator intended.</p>
+<h2 id="professionals-do-not-disappear">Professionals do not disappear</h2>
+<p>This does not remove the need for accountants, other financial experts or advanced accounting software. The accountant's role shifts from doing the routine work to selling expert services that add value, and that makes them far more valuable to companies.</p>
+<p>Notice that in software development, open source has not reduced the number of developers. It has given them richer work, in which each can focus on bigger problems.</p>
+<p>When starting a business gets easier, there are more businesses, and that alone creates a market for financial experts.</p>
+<h2 id="how-we-build">How we build</h2>
+<p>We want to build this in a genuinely open spirit. We accept that some people want to use and make closed source software as well, and we aim to work with them and integrate. We offer small, modular pieces, so that aggountant can be used beside your current accounting program or instead of it, and the maker of closed commercial software can build on aggountant or its modules if they wish.</p>
+<p>New jurisdictions join as modules of their own, so that in the end the whole covers every country.</p>
+<h2 id="invitation">The invitation</h2>
+<p>The open source revolution that AI brings starts with bookkeeping and financial administration.</p>
+<p>We invite Finnish software entrepreneurs and accounting firms first. Software and financial experts working in other countries are welcome already, and new countries join as modules of their own once Finland is in good shape. That is how we can build a whole that offers reliable bookkeeping also to entrepreneurs with no background in software or accounting.</p>
+<p>There are three ways in. A developer starts on <a href="https://github.com/aggountant/aggountant">GitHub</a>. An entrepreneur tries the <a href="/en/start/practice-month/">practice month</a> and <a href="/en/start/early-users/">joins as an early user</a>. An accountant or accounting firm gets in touch from the same page.</p>`,
+}[lang];
+const back = `${prefixOf(lang)}manifesto/`;
+---
+
+<StarlightPage frontmatter={{ title: m.whyTitle, description: m.description, template: 'splash' }}>
+  <p><a href={back}>← {m.back}</a></p>
+  <Fragment set:html={body} />
+  <p><a href={back}>← {m.back}</a></p>
+</StarlightPage>
