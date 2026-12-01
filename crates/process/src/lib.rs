@@ -42,8 +42,9 @@ mod vat_reconciliation;
 pub use authority::{AuthorityOutcome, AuthorityReceipt};
 pub use capture_receipt::{
     prepare_structured_receipt, record_structured_receipt, CaptureReceiptInput,
-    NoAttachmentStatement, PreparedReceipt, ReceiptSourceFacts, ReceiptTreatmentProposal,
-    ReceiptVatProposal, StructuredReceiptInput, ToolResult,
+    NoAttachmentStatement, PreparedReceipt, ReceiptProposalLine, ReceiptSourceFacts,
+    ReceiptSourceLine, ReceiptTreatmentProposal, ReceiptVatProposal, StructuredReceiptInput,
+    ToolResult,
 };
 pub use close_period::{
     AccountBalance, ClosePeriodContent, ClosePeriodGate, ClosePeriodPreview, ClosePeriodRunView,

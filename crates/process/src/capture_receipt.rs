@@ -29,9 +29,10 @@ use sha2::{Digest, Sha256};
 
 use aggountant_broker::{Broker, ConsultChunk, ConsultTurn, Envelope, SVC_CONSULT_LLM};
 use aggountant_domain::{
-    assess_purchase, build_draft, disclosure_source_hash, vat_expand_with_role_table, Advice,
-    ConsultQuestion, DraftInput, ExpenseNature, PolicySet, PurchaseAssessment,
-    PurchaseAssessmentInput, ReverseChargeScope, VatExpandInput, VatTreatment,
+    assess_purchase, build_draft, disclosure_source_hash, vat_expand_lines_with_role_table,
+    vat_expand_with_role_table, Advice, ConsultQuestion, DraftInput, ExpenseNature, PolicySet,
+    PurchaseAssessment, PurchaseAssessmentInput, ReverseChargeScope, VatExpandInput, VatExpandLine,
+    VatExpandLinesInput, VatTreatment,
 };
 use aggountant_ledger::{Ledger, SealRequest, SealedVoucher, ValidationWarning};
 use aggountant_model::{AccountId, Date, Hash, Money, PeriodId, VoucherDraft};
@@ -135,6 +136,27 @@ pub struct ReceiptSourceFacts {
     /// written on the voucher.
     #[serde(default)]
     pub no_attachment: Option<NoAttachmentStatement>,
+    /// The total VAT the invoice states. With one amount it is that amount's VAT;
+    /// with lines it is the sum of the lines' invoice VAT (see
+    /// [`prepare_structured_receipt`] for how it is used).
+    #[serde(default)]
+    pub vat: Option<Money>,
+    /// The invoice's lines, when its amounts take different accounts or VAT
+    /// treatments. `amount` is then the invoice total and must equal their sum;
+    /// `proposal.lines` gives each line's treatment, in the same order.
+    #[serde(default)]
+    pub lines: Option<Vec<ReceiptSourceLine>>,
+}
+
+/// One line of a multi-line receipt as the invoice states it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReceiptSourceLine {
+    /// Gross for a domestic-input line; net for reverse-charge and no-vat lines.
+    pub amount: Money,
+    /// The VAT the invoice states for this line, when it states one.
+    #[serde(default)]
+    pub vat: Option<Money>,
 }
 
 /// Why a receipt is recorded without its source file (for example a receipt the
@@ -171,13 +193,27 @@ pub enum ReceiptVatProposal {
     },
 }
 
-/// Agent-proposed accounting treatment, kept separate from source facts.
+/// Agent-proposed accounting treatment, kept separate from source facts. A
+/// single-amount receipt gives `net_account` and `vat`; a multi-line receipt gives
+/// `lines` instead, one per `source.lines` entry.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ReceiptTreatmentProposal {
     pub posting_date: Date,
-    pub net_account: AccountId,
+    #[serde(default)]
+    pub net_account: Option<AccountId>,
     pub contra_account: AccountId,
+    #[serde(default)]
+    pub vat: Option<ReceiptVatProposal>,
+    #[serde(default)]
+    pub lines: Option<Vec<ReceiptProposalLine>>,
+}
+
+/// The proposed account and VAT treatment of one receipt line.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReceiptProposalLine {
+    pub net_account: AccountId,
     pub vat: ReceiptVatProposal,
 }
 
@@ -274,55 +310,72 @@ pub fn prepare_structured_receipt(
         None => description.clone(),
     };
 
-    // Validate source facts first so the first error is deterministic and actionable.
-    let treatment = match &input.proposal.vat {
-        ReceiptVatProposal::NoVat => VatTreatment::NoVat,
-        ReceiptVatProposal::DomesticInput { rate_class } => VatTreatment::DomesticInput {
-            rate_class: known_rate_class(rate_class)?,
-        },
-        ReceiptVatProposal::ReverseCharge { rate_class, scope } => VatTreatment::ReverseCharge {
-            rate_class: known_rate_class(rate_class)?,
-            scope: *scope,
-        },
-        ReceiptVatProposal::ClarificationRequired { question } => {
-            return Err(ProcessError::CaptureClarificationRequired(
-                required_trimmed(Some(question), "proposal.vat.question")?,
-            ));
-        }
-        ReceiptVatProposal::Unsupported { treatment, reason } => {
-            let treatment = required_trimmed(Some(treatment), "proposal.vat.treatment")?;
-            let reason = required_trimmed(Some(reason), "proposal.vat.reason")?;
-            return Err(ProcessError::CaptureUnsupportedTreatment(format!(
-                "{treatment}: {reason}"
-            )));
-        }
-    };
-
+    let shape = receipt_shape(input, &amount)?;
     let policy_set = PolicySet::default();
     let chart_version = ledger.chart_version()?;
-    let draft = vat_expand_with_role_table(
-        &VatExpandInput {
-            amount: amount.clone(),
-            net_account: input.proposal.net_account.clone(),
-            contra_account: input.proposal.contra_account.clone(),
+    let draft = match &shape {
+        ReceiptShape::Single {
+            net_account,
             treatment,
-            document_date,
-            posting_date: input.proposal.posting_date,
-            description: voucher_description,
-            attachment_ref: input.source.attachment_ref,
-            source_vat: None,
-        },
-        &chart_version,
-        ledger.vat_role_table(),
-    )
+        } => vat_expand_with_role_table(
+            &VatExpandInput {
+                amount: amount.clone(),
+                net_account: net_account.clone(),
+                contra_account: input.proposal.contra_account.clone(),
+                treatment: treatment.clone(),
+                document_date,
+                posting_date: input.proposal.posting_date,
+                description: voucher_description,
+                attachment_ref: input.source.attachment_ref,
+                source_vat: input.source.vat.clone(),
+            },
+            &chart_version,
+            ledger.vat_role_table(),
+        ),
+        ReceiptShape::Lines {
+            lines,
+            vat_from_total,
+        } => vat_expand_lines_with_role_table(
+            &VatExpandLinesInput {
+                lines: lines.clone(),
+                contra_account: input.proposal.contra_account.clone(),
+                document_date,
+                posting_date: input.proposal.posting_date,
+                description: voucher_description,
+                attachment_ref: input.source.attachment_ref,
+            },
+            &chart_version,
+            ledger.vat_role_table(),
+        )
+        .map_err(|error| match (error, vat_from_total) {
+            (aggountant_domain::DomainError::VatSourceOutsideRounding(message), Some(index)) => {
+                aggountant_domain::DomainError::VatSourceOutsideRounding(format!(
+                    "source.vat {} less the VAT of the other lines leaves lines[{index}] its \
+                     VAT; {message}",
+                    input
+                        .source
+                        .vat
+                        .as_ref()
+                        .map(Money::amount_str)
+                        .unwrap_or_default()
+                ))
+            }
+            (error, _) => error,
+        }),
+    }
     .map_err(|error| match error {
         // The Domain's own code reaches the caller, so the CLI can attach the
-        // guide's hint for it; the message names the treatment that fits.
-        error @ aggountant_domain::DomainError::VatTreatmentClassMismatch(_) => {
+        // guide's hint for it; the message names the treatment that fits or shows
+        // the invoice figure against the derived one.
+        error @ (aggountant_domain::DomainError::VatTreatmentClassMismatch(_)
+        | aggountant_domain::DomainError::VatSourceOutsideRounding(_)) => {
             ProcessError::from(aggountant_ledger::LedgerError::from(error))
         }
         error => map_domain(error),
     })?;
+    if let ReceiptShape::Lines { .. } = &shape {
+        check_invoice_vat_total(input.source.vat.as_ref(), &draft)?;
+    }
     let validation = ledger.validate(&draft)?;
     if validation.chart_version != chart_version {
         return Err(ProcessError::CapturePreparationChanged(format!(
@@ -337,6 +390,8 @@ pub fn prepare_structured_receipt(
         &description,
         input.source.attachment_ref,
         no_attachment_reason.as_deref(),
+        input.source.vat.as_ref(),
+        input.source.lines.as_deref(),
     );
     let draft_request_hash = ledger.draft_request_hash(&draft)?;
     let preparation_hash = receipt_preparation_hash(
@@ -433,18 +488,214 @@ pub fn record_structured_receipt(
     )?)
 }
 
+/// What a receipt input describes, after its shape is checked: one amount with
+/// one treatment, or lines with a treatment each.
+enum ReceiptShape {
+    Single {
+        net_account: AccountId,
+        treatment: VatTreatment,
+    },
+    Lines {
+        lines: Vec<VatExpandLine>,
+        /// The line that took its VAT from `source.vat`, when one did.
+        vat_from_total: Option<usize>,
+    },
+}
+
+/// Check the input's shape and turn each proposal into a VAT treatment. A receipt
+/// is one amount (`proposal.net_account` and `proposal.vat`) or lines (both
+/// `source.lines` and `proposal.lines`), never a mix, so a stray member cannot
+/// silently drop a line or a treatment.
+fn receipt_shape(
+    input: &StructuredReceiptInput,
+    amount: &Money,
+) -> Result<ReceiptShape, ProcessError> {
+    let proposal = &input.proposal;
+    match (&input.source.lines, &proposal.lines) {
+        (None, None) => {
+            let net_account = proposal.net_account.clone().ok_or_else(|| {
+                ProcessError::CaptureFactRequired(
+                    "proposal.net_account is required for a single-amount receipt".into(),
+                )
+            })?;
+            let vat = proposal.vat.as_ref().ok_or_else(|| {
+                ProcessError::CaptureFactRequired(
+                    "proposal.vat is required for a single-amount receipt".into(),
+                )
+            })?;
+            Ok(ReceiptShape::Single {
+                net_account,
+                treatment: vat_treatment(vat, "proposal.vat")?,
+            })
+        }
+        (Some(source_lines), Some(proposal_lines)) => {
+            if proposal.net_account.is_some() || proposal.vat.is_some() {
+                return Err(ProcessError::CaptureLinesMismatch(
+                    "a receipt with lines takes each line's net_account and vat in \
+                     proposal.lines, not proposal.net_account or proposal.vat"
+                        .into(),
+                ));
+            }
+            if source_lines.len() != proposal_lines.len() || source_lines.len() < 2 {
+                return Err(ProcessError::CaptureLinesMismatch(format!(
+                    "source.lines has {} entries and proposal.lines {}; a receipt with lines \
+                     needs at least two, paired in order (one line is a single-amount receipt)",
+                    source_lines.len(),
+                    proposal_lines.len()
+                )));
+            }
+            let lines_total: rust_decimal::Decimal =
+                source_lines.iter().map(|line| line.amount.amount()).sum();
+            if source_lines
+                .iter()
+                .any(|line| line.amount.currency() != amount.currency())
+                || lines_total != amount.amount()
+            {
+                return Err(ProcessError::CaptureSourceTotalMismatch(format!(
+                    "source.amount {} {} is not the sum of source.lines ({} {}, difference {}); \
+                     check the line amounts read from the invoice",
+                    amount.amount_str(),
+                    amount.currency(),
+                    Money::new(lines_total, amount.currency().clone()).amount_str(),
+                    amount.currency(),
+                    Money::new(amount.amount() - lines_total, amount.currency().clone())
+                        .amount_str()
+                )));
+            }
+            let mut lines = source_lines
+                .iter()
+                .zip(proposal_lines)
+                .enumerate()
+                .map(|(index, (source, proposal))| {
+                    Ok(VatExpandLine {
+                        amount: source.amount.clone(),
+                        net_account: proposal.net_account.clone(),
+                        treatment: vat_treatment(
+                            &proposal.vat,
+                            &format!("proposal.lines[{index}].vat"),
+                        )?,
+                        source_vat: source.vat.clone(),
+                    })
+                })
+                .collect::<Result<Vec<_>, ProcessError>>()?;
+            let vat_from_total = assign_invoice_vat_total(&mut lines, input.source.vat.as_ref());
+            Ok(ReceiptShape::Lines {
+                lines,
+                vat_from_total,
+            })
+        }
+        _ => Err(ProcessError::CaptureLinesMismatch(
+            "give source.lines and proposal.lines together, or neither for a single-amount \
+             receipt"
+                .into(),
+        )),
+    }
+}
+
+/// When the invoice states only its VAT total and exactly one domestic-input line
+/// has no VAT of its own, that line's VAT is the total less the others' stated
+/// VAT: the figure is the invoice's, not an allocation. With more such lines the
+/// total cannot be divided without a guess, so it is checked against the sealed
+/// sum instead ([`check_invoice_vat_total`]).
+fn assign_invoice_vat_total(lines: &mut [VatExpandLine], total: Option<&Money>) -> Option<usize> {
+    let total = total?;
+    let is_domestic =
+        |line: &VatExpandLine| matches!(line.treatment, VatTreatment::DomesticInput { .. });
+    let mut unstated = lines
+        .iter()
+        .enumerate()
+        .filter(|(_, line)| is_domestic(line) && line.source_vat.is_none())
+        .map(|(index, _)| index);
+    let (Some(index), None) = (unstated.next(), unstated.next()) else {
+        return None;
+    };
+    let stated: rust_decimal::Decimal = lines
+        .iter()
+        .filter(|line| is_domestic(line))
+        .filter_map(|line| line.source_vat.as_ref().map(Money::amount))
+        .sum();
+    lines[index].source_vat = Some(Money::new(
+        total.amount() - stated,
+        total.currency().clone(),
+    ));
+    Some(index)
+}
+
+/// A stated VAT total must equal the invoice VAT the voucher seals: the sum of the
+/// domestic-input lines' generated input-VAT legs (this path has no partial
+/// deduction, so each leg is the line's full invoice VAT).
+fn check_invoice_vat_total(
+    total: Option<&Money>,
+    draft: &VoucherDraft,
+) -> Result<(), ProcessError> {
+    let Some(total) = total else {
+        return Ok(());
+    };
+    let sealed: rust_decimal::Decimal = draft
+        .vat_expansions()
+        .iter()
+        .filter(|line| {
+            matches!(
+                line.treatment(),
+                aggountant_model::VatExpansionTreatment::DomesticInput { .. }
+            )
+        })
+        .flat_map(|line| line.generated_vat_legs())
+        .map(|leg| draft.postings()[leg.posting_index].amount.amount())
+        .sum();
+    if total.currency() != draft.currency() || sealed != total.amount() {
+        return Err(ProcessError::CaptureSourceTotalMismatch(format!(
+            "source.vat {} {} is not the VAT of the lines ({} {}, difference {}); give each \
+             line's VAT as the invoice states it per rate or line in source.lines[].vat",
+            total.amount_str(),
+            total.currency(),
+            Money::new(sealed, total.currency().clone()).amount_str(),
+            total.currency(),
+            Money::new(total.amount() - sealed, total.currency().clone()).amount_str()
+        )));
+    }
+    Ok(())
+}
+
+/// The VAT treatment a proposal claims, or its refusal. `field` names the proposal
+/// in messages (`proposal.vat`, `proposal.lines[1].vat`).
+fn vat_treatment(vat: &ReceiptVatProposal, field: &str) -> Result<VatTreatment, ProcessError> {
+    Ok(match vat {
+        ReceiptVatProposal::NoVat => VatTreatment::NoVat,
+        ReceiptVatProposal::DomesticInput { rate_class } => VatTreatment::DomesticInput {
+            rate_class: known_rate_class(rate_class, field)?,
+        },
+        ReceiptVatProposal::ReverseCharge { rate_class, scope } => VatTreatment::ReverseCharge {
+            rate_class: known_rate_class(rate_class, field)?,
+            scope: *scope,
+        },
+        ReceiptVatProposal::ClarificationRequired { question } => {
+            return Err(ProcessError::CaptureClarificationRequired(
+                required_trimmed(Some(question), &format!("{field}.question"))?,
+            ));
+        }
+        ReceiptVatProposal::Unsupported { treatment, reason } => {
+            let treatment = required_trimmed(Some(treatment), &format!("{field}.treatment"))?;
+            let reason = required_trimmed(Some(reason), &format!("{field}.reason"))?;
+            return Err(ProcessError::CaptureUnsupportedTreatment(format!(
+                "{treatment}: {reason}"
+            )));
+        }
+    })
+}
+
 /// A proposal's rate class, refused with its own code when the dated rate table
 /// does not know it. A known class without an edition for the date still fails
 /// later as `INVALID_ANSWER` naming `VAT_CODE`, because that is missing rate data
 /// rather than a wrong class.
-fn known_rate_class(rate_class: &str) -> Result<String, ProcessError> {
-    let rate_class = required_trimmed(Some(rate_class), "proposal.vat.rate_class")?;
+fn known_rate_class(rate_class: &str, field: &str) -> Result<String, ProcessError> {
+    let rate_class = required_trimmed(Some(rate_class), &format!("{field}.rate_class"))?;
     let known = aggountant_domain::vat::vat_rate_classes();
     if known.contains(&rate_class.as_str()) {
         Ok(rate_class)
     } else {
         Err(ProcessError::CaptureVatClassUnknown(format!(
-            "proposal.vat.rate_class {rate_class:?} is not a known VAT rate class; a purchase \
+            "{field}.rate_class {rate_class:?} is not a known VAT rate class; a purchase \
              uses the class of the Finnish rate that applies: {}",
             aggountant_domain::vat::PURCHASE_RATE_CLASSES.join(", ")
         )))
@@ -479,6 +730,8 @@ fn receipt_source_fingerprint(
     description: &str,
     attachment_ref: Option<Hash>,
     no_attachment_reason: Option<&str>,
+    invoice_vat: Option<&Money>,
+    lines: Option<&[ReceiptSourceLine]>,
 ) -> String {
     let mut hasher = Sha256::new();
     hasher.update(b"aggountant:capture-receipt-source:v1");
@@ -494,6 +747,25 @@ fn receipt_source_fingerprint(
     // existed keeps its bytes and a replay of such a receipt still matches.
     if let Some(reason) = no_attachment_reason {
         fingerprint_field(&mut hasher, "no_attachment_reason", Some(reason));
+    }
+    // The invoice's VAT and lines are appended the same way: a single-amount
+    // receipt without them keeps its fingerprint.
+    if let Some(vat) = invoice_vat {
+        fingerprint_field(&mut hasher, "vat", Some(&vat.amount_str()));
+        fingerprint_field(&mut hasher, "vat_currency", Some(vat.currency().as_str()));
+    }
+    if let Some(lines) = lines {
+        fingerprint_field(&mut hasher, "lines", Some(&lines.len().to_string()));
+        for line in lines {
+            fingerprint_field(&mut hasher, "line_amount", Some(&line.amount.amount_str()));
+            fingerprint_field(
+                &mut hasher,
+                "line_currency",
+                Some(line.amount.currency().as_str()),
+            );
+            let vat = line.vat.as_ref().map(Money::amount_str);
+            fingerprint_field(&mut hasher, "line_vat", vat.as_deref());
+        }
     }
     format!("sha256:v1:{}", hex::encode(hasher.finalize()))
 }

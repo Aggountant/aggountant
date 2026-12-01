@@ -380,3 +380,95 @@ fn no_vat_with_a_rate_class_or_scope_is_refused_on_dry_run_and_record() {
     let verified = success(home.path(), &["voucher", "verify"], &json!(null));
     assert_eq!(verified["voucher_count"], 0, "{verified}");
 }
+
+/// The multi-line example of `capture-receipt record --help`, run as written:
+/// one voucher, one attachment, the coffee line's invoice VAT sealed. An invoice
+/// figure further than a cent from the derived one is refused with its own code
+/// and the guide's hint.
+#[test]
+fn a_multi_line_invoice_seals_one_voucher_and_an_invoice_vat_outside_rounding_is_refused() {
+    let home = tempfile::tempdir().unwrap();
+    success(home.path(), &["init"], &json!(null));
+    let mut receipt = attached_receipt(home.path());
+    receipt["source"]["amount"] = json!({"amount": "85.45", "currency": "EUR"});
+    receipt["source"]["lines"] = json!([
+        {"amount": {"amount": "62.75", "currency": "EUR"}},
+        {"amount": {"amount": "22.70", "currency": "EUR"},
+         "vat": {"amount": "2.70", "currency": "EUR"}}
+    ]);
+    receipt["proposal"] = json!({
+        "posting_date": "2026-07-16", "contra_account": "2700",
+        "lines": [
+            {"net_account": "7700", "vat": {"type": "domestic-input", "rate_class": "domestic-standard"}},
+            {"net_account": "5500", "vat": {"type": "domestic-input", "rate_class": "domestic-reduced-1"}}
+        ]
+    });
+    let preview = success(
+        home.path(),
+        &["capture-receipt", "record", "--dry-run"],
+        &receipt,
+    );
+    let legs: Vec<(String, String)> = preview["draft"]["postings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| {
+            (
+                p["account"].as_str().unwrap().to_string(),
+                p["amount"]["amount"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect();
+    let expected: Vec<(String, String)> = [
+        ("7700", "50.00"),
+        ("1763", "12.75"),
+        ("5500", "20.00"),
+        ("1763", "2.70"),
+        ("2700", "85.45"),
+    ]
+    .iter()
+    .map(|(a, m)| (a.to_string(), m.to_string()))
+    .collect();
+    assert_eq!(legs, expected);
+    assert_eq!(
+        preview["draft"]["vat_expansion_lines"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    let hash = preview["preparation_hash"].as_str().unwrap();
+    let recorded = success(
+        home.path(),
+        &[
+            "capture-receipt",
+            "record",
+            "--approved-preparation-hash",
+            hash,
+        ],
+        &receipt,
+    );
+    assert_eq!(recorded["replayed"], false);
+
+    let mut off = receipt.clone();
+    off["natural_key"] = json!("receipt:cli-fictional-2");
+    off["source"]["lines"][1]["vat"] = json!({"amount": "2.75", "currency": "EUR"});
+    let error = failure(
+        home.path(),
+        &["capture-receipt", "record", "--dry-run"],
+        &off,
+    );
+    assert_eq!(
+        error["error_code"], "VAT_SOURCE_OUTSIDE_ROUNDING",
+        "{error}"
+    );
+    let message = error["message"].as_str().unwrap();
+    assert!(
+        message.contains("lines[1]") && message.contains("0.05"),
+        "{message}"
+    );
+    assert!(error["hint"].is_string(), "{error}");
+
+    let verified = success(home.path(), &["voucher", "verify"], &json!(null));
+    assert_eq!(verified["voucher_count"], 1, "{verified}");
+}

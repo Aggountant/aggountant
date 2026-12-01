@@ -75,6 +75,44 @@ aggountant capture-receipt record --approved-preparation-hash <tiiviste> < kuitt
 
 Ohjelma vastaa `sealed receipt voucher #N (replayed=false)`.
 
+## Kun laskulla on eri tilien tai verokantojen rivejä
+
+Yksi lasku on yksi tosite, vaikka sen rivit menevät eri tileille tai niillä on
+eri ALV-käsittely. Agentti antaa jokaisen rivin summan, tilin ja
+ALV-käsittelyn sekä laskun loppusumman. Ohjelma tarkistaa, että rivit ovat
+yhteensä loppusumma, ja kirjaa koko summan yhdelle vastatilin riville, jonka
+tiliotteen maksu kuittaa kuten minkä tahansa laskun. Lasku on tositteen
+liitteenä kerran.
+
+Esimerkiksi lasku, jolla on toimistotarvikkeita 62,75 € (sis. ALV 25,5 %) ja
+henkilökunnan kahvia 22,70 € (sis. ALV 13,5 %), yhteensä 85,45 €:
+
+| Tili | Debet | Kredit |
+|---|---|---|
+| 7700 Toimistokulut | 50,00 € | |
+| 1763 Arvonlisäverosaaminen | 12,75 € | |
+| 5500 Muut henkilösivukulut | 20,00 € | |
+| 1763 Arvonlisäverosaaminen | 2,70 € | |
+| 2700 Ostovelat | | 85,45 € |
+
+ALV-ilmoitukseen tosite tuottaa samat luvut kuin jos rivit olisi kirjattu
+erillisinä kuitteina.
+
+### Laskun oma ALV-summa
+
+Ohjelma laskee ALV:n verollisesta summasta ja verokannasta. Myyjä laskee sen
+verottomasta hinnasta, joten laskulla lukeva ALV voi poiketa ohjelman
+laskemasta sentillä. Silloin agentti antaa laskulla lukevan ALV:n, ja ohjelma
+kirjaa sen, kun se on enintään sentin päässä lasketusta. Laskulla rivin tai
+koko laskun ALV voi olla annettu kummin päin tahansa.
+
+Suurempi ero ei ole pyöristystä, joten ohjelma kieltäytyy ja näyttää
+molemmat luvut ja eron (`VAT_SOURCE_OUTSIDE_ROUNDING`). Silloin summa, ALV tai
+verokanta on luettu laskulta väärin, tai myyjä on pyöristänyt ALV:n
+jokaiselta tuoteriviltä erikseen. Jälkimmäisessä tapauksessa agentti antaa ne
+tuoterivit omina riveinään. Verohallinnon ohjeen mukaan ALV pyöristetään
+senttiin laskun loppusummasta.
+
 ## Kun osto näkyy myös tiliotteella
 
 Yrityksen tililtä tai kortilla maksettu osto näkyy sekä kuitissa että
@@ -146,6 +184,10 @@ Rajoitukset on kuvattu tarkemmin sivulla
 - `CAPTURE_ATTACHMENT_REQUIRED`: kuitilta puuttuu liite. Agentti arkistoi
   kuitin ja kirjaa sen uudelleen, tai kerrot, miksi kuittia ei ole
   ([Kun kuittia ei löydy](#kun-kuittia-ei-löydy)).
+- `VAT_SOURCE_OUTSIDE_ROUNDING` tai `CAPTURE_SOURCE_TOTAL_MISMATCH`: laskulta
+  luetut luvut eivät täsmää keskenään. Viesti näyttää luvut ja eron, ja
+  agentti tarkistaa ne laskulta
+  ([Laskun oma ALV-summa](#laskun-oma-alv-summa)).
 - `PERIOD_CLOSING`: kuukauden sulku odottaa hyväksyntääsi. Jos kuitti kuuluu
   tälle kuukaudelle, [hylkää sulku](close-month.md) ja kirjaa kuitti. Muuten
   kirjaa se seuraavalle avoimelle kuukaudelle.

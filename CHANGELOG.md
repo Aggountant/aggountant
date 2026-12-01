@@ -11,6 +11,26 @@ While the version is 0.x, a minor version bump may contain breaking changes.
 
 ### Added
 
+- **Receipts with several lines, and the invoice's own VAT.**
+  `capture-receipt record` takes `source.lines` and `proposal.lines` for an
+  invoice whose amounts go to different accounts or VAT treatments (for
+  example goods at 25.5 % and food at 13.5 %): one voucher with one
+  attachment and one contra leg for the invoice total, which must equal the
+  sum of the lines (`CAPTURE_SOURCE_TOTAL_MISMATCH`); lines that do not pair
+  up are `CAPTURE_LINES_MISMATCH`. Each line files in the VAT return exactly
+  as it would as a receipt of its own. `source.vat` (the invoice's VAT
+  total) and `source.lines[].vat` give the VAT the invoice states; it is
+  sealed instead of the figure derived from the gross when within one cent
+  of it, and refused as `VAT_SOURCE_OUTSIDE_ROUNDING` with both figures and
+  the difference otherwise. The cent follows from Verohallinto's guidance
+  (VH/3634/00.01.00/2023, ch. 5.1.10: VAT is rounded half up on the invoice
+  total): a correctly rounded invoice is always within a cent of the
+  gross-derived figure. Single-amount receipts keep their fingerprints,
+  preparation hashes and sealed bytes. No store migration; a voucher sealed
+  with lines carries a new `vat_expansion_lines` member that a build before
+  this one cannot read, so do not go back to an older build after sealing
+  one.
+
 - **Bank import: the payment reference (viitenumero).** `import camt parse`
   and the `import camt seal --dry-run` preview now show each transaction's
   structured creditor reference (`creditor_reference`, from
