@@ -26,6 +26,7 @@ export default defineConfig({
       ],
       customCss: ['./src/styles/ledger.css'],
       components: {
+        Head: './src/components/Head.astro',
         SiteTitle: './src/components/SiteTitle.astro',
         ThemeProvider: './src/components/ThemeProvider.astro',
       },
