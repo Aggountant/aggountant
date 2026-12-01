@@ -592,3 +592,76 @@ fn a_receipt_sealed_without_attachment_before_the_rule_still_replays() {
     assert_eq!(err.error_code(), "CAPTURE_ATTACHMENT_REQUIRED");
     assert_eq!(voucher_count(home.path()), 1);
 }
+
+/// Single-amount receipts of every treatment prepare and seal exactly as the build
+/// before multi-line receipts did: the same source fingerprint, preparation hash,
+/// and sealed voucher (its chain hash covers the stored bytes). The expected strings were produced by
+/// that build; a change here is a format break, not a fixture update.
+#[test]
+fn single_amount_receipts_keep_fingerprint_preparation_hash_and_sealed_bytes() {
+    let cases: [(&str, Value, &str, Option<&str>); 4] = [
+        (
+            "domestic",
+            json!({"type": "domestic-input", "rate_class": "domestic-standard"}),
+            "125.50",
+            None,
+        ),
+        ("no-vat", json!({"type": "no-vat"}), "80.00", None),
+        (
+            "eu-goods",
+            json!({"type": "reverse-charge", "rate_class": "domestic-standard", "scope": "eu-goods"}),
+            "1000.00",
+            None,
+        ),
+        (
+            "stated-absence",
+            json!({"type": "domestic-input", "rate_class": "domestic-reduced-1"}),
+            "52.90",
+            Some("the user reports the paper receipt lost"),
+        ),
+    ];
+    let mut observed = Vec::new();
+    for (name, vat, amount, reason) in cases {
+        let home = init_home();
+        let ledger = Ledger::open(home.path()).unwrap();
+        let mut receipt = input(vat);
+        receipt.source.amount =
+            serde_json::from_value(json!({"amount": amount, "currency": "EUR"})).unwrap();
+        match reason {
+            Some(reason) => {
+                receipt.source.no_attachment =
+                    serde_json::from_value(json!({ "reason": reason })).unwrap()
+            }
+            None => {
+                receipt.source.attachment_ref =
+                    Some(ledger.attach_artifact(b"fictional receipt").unwrap())
+            }
+        }
+        let prepared = prepare_structured_receipt(&ledger, &receipt).unwrap();
+        let sealed =
+            record_structured_receipt(&ledger, &receipt, &prepared.preparation_hash).unwrap();
+        // The first voucher's chain hash covers its exact stored bytes.
+        assert_eq!(sealed.number, 1);
+        observed.push(format!(
+            "{name} {} {} {}",
+            prepared.source_fingerprint, prepared.preparation_hash, sealed.hash
+        ));
+    }
+    let expected: Vec<String> = GOLDEN_SINGLE_AMOUNT.iter().map(|s| s.to_string()).collect();
+    assert_eq!(observed, expected, "{observed:#?}");
+}
+
+const GOLDEN_SINGLE_AMOUNT: [&str; 4] = [
+    "domestic sha256:v1:4697873dbd0958e50b39b5e9d6be1c6c0f1e80465cd7ed2ae7cf0fb9807893f4 \
+     sha256:v1:85804b9b69a87e9e8198cb7fbe208e787d391cb1e03597d30bfd3d4bf6ad5f2e \
+     7f7bd9b630c81ea310d8e5a09dfb19f4544414317bc6c8d346f048cbc67a4458",
+    "no-vat sha256:v1:f000dee1abbb53e46b0ac2160050ef69264f7c7738b104fae324bab14f132171 \
+     sha256:v1:31f92c86092e2347e54518c04b65914f1e238ca1ccdb6d95f09b8903d56748cc \
+     eb397a1713528ee4c161d6d946279f71370d3bca365a721ce85e21eea53f3e40",
+    "eu-goods sha256:v1:a5b7428d923b2a8a9e832b360b84bc0fcbf0a870d17f97cf887fe8451e8f70f3 \
+     sha256:v1:5bffd873b82ba66af8745bc947eed421efb422fdded075d9791ae8e4b73de5f0 \
+     ddcb4034222b8673bf98a72059173f04e87e9859c96531cccd8b1e03d174a1b5",
+    "stated-absence sha256:v1:c77dadaed27a51dc35228dda5820edac3b4cf5621f431b1427443619f2755664 \
+     sha256:v1:2acc13450cffd2a9101db4c71057b058615378c50f13d8b03ec1db487b0f41a5 \
+     641c85c079887763e0a64b674e36c6e19f14d1c3bfab95a807a5ccabaa3b2d68",
+];
