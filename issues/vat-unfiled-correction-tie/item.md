@@ -2,11 +2,18 @@
 created: 2026-12-01
 updated: 2026-12-01
 type: bug
-status: open
+status: fixed
 priority: high
 lane: vat-filing
 lane_seq: 5
 collision: [crates/process/src/file_vat.rs]
+closed: 2026-12-01
+closed_by: worker
+commits:
+- hash: 74a1447
+  summary: decide unfiled corrections by the approved voucher set
+- hash: fa77ba0
+  summary: count only the Run that recorded the filing in force
 ---
 
 # file-vat status: unfiled-correction cutoff compares timestamps that can tie (flaky gate)
@@ -40,13 +47,19 @@ in a real home and invite a needless replacement return.
 
 ## Acceptance criteria
 
-- [ ] The test passes 200 consecutive runs.
-- [ ] Root cause and whether production status could be affected stated in
+- [x] The test passes 200 consecutive runs.
+- [x] Root cause and whether production status could be affected stated in
       the result.
-- [ ] No change to stored filings, vouchers or hashes; no store migration.
+- [x] No change to stored filings, vouchers or hashes; no store migration.
 
 ## Decisions
 
 ### 2026-12-01T21:12:26Z · @conductor
 
 Conductor 2026-12-01: accepted at the head of vat-filing because it fails the shared gate at random and may mislead file-vat status; found while gating the integrated main.
+
+## Resolution
+
+### 2026-12-01T21:53:32Z · @worker
+
+Root cause: the gate host's wall clock steps back ~105 ms every 20 s; status compared seal and dispatch wall-clock times. Run-sent returns are now judged by the approved voucher-source fingerprint (no clock). Production exposure needs a seal within one clock step of dispatch; not realistic, now removed for Run-sent returns. See result.md.
