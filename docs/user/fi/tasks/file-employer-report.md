@@ -167,7 +167,9 @@ myöhästyneet kannattaa antaa heti.
 
 Jos olet jo antanut jonkin kuukauden ilmoituksen asiointipalvelussa, älä
 lähetä sitä uudelleen. Kerro agentille ilmoituksen viite asiointipalvelusta,
-niin agentti merkitsee kuukauden annetuksi.
+niin agentti merkitsee kuukauden annetuksi. Kopioi viite sellaisena kuin
+asiointipalvelu sen näyttää, väliviivoineen; myös muoto ilman väliviivoja
+kelpaa.
 
 <details>
 <summary>Komennot, joita agentti ajaa</summary>
@@ -175,7 +177,7 @@ niin agentti merkitsee kuukauden annetuksi.
 ```sh
 aggountant file-wage employer-report missing
 aggountant file-wage employer-report complete-manual --month 2026-08 \
-  --ir-report-id <ilmoitusviite>
+  --ir-report-id 850166cc-02fa-4a03-8da5-ee36b990b07a
 ```
 </details>
 

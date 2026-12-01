@@ -369,3 +369,60 @@ fn receipt_is_in_approve_output_and_run_show() {
     assert_eq!(receipt.ir_report_id, REPORT);
     assert_eq!(receipt.version, None);
 }
+
+#[test]
+fn manual_evidence_takes_the_e_service_form_and_stores_32_lowercase_hex() {
+    use aggountant_process::{AuthorityOutcome, AuthorityReceipt};
+    for (delivery, reference) in [
+        (
+            "11111111-2222-3333-4444-5555555555aa",
+            "22222222-2222-3333-4444-5555555555bb",
+        ),
+        (
+            "11111111-2222-3333-4444-5555555555AA",
+            "22222222-2222-3333-4444-5555555555BB",
+        ),
+        (
+            "111111112222333344445555555555AA",
+            "222222222222333344445555555555bb",
+        ),
+    ] {
+        let h = home();
+        let e = ProcessEngine::open(h.path());
+        let run = e.start_wage(&report(), time()).unwrap();
+        let view = e
+            .complete_wage_manual(&run.run_id, delivery, reference)
+            .unwrap();
+        let Some(AuthorityOutcome::Accepted {
+            receipt: Some(AuthorityReceipt::Tulorekisteri(receipt)),
+            ..
+        }) = &view.effects[0].outcome
+        else {
+            panic!(
+                "expected accepted receipt, got {:?}",
+                view.effects[0].outcome
+            );
+        };
+        assert_eq!(
+            receipt.ir_delivery_id.as_deref(),
+            Some("111111112222333344445555555555aa")
+        );
+        assert_eq!(receipt.ir_report_id, "222222222222333344445555555555bb");
+    }
+    let h = home();
+    let e = ProcessEngine::open(h.path());
+    let run = e.start_wage(&report(), time()).unwrap();
+    for bad in [
+        "11111111-2222-3333-4444-55555555555",
+        "{11111111-2222-3333-4444-555555555555}",
+        "1111111122223333-4444-555555555555",
+        "11111111-2222-3333-4444-55555555555g",
+    ] {
+        let err = e
+            .complete_wage_manual(&run.run_id, bad, "222222222222333344445555555555bb")
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("hyphenated"), "{bad}: {err}");
+    }
+    assert!(e.show(&run.run_id).unwrap().effects[0].outcome.is_none());
+}

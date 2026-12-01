@@ -23,9 +23,9 @@ use crate::{
 };
 use aggountant_broker::{
     tulorekisteri::{
-        employer_envelope, ir_reference, read_wage_profile, wage_profile_path,
-        with_employer_report, write_wage_profile, EmployerReportProfile, EmployerReportRequest,
-        SVC_EMPLOYER,
+        employer_envelope, ir_reference, parse_ir_reference, read_wage_profile, same_ir_reference,
+        wage_profile_path, with_employer_report, write_wage_profile, EmployerReportProfile,
+        EmployerReportRequest, IR_REFERENCE_FORMS, SVC_EMPLOYER,
     },
     tulorekisteri_xml::{payer_summary_record, record_hash},
     ytj::YtjLookup,
@@ -121,6 +121,23 @@ impl EmployerReportReceipt {
             "api" => format!("{d}/{}/{v}", self.ir_report_id),
             _ => format!("manual-e-service:{d}/{}/{v}", self.ir_report_id),
         }
+    }
+    /// The receipt a person gives as e-service evidence, with its references
+    /// in the stored form (see `parse_ir_reference`); `None` when a reference
+    /// is not one or the version is zero.
+    pub(crate) fn given_in_e_service(self) -> Option<Self> {
+        if self.version == Some(0) {
+            return None;
+        }
+        Some(Self {
+            ir_report_id: parse_ir_reference(&self.ir_report_id)?,
+            ir_delivery_id: match self.ir_delivery_id {
+                Some(d) => Some(parse_ir_reference(&d)?),
+                None => None,
+            },
+            version: self.version,
+            source: "e_service".into(),
+        })
     }
     pub(crate) fn parse(note: &str) -> Option<Self> {
         let (source, rest) = match note.strip_prefix("manual-e-service:") {
@@ -858,22 +875,12 @@ impl ProcessEngine {
         receipt: EmployerReportReceipt,
         now: Instant,
     ) -> Result<EmployerMonthStatus, ProcessError> {
-        let receipt = EmployerReportReceipt {
-            source: "e_service".into(),
-            ..receipt
-        };
-        if !ir_reference(&receipt.ir_report_id)
-            || receipt
-                .ir_delivery_id
-                .as_deref()
-                .is_some_and(|d| !ir_reference(d))
-            || receipt.version == Some(0)
-        {
+        let Some(mut receipt) = receipt.given_in_e_service() else {
             return Err(refused(
                 "EMPLOYER_REPORT_INVALID_EVIDENCE",
-                "evidence needs the 32-character report reference from the e-service (and optionally the record reference and a positive version)",
+                format!("evidence needs the report reference from the e-service (and optionally the record reference and a positive version); a reference is {IR_REFERENCE_FORMS}"),
             ));
-        }
+        };
         if month > ReportMonth::of(now.utc_date()) {
             return Err(refused(
                 "EMPLOYER_REPORT_FUTURE_MONTH",
@@ -888,12 +895,14 @@ impl ProcessEngine {
                 replaces_version,
             }) = run.report.as_ref().map(|r| &r.action)
             {
-                if *ir_report_id != receipt.ir_report_id {
+                if !same_ir_reference(ir_report_id, &receipt.ir_report_id) {
                     return Err(refused(
                         "EMPLOYER_REPORT_INVALID_EVIDENCE",
                         "a replacement keeps the register's report reference; the evidence names another report",
                     ));
                 }
+                // The receipt names the report as the replacement sent it.
+                receipt.ir_report_id = ir_report_id.clone();
                 // The reference alone also matches the version being replaced, so
                 // only a newer version proves the replacement arrived; without the
                 // replaced version no e-service version can prove it.

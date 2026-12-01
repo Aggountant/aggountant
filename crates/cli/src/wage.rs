@@ -42,11 +42,13 @@ pub enum WageCmd {
         #[arg(long)]
         dry_run: bool,
     },
-    /// Explicit e-service fallback evidence for a report with no recorded acceptance; check for existing API delivery first. On an already accepted report it is refused with WAGE_REPORT_ALREADY_ACCEPTED and records nothing: a correction goes through `file-wage correction`. Example: file-wage complete-manual wr-DIGEST --ir-delivery-id GUID --ir-report-id GUID
+    /// Explicit e-service fallback evidence for a report with no recorded acceptance; check for existing API delivery first. On an already accepted report it is refused with WAGE_REPORT_ALREADY_ACCEPTED and records nothing: a correction goes through `file-wage correction`. References are given as the e-service shows them. Example: file-wage complete-manual wr-DIGEST --ir-delivery-id 11111111-2222-3333-4444-555555555555 --ir-report-id 850166cc-02fa-4a03-8da5-ee36b990b07a
     CompleteManual {
         run_id: String,
+        /// The record (delivery) reference from the e-service, as it shows it (8-4-4-4-12 hyphenated) or as 32 hexadecimal characters, either case. Stored as 32 lowercase characters.
         #[arg(long)]
         ir_delivery_id: String,
+        /// The report reference from the e-service, as it shows it (8-4-4-4-12 hyphenated) or as 32 hexadecimal characters, either case. Stored as 32 lowercase characters.
         #[arg(long)]
         ir_report_id: String,
         #[arg(long)]
@@ -125,14 +127,16 @@ pub enum CorrectionCmd {
         /// The file-wage Run of the report (wr-DIGEST).
         run_id: String,
     },
-    /// Record e-service evidence of a correction: the answer to a correction sent without a definitive answer, or a replacement or cancellation that was made in the e-service. Sends nothing. The report reference stays the same in a correction; give the report's new version when the e-service shows it. Example: file-wage correction complete-manual wr-DIGEST --action cancel --ir-report-id GUID --report-version 2
+    /// Record e-service evidence of a correction: the answer to a correction sent without a definitive answer, or a replacement or cancellation that was made in the e-service. Sends nothing. The report reference stays the same in a correction; give the report's new version when the e-service shows it. Example: file-wage correction complete-manual wr-DIGEST --action cancel --ir-report-id 850166cc-02fa-4a03-8da5-ee36b990b07a --report-version 2
     CompleteManual {
         /// The file-wage Run of the report (wr-DIGEST).
         run_id: String,
         #[arg(long, value_enum)]
         action: CorrectionAction,
+        /// The report reference from the e-service, as it shows it (8-4-4-4-12 hyphenated) or as 32 hexadecimal characters, either case. Stored as 32 lowercase characters.
         #[arg(long)]
         ir_report_id: String,
+        /// The record (delivery) reference from the e-service, as it shows it (8-4-4-4-12 hyphenated) or as 32 hexadecimal characters, either case. Stored as 32 lowercase characters.
         #[arg(long)]
         ir_delivery_id: Option<String>,
         #[arg(long)]
@@ -201,12 +205,14 @@ pub enum EmployerReportCmd {
         #[arg(long)]
         as_of: Option<Date>,
     },
-    /// Record e-service evidence: the answer to an unsettled send, or a report given outside aggountant. Example: file-wage employer-report complete-manual --month 2026-07 --ir-report-id GUID
+    /// Record e-service evidence: the answer to an unsettled send, or a report given outside aggountant. Example: file-wage employer-report complete-manual --month 2026-07 --ir-report-id 850166cc-02fa-4a03-8da5-ee36b990b07a
     CompleteManual {
         #[arg(long, value_parser = parse_month)]
         month: ReportMonth,
+        /// The report reference from the e-service, as it shows it (8-4-4-4-12 hyphenated) or as 32 hexadecimal characters, either case. Stored as 32 lowercase characters.
         #[arg(long)]
         ir_report_id: String,
+        /// The record (delivery) reference from the e-service, as it shows it (8-4-4-4-12 hyphenated) or as 32 hexadecimal characters, either case. Stored as 32 lowercase characters.
         #[arg(long)]
         ir_delivery_id: Option<String>,
         #[arg(long)]

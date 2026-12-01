@@ -239,6 +239,17 @@ While the version is 0.x, a minor version bump may contain breaking changes.
 
 ### Fixed
 
+- **Incomes Register references are taken as the e-service shows them.**
+  `file-wage complete-manual`, `file-wage correction complete-manual` and
+  `file-wage employer-report complete-manual` accept `--ir-delivery-id` and
+  `--ir-report-id` in the e-service's hyphenated form
+  (`850166cc-02fa-4a03-8da5-ee36b990b07a`) as well as 32 hexadecimal
+  characters, in either case, and record them as 32 lowercase characters.
+  Anything else is refused as before, with both forms in the message.
+  References recorded earlier are unchanged and match the same reference
+  given in any form, including the register's report reference in a
+  correction's status answer. No store migration.
+
 - **Store refusals no longer suggest resetting the home.** When the voucher
   database (`fiscal`) or the personal data database (`pii`) was written by a
   newer aggountant, or predates the schema-migration framework, the refusal

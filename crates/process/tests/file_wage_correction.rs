@@ -932,3 +932,62 @@ fn a_replacement_cannot_name_another_income_earner() {
         "a preview writes nothing"
     );
 }
+
+#[test]
+fn correction_evidence_takes_the_e_service_form() {
+    for (report_ref, delivery) in [
+        (
+            "22222222-2222-3333-4444-555555555555",
+            "33333333-2222-3333-4444-5555555555ab",
+        ),
+        (
+            "22222222-2222-3333-4444-555555555555",
+            "33333333-2222-3333-4444-5555555555AB",
+        ),
+        (IR_REPORT, "333333332222333344445555555555Ab"),
+    ] {
+        let h = home();
+        let (e, run) = accepted(h.path());
+        let status = e
+            .complete_wage_correction_manual(
+                &run,
+                WageCorrectionAction::Replacement,
+                EmployerReportReceipt {
+                    ir_delivery_id: Some(delivery.into()),
+                    ir_report_id: report_ref.into(),
+                    version: Some(2),
+                    source: "e_service".into(),
+                },
+            )
+            .unwrap();
+        let current = status.current.unwrap();
+        assert_eq!(current.ir_report_id, IR_REPORT);
+        assert_eq!(
+            current.ir_delivery_id.as_deref(),
+            Some("333333332222333344445555555555ab")
+        );
+    }
+    let h = home();
+    let (e, run) = accepted(h.path());
+    for (report_ref, delivery) in [
+        ("22222222-2222-3333-4444-55555555555", None),
+        ("22222222_2222_3333_4444_555555555555", None),
+        (IR_REPORT, Some("33333333-2222-3333-4444-5555555555ag")),
+    ] {
+        let err = e
+            .complete_wage_correction_manual(
+                &run,
+                WageCorrectionAction::Replacement,
+                EmployerReportReceipt {
+                    ir_delivery_id: delivery.map(Into::into),
+                    ir_report_id: report_ref.into(),
+                    version: Some(2),
+                    source: "e_service".into(),
+                },
+            )
+            .unwrap_err();
+        assert_eq!(err.error_code(), "WAGE_CORRECTION_INVALID_EVIDENCE");
+        assert!(err.to_string().contains("hyphenated"), "{err}");
+    }
+    assert_eq!(e.wage_report_status(&run).unwrap().filings.len(), 1);
+}

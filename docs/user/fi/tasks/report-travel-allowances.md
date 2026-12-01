@@ -204,10 +204,11 @@ historian. Alkuperäisen ajon `run show` näyttää tilan `superseded`, kun sen
 kuittaus ei enää ole voimassa oleva.
 
 Jos olet jo tehnyt korvaavan ilmoituksen tai mitätöinnin Tulorekisterin
-asiointipalvelussa, agentti kirjaa sen näytöstä:
+asiointipalvelussa, agentti kirjaa sen näytöstä. Ilmoitusviite annetaan
+sellaisena kuin asiointipalvelu sen näyttää, väliviivoineen:
 
 ```sh
-aggountant file-wage correction complete-manual wr-… --action replace --ir-report-id <ilmoitusviite> --report-version 2
+aggountant file-wage correction complete-manual wr-… --action replace --ir-report-id 850166cc-02fa-4a03-8da5-ee36b990b07a --report-version 2
 ```
 </details>
 

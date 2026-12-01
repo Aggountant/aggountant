@@ -210,10 +210,11 @@ history. `run show` of the original run shows the state `superseded` once its
 receipt is no longer the one in force.
 
 If you have already made the replacement or the cancellation in Tulorekisteri's
-e-service, the agent records it from the evidence:
+e-service, the agent records it from the evidence. The report reference is
+given as the e-service shows it, hyphens included:
 
 ```sh
-aggountant file-wage correction complete-manual wr-… --action replace --ir-report-id <report reference> --report-version 2
+aggountant file-wage correction complete-manual wr-… --action replace --ir-report-id 850166cc-02fa-4a03-8da5-ee36b990b07a --report-version 2
 ```
 </details>
 

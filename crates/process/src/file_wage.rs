@@ -19,7 +19,7 @@ use aggountant_model::Instant;
 use serde::{Deserialize, Serialize};
 use std::{fs, io::Write};
 const WORKFLOW: &str = "file-wage/v1: Preview(bind canonical unsigned record) -> ApproveWage -> SendWageReport(at-most-once) -> signed GetDeliveryDataStatus";
-const GATE: &str = "ApproveWage";
+pub(crate) const GATE: &str = "ApproveWage";
 pub(crate) const EFFECT: &str = "submit-wage";
 /// A dispatch with no definitive answer; settled only by `reconcile`, never resent.
 pub(crate) const UNKNOWN_CODE: &str = "OUTCOME_UNKNOWN_RECONCILE_ONLY";
@@ -411,14 +411,16 @@ impl ProcessEngine {
         ir_delivery_id: &str,
         ir_report_id: &str,
     ) -> Result<RunView, ProcessError> {
+        use aggountant_broker::tulorekisteri::{parse_ir_reference, IR_REFERENCE_FORMS};
         self.read_wage(run_id)?;
-        if !aggountant_broker::tulorekisteri::ir_reference(ir_delivery_id)
-            || !aggountant_broker::tulorekisteri::ir_reference(ir_report_id)
-        {
-            return Err(invalid(
-                "manual evidence requires remote delivery and report GUIDs from the e-service",
-            ));
-        }
+        let (Some(ir_delivery_id), Some(ir_report_id)) = (
+            parse_ir_reference(ir_delivery_id),
+            parse_ir_reference(ir_report_id),
+        ) else {
+            return Err(invalid(&format!(
+                "manual evidence requires the record (delivery) and report references from the e-service, each as {IR_REFERENCE_FORMS}"
+            )));
+        };
         let _lease = self.acquire_lease(run_id)?;
         let (_, events) = self.bound_wage(run_id)?;
         if events.iter().any(|e| {

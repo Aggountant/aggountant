@@ -245,7 +245,8 @@ identity code.
 **Do this.** What you do depends on which report was rejected:
 
 - A travel allowance report: file it in Tulorekisteri's e-service and give
-  the agent the delivery and report identifiers the service gave you. The
+  the agent the delivery and report identifiers the service gave you, as it
+  shows them (with hyphens). The
   agent records them in aggountant
   (`aggountant file-wage complete-manual wr-… --ir-delivery-id … --ir-report-id …`).
   The same fallback works when the API submission fails for some other

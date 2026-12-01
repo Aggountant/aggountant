@@ -168,7 +168,8 @@ late report can lead to a late-filing fee, so file late months right away.
 
 If you have already filed a month in the e-service, do not send it again. Give
 the agent the report reference from the e-service, and the agent marks the
-month as filed.
+month as filed. Copy the reference as the e-service shows it, hyphens
+included; the form without hyphens is accepted too.
 
 <details>
 <summary>Commands the agent runs</summary>
@@ -176,7 +177,7 @@ month as filed.
 ```sh
 aggountant file-wage employer-report missing
 aggountant file-wage employer-report complete-manual --month 2026-08 \
-  --ir-report-id <report reference>
+  --ir-report-id 850166cc-02fa-4a03-8da5-ee36b990b07a
 ```
 </details>
 

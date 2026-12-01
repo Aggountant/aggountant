@@ -1038,3 +1038,114 @@ fn a_member_added_to_a_stored_unit_variant_is_refused_not_dropped() {
         EmployerMonthState::Accepted
     );
 }
+
+#[test]
+fn e_service_evidence_takes_the_hyphenated_form_and_stores_32_lowercase_hex() {
+    let at = t("2026-11-02T08:00:00Z");
+    for (report_ref, delivery) in [
+        (
+            "22222222-2222-3333-4444-5555555555cd",
+            "11111111-2222-3333-4444-5555555555ef",
+        ),
+        (
+            "22222222-2222-3333-4444-5555555555CD",
+            "11111111-2222-3333-4444-5555555555EF",
+        ),
+        (
+            "222222222222333344445555555555Cd",
+            "111111112222333344445555555555eF",
+        ),
+    ] {
+        let h = home(json!([]));
+        let e = ProcessEngine::open(h.path());
+        let status = e
+            .complete_employer_report_manual(
+                month("2026-10"),
+                EmployerReportReceipt {
+                    ir_delivery_id: Some(delivery.into()),
+                    ir_report_id: report_ref.into(),
+                    version: None,
+                    source: "e_service".into(),
+                },
+                at,
+            )
+            .unwrap();
+        let current = status.current.unwrap();
+        assert_eq!(current.ir_report_id, "222222222222333344445555555555cd");
+        assert_eq!(
+            current.ir_delivery_id.as_deref(),
+            Some("111111112222333344445555555555ef")
+        );
+    }
+    let h = home(json!([]));
+    let e = ProcessEngine::open(h.path());
+    for (report_ref, delivery) in [
+        ("22222222-2222-3333-4444-5555555555c", None),
+        ("2222222-22222-3333-4444-5555555555cd", None),
+        (IR_REPORT, Some("11111111-2222-3333-4444-5555555555eg")),
+    ] {
+        let err = e
+            .complete_employer_report_manual(
+                month("2026-10"),
+                EmployerReportReceipt {
+                    ir_delivery_id: delivery.map(Into::into),
+                    ir_report_id: report_ref.into(),
+                    version: None,
+                    source: "e_service".into(),
+                },
+                at,
+            )
+            .unwrap_err();
+        assert_eq!(err.error_code(), "EMPLOYER_REPORT_INVALID_EVIDENCE");
+        assert!(err.to_string().contains("hyphenated"), "{err}");
+    }
+    assert_eq!(
+        e.employer_report_status(month("2026-10")).unwrap().current,
+        None
+    );
+}
+
+#[test]
+fn a_replacement_settles_against_the_report_reference_in_any_form() {
+    let h = home(json!([]));
+    let e = ProcessEngine::open(h.path());
+    let at = t("2026-11-02T08:00:00Z");
+    let later = t("2026-11-03T08:00:00Z");
+    let (b, _) = broker(
+        h.path(),
+        vec![Answer::Accept(1), Answer::Unknown],
+        Answer::Unknown,
+    );
+    let p = e
+        .preview_employer_report(input("2026-10", MonthPayments::None), at)
+        .unwrap();
+    e.submit_employer_report(
+        input("2026-10", MonthPayments::None),
+        at,
+        &p.record_hash,
+        &b,
+        at,
+    )
+    .unwrap();
+    let replace = EmployerReportInput {
+        replace: true,
+        ..input("2026-10", MonthPayments::TaxFreeReimbursementsOnly)
+    };
+    let r = e.preview_employer_report(replace.clone(), later).unwrap();
+    e.submit_employer_report(replace, later, &r.record_hash, &b, later)
+        .unwrap();
+    let status = e
+        .complete_employer_report_manual(
+            month("2026-10"),
+            EmployerReportReceipt {
+                ir_delivery_id: None,
+                ir_report_id: "22222222-2222-3333-4444-555555555555".into(),
+                version: Some(2),
+                source: "e_service".into(),
+            },
+            later,
+        )
+        .unwrap();
+    assert_eq!(status.state, EmployerMonthState::Accepted);
+    assert_eq!(status.current.unwrap().ir_report_id, IR_REPORT);
+}

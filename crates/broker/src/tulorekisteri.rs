@@ -889,6 +889,33 @@ fn value<'a, 'i>(node: Node<'a, 'i>, name: &str) -> Option<&'a str> {
 pub fn ir_reference(s: &str) -> bool {
     s.len() == 32 && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
+/// A register reference a person gives as e-service evidence: the 32-character
+/// form or the hyphenated `8-4-4-4-12` form the e-service displays, in either
+/// case. Returns the stored form, 32 lowercase hex characters; `None` for
+/// anything else. Only input goes through here: recorded and received
+/// references are kept as they are and compared with [`same_ir_reference`].
+pub fn parse_ir_reference(s: &str) -> Option<String> {
+    let hyphenated = s.len() == 36
+        && s.char_indices().all(|(i, c)| match i {
+            8 | 13 | 18 | 23 => c == '-',
+            _ => c.is_ascii_hexdigit(),
+        });
+    let compact = if hyphenated {
+        s.replace('-', "")
+    } else {
+        s.to_string()
+    };
+    ir_reference(&compact).then(|| compact.to_ascii_lowercase())
+}
+/// The accepted input forms, for refusal messages.
+pub const IR_REFERENCE_FORMS: &str =
+    "32 hexadecimal characters (850166cc02fa4a038da5ee36b990b07a) or the e-service's hyphenated form (850166cc-02fa-4a03-8da5-ee36b990b07a)";
+/// Two register references name the same report or record. A GUID's case
+/// carries no meaning, and a reference recorded by an earlier build keeps the
+/// case it was given in.
+pub fn same_ir_reference(a: &str, b: &str) -> bool {
+    a.eq_ignore_ascii_case(b)
+}
 /// Strict scoped feedback parsing: never find a matching field elsewhere in the
 /// document. Ambiguous/malformed/duplicate/pending feedback is NOT acceptance.
 pub fn interpret_status(
@@ -965,7 +992,12 @@ pub fn interpret_status(
                 .ok_or_else(|| unknown("REPORT_IDENTITY"))?;
             let remote = value(item, "IRItemId")
                 .filter(|s| ir_reference(s))
-                .filter(|s| expected.ir_item_id.as_deref().is_none_or(|want| want == *s))
+                .filter(|s| {
+                    expected
+                        .ir_item_id
+                        .as_deref()
+                        .is_none_or(|want| same_ir_reference(want, s))
+                })
                 .ok_or_else(|| unknown("REPORT_REFERENCE"))?;
             let delivery = value(status, "IRDeliveryId")
                 .filter(|s| ir_reference(s))
@@ -1523,6 +1555,44 @@ mod tests {
         ] {
             assert!(!ir_reference(bad));
         }
+    }
+    #[test]
+    fn e_service_input_is_stored_as_32_lowercase_hex() {
+        const STORED: &str = "850166cc02fa4a038da5ee36b990b07a";
+        for given in [
+            STORED,
+            "850166CC02FA4A038DA5EE36B990B07A",
+            "850166cc-02fa-4a03-8da5-ee36b990b07a",
+            "850166CC-02FA-4A03-8DA5-EE36B990B07A",
+        ] {
+            assert_eq!(
+                parse_ir_reference(given).as_deref(),
+                Some(STORED),
+                "{given}"
+            );
+        }
+        for bad in [
+            "",
+            "850166cc02fa4a038da5ee36b990b07",
+            "850166cc02fa4a038da5ee36b990b07z",
+            "850166cc-02fa-4a03-8da5-ee36b990b07z",
+            "850166cc-02fa4a03-8da5-ee36b990b07a0",
+            "850166cc02fa-4a03-8da5-ee36b990b07a",
+            "{850166cc-02fa-4a03-8da5-ee36b990b07a}",
+            " 850166cc02fa4a038da5ee36b990b07a",
+            "850166cc-02fa-4a03-8da5-ee36b990b07ä",
+            "8-50166cc02fa4a038da5ee36b990b07a",
+        ] {
+            assert_eq!(parse_ir_reference(bad), None, "{bad}");
+        }
+        assert!(same_ir_reference(
+            STORED,
+            "850166CC02FA4A038DA5EE36B990B07A"
+        ));
+        assert!(!same_ir_reference(
+            STORED,
+            "950166cc02fa4a038da5ee36b990b07a"
+        ));
     }
 
     fn employer_request(action: EmployerReportAction) -> EmployerReportRequest {

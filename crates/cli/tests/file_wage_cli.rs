@@ -135,10 +135,11 @@ fn offline_preview_start_dryrun_approval_guard_and_manual_fallback() {
             "file-wage",
             "complete-manual",
             id,
+            // As the e-service shows it: hyphenated, here in upper case.
             "--ir-delivery-id",
-            "11111111222233334444555555555555",
+            "11111111-2222-3333-4444-5555555555AA",
             "--ir-report-id",
-            "22222222222233334444555555555555",
+            "22222222-2222-3333-4444-555555555555",
         ],
         "",
     );
@@ -155,7 +156,7 @@ fn offline_preview_start_dryrun_approval_guard_and_manual_fallback() {
     assert_eq!(receipt["authority"], "tulorekisteri");
     assert_eq!(
         receipt["ir_delivery_id"],
-        "11111111222233334444555555555555"
+        "111111112222333344445555555555aa"
     );
     assert_eq!(receipt["ir_report_id"], "22222222222233334444555555555555");
     assert_eq!(receipt["source"], "e_service");
@@ -348,7 +349,7 @@ fn offline_preview_start_dryrun_approval_guard_and_manual_fallback() {
                 "--action",
                 "replace",
                 "--ir-report-id",
-                "22222222222233334444555555555555",
+                "22222222-2222-3333-4444-555555555555",
                 "--report-version",
                 version,
             ],
@@ -476,11 +477,15 @@ fn employer_report_preview_missing_manual_evidence_and_offline_guards() {
         "--month",
         "2026-08",
         "--ir-report-id",
-        "22222222222233334444555555555555",
+        "22222222-2222-3333-4444-5555555555AB",
         "--report-version",
         "1",
     ]);
     assert_eq!(done["state"], "accepted");
+    assert_eq!(
+        done["current"]["ir_report_id"],
+        "222222222222333344445555555555ab"
+    );
     assert_eq!(done["current"]["source"], "e_service");
     let status = ok(&[
         "file-wage",

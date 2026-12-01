@@ -2,11 +2,12 @@
 created: 2026-12-01
 updated: 2026-12-01
 type: bug
-status: open
+status: fixed
 priority: high
 lane: ir-evidence
 lane_seq: 10
 collision: [crates/cli/src/wage.rs, crates/broker/src/tulorekisteri.rs]
+closed: 2026-12-01
 ---
 
 # complete-manual refuses the Incomes Register reference in the form the e-service shows
@@ -39,10 +40,10 @@ e-service.
 
 ## Acceptance criteria
 
-- [ ] Tests for each `complete-manual` entry point with the hyphenated,
+- [x] Tests for each `complete-manual` entry point with the hyphenated,
       uppercase and 32-character forms; malformed values still refused.
-- [ ] A home with evidence recorded by the previous build reads unchanged.
-- [ ] Other identifier inputs taken from an e-service (grep for the 32-hex
+- [x] A home with evidence recorded by the previous build reads unchanged.
+- [x] Other identifier inputs taken from an e-service (grep for the 32-hex
       checks in `crates/`) are reviewed and listed in the result.
 
 ## Decisions
@@ -50,3 +51,9 @@ e-service.
 ### 2026-12-01T20:47:58Z · @conductor
 
 Product owner 2026-12-01 forwarded this production report for action; accepted and scheduled.
+
+## Resolution
+
+### 2026-12-01T21:04:07Z · @issuectl
+
+Hyphenated and any-case references accepted at every complete-manual entry point, normalised by one parser; earlier evidence unchanged and compared case-insensitively. See result.md, review.md, assessment.md.

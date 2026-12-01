@@ -239,7 +239,8 @@ Tulorekisterin virhetekstiä, koska siinä voi olla henkilötunnus.
 **Tee näin.** Toimi sen mukaan, mikä ilmoitus hylättiin:
 
 - Matkakorvausilmoitus: anna ilmoitus Tulorekisterin asiointipalvelussa ja
-  kerro agentille palvelun antamat aineiston ja ilmoituksen tunnisteet.
+  kerro agentille palvelun antamat aineiston ja ilmoituksen tunnisteet
+  sellaisina kuin palvelu ne näyttää (väliviivoineen).
   Agentti kirjaa ne aggountantiin
   (`aggountant file-wage complete-manual wr-… --ir-delivery-id … --ir-report-id …`).
   Sama varapolku käy, kun rajapintalähetys ei muusta syystä onnistu. Komento

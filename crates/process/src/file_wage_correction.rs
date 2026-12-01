@@ -26,7 +26,8 @@ use crate::{
 };
 use aggountant_broker::{
     tulorekisteri::{
-        ir_reference, wage_correction_envelope, WageCorrectionRequest, SVC_WAGE_CORRECTION,
+        same_ir_reference, wage_correction_envelope, WageCorrectionRequest, IR_REFERENCE_FORMS,
+        SVC_WAGE_CORRECTION,
     },
     tulorekisteri_xml::{
         invalidation_record, record_hash, wage_replacement_record, DELIVERY_TYPE_WAGE_CANCELLATION,
@@ -282,10 +283,7 @@ impl ProcessEngine {
                 WageFiling {
                     run_id,
                     sequence: state.sequence,
-                    kind: match state.filing.action() {
-                        WageCorrectionAction::Replacement => WageFilingKind::Replacement,
-                        WageCorrectionAction::Cancellation => WageFilingKind::Cancellation,
-                    },
+                    kind: state.filing.action().into(),
                     outcome: classify(&events, EmployerReportReceipt::parse),
                     sent_by_aggountant: sent,
                     delivery_id,
@@ -773,22 +771,12 @@ impl ProcessEngine {
         action: WageCorrectionAction,
         receipt: EmployerReportReceipt,
     ) -> Result<WageReportStatus, ProcessError> {
-        let receipt = EmployerReportReceipt {
-            source: "e_service".into(),
-            ..receipt
-        };
         let invalid = |m: String| refused("WAGE_CORRECTION_INVALID_EVIDENCE", m);
-        if !ir_reference(&receipt.ir_report_id)
-            || receipt
-                .ir_delivery_id
-                .as_deref()
-                .is_some_and(|d| !ir_reference(d))
-            || receipt.version == Some(0)
-        {
-            return Err(invalid(
-                "evidence needs the 32-character report reference from the e-service (and optionally the record reference and a positive version)".into(),
-            ));
-        }
+        let Some(mut receipt) = receipt.given_in_e_service() else {
+            return Err(invalid(format!(
+                "evidence needs the report reference from the e-service (and optionally the record reference and a positive version); a reference is {IR_REFERENCE_FORMS}"
+            )));
+        };
         let status = self.wage_report_status(run_id)?;
         if let Some(filing) = status.in_doubt() {
             let correction_run = filing.run_id.clone();
@@ -800,7 +788,9 @@ impl ProcessEngine {
                     "an e-service record cannot be in doubt",
                 ));
             };
-            if correction.action != action || correction.ir_report_id != receipt.ir_report_id {
+            if correction.action != action
+                || !same_ir_reference(&correction.ir_report_id, &receipt.ir_report_id)
+            {
                 return Err(invalid(format!(
                     "{correction_run} is an unsettled {} of report {}; the evidence describes something else. Settle it first with `file-wage correction status {run_id}`",
                     action_word(correction.action),
@@ -819,6 +809,8 @@ impl ProcessEngine {
                     "settling a correction needs the e-service version of the report, newer than version {corrected}; an older version shows only that the correction has not arrived"
                 )));
             }
+            // The receipt names the report as the correction sent it.
+            receipt.ir_report_id = correction.ir_report_id.clone();
             let _lease = self.acquire_lease(&correction_run)?;
             Journal::new(&self.run_dir(&correction_run)).append(
                 EventPayload::EffectReconciled {
@@ -832,12 +824,15 @@ impl ProcessEngine {
         // A replacement keeps the register's report reference, and a
         // cancellation is of that report: evidence naming another report is a
         // different report, recorded with its own `file-wage` Run.
-        if receipt.ir_report_id != current.ir_report_id {
+        if !same_ir_reference(&receipt.ir_report_id, &current.ir_report_id) {
             return Err(invalid(format!(
                 "the register holds this report as {}; the evidence names {}. A report given anew in the e-service is recorded with its own `file-wage start` and `complete-manual`",
                 current.ir_report_id, receipt.ir_report_id
             )));
         }
+        // Recorded as the report is already held, whatever case it was once
+        // typed in.
+        receipt.ir_report_id = current.ir_report_id.clone();
         if let (Some(held), Some(given)) = (current.version, receipt.version) {
             if given <= held {
                 return Err(invalid(format!(
@@ -849,10 +844,21 @@ impl ProcessEngine {
         let dir = self.run_dir(&correction_run);
         // The Run id is the evidence itself. Without a version the check above
         // cannot tell a repeat from a newer correction, and a second recording
-        // would rewrite the first one's state and journal.
-        if dir.join(STATE_FILE).exists() {
+        // would rewrite the first one's state and journal. An earlier build kept
+        // a reference in the case it was typed in, so the same evidence recorded
+        // then has another Run id: it is found among the filings instead.
+        let recorded = status.filings.iter().find(|f| {
+            !f.sent_by_aggountant
+                && f.kind == WageFilingKind::from(action)
+                && matches!(&f.outcome, EmployerRunOutcome::Accepted { receipt: held } if same_evidence(held, &receipt))
+        });
+        if let Some(recorded) = recorded.map(|f| f.run_id.clone()).or_else(|| {
+            dir.join(STATE_FILE)
+                .exists()
+                .then(|| correction_run.clone())
+        }) {
             return Err(invalid(format!(
-                "{correction_run} already records exactly this evidence; a further correction made in the e-service is told apart by its --report-version"
+                "{recorded} already records exactly this evidence; a further correction made in the e-service is told apart by its --report-version"
             )));
         }
         let _lease = self.acquire_lease(&correction_run)?;
@@ -887,6 +893,27 @@ impl ProcessEngine {
     }
 }
 
+/// Two e-service receipts record the same evidence: the same references, in
+/// any case, and the same version.
+fn same_evidence(a: &EmployerReportReceipt, b: &EmployerReportReceipt) -> bool {
+    same_ir_reference(&a.ir_report_id, &b.ir_report_id)
+        && match (&a.ir_delivery_id, &b.ir_delivery_id) {
+            (Some(x), Some(y)) => same_ir_reference(x, y),
+            (None, None) => true,
+            _ => false,
+        }
+        && a.version == b.version
+}
+
+impl From<WageCorrectionAction> for WageFilingKind {
+    fn from(action: WageCorrectionAction) -> Self {
+        match action {
+            WageCorrectionAction::Replacement => WageFilingKind::Replacement,
+            WageCorrectionAction::Cancellation => WageFilingKind::Cancellation,
+        }
+    }
+}
+
 fn action_word(action: WageCorrectionAction) -> &'static str {
     match action {
         WageCorrectionAction::Replacement => "replacement",
@@ -911,4 +938,149 @@ fn external_run_id(
             receipt.note()
         ))
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use aggountant_domain::TaxCard;
+    use aggountant_ledger::EmployeeState;
+
+    /// A travel report completed from e-service evidence by a build that kept
+    /// the references as typed, here in upper case.
+    fn home_with_uppercase_evidence() -> (tempfile::TempDir, ProcessEngine, String) {
+        let h = tempfile::tempdir().unwrap();
+        Ledger::init(h.path())
+            .unwrap()
+            .upsert_employee(&EmployeeState {
+                employee_id: "emp-1".into(),
+                name: "Fictional Employee".into(),
+                hetu: "010101A123N".into(),
+                iban: "FI2112345600000785".into(),
+                tax_card: TaxCard {
+                    withholding_pct: "0".into(),
+                },
+            })
+            .unwrap();
+        let report: WageReport = serde_json::from_value(serde_json::json!({"business_id":"1234567-1","source_reference":"test-expense","employee_id":"emp-1","payment_date":"2026-10-25","period_start":"2026-09-01","period_end":"2026-09-30","joint_owner":true,"contact_name":"Fictional Contact","contact_phone":"+358 40 1234567","lines":[{"income_type":"311","amount":"120.00","kilometers":200}]})).unwrap();
+        let e = ProcessEngine::open(h.path());
+        let run = e
+            .start_wage(&report, "2026-10-25T12:00:00Z".parse().unwrap())
+            .unwrap()
+            .run_id;
+        let journal = Journal::new(&e.run_dir(&run));
+        journal
+            .append(EventPayload::GateAnswered {
+                gate_id: crate::file_wage::GATE.into(),
+                answer: "approve".into(),
+            })
+            .unwrap();
+        journal
+            .append(EventPayload::EffectReconciled {
+                effect_key: crate::file_wage::EFFECT.into(),
+                note: "manual-e-service:111111112222333344445555555555AA/222222222222333344445555555555BB".into(),
+            })
+            .unwrap();
+        (h, e, run)
+    }
+
+    #[test]
+    fn evidence_recorded_before_compares_equal_to_the_hyphenated_form() {
+        let (_h, e, run) = home_with_uppercase_evidence();
+        let status = e.wage_report_status(&run).unwrap();
+        let held = status.current.clone().unwrap();
+        assert_eq!(held.ir_report_id, "222222222222333344445555555555BB");
+        let given = || EmployerReportReceipt {
+            ir_delivery_id: None,
+            ir_report_id: "22222222-2222-3333-4444-5555555555bb".into(),
+            version: None,
+            source: "e_service".into(),
+        };
+        let status = e
+            .complete_wage_correction_manual(&run, WageCorrectionAction::Replacement, given())
+            .unwrap();
+        // The replacement names the report as it is held, so a repeat is the
+        // same evidence and is not recorded twice.
+        let correction_run = &status.filings[1].run_id;
+        let state = e.read_correction_state(correction_run).unwrap();
+        let Filing::External { receipt, .. } = state.filing else {
+            panic!("expected an e-service record");
+        };
+        assert_eq!(receipt.ir_report_id, "222222222222333344445555555555BB");
+        let err = e
+            .complete_wage_correction_manual(&run, WageCorrectionAction::Replacement, given())
+            .unwrap_err();
+        assert_eq!(err.error_code(), "WAGE_CORRECTION_INVALID_EVIDENCE");
+        assert!(err.to_string().contains("already records"), "{err}");
+    }
+
+    #[test]
+    fn a_correction_recorded_before_is_not_recorded_again_in_another_form() {
+        let (_h, e, run) = home_with_uppercase_evidence();
+        // An earlier build recorded replacement A as typed, in upper case.
+        let a = EmployerReportReceipt {
+            ir_delivery_id: Some("333333332222333344445555555555CC".into()),
+            ir_report_id: "222222222222333344445555555555BB".into(),
+            version: None,
+            source: "e_service".into(),
+        };
+        let a_run = external_run_id(&run, WageCorrectionAction::Replacement, &a);
+        let dir = e.run_dir(&a_run);
+        write_state(
+            &dir.join(STATE_FILE),
+            &CorrectionState {
+                original_run_id: run.clone(),
+                sequence: 2,
+                filing: Filing::External {
+                    action: WageCorrectionAction::Replacement,
+                    receipt: a.clone(),
+                },
+            },
+        )
+        .unwrap();
+        let journal = Journal::new(&dir);
+        for payload in [
+            EventPayload::RunStarted {
+                workflow: WORKFLOW_NAME.into(),
+                workflow_version: version(),
+                git_commit: crate::git_commit(),
+                policy_set: "travel-only-2026".into(),
+                period: "2026-10-25".into(),
+            },
+            EventPayload::EffectPlanned {
+                effect_key: EFFECT.into(),
+                effect_type: "RecordEServiceCorrection".into(),
+            },
+            EventPayload::EffectReconciled {
+                effect_key: EFFECT.into(),
+                note: a.note(),
+            },
+        ] {
+            journal.append(payload).unwrap();
+        }
+        let manual = |delivery: &str| {
+            e.complete_wage_correction_manual(
+                &run,
+                WageCorrectionAction::Replacement,
+                EmployerReportReceipt {
+                    ir_delivery_id: Some(delivery.into()),
+                    ir_report_id: "22222222-2222-3333-4444-5555555555bb".into(),
+                    version: None,
+                    source: "e_service".into(),
+                },
+            )
+        };
+        // Replacement B follows, then A is given again in the e-service's form.
+        let status = manual("44444444-2222-3333-4444-5555555555dd").unwrap();
+        assert_eq!(status.filings.len(), 3);
+        let err = manual("33333333-2222-3333-4444-5555555555cc").unwrap_err();
+        assert_eq!(err.error_code(), "WAGE_CORRECTION_INVALID_EVIDENCE");
+        assert!(err.to_string().contains(&a_run), "{err}");
+        let status = e.wage_report_status(&run).unwrap();
+        assert_eq!(status.filings.len(), 3);
+        assert_eq!(
+            status.current.unwrap().ir_delivery_id.as_deref(),
+            Some("444444442222333344445555555555dd")
+        );
+    }
 }
