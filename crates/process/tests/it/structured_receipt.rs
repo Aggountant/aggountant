@@ -100,7 +100,7 @@ fn no_vat_is_explicit_balanced_and_recomputable() {
     .unwrap();
     let prepared = prepare_structured_receipt(&ledger, &input).unwrap();
     assert_eq!(prepared.draft.postings().len(), 2);
-    assert!(prepared.draft.vat_expansion().is_some());
+    assert_eq!(prepared.draft.vat_expansions().len(), 1);
     let sealed = record_structured_receipt(&ledger, &input, &prepared.preparation_hash).unwrap();
     let body = ledger.voucher(sealed.number).unwrap().body;
     assert!(matches!(

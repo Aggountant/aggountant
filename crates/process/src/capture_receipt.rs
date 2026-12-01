@@ -310,6 +310,7 @@ pub fn prepare_structured_receipt(
             posting_date: input.proposal.posting_date,
             description: voucher_description,
             attachment_ref: input.source.attachment_ref,
+            source_vat: None,
         },
         &chart_version,
         ledger.vat_role_table(),

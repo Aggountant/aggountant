@@ -318,6 +318,10 @@ struct Projection<'a> {
     corrects_vat_period: Option<&'a PeriodId>,
     #[serde(skip_serializing_if = "Option::is_none")]
     vat: Option<VatProjection<'a>>,
+    /// The lines of a multi-line receipt; absent (so every stored hash keeps its
+    /// bytes) for a voucher with at most one expansion.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    vat_lines: Vec<VatProjection<'a>>,
 }
 
 #[derive(Serialize)]
@@ -329,6 +333,20 @@ struct VatProjection<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     resolved_percent: Option<&'a str>,
     generated_vat_legs: &'a [GeneratedVatLeg],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    source_vat: Option<&'a Money>,
+}
+
+fn vat_projection(e: &aggountant_model::VatExpansion) -> VatProjection<'_> {
+    VatProjection {
+        treatment: e.treatment(),
+        source_amount: e.source_amount(),
+        net_account: e.net_account(),
+        contra_account: e.contra_account(),
+        resolved_percent: e.resolved_percent(),
+        generated_vat_legs: e.generated_vat_legs(),
+        source_vat: e.source_vat(),
+    }
 }
 
 /// The hash that decides whether two sightings of a transaction book the same
@@ -343,14 +361,14 @@ pub(crate) fn projection_hash(draft: &VoucherDraft) -> Result<String, LedgerErro
         postings: draft.postings(),
         buyer_vat_id: draft.buyer_vat_id(),
         corrects_vat_period: draft.corrects_vat_period(),
-        vat: draft.vat_expansion().map(|e| VatProjection {
-            treatment: e.treatment(),
-            source_amount: e.source_amount(),
-            net_account: e.net_account(),
-            contra_account: e.contra_account(),
-            resolved_percent: e.resolved_percent(),
-            generated_vat_legs: e.generated_vat_legs(),
-        }),
+        vat: match draft.vat_expansions() {
+            [single] => Some(vat_projection(single)),
+            _ => None,
+        },
+        vat_lines: match draft.vat_expansions() {
+            [_] => Vec::new(),
+            lines => lines.iter().map(vat_projection).collect(),
+        },
     };
     let bytes = aggountant_wire::canonical_bytes(&projection)?;
     Ok(format!("sha256:v1:{}", sha256_hex(&bytes)))
@@ -914,6 +932,7 @@ mod tests {
             posting_date: date,
             description: "Bank payment".into(),
             attachment_ref: attachment,
+            source_vat: None,
         })
         .unwrap()
     }
@@ -921,7 +940,7 @@ mod tests {
     /// The same draft with the software state of its VAT expansion changed, as
     /// a later release with another rates file or policy set would project it.
     fn with_other_release(draft: &VoucherDraft) -> VoucherDraft {
-        let e = draft.vat_expansion().unwrap();
+        let e = &draft.vat_expansions()[0];
         let other = VatExpansion::new(
             e.version(),
             e.treatment().clone(),

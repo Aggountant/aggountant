@@ -40,6 +40,8 @@ mod tests_filing;
 #[cfg(test)]
 mod tests_guards;
 #[cfg(test)]
+mod tests_lines;
+#[cfg(test)]
 mod tests_margin;
 #[cfg(test)]
 mod tests_reconcile;

@@ -57,8 +57,12 @@ fn provenance_round_trips_and_rejects_bad_metadata() {
     .with_vat_expansion(expansion())
     .unwrap();
     let body = VoucherBody::from_draft(&draft, 1, "chart@hash".into()).unwrap();
-    assert_eq!(body.vat_expansion(), draft.vat_expansion());
-    let treatment_json = serde_json::to_string(draft.vat_expansion().unwrap().treatment()).unwrap();
+    assert_eq!(
+        body.vat_expansions().first(),
+        draft.vat_expansions().first()
+    );
+    let treatment_json =
+        serde_json::to_string(draft.vat_expansions().first().unwrap().treatment()).unwrap();
     assert!(treatment_json.contains("\"numerator\":1"));
     assert!(treatment_json.contains("\"denominator\":2"));
     assert!(treatment_json.contains("logbook"));

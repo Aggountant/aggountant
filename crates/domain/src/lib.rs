@@ -60,16 +60,17 @@ pub use vat::{
     derive_filing_figures_with_role_table, derive_vat_figures, draft_deductible_vat,
     draft_deductible_vat_with_role_table, reconcile_vat_accounts, reconcile_verotili, reduces_vat,
     sum_vat_account_figures, sum_vat_account_figures_with_role_table, validate_eu_buyer_vat_id,
-    vat_code_is_tax_bearing, vat_codes_on, vat_expand, vat_expand_with_role_table,
-    verify_vat_expansion, verify_vat_expansion_for_seal,
+    vat_code_is_tax_bearing, vat_codes_on, vat_expand, vat_expand_lines_with_role_table,
+    vat_expand_with_role_table, verify_vat_expansion, verify_vat_expansion_for_seal,
     verify_vat_expansion_for_seal_with_role_table, verify_vat_expansion_with_role_table,
     ChartSettlementAccounts, ChartVatAccount, ChartVatRoles, DerivedVatFigures, MarginCategory,
     MarginVat, MistagGuard, Reconciliation, ReverseChargeScope, SettlementAccountRoleTable,
     SettlementRolesMissing, TaxAccountSnapshot, VatAccountMovement, VatAccountPosting,
     VatAccountPostingClass, VatAccountReconciliation, VatAccountRole, VatAccountRoleTable,
-    VatCodeOption, VatDirectionReconciliation, VatExpandInput, VatFiling, VatFilingInput,
-    VatRateEdition, VatRateTable, VatRecompute, VatReconciliationStatus, VatReturnField,
-    VatReturnFields, VatReturnFieldsError, VatRoleTag, VatTreatment,
+    VatCodeOption, VatDirectionReconciliation, VatExpandInput, VatExpandLine, VatExpandLinesInput,
+    VatFiling, VatFilingInput, VatRateEdition, VatRateTable, VatRecompute, VatReconciliationStatus,
+    VatReturnField, VatReturnFields, VatReturnFieldsError, VatRoleTag, VatTreatment,
+    SOURCE_VAT_TOLERANCE,
 };
 
 #[derive(Debug, Error)]
@@ -108,6 +109,11 @@ pub enum DomainError {
     /// `eu-goods`). The message names the treatment that fits.
     #[error("VAT_TREATMENT_CLASS_MISMATCH: {0}")]
     VatTreatmentClassMismatch(String),
+    /// The VAT an invoice states differs from the figure derived from its amount
+    /// and rate by more than permitted rounding (`SOURCE_VAT_TOLERANCE`). The
+    /// message shows both figures and the difference.
+    #[error("VAT_SOURCE_OUTSIDE_ROUNDING: {0}")]
+    VatSourceOutsideRounding(String),
     /// The dated statutory rate table could not resolve an edition for a
     /// `payment_date`, or an edition holds a malformed percentage (must-spec #1).
     #[error("PAYROLL_RATES: {0}")]
@@ -147,6 +153,7 @@ impl DomainError {
             DomainError::VatStructure(_) => "VAT_STRUCTURE",
             DomainError::VatBuyerId(_) => "VAT_BUYER_ID",
             DomainError::VatTreatmentClassMismatch(_) => "VAT_TREATMENT_CLASS_MISMATCH",
+            DomainError::VatSourceOutsideRounding(_) => "VAT_SOURCE_OUTSIDE_ROUNDING",
             DomainError::PayrollRates(_) => "PAYROLL_RATES",
             DomainError::Tulolaji(_) => "TULOLAJI",
             DomainError::Hetu(_) => "INVALID_HETU",

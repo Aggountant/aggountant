@@ -11,7 +11,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use crate::error::ModelError;
 use crate::newtype::{AccountId, Date, Hash, Money, VatCode};
 use crate::period::PeriodId;
-use crate::vat_expansion::VatExpansion;
+use crate::vat_expansion::{validate_expansions, VatExpansion};
 
 /// Current wire-format profile revision (`ADR-2 §Decision.2`).
 pub const WIRE_VERSION: u32 = 1;
@@ -130,7 +130,9 @@ pub struct VoucherDraft {
     postings: Vec<Posting>,
     attachment_ref: Option<Hash>,
     buyer_vat_id: Option<String>,
-    vat_expansion: Option<VatExpansion>,
+    /// Empty, one expansion (an ordinary expanded voucher), or the lines of one
+    /// multi-line receipt. See [`expansions_to_wire`] for the stored form.
+    vat_expansions: Vec<VatExpansion>,
     corrects_vat_period: Option<PeriodId>,
 }
 
@@ -147,8 +149,39 @@ struct VoucherDraftWire {
     buyer_vat_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     vat_expansion: Option<VatExpansion>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    vat_expansion_lines: Vec<VatExpansion>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     corrects_vat_period: Option<PeriodId>,
+}
+
+/// How a voucher's VAT expansions are stored. One expansion keeps the
+/// `vat_expansion` member every voucher sealed before multi-line receipts used, so
+/// its bytes are unchanged; the lines of a multi-line receipt are
+/// `vat_expansion_lines`, at least two. Each form has one encoding, which keeps the
+/// stored bytes canonical: both members, or a one-element line list, are refused.
+fn expansions_to_wire(expansions: &[VatExpansion]) -> (Option<VatExpansion>, Vec<VatExpansion>) {
+    match expansions {
+        [single] => (Some(single.clone()), Vec::new()),
+        lines => (None, lines.to_vec()),
+    }
+}
+
+fn expansions_from_wire(
+    single: Option<VatExpansion>,
+    lines: Vec<VatExpansion>,
+) -> Result<Vec<VatExpansion>, ModelError> {
+    match (single, lines) {
+        (None, lines) if lines.is_empty() => Ok(Vec::new()),
+        (Some(single), lines) if lines.is_empty() => Ok(vec![single]),
+        (None, lines) if lines.len() >= 2 => Ok(lines),
+        (None, _) => Err(ModelError::InvalidVatExpansion(
+            "vat_expansion_lines needs at least two lines; one is vat_expansion".into(),
+        )),
+        (Some(_), _) => Err(ModelError::InvalidVatExpansion(
+            "a voucher carries vat_expansion or vat_expansion_lines, not both".into(),
+        )),
+    }
 }
 
 impl VoucherDraft {
@@ -172,7 +205,7 @@ impl VoucherDraft {
             postings,
             attachment_ref,
             buyer_vat_id: None,
-            vat_expansion: None,
+            vat_expansions: Vec::new(),
             corrects_vat_period: None,
         })
     }
@@ -195,8 +228,10 @@ impl VoucherDraft {
     pub fn buyer_vat_id(&self) -> Option<&str> {
         self.buyer_vat_id.as_deref()
     }
-    pub fn vat_expansion(&self) -> Option<&VatExpansion> {
-        self.vat_expansion.as_ref()
+    /// The VAT-A expansions: none, one, or one per line of a multi-line receipt.
+    /// Every reader of VAT provenance goes through this list, so no line is missed.
+    pub fn vat_expansions(&self) -> &[VatExpansion] {
+        &self.vat_expansions
     }
     pub fn corrects_vat_period(&self) -> Option<&PeriodId> {
         self.corrects_vat_period.as_ref()
@@ -231,19 +266,28 @@ impl VoucherDraft {
     }
 
     /// Attach validated VAT-A expansion provenance while retaining `new`'s source-compatible signature.
-    pub fn with_vat_expansion(mut self, vat_expansion: VatExpansion) -> Result<Self, ModelError> {
-        if self.vat_expansion.is_some() {
+    pub fn with_vat_expansion(self, vat_expansion: VatExpansion) -> Result<Self, ModelError> {
+        self.with_expansions(vec![vat_expansion])
+    }
+
+    /// Attach the per-line expansions of one multi-line receipt (at least two).
+    pub fn with_vat_expansion_lines(self, lines: Vec<VatExpansion>) -> Result<Self, ModelError> {
+        if lines.len() < 2 {
+            return Err(ModelError::InvalidVatExpansion(
+                "a multi-line VAT expansion needs at least two lines".into(),
+            ));
+        }
+        self.with_expansions(lines)
+    }
+
+    fn with_expansions(mut self, expansions: Vec<VatExpansion>) -> Result<Self, ModelError> {
+        if !self.vat_expansions.is_empty() {
             return Err(ModelError::InvalidVatExpansion(
                 "VAT expansion provenance is already attached".into(),
             ));
         }
-        if self.currency() != vat_expansion.source_amount().currency() {
-            return Err(ModelError::InvalidVatExpansion(
-                "voucher currency differs from VAT expansion source currency".into(),
-            ));
-        }
-        vat_expansion.validate_postings(&self.postings)?;
-        self.vat_expansion = Some(vat_expansion);
+        validate_expansions(&expansions, &self.postings)?;
+        self.vat_expansions = expansions;
         Ok(self)
     }
 
@@ -256,6 +300,7 @@ impl VoucherDraft {
 
 impl Serialize for VoucherDraft {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        let (vat_expansion, vat_expansion_lines) = expansions_to_wire(&self.vat_expansions);
         VoucherDraftWire {
             document_date: self.document_date,
             posting_date: self.posting_date,
@@ -263,7 +308,8 @@ impl Serialize for VoucherDraft {
             postings: self.postings.clone(),
             attachment_ref: self.attachment_ref,
             buyer_vat_id: self.buyer_vat_id.clone(),
-            vat_expansion: self.vat_expansion.clone(),
+            vat_expansion,
+            vat_expansion_lines,
             corrects_vat_period: self.corrects_vat_period.clone(),
         }
         .serialize(s)
@@ -284,9 +330,13 @@ impl<'de> Deserialize<'de> for VoucherDraft {
             Some(buyer_vat_id) => draft.with_buyer_vat_id(buyer_vat_id),
             None => Ok(draft),
         })
-        .and_then(|draft| match w.vat_expansion {
-            Some(expansion) => draft.with_vat_expansion(expansion),
-            None => Ok(draft),
+        .and_then(|draft| {
+            let expansions = expansions_from_wire(w.vat_expansion, w.vat_expansion_lines)?;
+            if expansions.is_empty() {
+                Ok(draft)
+            } else {
+                draft.with_expansions(expansions)
+            }
         })
         .and_then(|draft| match w.corrects_vat_period {
             Some(period) => draft.with_corrects_vat_period(period),
@@ -316,7 +366,7 @@ pub struct VoucherBody {
     attachment_ref: Option<Hash>,
     chart_version: String,
     buyer_vat_id: Option<String>,
-    vat_expansion: Option<VatExpansion>,
+    vat_expansions: Vec<VatExpansion>,
     corrects_vat_period: Option<PeriodId>,
 }
 
@@ -338,6 +388,8 @@ struct VoucherBodyWire {
     buyer_vat_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     vat_expansion: Option<VatExpansion>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    vat_expansion_lines: Vec<VatExpansion>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     corrects_vat_period: Option<PeriodId>,
 }
@@ -359,7 +411,7 @@ impl VoucherBody {
         attachment_ref: Option<Hash>,
         chart_version: String,
         buyer_vat_id: Option<String>,
-        vat_expansion: Option<VatExpansion>,
+        vat_expansions: Vec<VatExpansion>,
         corrects_vat_period: Option<PeriodId>,
     ) -> Result<Self, ModelError> {
         if wire_version != WIRE_VERSION {
@@ -391,14 +443,7 @@ impl VoucherBody {
         if let Some(buyer_vat_id) = &buyer_vat_id {
             check_normalized_buyer_vat_id(buyer_vat_id)?;
         }
-        if let Some(expansion) = &vat_expansion {
-            if postings[0].amount.currency() != expansion.source_amount().currency() {
-                return Err(ModelError::InvalidVatExpansion(
-                    "voucher currency differs from VAT expansion source currency".into(),
-                ));
-            }
-            expansion.validate_postings(&postings)?;
-        }
+        validate_expansions(&vat_expansions, &postings)?;
         if let Some(period) = &corrects_vat_period {
             check_corrects_vat_period(period, posting_date)?;
         }
@@ -413,7 +458,7 @@ impl VoucherBody {
             attachment_ref,
             chart_version,
             buyer_vat_id,
-            vat_expansion,
+            vat_expansions,
             corrects_vat_period,
         })
     }
@@ -436,7 +481,7 @@ impl VoucherBody {
             draft.attachment_ref,
             chart_version,
             draft.buyer_vat_id.clone(),
-            draft.vat_expansion.clone(),
+            draft.vat_expansions.clone(),
             draft.corrects_vat_period.clone(),
         )
     }
@@ -451,7 +496,7 @@ impl VoucherBody {
             postings: self.postings.clone(),
             attachment_ref: self.attachment_ref,
             buyer_vat_id: self.buyer_vat_id.clone(),
-            vat_expansion: self.vat_expansion.clone(),
+            vat_expansions: self.vat_expansions.clone(),
             corrects_vat_period: self.corrects_vat_period.clone(),
         }
     }
@@ -486,8 +531,9 @@ impl VoucherBody {
     pub fn buyer_vat_id(&self) -> Option<&str> {
         self.buyer_vat_id.as_deref()
     }
-    pub fn vat_expansion(&self) -> Option<&VatExpansion> {
-        self.vat_expansion.as_ref()
+    /// The VAT-A expansions: none, one, or one per line of a multi-line receipt.
+    pub fn vat_expansions(&self) -> &[VatExpansion] {
+        &self.vat_expansions
     }
     /// The filed VAT period this voucher corrects, when it is such a correction.
     pub fn corrects_vat_period(&self) -> Option<&PeriodId> {
@@ -516,6 +562,7 @@ impl VoucherBody {
 
 impl Serialize for VoucherBody {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        let (vat_expansion, vat_expansion_lines) = expansions_to_wire(&self.vat_expansions);
         VoucherBodyWire {
             wire_version: self.wire_version,
             schema_version: self.schema_version,
@@ -528,7 +575,8 @@ impl Serialize for VoucherBody {
             attachment_ref: self.attachment_ref,
             chart_version: self.chart_version.clone(),
             buyer_vat_id: self.buyer_vat_id.clone(),
-            vat_expansion: self.vat_expansion.clone(),
+            vat_expansion,
+            vat_expansion_lines,
             corrects_vat_period: self.corrects_vat_period.clone(),
         }
         .serialize(s)
@@ -559,7 +607,8 @@ impl<'de> Deserialize<'de> for VoucherBody {
             w.attachment_ref,
             w.chart_version,
             w.buyer_vat_id,
-            w.vat_expansion,
+            expansions_from_wire(w.vat_expansion, w.vat_expansion_lines)
+                .map_err(D::Error::custom)?,
             w.corrects_vat_period,
         )
         .map_err(D::Error::custom)

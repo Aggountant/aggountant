@@ -979,7 +979,7 @@ impl Ledger {
                 )));
             }
         }
-        if let Some(expansion) = draft.vat_expansion() {
+        for expansion in draft.vat_expansions() {
             if expansion.policy_set() != policy_set {
                 return Err(LedgerError::Model(
                     aggountant_model::ModelError::InvalidVatExpansion(format!(
@@ -989,6 +989,8 @@ impl Ledger {
                     )),
                 ));
             }
+        }
+        if !draft.vat_expansions().is_empty() {
             let candidate = VoucherBody::from_draft(draft, 1, chart_version.to_string())?;
             aggountant_domain::verify_vat_expansion_for_seal_with_role_table(
                 &candidate,
