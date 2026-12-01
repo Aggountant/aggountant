@@ -556,3 +556,39 @@ fn receipts_with_attachment_keep_their_fingerprint_and_preparation_hash() {
         "sha256:v1:605de9f0bf9c12190a0fbe132a532666e9e9ed0546728eb47c61ab05c481e282"
     );
 }
+
+/// A receipt sealed without an attachment before the rule still replays on its
+/// exact retry, and the same content under an unused key is still refused.
+#[test]
+fn a_receipt_sealed_without_attachment_before_the_rule_still_replays() {
+    let home = init_home();
+    let ledger = Ledger::open(home.path()).unwrap();
+    let receipt = input(json!({"type": "domestic-input", "rate_class": "domestic-standard"}));
+    let prepared = prepare_structured_receipt(&ledger, &receipt).unwrap();
+    // What the earlier build's record did: seal the prepared draft as it was.
+    let original = ledger
+        .seal_with_source_fingerprint_at_chart(
+            &prepared.draft,
+            &aggountant_ledger::SealRequest {
+                natural_key: prepared.natural_key.clone(),
+                actor: prepared.actor.clone(),
+                policy_set: aggountant_domain::PolicySet {
+                    id: prepared.policy_set.clone(),
+                },
+            },
+            &prepared.source_fingerprint,
+            &prepared.chart_version,
+        )
+        .unwrap();
+
+    let retry = record_structured_receipt(&ledger, &receipt, &prepared.preparation_hash).unwrap();
+    assert!(retry.replayed);
+    assert_eq!(retry.number, original.number);
+
+    let mut other_key = receipt.clone();
+    other_key.natural_key = Some("receipt:fictional-2026-07-15-b".into());
+    let other = prepare_structured_receipt(&ledger, &other_key).unwrap();
+    let err = record_structured_receipt(&ledger, &other_key, &other.preparation_hash).unwrap_err();
+    assert_eq!(err.error_code(), "CAPTURE_ATTACHMENT_REQUIRED");
+    assert_eq!(voucher_count(home.path()), 1);
+}

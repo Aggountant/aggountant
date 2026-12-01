@@ -2,11 +2,13 @@
 created: 2026-12-01
 updated: 2026-12-01
 type: bug
-status: open
+status: fixed
 priority: high
 lane: capture
 lane_seq: 0
 collision: [crates/process, skills/capture-receipt]
+closed: 2026-12-01
+closed_by: worker
 ---
 
 # Receipt dry-run accepts a missing attachment without notice
@@ -39,16 +41,22 @@ attachments. It was noticed only by inspecting the inputs, before sealing.
 
 ## Acceptance criteria
 
-- [ ] Dry-run of a receipt with a null or missing attachment reports it;
+- [x] Dry-run of a receipt with a null or missing attachment reports it;
       test with a synthetic batch where one receipt lacks evidence.
-- [ ] Sealing without evidence follows the rule above, with tests.
-- [ ] The key name is consistent between `artifact attach` and the receipt
+- [x] Sealing without evidence follows the rule above, with tests.
+- [x] The key name is consistent between `artifact attach` and the receipt
       input; the old key still works.
-- [ ] Skill `capture-receipt` and the guide state the rule.
-- [ ] Existing sealed vouchers and their hashes are unchanged.
+- [x] Skill `capture-receipt` and the guide state the rule.
+- [x] Existing sealed vouchers and their hashes are unchanged.
 
 ## Decisions
 
 ### 2026-12-01T20:47:58Z · @conductor
 
 Product owner 2026-12-01 forwarded this production report for action; accepted and scheduled.
+
+## Resolution
+
+### 2026-12-01T21:04:05Z · @worker
+
+Refusal without attachment or stated reason; dry-run reports attachment_present and names the receipt; artifact attach prints attachment_ref with artifact_ref kept. See result.md.

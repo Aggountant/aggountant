@@ -393,19 +393,28 @@ pub fn record_structured_receipt(
 ) -> Result<SealedVoucher, ProcessError> {
     let approved = required_trimmed(Some(approved_preparation_hash), "approved_preparation_hash")?;
     let prepared = prepare_structured_receipt(ledger, input)?;
+    if approved != prepared.preparation_hash {
+        return Err(ProcessError::CapturePreparationChanged(format!(
+            "approved preparation {approved:?} does not match current {}",
+            prepared.preparation_hash
+        )));
+    }
     // A sealed voucher cannot gain its evidence later, so a silent null is refused.
-    if !prepared.attachment_present && prepared.no_attachment_reason.is_none() {
+    // The one exception is the exact retry of a receipt sealed before this rule:
+    // the seal below then replays the existing voucher and writes nothing.
+    if !prepared.attachment_present
+        && prepared.no_attachment_reason.is_none()
+        && !ledger.source_seal_would_replay(
+            &prepared.draft,
+            &prepared.natural_key,
+            &prepared.source_fingerprint,
+        )?
+    {
         return Err(ProcessError::CaptureAttachmentRequired(format!(
             "receipt {:?} has no attachment; archive the source with `artifact attach` and \
              give its attachment_ref, or state why there is none in \
              source.no_attachment.reason",
             prepared.natural_key
-        )));
-    }
-    if approved != prepared.preparation_hash {
-        return Err(ProcessError::CapturePreparationChanged(format!(
-            "approved preparation {approved:?} does not match current {}",
-            prepared.preparation_hash
         )));
     }
     let policy_set = PolicySet {

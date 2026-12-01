@@ -667,6 +667,25 @@ impl Ledger {
         })
     }
 
+    /// Whether sealing `draft` from a source event under `natural_key` would replay
+    /// an existing voucher: the key already sealed the same request with the same
+    /// source fingerprint. Read-only; a caller uses it to let an exact retry of a
+    /// voucher sealed under an earlier rule through to the replay.
+    pub fn source_seal_would_replay(
+        &self,
+        draft: &VoucherDraft,
+        natural_key: &str,
+        source_fingerprint: &str,
+    ) -> Result<bool, LedgerError> {
+        let Some(existing) = self.fiscal.read_voucher_by_natural_key(natural_key)? else {
+            return Ok(false);
+        };
+        Ok(
+            existing.provenance.request_hash == self.draft_request_hash(draft)?
+                && existing.provenance.source_fingerprint.as_deref() == Some(source_fingerprint),
+        )
+    }
+
     /// Dry-run of `seal(draft, natural_key)` as the `voucher seal` command issues
     /// it (no source fingerprint, no closing authority): [`Self::validate`], then
     /// the checks `commit` makes, in its order. A key that already sealed the same
