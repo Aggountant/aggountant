@@ -5,6 +5,7 @@
 // are made up.
 import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
 import ManifestoSheet from './ManifestoSheet.astro';
+import DemoFrame from './DemoFrame.astro';
 
 interface Props {
   lang: 'fi' | 'en';
@@ -60,8 +61,8 @@ const text = {
     ] as [string, Who, string, string, string, string][],
     guarantee: 'Mitään ei tallenneta eikä lähetetä viranomaiselle ilman hyväksyntääsi.',
     video: {
-      label: 'Demovideo: Esimerkki Oy:n maaliskuun kirjanpito agentin kanssa, 45 s',
-      caption: 'Video 0:45 · aika on tiivistetty · Esimerkki Oy ja luvut ovat keksittyjä',
+      label: 'Demo: Esimerkki Oy:n maaliskuun kirjanpito agentin kanssa',
+      caption: 'Aika on tiivistetty · Esimerkki Oy ja luvut ovat keksittyjä',
     },
     tryTitle: 'Kokeile puolessa tunnissa',
     tryInstall: 'Asenna ohjelma ja sen skillit:',
@@ -125,8 +126,8 @@ const text = {
     ] as [string, Who, string, string, string, string][],
     guarantee: 'Nothing is recorded or sent to an authority without your approval.',
     video: {
-      label: 'Demo video in Finnish: Esimerkki Oy’s March books with an agent, 45 s',
-      caption: 'Video 0:45, in Finnish · time is compressed · Esimerkki Oy and its figures are made up',
+      label: 'Demo in Finnish: Esimerkki Oy’s March books with an agent',
+      caption: 'In Finnish · time is compressed · Esimerkki Oy and its figures are made up',
     },
     tryTitle: 'Try it in half an hour',
     tryInstall: 'Install the program and its skills:',
@@ -208,12 +209,7 @@ const voucher = `
       <div class="agg-no">§ 2</div>
       <h2 id="agg-month">{text.monthTitle}</h2>
       {Astro.props.lang === 'fi' && (
-        <figure class="agg-video">
-          <video controls preload="none" playsinline poster="/video/aggountant-kuukausi-poster.jpg" aria-label={text.video.label}>
-            <source src="/video/aggountant-kuukausi.mp4" type="video/mp4" />
-          </video>
-          <figcaption>{text.video.caption}</figcaption>
-        </figure>
+          <DemoFrame src="/demo/kuukausi.html" poster="/demo/kuukausi-poster.webp" alt={text.video.label} duration={52.8} caption={text.video.caption} />
       )}
       <ol class="agg-journal">
         {text.steps.map(([when, who, title, body, fig, sub]) => (
@@ -742,22 +738,6 @@ const voucher = `
 
   .agg-philo-sheet {
     margin: 1.75rem 0 1rem;
-  }
-  .agg-video {
-    margin: 1.25rem 0 1.75rem;
-  }
-  .agg-video video {
-    display: block;
-    width: 100%;
-    height: auto;
-    border: 1px solid var(--agg-edge);
-    background: var(--agg-paper);
-    box-shadow: 0 1px 0 var(--agg-edge), 0 12px 30px -18px rgba(31, 42, 51, 0.35);
-  }
-  .agg-video figcaption {
-    margin-top: 0.45rem;
-    font: 0.8125rem/1.4 var(--agg-sans);
-    color: var(--agg-ink-soft);
   }
   .agg-cmd {
     box-sizing: border-box;

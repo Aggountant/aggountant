@@ -1,0 +1,689 @@
+<!doctype html>
+<html lang="fi">
+<head>
+<meta charset="utf-8" />
+<title>aggountant · kuukauden kirjanpito yhdellä kehotteella</title>
+<style>/* scene-kit.css: the stage, pointer and caption band scene-kit.js draws.
+   Colours are plain values here, so a product's scene replaces them with
+   its own tokens. */
+
+/* Transitions would make a frame depend on the previous one. The product's
+   CSS animations stay: syncAnimations(t) pauses them and sets their time. */
+*, *::before, *::after { transition: none !important; }
+html, body { margin: 0; width: 1920px; height: 1080px; overflow: hidden; }
+#stage { position: relative; width: 1920px; height: 1080px; overflow: hidden; }
+#world { position: absolute; inset: 0; transform-origin: 0 0; }
+html[data-scenecast=preview] #world { will-change: transform; }
+
+/* The pointer, inside #world and scaled against the zoom by cursor(). */
+#cursor { position: absolute; left: 0; top: 0; width: 26px; height: 26px; transform-origin: 0 0; pointer-events: none; z-index: 20; opacity: 0; }
+#cursor svg { width: 100%; height: 100%; filter: drop-shadow(0 2px 3px rgba(16, 24, 40, .25)); }
+#cursor .ring { position: absolute; left: -14px; top: -14px; width: 28px; height: 28px; border-radius: 50%; border: 2px solid #2f7d5b; opacity: 0; }
+
+/* The caption band: screen space, bottom centre. Two lines reach about 200 px
+   up from the bottom, which is why shots() keeps a 210 px band clear. */
+#caption { position: absolute; left: 0; right: 0; bottom: 52px; width: fit-content; max-width: 1500px; margin: 0 auto; padding: 16px 30px; border-radius: 18px;
+  background: rgba(20, 26, 23, .9); color: #fff; font: 500 32px/1.3 system-ui, sans-serif; text-align: center; text-wrap: balance; opacity: 0; }
+#caption code { font: 500 .88em ui-monospace, monospace; }
+#caption b { font-weight: 600; }
+</style>
+<style>
+  /* aggountant.dev's ledger identity (site/src/styles/ledger.css) and the hero
+     voucher (site/src/components/Landing.astro), vendored; the same as ../kuitti. */
+  :root {
+    --agg-serif: 'Iowan Old Style', 'Palatino Linotype', Palatino, 'Book Antiqua', Charter, 'Bitstream Charter', Cambria, Georgia, serif;
+    --agg-sans: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+    --mono: ui-monospace, 'SF Mono', 'Cascadia Mono', 'DejaVu Sans Mono', Menlo, Consolas, monospace;
+    --agg-paper: #f5f1e6; --agg-card: #fffdf7; --agg-ink: #1f2a33; --agg-ink-soft: #55606a;
+    --agg-rule: rgba(80, 120, 140, 0.13); --agg-edge: #d8d0bb; --agg-margin: #b4493c; --agg-seal: #2f5d50;
+    --night: #161c21; --night-card: #1c242a; --night-ink: #e4ddcd; --night-soft: #a4aaa9; --night-edge: #34404a;
+    --night-margin: #d0705f; --night-seal: #7fb5a3;
+  }
+  #stage { background-color: var(--agg-paper);
+    background-image: repeating-linear-gradient(to bottom, transparent 0, transparent 31px, var(--agg-rule) 31px, var(--agg-rule) 32px); }
+  .desk { position: absolute; left: 60px; top: 50px; width: 1800px; height: 880px; }
+
+  /* The agent in a terminal: a plain window, not any one agent's look. */
+  .term { position: absolute; left: 0; top: 0; width: 1110px; height: 880px; border-radius: 12px; overflow: hidden;
+    background: var(--night); color: var(--night-ink); box-shadow: 0 1px 0 var(--night-edge), 0 24px 50px -24px rgba(31, 42, 51, .55); font: 27px/1.45 var(--mono); }
+  .term .bar { height: 44px; display: flex; align-items: center; gap: 9px; padding: 0 18px; background: var(--night-card); border-bottom: 1px solid var(--night-edge); color: var(--night-soft); font: 16px var(--agg-sans); }
+  .term .bar i { width: 12px; height: 12px; border-radius: 50%; background: var(--night-edge); }
+  .term .bar span { margin-left: 14px; }
+  .term .view { position: absolute; left: 0; right: 0; top: 44px; bottom: 74px; overflow: hidden; }
+  .term .feed { position: absolute; left: 0; right: 0; bottom: 0; padding: 0 32px 6px; }
+  .term .msg { margin: 0 0 20px; white-space: pre-wrap; }
+  .term .you::before, .term .input::before { content: '› '; color: var(--night-margin); font-weight: 700; }
+  .term .agent { padding-left: 2ch; text-indent: -2ch; }
+  .term .agent::before { content: '● '; color: var(--night-seal); }
+  .term .tool { padding: 2px 0 2px 14px; border-left: 3px solid var(--night-edge); color: var(--night-soft); font-size: 18px; opacity: .6; margin-bottom: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .term .tool .cmd { color: var(--night-soft); }
+  .term .tool .cmd::before { content: '$ '; color: var(--night-soft); }
+  .term .tool .ok { color: var(--night-seal); }
+  .term .file { display: inline-block; padding: 0 10px; border-radius: 6px; background: #23332e; color: var(--night-seal); }
+  .term .input { position: absolute; left: 0; right: 0; bottom: 0; height: 74px; display: flex; align-items: center; padding: 0 32px;
+    border-top: 1px solid var(--night-edge); background: var(--night-card); white-space: pre; }
+  .term .caret { display: inline-block; width: .6em; height: 1.1em; margin-left: 2px; background: var(--night-soft); vertical-align: -.2em; }
+
+  /* The desk on the right: one card at a time, in the hero voucher's style. */
+  .clock { position: absolute; left: 1200px; width: 600px; top: 6px; text-align: right; font: 600 15px var(--agg-sans); letter-spacing: .12em; text-transform: uppercase; color: var(--agg-ink-soft); }
+  .clock b { font: 500 30px var(--mono); letter-spacing: 0; color: var(--agg-ink); margin-left: 10px; text-transform: none; }
+  .card { position: absolute; left: 1200px; top: 70px; width: 600px; box-sizing: border-box; background: var(--agg-card); border: 1px solid var(--agg-edge);
+    box-shadow: 0 1px 0 var(--agg-edge), 0 12px 30px -18px rgba(31, 42, 51, .35); padding: 26px 28px 24px; font: 19px var(--mono); color: var(--agg-ink); opacity: 0; }
+  .card p { margin: 0; }
+  .card .head { padding-right: 9rem; font: 600 14px var(--agg-sans); letter-spacing: .12em; text-transform: uppercase; color: var(--agg-ink-soft); }
+  .card .title { font: 23px var(--agg-serif); margin: 5px 0 14px !important; }
+  .card table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  .card th { text-align: start; font-weight: 400; color: var(--agg-ink-soft); font-size: 14px; border-bottom: 1px solid var(--agg-ink); padding: 5px 0; }
+  .card td { padding: 6px 0; border-bottom: 1px dotted var(--agg-edge); }
+  .card td.d { color: var(--agg-ink-soft); padding-right: 14px; white-space: nowrap; }
+  .card .num { text-align: end; white-space: nowrap; padding-inline-start: 14px; }
+  .card tr.total td { border-bottom: 3px double var(--agg-ink); font-weight: 700; }
+  .card tr.more td { color: var(--agg-ink-soft); font-style: italic; }
+  .card tr.miss td { color: var(--agg-margin); }
+  .card tr.miss td:first-child { padding-left: 10px; box-shadow: inset 4px 0 0 var(--agg-margin); }
+  .card tr.found td { color: var(--agg-seal); }
+  .card tr.found td:first-child { padding-left: 10px; box-shadow: inset 4px 0 0 var(--agg-seal); }
+  .card .note { margin-top: 14px !important; font: 15px var(--agg-sans); color: var(--agg-ink-soft); }
+  .stamp { position: absolute; right: 20px; top: 18px; transform: rotate(-8deg); color: var(--agg-seal); border: 2px solid var(--agg-seal); border-radius: 4px;
+    padding: 4px 10px; font: 800 15px var(--agg-sans); letter-spacing: .14em; opacity: 0; }
+  .turns { display: grid; grid-template-columns: auto 1fr; gap: 8px 20px; align-items: end; margin: 18px 0 0; }
+  .turns dt { padding-bottom: 5px; font: 13px var(--agg-sans); letter-spacing: .12em; text-transform: uppercase; color: var(--agg-ink-soft); }
+  .turns dd { margin: 0; min-height: 1.5em; line-height: 1.25; border-bottom: 1px dotted var(--agg-ink); font: 13px var(--agg-sans); letter-spacing: .08em; color: var(--agg-ink-soft); }
+  .turns .agent { font: 24px var(--mono); color: var(--agg-ink); letter-spacing: -.01em; }
+  .turns .you { font: italic 23px var(--agg-serif); color: var(--agg-ink); }
+  .pile { position: absolute; left: 1200px; top: 70px; width: 600px; height: 470px; box-sizing: border-box; background: var(--agg-card); border: 1px solid var(--agg-edge); opacity: 0; }
+  .leaf { text-align: center; padding: 50px 26px 60px; }
+  .leaf .m { font: 600 18px var(--agg-sans); letter-spacing: .3em; text-transform: uppercase; color: var(--agg-margin); }
+  .leaf .y { font: 64px var(--agg-serif); margin-top: 10px; }
+  .btn { display: inline-block; margin-top: 16px; padding: 10px 22px; border-radius: 6px; background: var(--agg-seal); color: #fff; font: 600 17px var(--agg-sans); }
+  .btn.press { box-shadow: 0 0 0 5px rgba(47, 93, 80, .25); }
+  .check { color: var(--agg-seal); font-weight: 700; font-size: 26px; opacity: 0; }
+
+  /* What has been gathered, under the card. */
+  .tray { position: absolute; left: 1200px; top: 640px; width: 600px; display: flex; gap: 12px; }
+  .tray span { flex: 1; padding: 10px 12px; border: 1px solid var(--agg-edge); background: var(--agg-card); font: 15px var(--agg-sans); color: var(--agg-ink-soft); text-align: center; opacity: 0; }
+  .tray b { display: block; font: 600 22px var(--mono); color: var(--agg-ink); }
+
+  .endcard { position: absolute; inset: 0; z-index: 30; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 26px;
+    background-color: var(--agg-paper); background-image: repeating-linear-gradient(to bottom, transparent 0, transparent 31px, var(--agg-rule) 31px, var(--agg-rule) 32px); opacity: 0; }
+  .endcard .done { font: 64px var(--agg-serif); color: var(--agg-ink); }
+  .endcard .done span { color: var(--agg-seal); }
+  .endcard .brand { display: flex; align-items: center; gap: 22px; font: 56px var(--mono); color: var(--agg-ink); margin-top: 30px; }
+  .endcard .brand svg { width: 64px; height: 64px; }
+  .endcard .url { font: 30px var(--agg-sans); color: var(--agg-ink-soft); letter-spacing: .04em; }
+  .chip { position: absolute; left: 0; top: 0; padding: 6px 12px; border-radius: 8px; background: #fffefa; border: 1px solid var(--agg-edge);
+    font: 16px var(--mono); color: var(--agg-ink); box-shadow: 0 8px 18px -10px rgba(31, 42, 51, .5); z-index: 15; opacity: 0; white-space: nowrap; }
+</style>
+</head>
+<body>
+<div id="stage"><div id="world"><div class="desk">
+  <div class="term">
+    <div class="bar"><i></i><i></i><i></i><span>agentti — ~/kirjanpito</span></div>
+    <div class="view"><div class="feed" id="feed"></div></div>
+    <div class="input" id="input"><span id="typed"></span><span class="caret"></span></div>
+  </div>
+
+  <div class="clock">2.4.2026 <b id="clock">09:05</b></div>
+
+  <!-- Desk cards, in order. -->
+  <div class="card leaf" id="c-leaf"><div class="m">Maaliskuu</div><div class="y">2026</div><p class="note">Esimerkki Oy</p></div>
+
+  <div class="card" id="c-bank">
+    <p class="head">Tiliote · Esimerkki Oy</p>
+    <p class="title">Pankkitili, maaliskuu</p>
+    <table>
+      <tr><td class="d">2.3.</td><td>Myyntilasku 1012</td><td class="num">+7 781,00</td></tr>
+      <tr><td class="d">5.3.</td><td>Pilvipalvelu Oy</td><td class="num">−89,90</td></tr>
+      <tr><td class="d">8.3.</td><td>Verohallinto</td><td class="num">−1 210,40</td></tr>
+      <tr id="row-miss"><td class="d">12.3.</td><td>Ohjelmistolisenssi</td><td class="num">−124,00</td></tr>
+      <tr><td class="d">15.3.</td><td>Puhelinoperaattori</td><td class="num">−39,90</td></tr>
+      <tr><td class="d">20.3.</td><td>Myyntilasku 1013</td><td class="num">+3 890,50</td></tr>
+      <tr class="more"><td class="d"></td><td>… ja 32 muuta tapahtumaa</td><td class="num"></td></tr>
+      <tr class="total"><td class="d"></td><td>Loppusaldo 31.3.</td><td class="num">12 480,15</td></tr>
+    </table>
+  </div>
+
+  <div class="card" id="c-claim">
+    <p class="head">Kululasku · maaliskuu</p>
+    <p class="title">Tampere, asiakaskäynti 10.3.</p>
+    <table>
+      <tr><td>Kilometrikorvaus, 344,6 km</td><td class="num">189,53</td></tr>
+      <tr><td>Kokopäiväraha</td><td class="num">54,00</td></tr>
+      <tr><td>Pysäköinti, kuitti</td><td class="num">12,40</td></tr>
+      <tr class="total"><td>Yhteensä</td><td class="num">255,93</td></tr>
+    </table>
+    <p class="note">Korvaukset Verohallinnon vuoden 2026 päätöksen mukaan.</p>
+  </div>
+
+  <div class="pile" id="pile2"></div><div class="pile" id="pile1"></div>
+  <div class="card" id="c-voucher">
+    <span class="stamp" id="s-voucher">SINETÖITY</span>
+    <p class="head">Tosite 47 · Esimerkki Oy</p>
+    <p class="title">Ohjelmistolisenssi, maaliskuu</p>
+    <table>
+      <thead><tr><th>Tili</th><th class="num">Debet</th><th class="num">Kredit</th></tr></thead>
+      <tbody>
+        <tr><td>IT-kulut</td><td class="num">98,80</td><td class="num"></td></tr>
+        <tr><td>ALV-saaminen 25,5 %</td><td class="num">25,20</td><td class="num"></td></tr>
+        <tr><td>Pankkitili</td><td class="num"></td><td class="num">124,00</td></tr>
+        <tr class="total"><td>Yhteensä</td><td class="num">124,00</td><td class="num">124,00</td></tr>
+      </tbody>
+    </table>
+    <dl class="turns">
+      <dt>Laatinut</dt><dd><span class="agent">agentti</span></dd>
+      <dt>Hyväksynyt</dt><dd id="v-you"><span class="you">Sinä</span></dd>
+    </dl>
+    <p class="note">Tositteet 40–77 · kululasku 3/2026</p>
+  </div>
+
+  <div class="card" id="c-month">
+    <span class="stamp" id="s-month">SULJETTU</span>
+    <p class="head">Kausi · Esimerkki Oy</p>
+    <p class="title">Maaliskuu 2026</p>
+    <table>
+      <tr><td>Pankkitili kirjanpidossa</td><td class="num">12 480,15</td></tr>
+      <tr><td>Tiliotteen loppusaldo</td><td class="num">12 480,15</td></tr>
+      <tr class="total"><td>Erotus</td><td class="num">0,00</td></tr>
+    </table>
+    <p class="note">Suljetulle kuukaudelle ei voi enää kirjata.</p>
+  </div>
+
+  <div class="card" id="c-vat">
+    <span class="stamp" id="s-vat">VASTAANOTETTU</span>
+    <p class="head">ALV-ilmoitus · Verohallinto</p>
+    <p class="title">Maaliskuu 2026</p>
+    <table>
+      <tr><td>Vero kotimaan myynnistä 25,5 %</td><td class="num" data-v="2 371,50">2 371,50</td></tr>
+      <tr><td>Verokauden vähennettävä vero</td><td class="num" data-v="1 028,90">1 028,90</td></tr>
+      <tr class="total"><td>Maksettava vero</td><td class="num" data-v="1 342,60">1 342,60</td></tr>
+    </table>
+    <p class="note">Eräpäivä 12.5.2026</p>
+  </div>
+
+  <div class="card" id="c-ir">
+    <span class="stamp" id="s-ir">VASTAANOTETTU</span>
+    <p class="head">Tulorekisteri · matkakorvaukset</p>
+    <p class="title">Maaliskuu 2026</p>
+    <table>
+      <tr><td>311 Verovapaa kilometrikorvaus</td><td class="num">189,53</td></tr>
+      <tr><td>331 Kotimaan päiväraha</td><td class="num">54,00</td></tr>
+      <tr class="total"><td>Yhteensä</td><td class="num">243,53</td></tr>
+    </table>
+  </div>
+
+  <div class="card" id="c-pay">
+    <p class="head">Pankki · maksut odottavat</p>
+    <p class="title">Vahvista maksut</p>
+    <table>
+      <tr><td>Verohallinto, ALV 3/2026<br /><span style="color: var(--agg-ink-soft); font-size: 14px">eräpäivä 12.5. · viite aggountantilta</span></td><td class="num">1 342,60</td><td class="num"><span class="check">✓</span></td></tr>
+      <tr><td>Kululasku 3/2026, sinulle</td><td class="num">255,93</td><td class="num"><span class="check">✓</span></td></tr>
+    </table>
+    <span class="btn" id="pay-btn">Vahvista</span>
+  </div>
+
+  <div class="tray" id="tray">
+    <span id="t-bank"><b>38</b>tapahtumaa</span>
+    <span id="t-rcpt"><b id="t-rcpt-n">0/21</b>kuittia</span>
+    <span id="t-trip"><b>1</b>matka</span>
+  </div>
+  <div class="chip" id="chip">lisenssi-maaliskuu.pdf</div>
+</div></div>
+<div class="endcard" id="endcard">
+  <div class="done">Maaliskuu valmis. <span id="mins">48 minuuttia.</span></div>
+  <div class="brand"><svg viewBox="0 0 26 26"><rect x="1.5" y="1.5" width="23" height="23" fill="none" stroke="#1f2a33" stroke-width="1.5"/><path d="M6 9h14M6 13h14M6 17h9" stroke="#1f2a33" stroke-width="1.5"/><path d="M9 2.25v21.5" stroke="#b4493c" stroke-width="1.5"/></svg>aggountant</div>
+  <div class="url">aggountant.dev</div>
+</div></div>
+<script>window.NO_ENDCARD = true;</script>
+<script>// scene-kit.js: helpers for a scenecast scene that shows a product's own UI. Everything is a pure function of t, so any frame renders the same
+// in any order (scenecast's contract).
+//
+// Load it before the scene's own script: <script src="scene-kit.js"><\/script>.
+// The scene keeps its UI in #world inside #stage, as in scenecast's template.
+// It sets window.K and window.CAPTION_FADE (read by check-captions.mjs).
+(() => {
+  const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+  const ease = (x) => { x = clamp(x); return x < .5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2; };
+  const easeOut = (x) => 1 - Math.pow(1 - clamp(x), 3);
+  // The camera's ease: half the steepest speed of the cubic above. The cubic's
+  // moves read as jumps; this one reads as a camera.
+  const soft = (x) => .5 - .5 * Math.cos(Math.PI * clamp(x));
+  const lerp = (a, b, p) => a + (b - a) * p;
+  // 0 → 1 → 0 over [a, b], fading for f seconds at each end.
+  const win = (t, a, b, f) => clamp(Math.min((t - a) / f, (b - t) / f));
+  const prog = (t, a, b) => clamp((t - a) / (b - a));
+  const typed = (s, t, a, b) => s.slice(0, Math.round(s.length * prog(t, a, b)));
+  const $ = (sel, root = document) => root.querySelector(sel);
+  const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
+
+  // ---------- World coordinates ----------
+  const world = () => document.getElementById('world');
+  // An element's box in world coordinates, whatever the camera's zoom. An
+  // element with display: none measures as a zero box at the origin; see box().
+  function W(e) {
+    const w = world(), r = e.getBoundingClientRect(), b = w.getBoundingClientRect(), k = b.width / w.offsetWidth;
+    return { x: (r.left - b.left) / k, y: (r.top - b.top) / k, w: r.width / k, h: r.height / k };
+  }
+  const pad = (r, p, q = p) => ({ x: r.x - p, y: r.y - q, w: r.w + 2 * p, h: r.h + 2 * q });
+  const union = (...rs) => { const x = Math.min(...rs.map((r) => r.x)), y = Math.min(...rs.map((r) => r.y)); return { x, y, w: Math.max(...rs.map((r) => r.x + r.w)) - x, h: Math.max(...rs.map((r) => r.y + r.h)) - y }; };
+  // A rect fitted into the frame above a caption band `band` px tall.
+  // anchor 'left' keeps the rect's left edge at the frame's left edge when the
+  // height decides the zoom, so a neighbour is not cut mid-word.
+  function fit(r, band = 0, anchor = 'center') {
+    const s = Math.min(1920 / r.w, (1080 - band) / r.h);
+    const cx = anchor === 'left' ? r.x + 960 / s : anchor === 'right' ? r.x + r.w - 960 / s : r.x + r.w / 2;
+    return { cx, cy: r.y + r.h / 2 + band / 2 / s, s };
+  }
+
+  // ---------- Shots ----------
+  // Every shot is measured from a laid-out element. One that is not laid out
+  // yet measures as a zero box at the world's origin, and a camera aimed at it
+  // swings to the top-left corner and back, so
+  // box() falls back to an element that is there. Hide what the camera may
+  // still measure with visibility, not display.
+  // app: () => the product window. band: the caption band's height in screen px.
+  function shots(app, band = 210) {
+    const ASPECT = 1920 / (1080 - band);
+    const box = (el, fallback) => { const r = W(el); return r.w || r.h ? r : W(fallback); };
+    const inside = (r, b) => {
+      const axis = (p, size, lo, len) => (size >= len ? lo + len / 2 - size / 2 : Math.min(Math.max(p, lo), lo + len - size));
+      return { x: axis(r.x, r.w, b.x, b.w), y: axis(r.y, r.h, b.y, b.h), w: r.w, h: r.h };
+    };
+    // A shot w wide centred on r and kept inside b, so no move shows empty
+    // stage. shrink keeps the strip behind the caption band inside b too.
+    const focus = (r, w, b, shrink = true) => { const k = 1920 / w; return fit(inside({ x: r.x + r.w / 2 - w / 2, y: r.y + r.h / 2 - w / ASPECT / 2, w, h: w / ASPECT }, shrink ? { ...b, h: b.h - band / k } : b), band); };
+    const appIn = () => pad(W(app()), 14);
+    // A row of a conversation: the whole window's width, centred on r
+    // vertically, so neither a side rail nor a card is cut mid-word.
+    const row = (r) => focus({ ...r, x: appIn().x, w: appIn().w }, appIn().w, appIn(), false);
+    const whole = (el, p = 14) => fit(pad(W(el), p), band);
+    const wide = () => fit(pad(W(app()), 30), band);
+    return { band, box, focus, appIn, row, whole, wide };
+  }
+
+  // ---------- Camera ----------
+  // SHOTS: { name: () => {cx, cy, s} }. CAMERA: [[start, duration, shot, drift]].
+  // A move eases position linearly and zoom in log space; drift is a slow push
+  // reached by the next move. Moves must not overlap: a move that starts before
+  // the previous one ends takes its start from the previous target, and the
+  // camera jumps (check-camera.mjs finds both).
+  function camera(SHOTS, CAMERA, t, duration, moveEase = soft) {
+    let i = 0; CAMERA.forEach((c, k) => { if (t >= c[0]) i = k; });
+    const [start, dur, shot, drift = 0] = CAMERA[i];
+    const to = SHOTS[shot]();
+    if (i > 0 && t < start + dur) {
+      const prev = CAMERA[i - 1], from = { ...SHOTS[prev[2]]() };
+      from.s *= 1 + (prev[3] ?? 0);
+      const p = moveEase((t - start) / dur);
+      return { shot: `${prev[2]} → ${shot}`, from: prev[2], to: shot, p, cx: lerp(from.cx, to.cx, p), cy: lerp(from.cy, to.cy, p), s: Math.exp(lerp(Math.log(from.s), Math.log(to.s), p)) };
+    }
+    const next = CAMERA[i + 1]?.[0] ?? duration;
+    return { shot, ...to, s: to.s * (1 + drift * ease((t - start - dur) / (next - start - dur))) };
+  }
+  // window.__cam is what check-camera.mjs and the scene's inspect() read.
+  function applyCamera(cam) {
+    world().style.transform = `translate(${960 - cam.cx * cam.s}px, ${540 - cam.cy * cam.s}px) scale(${cam.s})`;
+    window.__cam = cam;
+  }
+
+  // ---------- The product's CSS animations, driven by t ----------
+  // The product's own keyframes stay; each is paused and set to t, so a frame
+  // does not depend on the wall clock. (Transitions are off in the scene's CSS.)
+  function syncAnimations(t) {
+    for (const a of document.getAnimations()) { a.pause(); a.currentTime = t * 1000; }
+  }
+
+  // ---------- Feed items ----------
+  // An item grows to its natural height and fades in over `dur` from `at`;
+  // before that it takes no space. From `until` it shrinks away over `out`.
+  function grow(el, t, at, dur = .45, until = Infinity, out = 0) {
+    if (t < at || t >= until + out) { el.style.display = 'none'; return 0; }
+    el.style.display = '';
+    const p = t >= until ? 1 - ease((t - until) / out) : easeOut((t - at) / dur);
+    if (p >= 1) { el.style.height = ''; el.style.opacity = ''; el.style.transform = ''; el.style.overflow = ''; return 1; }
+    el.style.overflow = 'hidden';
+    el.style.height = '';
+    const h = el.scrollHeight;
+    el.style.height = `${h * p}px`;
+    el.style.opacity = clamp(p * 1.4);
+    el.style.transform = `translateY(${(1 - p) * 10}px)`;
+    return p;
+  }
+  // A feed that follows its end, as a chat does when the reader is there.
+  function follow(view, feed) {
+    feed.style.transform = '';
+    const over = feed.offsetHeight - view.clientHeight;
+    feed.style.transform = over > 0 ? `translateY(${-over}px)` : '';
+    return Math.max(0, over);
+  }
+
+  // ---------- Clock ----------
+  // keys: [[t, 'hh:mm'], ...]; minutes interpolate between keys.
+  const mins = (s) => { const [h, m] = s.split(':').map(Number); return h * 60 + m; };
+  const hhmm = (n) => `${String(Math.floor(n / 60)).padStart(2, '0')}:${String(Math.floor(n % 60)).padStart(2, '0')}`;
+  function clock(t, keys) {
+    if (t <= keys[0][0]) return keys[0][1];
+    for (let i = 1; i < keys.length; i++) {
+      const [t1, c1] = keys[i], [t0, c0] = keys[i - 1];
+      if (t < t1) return hhmm(lerp(mins(c0), mins(c1), ease((t - t0) / (t1 - t0))));
+    }
+    return keys[keys.length - 1][1];
+  }
+
+  // ---------- The pointer ----------
+  // Viewers follow a video through the pointer: without it presses read as
+  // things happening by themselves. path: [[t, x, y, click?]] in world
+  // coordinates; x and y may be functions, measured each frame, so the pointer
+  // stays on its target when the layout moves. It eases between points, rings
+  // where it clicks, and keeps one size at any zoom (scaled by 1 / zoom).
+  // show: [from, to] or a list of them.
+  const ARROW = '<svg viewBox="0 0 24 24"><path d="M5 3l14 8-6.2 1.6L10 19z" fill="#111" stroke="#fff" stroke-width="1.6" stroke-linejoin="round"/></svg>';
+  function cursor(t, path, show = [0, Infinity]) {
+    let c = document.getElementById('cursor');
+    if (!c) { c = document.createElement('div'); c.id = 'cursor'; c.innerHTML = `<span class="ring"></span>${ARROW}`; world().appendChild(c); }
+    const pts = path.map(([pt, x, y, click]) => [pt, typeof x === 'function' ? x() : x, typeof y === 'function' ? y() : y, click]);
+    let i = 0; pts.forEach((p, k) => { if (t >= p[0]) i = k; });
+    const a = pts[i], b = pts[i + 1];
+    let x = a[1], y = a[2];
+    if (b) { const p = ease(prog(t, a[0], b[0])); x = lerp(a[1], b[1], p); y = lerp(a[2], b[2], p); }
+    const s = 1 / (window.__cam?.s ?? 1) * 1.25;
+    c.style.transform = `translate(${x}px, ${y}px) scale(${s})`;
+    const shows = Array.isArray(show[0]) ? show : [show];
+    c.style.opacity = Math.max(0, ...shows.map(([a, b]) => win(t, a, b, .25)));
+    const clickT = pts.filter((p) => p[3] && p[0] <= t).pop()?.[0];
+    const r = c.querySelector('.ring'), k = clickT == null ? 1 : prog(t, clickT, clickT + .45);
+    r.style.opacity = clickT == null ? 0 : (1 - k) * .9;
+    r.style.transform = `scale(${.6 + k * .9})`;
+  }
+  // A point on an element for cursor(): fx, fy are fractions of its box.
+  const at = (el, fx = .5, fy = .5) => { const e = () => (typeof el === 'function' ? el() : el); return [() => W(e()).x + W(e()).w * fx, () => W(e()).y + W(e()).h * fy]; };
+
+  // ---------- Caption band ----------
+  // captions: [[start, end, html]], one at a time, fading over CAPTION_FADE.
+  // Publish them as window.CAPTIONS so check-captions.mjs can hold each to its
+  // reading time.
+  const CAPTION_FADE = .2;
+  window.CAPTION_FADE = CAPTION_FADE;
+  function captionBand(t, captions) {
+    let c = document.getElementById('caption');
+    if (!c) { c = document.createElement('div'); c.id = 'caption'; document.getElementById('stage').appendChild(c); }
+    const cp = captions.find(([a, b]) => t >= a && t < b);
+    if (cp && c.dataset.k !== String(cp[0])) { c.innerHTML = cp[2]; c.dataset.k = String(cp[0]); }
+    c.style.opacity = cp ? win(t, cp[0], cp[1], CAPTION_FADE) : 0;
+  }
+
+  window.K = { clamp, ease, easeOut, soft, lerp, win, prog, typed, $, $$, W, pad, union, fit, shots, camera, applyCamera, syncAnimations, grow, follow, mins, clock, cursor, at, captionBand };
+})();
+</script>
+<script>
+// ---------- Timeline ----------
+// A command shows first and its result about a second later, so the
+// viewer sees what the agent ran before what came of it.
+const T = {
+  type0: [0.6, 1.9], send0: 2.2,
+  fetch: 3.0, bankCmd: 3.8, bankIn: 4.8, rcpt: [5.4, 8.6], trip: 9.0,
+  miss: 10.4, press: 11.1, drop: 12.6, type1: [12.7, 13.1], send1: 13.4, found: 14.3,
+  claim: 15.2, claimCard: 16.4,
+  ask1: 21.4, type2: [23.2, 23.7], send2: 23.9, sealed: 24.8, stamp1: 25.3,
+  close: 28.0, ask2: 29.1, type3: [30.4, 30.8], send3: 31.0, closed: 31.8, stamp2: 32.2,
+  vat: 34.2, ask3: 35.3, type4: [36.6, 37.0], send4: 37.2, filed: 38.2, stamp3: 38.7,
+  ir: 40.2, ask4: 41.3, type5: [42.6, 43.0], send5: 43.2, irfiled: 44.2, stamp4: 44.7,
+  pay: 46.4, payPress: 49.2,
+  endIn: 51.6, reset: 55.8, end: 57.0,
+};
+// The page's copy has no end card: the page gives the title (scene-sivu.html).
+if (window.NO_ENDCARD) { T.reset = T.endIn; T.end = T.endIn + 1.2; }
+const DURATION = T.end;
+const SEGMENTS = [
+  { id: 'prompt', label: 'Kehote', start: 0, end: T.fetch },
+  { id: 'fetch', label: 'Aineisto', start: T.fetch, end: T.miss },
+  { id: 'missing', label: 'Puuttuva kuitti', start: T.miss, end: T.claim },
+  { id: 'claim', label: 'Kululasku', start: T.claim, end: T.ask1 },
+  { id: 'seal', label: 'Hyväksyntä', start: T.ask1, end: T.close },
+  { id: 'close', label: 'Sulku', start: T.close, end: T.vat },
+  { id: 'vat', label: 'ALV', start: T.vat, end: T.ir },
+  { id: 'ir', label: 'Tulorekisteri', start: T.ir, end: T.pay },
+  { id: 'pay', label: 'Maksut', start: T.pay, end: T.endIn },
+  { id: 'end', label: 'Loppu', start: T.endIn, end: T.end },
+];
+const CAPTIONS = [
+  [0.1, 4.6, 'Yksi lause riittää alkuun.'],
+  [4.8, 10.1, 'Agentti hakee tiliotteen, kuitit ja matkat.'],
+  [10.4, 15.0, 'Puuttuvan kuitin se kysyy sinulta.'],
+  [15.2, 21.0, 'Kululaskun korvaukset laskee ohjelma.'],
+  [21.4, 27.6, 'Hyväksyt tositteet ja kululaskun, ja ne sinetöidään.'],
+  [28.0, 33.8, 'Kun saldo täsmää, kuukausi suljetaan.'],
+  [34.2, 39.8, 'ALV-ilmoitus lähtee, kun hyväksyt.'],
+  [40.2, 46.0, 'Tulorekisteri-ilmoitus samoin.'],
+  [46.4, 51.2, 'Maksut vahvistat itse pankissa.'],
+];
+window.CAPTIONS = CAPTIONS;
+
+// ---------- The conversation: [time, kind, html] ----------
+// aggountant lines: command names as in the guide; output lines in the format
+// of a real 0.3.0 run, with the fictional month's figures (storyboard.md).
+const FEED = [
+  [T.send0, 'you', 'Tee maaliskuun kirjanpito.'],
+  [T.fetch, 'agent', 'Haen aineiston.'],
+  [T.bankCmd, 'tool', '<span class="cmd">aggountant import camt parse --file tiliote-2026-03.xml</span>'],
+  [T.trip - .6, 'agent', 'Sähköpostista 20 kuittia, tuntikirjanpidosta yksi matka.'],
+  [T.miss, 'agent', 'Puuttuu yksi kuitti: 12.3. ohjelmistolisenssi 124,00 €.'],
+  [T.send1, 'you', '<span class="file">lisenssi-maaliskuu.pdf</span> Tässä.'],
+  [T.found, 'agent', 'Kaikki 21 kuittia löytyivät.'],
+  [T.claim, 'tool', '<span class="cmd">aggountant claim compute &lt; matka-tampere.json</span>'],
+  [T.claimCard, 'agent', 'Kululasku: Tampereen matka 10.3., 255,93 €.'],
+  [T.ask1, 'agent', '38 tositetta ja kululasku valmiina. Hyväksytkö?'],
+  [T.send2, 'you', 'Hyväksyn.'],
+  [T.close, 'tool', '<span class="cmd">aggountant run start close-period --period 2026-03</span>'],
+  [T.ask2, 'agent', 'Pankkitili 12 480,15 € = tiliote. Suljetaanko maaliskuu?'],
+  [T.send3, 'you', 'Sulje.'],
+  [T.vat, 'tool', '<span class="cmd">aggountant file-vat preview --period 2026-03</span>'],
+  [T.ask3, 'agent', 'Maksettava ALV 1 342,60 €. Lähetänkö?'],
+  [T.send4, 'you', 'Lähetä.'],
+  [T.filed, 'agent', 'Verohallinto vastaanotti ilmoituksen.'],
+  [T.ir, 'tool', '<span class="cmd">aggountant file-wage preview</span>'],
+  [T.ask4, 'agent', 'Matkakorvaukset Tulorekisteriin, 243,53 €. Lähetänkö?'],
+  [T.send5, 'you', 'Lähetä.'],
+  [T.irfiled, 'agent', 'Tulorekisteri vastaanotti ilmoituksen.'],
+  [T.pay, 'agent', 'Maksut odottavat pankissa.'],
+];
+const feedEl = document.getElementById('feed');
+const msgEls = FEED.map(([, kind, html]) => {
+  const el = document.createElement(kind === 'tool' ? 'div' : 'p');
+  el.className = `msg ${kind}`; el.innerHTML = html; feedEl.appendChild(el); return el;
+});
+const TYPED = [
+  [T.type0, T.send0, () => K.typed('Tee maaliskuun kirjanpito.', tt, ...T.type0)],
+  [[T.drop, T.drop], T.send1, () => '<span class="file">lisenssi-maaliskuu.pdf</span> ' + K.typed('Tässä.', tt, ...T.type1)],
+  [T.type2, T.send2, () => K.typed('Hyväksyn.', tt, ...T.type2)],
+  [T.type3, T.send3, () => K.typed('Sulje.', tt, ...T.type3)],
+  [T.type4, T.send4, () => K.typed('Lähetä.', tt, ...T.type4)],
+  [T.type5, T.send5, () => K.typed('Lähetä.', tt, ...T.type5)],
+];
+let tt = 0;
+
+// ---------- Desk cards: [element, in, out] ----------
+const { $ } = K;
+const CARDS = [
+  ['#c-leaf', -1, T.bankIn],
+  ['#c-bank', T.bankIn, T.claimCard],
+  ['#c-claim', T.claimCard, T.ask1],
+  ['#c-voucher', T.ask1, T.ask2],
+  ['#c-month', T.ask2, T.ask3],
+  ['#c-vat', T.ask3, T.ask4],
+  ['#c-ir', T.ask4, T.pay],
+  ['#c-pay', T.pay, T.reset],
+].map(([s, a, b]) => [$(s), a, b]);
+// A card rises in and lifts away; the next arrives as the last leaves.
+function card(el, t, a, b) {
+  const pin = a < 0 ? 1 : K.easeOut(K.prog(t, a, a + .55));
+  const pout = K.ease(K.prog(t, b, b + .4));
+  el.style.opacity = Math.min(pin, 1 - pout);
+  el.style.transform = `translateY(${(1 - pin) * 26 - pout * 26}px)`;
+}
+function stamp(el, t, at) {
+  const p = K.prog(t, at, at + .35);
+  el.style.opacity = K.easeOut(p) * .85;
+  el.style.transform = `rotate(-8deg) scale(${1.25 - .25 * K.easeOut(p)})`;
+}
+
+const desk = () => $('.desk'), view = $('.view'), input = $('#input'), typedEl = $('#typed'), chip = $('#chip');
+const S = K.shots(desk);
+const SHOTS = { wide: () => S.wide() };
+const CAMERA = [[0, 0, 'wide']];
+
+function seek(t) {
+  tt = t;
+  const back = K.prog(t, T.reset, T.reset + 1.0), out = 1 - back;
+  FEED.forEach(([at], i) => K.grow(msgEls[i], t, at));
+  feedEl.style.opacity = out;
+
+  const typed = TYPED.find(([[a], send]) => t >= a && t < send);
+  const line = typed ? typed[2]() : '';
+  if (typedEl.innerHTML !== line) typedEl.innerHTML = line;
+
+  CARDS.forEach(([el, a, b]) => card(el, t, a, b));
+  // The leaf comes back for the loop.
+  const leaf = CARDS[0][0];
+  leaf.style.opacity = Math.max(+leaf.style.opacity, K.easeOut(K.prog(t, T.reset + .3, T.reset + 1.0)));
+  if (t >= T.reset) leaf.style.transform = '';
+
+  // The missing row: red from the question, green once the receipt is in.
+  const row = $('#row-miss');
+  row.className = t >= T.found ? 'found' : t >= T.miss ? 'miss' : '';
+  // The voucher pile behind the sealed voucher.
+  const vIn = Math.min(K.easeOut(K.prog(t, T.ask1, T.ask1 + .55)), 1 - K.ease(K.prog(t, T.ask2, T.ask2 + .4)));
+  const vh = $('#c-voucher').offsetHeight + 'px'; $('#pile1').style.height = vh; $('#pile2').style.height = vh;
+  $('#pile1').style.opacity = vIn; $('#pile1').style.transform = `translate(10px, 10px) rotate(.8deg)`;
+  $('#pile2').style.opacity = vIn; $('#pile2').style.transform = `translate(20px, 20px) rotate(1.6deg)`;
+  $('#v-you').style.opacity = K.easeOut(K.prog(t, T.sealed, T.sealed + .4));
+  stamp($('#s-voucher'), t, T.stamp1);
+  stamp($('#s-month'), t, T.stamp2);
+  stamp($('#s-vat'), t, T.stamp3);
+  stamp($('#s-ir'), t, T.stamp4);
+  // Bank: the confirm button is pressed, the rows tick.
+  $('#pay-btn').classList.toggle('press', t >= T.payPress - .25 && t < T.payPress + .1);
+  document.querySelectorAll('#c-pay .check').forEach((c, i) => { c.style.opacity = K.easeOut(K.prog(t, T.payPress + .2 + i * .25, T.payPress + .5 + i * .25)); });
+
+  // Tray: what has been gathered.
+  const tray = [[$('#t-bank'), T.bankIn + .3], [$('#t-rcpt'), T.rcpt[0]], [$('#t-trip'), T.trip]];
+  tray.forEach(([el, at]) => { el.style.opacity = K.easeOut(K.prog(t, at, at + .4)) * out; });
+  const n = t >= T.found ? 21 : Math.round(20 * K.prog(t, ...T.rcpt));
+  $('#t-rcpt-n').textContent = `${n}/21`;
+  $('#t-rcpt-n').style.color = t >= T.miss && t < T.found ? 'var(--agg-margin)' : t >= T.found ? 'var(--agg-seal)' : '';
+
+  $('#clock').textContent = K.clock(t, [[0, '09:05'], [T.miss, '09:12'], [T.ask1, '09:20'], [T.ask2, '09:48'], [T.ask3, '09:50'], [T.ask4, '09:51'], [T.pay, '09:53'], [T.reset, '09:53'], [T.reset + .01, '09:05']]);
+
+  K.applyCamera(K.camera(SHOTS, CAMERA, t, DURATION));
+
+  // Pointer: drag the missing receipt in from outside, later press Vahvista.
+  const from = [() => K.W(desk()).w + 40, () => 520];
+  const to = K.at(input, .3, .5), btn = K.at($('#pay-btn'));
+  K.cursor(t, [
+    [T.press - .6, () => K.W(desk()).w + 80, () => 560], [T.press, ...from, true], [T.drop, ...to], [T.drop + .5, ...K.at(input, .34, .9)],
+    [T.payPress - 1.6, () => K.W(desk()).w + 60, () => 620], [T.payPress - .25, ...btn], [T.payPress, ...btn, true], [T.payPress + .9, ...K.at($('#pay-btn'), 1.6, 1.8)],
+  ], [[T.press - .6, T.drop + .7], [T.payPress - 1.4, T.payPress + 1.3]]);
+  const e = K.ease(K.prog(t, T.press, T.drop));   // the same ease as the pointer, so the file stays under it
+  // The chip sits in .desk, the pointer in #world: subtract the desk's offset.
+  const dk = K.W(desk());
+  chip.style.transform = `translate(${K.lerp(from[0](), to[0](), e) + 18 - dk.x}px, ${K.lerp(from[1](), to[1](), e) + 18 - dk.y}px)`;
+  chip.style.opacity = t > T.press + .1 && t < T.drop ? K.win(t, T.press + .1, T.drop, .15) : 0;
+
+  // End card: rises over everything, then fades away into frame 0.
+  const ec = $('#endcard');
+  ec.style.opacity = window.NO_ENDCARD ? 0 : Math.min(K.easeOut(K.prog(t, T.endIn, T.endIn + .6)), 1 - K.ease(K.prog(t, T.reset + .2, T.end)));
+  $('#mins').style.opacity = K.easeOut(K.prog(t, T.endIn + .8, T.endIn + 1.3));
+
+  K.captionBand(t, CAPTIONS);
+}
+
+window.DURATION = DURATION;
+window.SEGMENTS = SEGMENTS;
+window.FPS = 60;
+window.seek = seek;
+window.inspect = () => [`Camera: shot "${window.__cam.shot}" at zoom ${window.__cam.s.toFixed(2)}`];
+window.ready = document.fonts.ready.then(() => seek(0));
+</script>
+<style>html, body { width: 100%; height: 100%; } #stage { transform-origin: 0 0; }</style><script>
+// The 1920x1080 stage scales to whatever box the file is shown in, so a page
+// can size its iframe freely (16:9).
+const fitStage = () => { const k = Math.min(innerWidth / 1920, innerHeight / 1080); document.getElementById('stage').style.transform = 'scale(' + k + ')'; };
+addEventListener('resize', fitStage); fitStage();
+// It plays by itself in a loop wherever it is shown, also inside an iframe
+// such as an app's preview card, until a host takes it over: ?host=1 in the
+// address, a postMessage {scenecast: 'host'}, or the host calling seek(t)
+// itself. Under reduced motion it holds the poster frame and stays still.
+//
+// A host without same-origin access (sandbox="allow-scripts") controls the
+// loop with postMessage:
+//   {scenecast: 'pause'}  holds the current frame
+//   {scenecast: 'play'}   continues from that frame (also after reduced
+//                         motion's poster: the person asked for it)
+//   {scenecast: 'state'}  asks for the state
+//   {scenecast: 'theme', theme: <name>}
+//                         redraws the moment shown in that theme, playing or
+//                         not, without reloading (a file packed with --themes)
+// After each of these the scene answers the sender with
+//   {scenecast: 'state', playing: <boolean>, t: <seconds>, duration: <seconds>,
+//    theme: <name>, themes: [<names>]}
+// (theme and themes only in a file packed with --themes). A hosted scene
+// (taken over as above) ignores pause and play and answers playing: false; it
+// still changes theme. ?theme=<name> in the address picks the first theme.
+(() => {
+  const seekScene = window.seek;
+  let shown = 0;
+  const draw = (at) => { shown = at; seekScene(at); };
+  let hosted = new URLSearchParams(location.search).get('host') === '1';
+  // The scene's own first draw (seek(0) in ready) goes through the global
+  // binding too, so only calls after ready count as a host's.
+  let armed = false;
+  window.seek = (at) => { if (armed) hosted = true; draw(at); };
+  const THEMES = [];
+  let theme = THEMES[0];
+  const setTheme = (name) => {
+    if (!THEMES.includes(name)) return false;
+    theme = name;
+    if (typeof window.setTheme === 'function') window.setTheme(name);
+    else document.documentElement.setAttribute('data-theme', name);
+    return true;
+  };
+  // Before the first frame, so a reader of the other theme sees no flash of this one.
+  if (THEMES.length) setTheme(new URLSearchParams(location.search).get('theme') || THEMES[0]);
+  let playing = false, t = 0, from = 0, frame = 0;
+  const tick = (now) => {
+    if (!playing || hosted) { playing = false; return; }
+    t = Math.max(0, (now - from) / 1000) % DURATION;
+    draw(t);
+    frame = requestAnimationFrame(tick);
+  };
+  const play = () => { if (playing || hosted) return; playing = true; from = performance.now() - t * 1000; frame = requestAnimationFrame(tick); };
+  const pause = () => { playing = false; cancelAnimationFrame(frame); };
+  const tell = (to) => to && to.postMessage({ scenecast: 'state', playing: playing && !hosted, t: Math.round((hosted ? shown : t) * 1000) / 1000, duration: DURATION, ...(THEMES.length ? { theme, themes: THEMES } : {}) }, '*');
+  const act = (m, data) => {
+    if (m === 'pause') pause();
+    if (m === 'play') play();
+    // The moment on screen is drawn again in the new theme; a playing scene
+    // draws its next frame in it anyway.
+    if (m === 'theme' && setTheme(data.theme) && !playing) draw(shown);
+  };
+  const queue = [];
+  addEventListener('message', (e) => {
+    const m = e.data && e.data.scenecast;
+    if (m === 'host') { hosted = true; pause(); return; }
+    if (m !== 'pause' && m !== 'play' && m !== 'state' && !(m === 'theme' && THEMES.length)) return;
+    if (!armed) { queue.push([m, e.data, e.source]); return; }
+    act(m, e.data);
+    tell(e.source);
+  });
+  window.ready.then(() => {
+    armed = true;
+    if (!hosted) {
+      if (matchMedia('(prefers-reduced-motion: reduce)').matches) { t = 26; draw(t); }
+      else play();
+    }
+    // Messages that came before the scene was ready, in order.
+    for (const [m, data, src] of queue) { act(m, data); tell(src); }
+  });
+})();
+</script>
+</body>
+</html>
