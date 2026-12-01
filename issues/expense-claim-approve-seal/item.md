@@ -1,6 +1,6 @@
 ---
 created: 2026-11-24
-updated: 2026-11-28
+updated: 2026-12-01
 type: feature
 status: open
 priority: normal
@@ -155,3 +155,7 @@ ADR-12 (`docs/site/adr-12-open-items.md`, Proposed 2026-11-28) decides generic o
 7. The existing acceptance criterion (a home without claims gets only empty tables and identical command outputs on the migrated and unmigrated copies) covers the new tables too.
 
 Nothing else from ADR-12 belongs here: settlement writes are `expense-claim-payment-matching`, schedule facts `expense-claim-payment-schedule`.
+
+### 2026-12-01T21:05:36Z · @worker
+
+ADR-12 was rewritten on 2026-12-01 as the general open-item model (the product owner's decision is on `open-items-model`). The migration contents in the note of 2026-11-28 stand. Two corrections: (1) the kinds are expense claim, sales invoice, purchase invoice, tax and advance; `advance` (a travel advance, a prepayment, an overpayment, a part paid ahead) replaces `claimant_receivable` in the reserved names, and the code name is still this slice's. (2) Item 6: the rule's proposed wording is now in ADR-12 section 2 and changed slightly; take it from the ADR as accepted.

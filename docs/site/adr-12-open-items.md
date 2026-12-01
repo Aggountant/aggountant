@@ -1,364 +1,323 @@
-# ADR-12 — Open items: what is still owed is derived from sealed postings and settlement links, never kept as a ledger
+# ADR-12 — Open items: what is owed to or by the company is derived from sealed postings and settlement links
 
 - **Status:** Proposed
-- **Date:** 2026-11-28
+- **Date:** 2026-11-28, rewritten 2026-12-01
 - **Authors:** technical-decision worker for issue `open-items-model`
   (taskfleet run `01m8gcdm7et7akjt1egj1dcmdm`), from research kept outside
-  this repository; the review and its assessment are in
-  `issues/open-items-model/`. Decider: Jari Mustonen.
-- **Refines:** [ADR-11](adr-11-expense-claim) (section 6: the claim's
-  settlement link becomes kind-agnostic; section 8: a scheduled payment is an
-  outside fact that refines a state and drives none of its own).
+  this repository. Rewritten as the general model after the product owner's
+  decision of 2026-12-01 by spinoff run `01m8spgqadj0nj4xva4bdv7c15`. Both
+  reviews and their assessments are in `issues/open-items-model/`. Decider:
+  Jari Mustonen.
+- **Refines:** [ADR-11](adr-11-expense-claim), section 6: the claim's
+  settlement link is the general one, and a scheduled payment is an outside
+  fact as section 8 describes.
 
 ---
 
 ## Context
 
-Between period closes aggountant cannot say what is still open. A production
-deployment reported the case that matters: sales invoices and expense-claim
-payments are made in the bank's own tools, so the books learn about them only
-at the month close, from the statement. A claim approved mid-month and
-scheduled for payment in the bank looked unpaid at the close and was nearly
-paid a second time.
+A production deployment makes its sales invoices and expense-claim payments
+in the bank's own tools, so the books learn of them at the month close, from
+the statement. A claim approved mid-month and scheduled for payment in the bank looked
+unpaid at the close and was nearly paid a second time.
 
-Three facts shape the answer.
-
-- **A bank statement carries only booked transactions.** The Finnish
-  statement guide says camt.053 and camt.054 "may only include BOOK
-  transactions"; pending ones (PDNG) can appear only in the camt.052 account
-  report, and banks differ in what they put there
-  ([Finanssiala, ISO 20022 Account Statement Guide 2020](https://www.finanssiala.fi/wp-content/uploads/2021/03/ISO-20022-Account-Statement-Guide-2020.pdf)).
-  A scheduled payment is therefore invisible to the import until it is paid.
-- **A payment proposal is not a voucher.** KILA's general guidance lists
-  "maksuliikenneohjelmiston maksuehdotukset, maksuluettelot yms. erittelyt"
-  among documents that are not vouchers in the sense of the Accounting Act,
-  unless they carry required information found in no voucher, attachment or
-  correspondence
-  ([KILA, yleisohje kirjanpidon menetelmistä ja aineistoista 20.4.2021](https://kirjanpitolautakunta.fi/documents/8208007/11087193/final%202021-04-20%20KILA-menetelm%C3%A4ohje.pdf/9db9c781-f4e0-957e-508e-7500451bae46?t=1619681624950),
-  5.7). A scheduled payment can be recorded as a dated fact, never booked.
-- **The law asks for no receivables ledger.** A sub-ledger (osakirjanpito) is
-  one from which the general ledger receives totals
+- **A statement shows only what has happened.** camt.053 and camt.054 carry
+  only booked transactions; pending ones appear, if at all, in a
+  bank-specific camt.052 report
+  ([Finanssiala, Account Statement Guide 2020](https://www.finanssiala.fi/wp-content/uploads/2021/03/ISO-20022-Account-Statement-Guide-2020.pdf)).
+- **A payment schedule is not a voucher.** KILA's general guidance excludes
+  payment proposals and payment lists from vouchers, unless they carry
+  required information found in no voucher, attachment or correspondence
+  ([KILA 20.4.2021](https://kirjanpitolautakunta.fi/documents/8208007/11087193/final%202021-04-20%20KILA-menetelm%C3%A4ohje.pdf/9db9c781-f4e0-957e-508e-7500451bae46?t=1619681624950),
+  5.7).
+- **The law asks for no receivables ledger.** A sub-ledger is a system from
+  which the general ledger receives totals
   ([KPL 2:2.3](https://www.finlex.fi/fi/lainsaadanto/1997/1336#chp_2__sec_2));
-  KILA adds that a system whose items reach the general ledger one entry at a
-  time is "pääkirjanpidon osa-alue", not a sub-ledger (1.4.1). Payables and
-  receivables must be continuously ascertainable when books are kept on a
-  payment basis during the year
-  ([KPL 2:3](https://www.finlex.fi/fi/lainsaadanto/1997/1336#chp_2__sec_3)),
-  which nothing requires to happen inside the bookkeeping program.
+  one whose items reach the general ledger entry by entry is part of the
+  general ledger (KILA 1.4.1).
 
-In the product, `crates/AGENTS.md` keeps sales and purchases as vouchers and
-puts invoicing, receivables and payables ledgers, collection and payment
-batches out of scope. ADR-11 already derives what a claim is owed from links
-between its vouchers. What it does not yet say is where those links live,
-whether they are claim-specific, and how a scheduled payment is recorded.
-That has to be settled before `expense-claim-approve-seal` runs: it makes the
-claim's only allowed fiscal-store migration, and claim-specific tables would
-force a second, data-copying migration over production homes when sales and
-purchase invoices follow.
+`expense-claim-approve-seal` makes the one fiscal-store migration allowed
+for claim links, so where the links live is settled before it runs.
+
+### What the product owner decided on 2026-12-01
+
+The open item is a general concept: any receivable or payable that arises
+from a sealed posting and is settled by a link. Sales invoices, purchase
+invoices, expense claims, taxes and advances are kinds of it, and the
+expense claim is only the first to use it. The product keeps no receivables
+ledger (no stored balance or state for an invoice), does not invoice, does
+not collect and does not initiate payments.
 
 ## Decision
 
-### 1. An open item is derived, never stored as a balance
+### 1. An open item
 
-An **open item** is a sealed payable or receivable posting that a later
-posting has not yet fully settled: an approved expense claim, and later an
-issued sales invoice, a purchase invoice or a declared tax. Its outstanding
-amount is computed every time from the postings that create it and the
-settlement links against it, read as known at a given moment. No balance,
-"paid" flag or status is stored anywhere. This is the same rule ADR-11 set
-for claims, extended to every kind.
+An **open item** is a receivable or a payable that sealed postings created
+and later postings have not fully settled. It has three parts:
 
-Each item is still a voucher of its own in the general ledger, so in KILA's
-terms the open-item view is a part of the general ledger, not a sub-ledger.
+- **Origin:** one or more sealed postings on a receivable or payable account.
+- **Identity:** what tells this item from the others on the same account.
+- **Settlement:** links from the item to the sealed postings that pay it,
+  offset it or write it off, each with the amount it settles.
 
-The rule in `crates/AGENTS.md` keeps its content and gets a wording that no
-longer reads as forbidding the view. Proposed text, written into
-`crates/AGENTS.md` by the slice that creates the tables:
+The open amount is the origin postings less the linked settlements, computed
+every time it is asked. Nothing stores a balance, a paid flag or a status,
+because a stored one can drift from the vouchers. This is ADR-11's rule for
+claims, made general.
+
+| Kind | Arises from | Identified by | Settled by |
+|---|---|---|---|
+| Expense claim | the approved claim's payable postings | the claim | bank payment, offset, payment from another account |
+| Sales invoice | the invoice voucher's receivable posting | invoice number, payment reference, due date, counterparty, source system | bank payment, credit note, credit loss |
+| Purchase invoice | the invoice voucher's payable posting | supplier's invoice number and reference, due date, counterparty | bank payment, credit note |
+| Tax | the payable posting of a declared tax | tax type and period | payment to the tax account, refund used |
+| Advance | money paid or received ahead of what it settles: a travel advance, a customer's prepayment, an overpayment | counterparty and the item it relates to | offset against that item, return |
+
+The link is the same for every kind: this sealed posting settles this amount
+of this item. A kind adds only how its items get their identity and which
+account they sit on. An offset voucher settles two items, such as a claim
+against a travel advance. Every item is still its own voucher, so in KILA's
+terms this is part of the general ledger, not a sub-ledger.
+
+### 2. What stays out, and the rule's wording
+
+aggountant does not make or send invoices, send reminders, collect debts or
+initiate payments. Those belong to the systems where invoices are issued and
+money leaves. It stores no state for an item, closes no item from a schedule
+or an outside system's status, and mirrors no outside invoice list: each
+would be a second truth that drifts from the vouchers. An open item never
+blocks a close, because ADR-11 refused to hold the close hostage to someone
+else's payment.
+
+Proposed text for `crates/AGENTS.md`, replacing the current rule:
 
 > **Vouchers, not ledgers of receivables.** Sales and purchases are recorded
 > as vouchers. aggountant keeps no receivables or payables ledger of its own:
-> what is still owed is derived each time from sealed postings and the
-> settlement links between them, and no balance, paid flag or status is
-> stored. Invoicing, dunning and debt collection, and initiating payments or
-> payment batches are out of scope: they belong to the systems where invoices
-> are issued and payments leave.
+> what is open and what is paid is derived each time from sealed postings and
+> the settlement links between them, and no balance, paid flag or status is
+> stored for an invoice or any other item. Invoicing, reminders and debt
+> collection, and initiating payments or payment batches are out of scope:
+> they belong to the systems where invoices are issued and payments leave.
 
-### 2. Identity and links live in the fiscal store, outside the hash chain
+### 3. Identity and links live beside the vouchers
 
-The identity of an item and its links are append-only tables in the fiscal
-store, beside the vouchers and outside their hash preimage, as the bank
-transaction's identity (`bank_event`) already is. They cannot go inside the
-voucher: a sealed voucher never changes, so nothing could be attached to an
-old one, and the settlement link only exists once the payment is sealed. The
-voucher's `natural_key` is not the identity either: it is one per voucher, its
-format is free, it cannot be given afterwards or corrected, and an item can
-span several vouchers.
+An item's identity, its origin postings, its settlements and dated facts
+about it are append-only tables in the fiscal store, outside the voucher
+hash, like the bank transaction's identity. They cannot live in the voucher:
+a sealed voucher never changes, and a settlement exists only after the
+payment is sealed. `natural_key` is not the identity: it is the idempotency
+key, cannot be corrected, and one item can span several vouchers.
 
-Four tables, kind-agnostic. Column names are the implementing slice's.
+The tables are the same for every kind, and `expense-claim-approve-seal`
+creates them empty in its one migration. Later kinds need no migration.
 
-| Table | One row says |
-|---|---|
-| **open item** | an item exists: a program-assigned opaque id, its kind (`expense_claim` now; `sales_invoice`, `purchase_invoice`, `tax`, `claimant_receivable` reserved), the kind's own key unique within the kind (a claim's `claim_id`), and identifiers (payment reference in its own indexed column; invoice number, due date, source system and its reference) |
-| **item origin** | this sealed posting, named by voucher number and posting index, creates or changes the item |
-| **item settlement** | this sealed posting settles this amount of the item, with a kind (`bank`, `offset`, `other_account`, `credit_note`, `credit_loss`) and its evidence (bank event key, reference read, evidence hash) |
-| **item fact** | a dated outside fact about the item; the first kind is `payment_scheduled` (section 4) |
+The settled amount is stored on the link, because one transfer can pay two
+items and the split cannot be recovered afterwards. It is an allocation
+decided once, not a balance. A wrong row is corrected by a new row that
+supersedes or retracts it, with a reason. The tables change no reported
+figure, so they are not hash-chained; a verify command checks them against
+the postings they name.
 
-The settled amount is stored because one transfer can pay two items and the
-split cannot be recovered afterwards; it is an allocation decided once, not a
-balance. A write is refused when the allocations against one posting would
-exceed it. An offset voucher settles both sides through two rows: the claim
-through its payable posting, a receivable item (a travel advance, an
-overpayment) through its receivable posting.
+Giving an already sealed voucher an identity, or linking an already sealed
+payment, writes rows that point at it and seals nothing.
 
-Kinds and codes are checked by the program, not by a `CHECK` constraint, so a
-new kind needs no table rebuild. The opaque id keeps whatever the kind's own
-key contains (a claim id built from an `employee_id`) out of the other tables.
+### 4. An invoice made in another system
 
-Every row carries when it was recorded and by whom. A row is corrected only
-by a new row that names the row it supersedes (unique) and a reason, or by a
-retraction, as in the claimant workplace register. Triggers keep the tables
-append-only.
+An invoice made in the bank's invoicing tool is a voucher as it stands, when
+it shows what the law requires (KILA 5.1). It becomes an open item when its
+voucher is sealed with a receivable posting and an identity: the source
+system, the invoice number, the payment reference, the due date and the
+counterparty. The statement carries the reference; the invoicing tool and
+the customer use the invoice number.
 
-The tables are not hash-chained. `adjustment_attribution` is chained because
-it moves figures between fiscal years; these tables change no reported
-figure, like `bank_event` and `idempotency`. Their integrity is checked by
-`claim verify` (later a generic verify): every named posting exists, is on the
-kind's role account, and no posting is over-allocated. `voucher verify` does
-not read them.
+The company chooses when to book. Entries may be made monthly, as long as
+authority reports can be made from up-to-date books and those responsible
+for the company's bookkeeping can fulfil their duty of supervision
+([KPL 2:4](https://www.finlex.fi/fi/lainsaadanto/1997/1336#chp_2__sec_4)).
+So the invoice is booked at the latest in the close of the period its VAT
+belongs to, and earlier when supervision needs it. Booked when sent, it is in the weekly view at once. Booked
+at the close, it is watched in the invoicing tool until then (open questions
+7 and 8).
 
-### 3. One kind-agnostic link from the first claim on
+If a payment is imported before its invoice is booked, the payment posting
+has nothing to link to. The invoice gets its identity later and the existing
+payment posting is linked then.
 
-`expense-claim-approve-seal` creates all four tables, empty, in its single
-fiscal migration, beside the claim's own version table. Approval writes the
-claim's open-item row (first version only) and one origin row per sealed
-payable posting in the seal transaction. A correction version adds its
-difference voucher's payable posting to the same item, so a claim stays one
-item across versions. The claim's own tables hold no payment, status or
-balance columns.
+"Paid" comes from the bank transaction, never from the invoicing tool's
+status. When the two lists differ, finding which is wrong is the monthly
+reconciliation KILA recommends between an invoicing system and the books
+(3.8).
 
-`natural_key` stays the idempotency key. A seal may build its key from the
-item (`claim:<id>:v<n>:<part>`), but no code reads an item out of a key: old
-vouchers with other key formats and vouchers attached later would be missed.
+### 5. A scheduled payment is a fact, for any payable
 
-Attaching an item to an already sealed voucher writes the same rows pointing
-at the existing voucher and posting, and seals nothing. That is how
-`expense-claim-legacy-migration` attaches earlier claim vouchers, and how a
-sales or purchase invoice booked by hand later gets its identity.
+A scheduled payment is a dated fact on a payable item: the payment date, its
+source, and optionally the amount and evidence. It records when it was
+recorded, so "what was known at the close" can be answered later. It books
+nothing, so recording, moving or cancelling it needs no open period. It
+never settles the item. Only a sealed posting does.
 
-There is one implementation, in `ledger`. Claim commands (`claim settle`,
-`claim status`, the schedule commands) are names over it for claims, so the
-skills and the guide speak of claims. A generic `open-item` command group is
-added only with the first non-claim kind.
-
-### 4. "Payment scheduled" is a fact with two times, not a state
-
-A scheduled payment is an `item fact` of kind `payment_scheduled`: the date
-the payment is scheduled for, when it was scheduled at the source if known,
-an optional amount (the whole outstanding amount when absent), the source
-(the user, or a named outside system and its reference; later possibly a
-bank report), and optional evidence. The row's own recording time is the
-second time, so "what was known when the month was closed" can be answered
-later.
-
-- A schedule cancelled at the bank is a new row superseding the old one and
-  marking it cancelled; it was true until then.
-- A schedule recorded wrong (wrong date, wrong claim) is superseded with the
-  right content and a reason, or retracted.
-- Recording, moving or cancelling a schedule needs no open period, because it
-  books nothing.
-
-The fact never settles an item; only a sealed posting does. It refines
-"Approved, unpaid" and drives no state of its own, as ADR-11 section 8 says of
-outside facts:
-
-- **Approved, payment scheduled for *D*:** a live schedule, and the company's
-  imported statements do not yet cover *D* plus the bank import's date
-  tolerance (`DATE_TOLERANCE_DAYS`, seven days). The claim is not on the
-  pay-now list, and the close warns with these words instead of "unpaid".
+- **Payment scheduled for *D*:** the item is not on the pay-now list, and the
+  close says "scheduled", not "unpaid".
 - **Scheduled payment not seen in the bank:** the imported statements cover
-  *D* plus the tolerance and no settlement exists. The claim does not return
-  to the pay-now list by itself: if the money left another way, that return
-  is exactly the double payment this ADR prevents. The state asks for a
-  decision and each answer is a command: import the missing statement, cancel
-  the schedule (back to unpaid), reschedule, or record the payment made
-  another way with its evidence.
+  *D* and the scheduled amount is still open. An earlier part payment or
+  credit note does not count as the scheduled payment. The item asks for a decision (import the
+  missing statement, cancel, reschedule, or record a payment made another
+  way). It does not return to the pay-now list by itself, because if the
+  money left another way, that return is the double payment this ADR
+  prevents.
 
 Staleness is measured against the coverage of imported statements, not the
-calendar. Measured by the calendar, the warning would fire at every close
-whose next statement is not yet in, and would stop meaning anything.
+calendar. A calendar measure would warn at every close whose next statement
+is not yet in, and the warning would stop meaning anything.
 
-The pay-now list is the claims in "Approved, unpaid" with no live schedule.
-Recording a payment made another way (`claim settle`) while a schedule is
-live succeeds but warns that the bank will still pay on *D* unless the
-schedule is cancelled there.
+An outside system's "payment sent" step is the same fact with that system as
+its source.
 
-The schedule is not part of the claim document or the approval: it is
-recorded after the seal.
+### 6. A second settlement is refused where it would be booked
 
-### 5. A second payment of a settled item is refused where it is booked
-
-A bank import resolution can say "this transaction settles items X and Y
-with amounts a and b". The outstanding amounts are recomputed inside the
-import's write transaction, under the same writer lock, before the links are
-written; the preview computes the same without writing. The check belongs in
-the transaction because two imports, or an import and `claim settle`, could
+When a bank import or a settle command links a payment to an item, the open
+amount is recomputed in the same write transaction. A settlement of an item
+with nothing open, or above what is open, refuses the batch. The refusal
+names the earlier settlement and the way forward: if the money really moved
+twice, book it as an advance, a receivable from the payee or a payable to
+the customer. The check belongs in the transaction because two writers could
 otherwise both see the item open.
 
-- A settlement of an item with nothing outstanding, or above what is
-  outstanding, refuses the whole batch, which is logged like any batch
-  conflict. Nothing is written.
-- The refusal names every live settlement of the item (voucher number, date,
-  amount, bank reference) and the next step: if the money really went twice,
-  book the transaction as a receivable from the payee.
-- Re-importing a transaction already booked with the same settlement is an
-  observation. A different settlement stops the batch; changing a link is a
-  correction (section 2), never a replay.
+The likelier double payment is a first payment booked as an ordinary posting
+on the item's account, without a link. The item then still looks unpaid.
+Open question 4 covers the import, and the close's balance check (section 8)
+catches the rest.
 
-The likelier double payment comes from a first payment that was never
-linked: booked as an ordinary posting on the claims payable account, the
-claim still looks unpaid and returns to the pay-now list. Whether the import
-stops on that is open question 7.
+### 7. References propose, a person or agent approves
 
-A wrong link is corrected by superseding it, and the books do not change,
-since both items are on the same account. If the wrong link already fed an
-Incomes Register payment date, the claim status shows the conflict and the
-report is corrected on `expense-claim-correction`'s path, never resent by
-itself. A posting on the wrong account is still fixed by a correction
-voucher; a link correction never replaces one.
+The bank import reads the structured creditor reference
+(`camt-creditor-reference`). The import preview proposes which open items a
+transaction settles: first by reference, then by amount, date and
+counterparty name. A proposal settles nothing. The resolution that the
+person or agent approves names the items and amounts.
 
-### 6. Companies without open items see nothing
+Nothing is matched silently, even on an exact reference: a customer can
+reuse an old reference or pay a different amount, a self-assessed tax
+reference does not identify the period, and a wrong link shows the wrong
+item as paid.
 
-The migration creates empty tables and changes no existing row. Where the
-bank import and the period and year closes would look at items, they first
-ask one indexed existence query and skip the rest when there are none; the
-import adds no second pass over the vouchers it already decodes. Every
-question and warning comes from an item the company itself created.
-Each slice carries a regression test on a synthetic home without items: the
-import, close and year-close previews are byte-identical to the build before
-it, and the migrated and unmigrated copies give the same outputs.
+### 8. What the weekly view and the close show
 
-### 7. Out of scope, by name
+**The weekly view** is one list derived from the books: each open item with
+its kind, counterparty, open amount, due date and days overdue, any schedule
+and its state, and the next command. It shows only what the books know, so
+it is as current as the statements imported and the invoices booked.
 
-Invoicing (drafting, numbering, sending), reminders, interest and debt
-collection; initiating payments or payment batches; a stored balance, paid
-flag or status; closing an item from a schedule or an outside system's
-status; settling an ambiguous match without a human approving it; driving a
-bank's or outside system's user interface; continuous mirroring of an outside
-invoice list; and an open item as an obligation that blocks a close. The
-first two are the outside systems' work, the next three would give the
-product a second truth that drifts from the vouchers, and the last would hold
-the close hostage to someone else's payment, which ADR-11 already rejected
-for claims.
+**The period close** warns about open items by kind: payables unpaid,
+scheduled or not seen in the bank, and receivables overdue. It also compares
+each receivable or payable account that holds identified items with the
+total open amount of those items, and names the postings no item or link
+accounts for. All of these are warnings. At the year end the same list is
+the breakdown of receivables and payables for the balance-sheet
+specifications.
 
-## Assumptions that depend on bank sources
+### 9. Companies without open items see nothing
 
-These are not yet checked against what banks and their AI connectors provide
-(follow-up research J2, not done). None changes the tables; each changes how
-much is automatic.
+The migration adds empty tables and changes no existing row. The bank import
+and the closes ask one indexed existence query and skip the rest when there
+are no items. Identity fields are optional, so a sales voucher without them
+is sealed as before. Every question and warning comes from an item the
+company created itself, and each slice proves it with a regression test on a
+home without items.
 
-- Scheduled payments do not reach aggountant from the bank, so the schedule
-  comes from the user or an agent reading the bank. If a connector exposes
-  them, the fact's source is that system and its read time.
-- Outgoing payments carry the payer's structured reference often enough to
-  recognise tax payments (read since `camt-creditor-reference`); matching claim payments
-  relies on amount, date and the counterparty name.
-- The statement gives the counterparty's name, not their account.
-- Importing a partial month and later the full month works with the bank's
-  exports, so statements can be imported weekly.
+### 10. Order of implementation, by kind
+
+Each issue owns its columns, codes and command names.
+
+1. **Expense claims.** Their migration creates the general tables, and the
+   observed near-double payment was a claim. `expense-claim-approve-seal`
+   (tables, item rows at approval, the rule's wording once accepted),
+   `expense-claim-status`, `expense-claim-payment-matching` (settlement and
+   the refusal), `expense-claim-payment-schedule` (the scheduled-payment
+   fact, general in the store and first used by claims) and
+   `open-item-link-correction`. The claim's correction, legacy-migration and
+   external-import issues use the same rows. The close's balance check
+   (`close-open-item-balance-check`) covers the claims account in this step,
+   because until then nothing notices a claim payment sealed by hand without
+   a link.
+2. **Sales and purchase invoices**, with the list of open items:
+   `invoice-open-items`.
+3. **Reference matching** in the bank import: `open-item-reference-matching`.
+4. **Taxes**, in `tax-account-rollforward`, so a declared tax is an item in
+   this list and that issue adds what items cannot show: the authority's
+   balance, interest and refunds used.
+5. **The close's balance check** for the remaining accounts, as each kind
+   arrives.
+
+## What depends on bank data not yet verified
+
+None of this has been checked against what banks and their AI connectors
+actually provide. No table depends on it; how much is automatic does.
+
+- Scheduled payments are assumed to come from the user or an agent reading
+  the bank. If a bank reports them, the fact's source becomes that system.
+- Reference matching helps as far as payments carry a structured reference.
+  Incoming invoice payments usually do; how often a given bank's export
+  preserves it is unverified.
+- A weekly view needs statements imported weekly. That a partial month can
+  be imported and the full month later is assumed from the bank's exports.
 
 ## Open questions for the product owner
 
-Each has a recommendation; none changes section 2's tables.
-
-1. **Scope.** This ADR decides the model for every kind. Should the first
-   version build only expense claims, with sales and purchase invoices as
-   later slices, or plan both now? *Recommendation:* claims first; the invoice
-   slices are filed but wait for this answer and question 2.
-2. **Where open sales invoices are watched weekly.** The bank's invoicing
-   tool, with aggountant reconciling at the close, or aggountant, which then
-   needs invoices booked when sent? *Recommendation:* the invoicing system
-   stays primary; aggountant supports both and shows only what the books know,
-   and a company that wants the weekly view in aggountant books invoices when
-   sent.
-3. **Evidence for a scheduled payment.** *Recommendation:* the source is
-   always recorded, evidence is optional. A wrong schedule turns into
-   "not seen in the bank" as soon as a statement covers its date, so
-   mandatory evidence adds work without adding protection.
-4. **Claim warnings in the close's approved content.** If they are, a
-   schedule recorded between the close preview and its approval needs a new
-   preview; if not, the approval does not bind what the approver was warned
-   about. *Recommendation:* include them, serialised only when present, so a
-   home without claims keeps the same content hash.
-5. **Partial payment in the first version.** A partial settlement link is
-   easy in the tables, but a claim paid in two parts gets two Incomes
-   Register payment dates, and no source says how its lines split between the
-   two reports. *Recommendation:* refuse the partial link with guidance, so
-   the statement can still be imported: book the paid part as a receivable
-   from the claimant, recorded as a `claimant_receivable` item that names the
-   claim (as in question 6), and offset it when the rest is paid, so the
-   offset date is the one payment date. While that receivable is open, the
-   claim's status and the pay-now list show the claim's outstanding amount
-   less the receivable, never the full amount; otherwise the part already
-   paid would be offered again. Partial links come with the travel-advance
-   slice.
-6. **Overpayment as a claim state.** *Recommendation:* yes. The second
-   payment, booked as a receivable from the claimant, becomes an item of kind
-   `claimant_receivable` that names the claim, and the claim shows "overpaid"
-   until the return or an offset settles it. A balance on the receivables
-   account alone is left for the agent to explain at every close.
-7. **Stopping the import on an ordinary posting that reduces the claims
-   payable while a matching claim is open.** *Recommendation:* yes, in the way
-   `BANK_ENTRY_POSSIBLY_BOOKED` stops: only in a company with open claims,
-   resolved by settling the claim or naming the claim the transaction does
-   not settle.
-8. **Integrity of the links.** *Recommendation:* append-only triggers and
-   verify, no hash chain (section 2). A chain costs a few columns and one
-   verify step in the same migration if wanted.
+1. **The rule's wording** (section 2). *Recommendation:* accept.
+2. **Partial payments.** (a) Allowed for invoices, shown as "partly paid, X
+   open", and refused for claims until the travel-advance slice, because a
+   claim paid in two parts gets two Incomes Register payment dates and no
+   source says how its lines split. The part paid is booked as an advance
+   naming the claim, and the claim shows its open amount less that advance.
+   The single date is then the later one, when the rest is paid, as ADR-11
+   dates the offset of a travel advance; no source read confirms that the
+   Tax Administration accepts this for a part paid after approval.
+   (b) Allowed for every kind now. *Recommendation:* (a).
+3. **Overpayment.** (a) An excess or second payment is booked as an advance
+   naming the item, which shows "overpaid" until the advance is returned or
+   offset. (b) It stays a balance on the account for the agent to explain at
+   each close. *Recommendation:* (a).
+4. **An unlinked posting in the import.** An ordinary posting reduces an
+   account that holds open items, and an open item matches it. (a) The
+   import stops until the resolution settles the item or says the
+   transaction is not its payment. (b) The import only warns, and the close's
+   balance check reports it. *Recommendation:* (a): it fires only in
+   companies with open items, and before the next pay-now list.
+5. **A stale schedule.** (a) It never returns an item to the pay-now list by
+   itself (section 5). (b) The item returns once the date has passed.
+   *Recommendation:* (a).
+6. **Evidence for a schedule.** (a) The source is always recorded and
+   evidence is optional. (b) Evidence is required. *Recommendation:* (a): a
+   wrong schedule surfaces as soon as a statement covers its date.
+7. **The primary weekly view of open sales invoices.** (a) The bank's
+   invoicing tool, with aggountant reconciling at the close. (b) aggountant,
+   which needs invoices booked when sent and statements imported weekly.
+   (c) The company chooses; aggountant shows what the books know either way.
+   *Recommendation:* (c). What the bank's connector exposes is unverified,
+   so (a) must keep working.
+8. **When a sales invoice is booked.** (a) The guidance says when sent.
+   (b) The close is enough, and the guidance books invoices before the
+   statement so payments find their items. (c) The skill asks the company's
+   practice once and follows it. *Recommendation:* (b) by default, (a) for a
+   company that chose aggountant as its weekly view.
 
 ## Consequences
 
-- `expense-claim-approve-seal` creates four more empty tables and writes two
-  more kinds of row in its seal transaction. Later kinds need no migration.
-- The pay-now list stops offering a claim whose payment is scheduled, which
-  removes the reported near-double-payment, and a second payment of a settled
-  claim cannot be booked as its settlement.
-- What is open can be asked between closes, but it is only as current as the
-  statements imported. A company that imports monthly sees a schedule go
-  stale only at the next close.
-- The fiscal store gets data that `voucher verify` does not cover; `claim
-  verify` does.
+- `expense-claim-approve-seal`'s migration creates four more empty tables.
+  No later kind needs one.
+- The pay-now list stops offering a scheduled item, and a settled item
+  cannot be settled again.
+- What is open is only as current as the statements imported and the
+  invoices booked. A company that imports monthly sees a stale schedule only
+  at the next close.
 
 ## Rejected alternatives
 
-- **No product change; the agent remembers schedules.** The reported case is
-  exactly that failing.
-- **An own receivables and payables ledger** with invoice objects, statuses
-  and balances, synchronised with invoicing systems. It is a second truth that
-  drifts from the vouchers, and it would ask questions on every sales voucher.
-- **Mirroring an outside system's invoice list.** It ages between reads and
-  binds the product to one provider.
-- **The identity inside the voucher or in `natural_key`.** Section 2.
-- **Claim-specific link tables now.** Sales and purchase invoices would need
-  a second migration that copies production claims into new tables.
-
-## Implementation slices
-
-Filed unlaned for triage, or existing issues with a note on what this ADR
-changes in them. Each owns its details and states its dependencies.
-
-| Issue | What this ADR gives it |
-|---|---|
-| `camt-creditor-reference` | (done, unchanged) The structured reference as a passthrough field (`creditor_reference`) and tax-payment recognition |
-| `expense-claim-approve-seal` | The four tables in its one migration, the item and origin rows at approval, verify of them, the rule wording in `crates/AGENTS.md` |
-| `expense-claim-status` | "Approved, unpaid" as the only pay-now state; room for the schedule refinements |
-| `expense-claim-payment-matching` | Settlement through the generic link, the in-transaction refusal naming the earlier payment, re-import comparison, the warning of a live schedule; the partial-payment and overpayment receivable items and the claim's amount net of them (questions 5 and 6); question 7 |
-| `expense-claim-payment-schedule` (new) | Recording, moving, cancelling and retracting the schedule fact; the scheduled and not-seen refinements, the pay-now list and close warnings; questions 3 and 4 |
-| `open-item-link-correction` (new) | Superseding or retracting a wrong settlement link or identifier, with the over-allocation and conflict checks |
-| `expense-claim-correction` | Correction versions add origin rows to the same item |
-| `expense-claim-legacy-migration` | Attaching writes item, origin and settlement rows |
-| `expense-claim-external-import` | An outside system's "payment sent" is the same schedule fact with that system as source |
-| `month-batch-approval` | The monthly manifest carries no schedule facts or settlement proposals |
-| `tax-account-rollforward` | Taxes become items of kind `tax` through this model, so there is one list, not two |
-| `invoice-open-items` (new) | Sales and purchase invoice items, at seal or attached later, and an open-item list; waits for questions 1 and 2 |
-| `open-item-reference-matching` (new) | Settlement candidates in the bank import by reference, then amount and counterparty, never settled without approval |
-| `close-open-item-balance-check` (new) | The close warns when a role account's balance differs from the outstanding total of its identified items |
+- **No product change, with the agent remembering schedules.** The reported
+  case is that failing.
+- **A receivables and payables ledger of its own**, or a mirror of an outside
+  invoice list. Either is a second truth that drifts, and a ledger would ask
+  questions on every sales voucher.
+- **Claim-specific link tables now.** The next kind would need a migration
+  that copies production claims into new tables.

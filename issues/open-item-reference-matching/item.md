@@ -1,6 +1,6 @@
 ---
 created: 2026-11-28
-updated: 2026-11-28
+updated: 2026-12-01
 type: feature
 status: untriaged
 priority: normal
@@ -20,15 +20,18 @@ originating_run_kind: technical-decision
 When a statement is imported, the preview proposes which open items a
 transaction settles: first by the structured payment reference, then by
 amount, date and counterparty name. A human approves every proposal; nothing
-settles by itself. Follows ADR-12 (`docs/site/adr-12-open-items.md`,
-sections 5 and 7).
+settles by itself, not even on an exact reference. Follows ADR-12
+(`docs/site/adr-12-open-items.md`, section 7), and is part of that decision:
+no separate decision is awaited.
 
 ## Scope
 
 - `import camt` preview: settlement candidates per transaction in the same
   shape as the `BANK_ENTRY_POSSIBLY_BOOKED` candidates, using the reference
   read by `camt-creditor-reference`, then amount within the outstanding
-  amount, `DATE_TOLERANCE_DAYS` and the counterparty name.
+  amount, `DATE_TOLERANCE_DAYS` and the counterparty name. A tax reference
+  recognises a tax payment but does not identify the period, so which tax
+  item it settles is a proposal like any other.
 - A claim with a live payment schedule is ranked first for a matching
   outgoing payment; a counterparty name that does not match the claimant is
   a warning.
@@ -57,7 +60,8 @@ sections 5 and 7).
 ## Dependencies
 
 Needs `camt-creditor-reference` and `expense-claim-payment-matching`;
-reference matching of invoices needs `invoice-open-items`.
+reference matching of invoices needs `invoice-open-items`. Third in ADR-12's
+order of implementation (section 10).
 
 ## Decision
 

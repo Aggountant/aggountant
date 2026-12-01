@@ -1,6 +1,6 @@
 ---
 created: 2026-11-24
-updated: 2026-11-28
+updated: 2026-12-01
 type: feature
 status: open
 priority: normal
@@ -69,3 +69,7 @@ ADR-11, `docs/site/adr-11-expense-claim.md` (Accepted 2026-11-26); decision issu
 ### 2026-11-28T06:23:57Z · @worker
 
 ADR-12 (`docs/site/adr-12-open-items.md`, Proposed 2026-11-28): a claim stays one open item across versions. A correction version adds its difference voucher's payable posting as an origin row of the same item, and a cancellation's reversing postings likewise, so outstanding follows automatically. A correction that reduces an amount already paid makes outstanding negative; the receivable from the claimant it books can be a `claimant_receivable` item naming the claim. A superseded settlement link that already fed an Incomes Register payment date is corrected on this issue's path, never resent by itself.
+
+### 2026-12-01T21:05:36Z · @worker
+
+ADR-12 was rewritten on 2026-12-01 as the general open-item model. The note of 2026-11-28 stands; the receivable from the claimant is an item of the general kind advance naming the claim (earlier `claimant_receivable`).

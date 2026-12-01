@@ -1,6 +1,6 @@
 ---
 created: 2026-11-24
-updated: 2026-11-28
+updated: 2026-12-01
 type: feature
 status: open
 priority: normal
@@ -92,3 +92,7 @@ Product owner 2026-11-26: companies that do not use expense claims must see no q
 ### 2026-11-28T06:23:57Z · @worker
 
 ADR-12 (`docs/site/adr-12-open-items.md`, Proposed 2026-11-28): the state "Approved, unpaid" is derived from the generic item tables (origin postings minus settlements), and the pay-now list is exactly the claims in "Approved, unpaid" with no live payment schedule. The scheduled refinements ("payment scheduled for D", "scheduled payment not seen in the bank"), their closing commands and close warnings are owned by the new slice `expense-claim-payment-schedule`, which builds on this one; this slice only leaves room for them. If ADR-12 questions 5 and 6 are accepted, the claim's displayed outstanding amount is net of open `claimant_receivable` items naming it and "overpaid" is a state (built in `expense-claim-payment-matching`).
+
+### 2026-12-01T21:05:36Z · @worker
+
+ADR-12 was rewritten on 2026-12-01 as the general open-item model. The note of 2026-11-28 stands; its 'questions 5 and 6' are now open questions 2 and 3, and `claimant_receivable` is the general kind advance.

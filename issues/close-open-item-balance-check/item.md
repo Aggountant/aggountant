@@ -1,6 +1,6 @@
 ---
 created: 2026-11-28
-updated: 2026-11-28
+updated: 2026-12-01
 type: feature
 status: untriaged
 priority: normal
@@ -18,10 +18,14 @@ originating_run_kind: technical-decision
 ## Goal
 
 At the month close aggountant warns when the balance of a role account that
-holds identified open items (claims payable now; later receivables and
-payables) differs from the outstanding total of those items, so an unlinked
-payment or an item without identity is found before the close. Follows
-ADR-12 (`docs/site/adr-12-open-items.md`, sections 5 and 6).
+holds identified open items (claims payable, trade receivables and payables,
+taxes, advances) differs from the outstanding total of those items, so an
+unlinked payment or an item without identity is found before the close.
+Follows ADR-12 (`docs/site/adr-12-open-items.md`, sections 6 and 8), and is
+part of that decision: no separate decision is awaited. If the product owner
+answers ADR-12 open question 4 with a stop in the import, this check still
+catches what the import cannot see: vouchers sealed by hand and postings
+with no matching item.
 
 ## Scope
 
@@ -52,7 +56,10 @@ ADR-12 (`docs/site/adr-12-open-items.md`, sections 5 and 6).
 ## Dependencies
 
 Needs `expense-claim-payment-matching`; for invoice accounts,
-`invoice-open-items`.
+`invoice-open-items`. In ADR-12's order of implementation (section 10) the
+claims account is checked in the first step, right after payment matching,
+because until then nothing notices a claim payment sealed by hand without a
+link; the other accounts follow as their kinds arrive.
 
 ## Decision
 

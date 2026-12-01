@@ -1,6 +1,6 @@
 ---
 created: 2026-11-24
-updated: 2026-11-28
+updated: 2026-12-01
 type: feature
 status: open
 priority: normal
@@ -81,3 +81,7 @@ ADR-12 (`docs/site/adr-12-open-items.md`, Proposed 2026-11-28) changes this slic
 - `claim settle` while a payment schedule is live succeeds with a warning that the bank will still pay unless the schedule is cancelled there.
 - ADR-12 open questions 5–7 land here once answered: partial payment refused with guidance (paid part as a `claimant_receivable` item naming the claim, offset later; the claim's status and pay-now amount net of open receivables naming it); a second payment as a `claimant_receivable` item and an "overpaid" claim state; and whether the import stops on an ordinary posting that reduces the claims payable while a matching claim is open.
 - Companies without claims: the import checks one indexed existence query and otherwise behaves byte-identically (regression test).
+
+### 2026-12-01T21:05:36Z · @worker
+
+ADR-12 was rewritten on 2026-12-01 as the general open-item model. The note of 2026-11-28 stands with new numbering: partial payment is open question 2, overpayment question 3, and stopping the import on an unlinked posting question 4. The receivable from the claimant is an item of the general kind advance naming the claim (earlier `claimant_receivable`).

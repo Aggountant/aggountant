@@ -1,6 +1,6 @@
 ---
 created: 2026-11-28
-updated: 2026-11-28
+updated: 2026-12-01
 type: feature
 status: untriaged
 priority: normal
@@ -19,7 +19,8 @@ originating_run_kind: technical-decision
 
 A settlement link or an item identifier recorded wrong can be corrected
 without touching a sealed voucher, and the correction keeps its history.
-Follows ADR-12 (`docs/site/adr-12-open-items.md`, sections 2 and 5).
+Follows ADR-12 (`docs/site/adr-12-open-items.md`, sections 3 and 6). The
+correction is the same for every kind of item; claims use it first.
 
 ## Scope
 
