@@ -642,102 +642,103 @@ pub fn sum_vat_account_figures_with_role_table(
         if voucher.postings().iter().any(|p| p.vat_code.is_some()) {
             continue;
         }
-        let Some(expansion) = voucher.vat_expansion() else {
-            // Ordinary settlements, clearing entries and manual reclassifications may
-            // legitimately move a VAT account. They are not generated VAT-A legs and
-            // therefore do not belong in the filing projection.
-            continue;
-        };
-        // Return category comes only from the sealed treatment. Account identity is
-        // deliberately absent: two service treatments may use the same chart pair.
-        let category_fields = match expansion.treatment() {
-            VatExpansionTreatment::ReverseCharge {
-                scope: VatExpansionScope::EuGoods,
-                ..
+        // Ordinary settlements, clearing entries and manual reclassifications may
+        // legitimately move a VAT account. They have no expansion, are not generated
+        // VAT-A legs and therefore do not belong in the filing projection. A
+        // multi-line receipt has one expansion per line, each filed by its own
+        // treatment exactly as the same line sealed as a receipt of its own.
+        for expansion in voucher.vat_expansions() {
+            // Return category comes only from the sealed treatment. Account identity is
+            // deliberately absent: two service treatments may use the same chart pair.
+            let category_fields = match expansion.treatment() {
+                VatExpansionTreatment::ReverseCharge {
+                    scope: VatExpansionScope::EuGoods,
+                    ..
+                }
+                | VatExpansionTreatment::ReverseChargePartial {
+                    scope: VatExpansionScope::EuGoods,
+                    ..
+                } => (
+                    Some(VatReturnField::Field312),
+                    Some(VatReturnField::Field305),
+                ),
+                VatExpansionTreatment::ReverseCharge {
+                    scope: VatExpansionScope::EuServices,
+                    ..
+                }
+                | VatExpansionTreatment::ReverseChargePartial {
+                    scope: VatExpansionScope::EuServices,
+                    ..
+                } => (
+                    Some(VatReturnField::Field313),
+                    Some(VatReturnField::Field306),
+                ),
+                VatExpansionTreatment::ReverseCharge {
+                    rate_class,
+                    scope: VatExpansionScope::NonEuServices,
+                }
+                | VatExpansionTreatment::ReverseChargePartial {
+                    rate_class,
+                    scope: VatExpansionScope::NonEuServices,
+                    ..
+                } => (None, Some(vat_rate_class_field(rate_class)?)),
+                VatExpansionTreatment::NoVat
+                | VatExpansionTreatment::DomesticInput { .. }
+                | VatExpansionTreatment::DomesticInputPartial { .. } => (None, None),
+            };
+            let (base_field, tax_field) = category_fields;
+            if base_field.is_some() || tax_field.is_some() {
+                if expansion.source_amount().currency() != &eur {
+                    return Err(DomainError::VatCurrency(format!(
+                        "VAT expansion source amount on voucher {} is {}, but filing is EUR-only",
+                        voucher.number(),
+                        expansion.source_amount().currency()
+                    )));
+                }
+                if let Some(base_field) = base_field {
+                    fields
+                        .add_computed(base_field, expansion.source_amount().clone())
+                        .map_err(|error| DomainError::VatStructure(error.to_string()))?;
+                }
+                if let Some(tax_field) = tax_field {
+                    fields
+                        .add_computed(tax_field, Money::new(eur_2dp(Decimal::ZERO), eur.clone()))
+                        .map_err(|error| DomainError::VatStructure(error.to_string()))?;
+                }
             }
-            | VatExpansionTreatment::ReverseChargePartial {
-                scope: VatExpansionScope::EuGoods,
-                ..
-            } => (
-                Some(VatReturnField::Field312),
-                Some(VatReturnField::Field305),
-            ),
-            VatExpansionTreatment::ReverseCharge {
-                scope: VatExpansionScope::EuServices,
-                ..
-            }
-            | VatExpansionTreatment::ReverseChargePartial {
-                scope: VatExpansionScope::EuServices,
-                ..
-            } => (
-                Some(VatReturnField::Field313),
-                Some(VatReturnField::Field306),
-            ),
-            VatExpansionTreatment::ReverseCharge {
-                rate_class,
-                scope: VatExpansionScope::NonEuServices,
-            }
-            | VatExpansionTreatment::ReverseChargePartial {
-                rate_class,
-                scope: VatExpansionScope::NonEuServices,
-                ..
-            } => (None, Some(vat_rate_class_field(rate_class)?)),
-            VatExpansionTreatment::NoVat
-            | VatExpansionTreatment::DomesticInput { .. }
-            | VatExpansionTreatment::DomesticInputPartial { .. } => (None, None),
-        };
-        let (base_field, tax_field) = category_fields;
-        if base_field.is_some() || tax_field.is_some() {
-            if expansion.source_amount().currency() != &eur {
-                return Err(DomainError::VatCurrency(format!(
-                    "VAT expansion source amount on voucher {} is {}, but filing is EUR-only",
-                    voucher.number(),
-                    expansion.source_amount().currency()
-                )));
-            }
-            if let Some(base_field) = base_field {
-                fields
-                    .add_computed(base_field, expansion.source_amount().clone())
-                    .map_err(|error| DomainError::VatStructure(error.to_string()))?;
-            }
-            if let Some(tax_field) = tax_field {
-                fields
-                    .add_computed(tax_field, Money::new(eur_2dp(Decimal::ZERO), eur.clone()))
-                    .map_err(|error| DomainError::VatStructure(error.to_string()))?;
-            }
-        }
-        for marker in expansion.generated_vat_legs() {
-            let posting = &voucher.postings()[marker.posting_index];
-            let actual_role = roles.generated_role_of(posting.account.as_str());
-            if actual_role != Some(marker.role) {
-                return Err(DomainError::VatStructure(format!(
-                    "voucher {} marks posting {} on account {} as generated {:?}, but chart_version {:?} does not assign that VAT role",
-                    voucher.number(), marker.posting_index, posting.account, marker.role, voucher.chart_version()
-                )));
-            }
-            if posting.amount.currency() != &eur {
-                return Err(DomainError::VatCurrency(format!(
-                    "generated VAT leg on voucher {} is {}, but the filing projection is EUR-only",
-                    voucher.number(),
-                    posting.amount.currency()
-                )));
-            }
-            if posting.amount.amount() != round_eur(posting.amount.amount()) {
-                return Err(DomainError::VatCurrency(format!(
-                    "generated VAT leg on voucher {} is {}, not an exact EUR-cent amount",
-                    voucher.number(),
-                    posting.amount.amount_str()
-                )));
-            }
-            match marker.role {
-                GeneratedVatRole::Input => purchase += posting.signed_amount(),
-                GeneratedVatRole::Output => {
-                    let tax = -posting.signed_amount();
-                    sales += tax;
-                    if let Some(tax_field) = tax_field {
-                        fields
-                            .add_computed(tax_field, Money::new(eur_2dp(tax), eur.clone()))
-                            .map_err(|error| DomainError::VatStructure(error.to_string()))?;
+            for marker in expansion.generated_vat_legs() {
+                let posting = &voucher.postings()[marker.posting_index];
+                let actual_role = roles.generated_role_of(posting.account.as_str());
+                if actual_role != Some(marker.role) {
+                    return Err(DomainError::VatStructure(format!(
+                        "voucher {} marks posting {} on account {} as generated {:?}, but chart_version {:?} does not assign that VAT role",
+                        voucher.number(), marker.posting_index, posting.account, marker.role, voucher.chart_version()
+                    )));
+                }
+                if posting.amount.currency() != &eur {
+                    return Err(DomainError::VatCurrency(format!(
+                        "generated VAT leg on voucher {} is {}, but the filing projection is EUR-only",
+                        voucher.number(),
+                        posting.amount.currency()
+                    )));
+                }
+                if posting.amount.amount() != round_eur(posting.amount.amount()) {
+                    return Err(DomainError::VatCurrency(format!(
+                        "generated VAT leg on voucher {} is {}, not an exact EUR-cent amount",
+                        voucher.number(),
+                        posting.amount.amount_str()
+                    )));
+                }
+                match marker.role {
+                    GeneratedVatRole::Input => purchase += posting.signed_amount(),
+                    GeneratedVatRole::Output => {
+                        let tax = -posting.signed_amount();
+                        sales += tax;
+                        if let Some(tax_field) = tax_field {
+                            fields
+                                .add_computed(tax_field, Money::new(eur_2dp(tax), eur.clone()))
+                                .map_err(|error| DomainError::VatStructure(error.to_string()))?;
+                        }
                     }
                 }
             }
@@ -828,7 +829,7 @@ pub fn draft_deductible_vat_with_role_table(
     // Preserve receipt capture's pre-seal diagnostic for legacy drafts. Sealed filing
     // is intentionally stricter and counts only hash-bound generated markers; changing
     // capture input or its approval behavior is outside this issue.
-    if draft.vat_expansion().is_none() && draft.postings().iter().all(|p| p.vat_code.is_none()) {
+    if draft.vat_expansions().is_empty() && draft.postings().iter().all(|p| p.vat_code.is_none()) {
         let roles = role_table.resolve(chart_version)?;
         let eur = Currency::new("EUR").expect("EUR is valid");
         let mut purchase = Decimal::ZERO;
@@ -1021,6 +1022,8 @@ pub enum VatRecompute {
     /// Re-running [`vat_expand`] from the sealed treatment and resolved provenance
     /// reproduced both postings and provenance exactly.
     Verified { treatment: VatTreatment },
+    /// A multi-line receipt reproduced exactly; one treatment per line, in order.
+    VerifiedLines { treatments: Vec<VatTreatment> },
     /// Legacy response shape retained for callers reading historical results. Exact
     /// provenance-backed verification no longer emits this variant.
     ConsistentIndeterminate {
@@ -1144,9 +1147,10 @@ fn verify_vat_expansion_impl(
     role_table: &VatAccountRoleTable,
     use_sealed_resolution: bool,
 ) -> Result<VatRecompute, DomainError> {
-    let Some(expansion) = voucher.vat_expansion() else {
+    let expansions = voucher.vat_expansions();
+    if expansions.is_empty() {
         return Ok(VatRecompute::NotApplicable);
-    };
+    }
 
     // Resolve and validate every generated marker against the exact sealed chart
     // snapshot. The marker says which posting was generated; chart metadata says what
@@ -1156,59 +1160,108 @@ fn verify_vat_expansion_impl(
         .map_err(|error| {
             DomainError::VatStructure(format!("voucher {}: {error}", voucher.number()))
         })?;
-    for marker in expansion.generated_vat_legs() {
-        let posting = &voucher.postings()[marker.posting_index];
-        if roles.generated_role_of(posting.account.as_str()) != Some(marker.role) {
-            return Err(DomainError::VatStructure(format!(
-                "voucher {} generated VAT marker {} disagrees with chart_version {:?}",
-                voucher.number(),
-                marker.posting_index,
-                voucher.chart_version()
-            )));
+    for expansion in expansions {
+        for marker in expansion.generated_vat_legs() {
+            let posting = &voucher.postings()[marker.posting_index];
+            if roles.generated_role_of(posting.account.as_str()) != Some(marker.role) {
+                return Err(DomainError::VatStructure(format!(
+                    "voucher {} generated VAT marker {} disagrees with chart_version {:?}",
+                    voucher.number(),
+                    marker.posting_index,
+                    voucher.chart_version()
+                )));
+            }
         }
     }
 
-    let treatment = domain_treatment(expansion.treatment())?;
-    let resolved_percent = expansion
-        .resolved_percent()
-        .map(|value| {
-            value.parse::<Decimal>().map_err(|_| {
-                DomainError::VatStructure(format!(
-                    "voucher {} has an invalid sealed resolved VAT percentage",
-                    voucher.number()
-                ))
+    let sealed_resolution = |expansion: &aggountant_model::VatExpansion| {
+        let percent = expansion
+            .resolved_percent()
+            .map(|value| {
+                value.parse::<Decimal>().map_err(|_| {
+                    DomainError::VatStructure(format!(
+                        "voucher {} has an invalid sealed resolved VAT percentage",
+                        voucher.number()
+                    ))
+                })
+            })
+            .transpose()?;
+        Ok::<_, DomainError>(LineResolution {
+            percent,
+            policy_set: expansion.policy_set().to_string(),
+            vat_rates_hash: expansion.vat_rates_hash(),
+        })
+    };
+    let not_reproduced = || {
+        DomainError::VatStructure(format!(
+            "voucher {} does not exactly reproduce from its sealed VAT treatment and resolved policy provenance",
+            voucher.number()
+        ))
+    };
+
+    if let [expansion] = expansions {
+        let treatment = domain_treatment(expansion.treatment())?;
+        let recompute_input = VatExpandInput {
+            amount: expansion.source_amount().clone(),
+            net_account: expansion.net_account().clone(),
+            contra_account: expansion.contra_account().clone(),
+            treatment: treatment.clone(),
+            document_date: voucher.document_date(),
+            posting_date: voucher.posting_date(),
+            description: voucher.description().to_string(),
+            attachment_ref: voucher.attachment_ref(),
+            source_vat: expansion.source_vat().cloned(),
+        };
+        let recomputed = if use_sealed_resolution {
+            let resolution = sealed_resolution(expansion)?;
+            vat_expand_resolved_with_roles(
+                &recompute_input,
+                resolution.percent,
+                resolution.policy_set,
+                resolution.vat_rates_hash,
+                Some(roles),
+            )?
+        } else {
+            vat_expand_with_role_table(&recompute_input, voucher.chart_version(), role_table)?
+        };
+        if recomputed.postings() != voucher.postings() || recomputed.vat_expansions() != expansions
+        {
+            return Err(not_reproduced());
+        }
+        return Ok(VatRecompute::Verified { treatment });
+    }
+
+    let lines = expansions
+        .iter()
+        .map(|expansion| {
+            Ok(VatExpandLine {
+                amount: expansion.source_amount().clone(),
+                net_account: expansion.net_account().clone(),
+                treatment: domain_treatment(expansion.treatment())?,
+                source_vat: expansion.source_vat().cloned(),
             })
         })
-        .transpose()?;
-    let recompute_input = VatExpandInput {
-        amount: expansion.source_amount().clone(),
-        net_account: expansion.net_account().clone(),
-        contra_account: expansion.contra_account().clone(),
-        treatment: treatment.clone(),
+        .collect::<Result<Vec<_>, DomainError>>()?;
+    let treatments = lines.iter().map(|line| line.treatment.clone()).collect();
+    let recompute_input = VatExpandLinesInput {
+        lines,
+        contra_account: expansions[0].contra_account().clone(),
         document_date: voucher.document_date(),
         posting_date: voucher.posting_date(),
         description: voucher.description().to_string(),
         attachment_ref: voucher.attachment_ref(),
     };
     let recomputed = if use_sealed_resolution {
-        vat_expand_resolved_with_roles(
-            &recompute_input,
-            resolved_percent,
-            expansion.policy_set().to_string(),
-            expansion.vat_rates_hash(),
-            Some(roles),
-        )?
+        let resolutions = expansions
+            .iter()
+            .map(sealed_resolution)
+            .collect::<Result<Vec<_>, DomainError>>()?;
+        vat_expand_lines_resolved(&recompute_input, &resolutions, roles)?
     } else {
-        vat_expand_with_role_table(&recompute_input, voucher.chart_version(), role_table)?
+        vat_expand_lines_with_role_table(&recompute_input, voucher.chart_version(), role_table)?
     };
-
-    if recomputed.postings() != voucher.postings() || recomputed.vat_expansion() != Some(expansion)
-    {
-        return Err(DomainError::VatStructure(format!(
-            "voucher {} does not exactly reproduce from its sealed VAT treatment and resolved policy provenance",
-            voucher.number()
-        )));
+    if recomputed.postings() != voucher.postings() || recomputed.vat_expansions() != expansions {
+        return Err(not_reproduced());
     }
-
-    Ok(VatRecompute::Verified { treatment })
+    Ok(VatRecompute::VerifiedLines { treatments })
 }

@@ -1168,7 +1168,8 @@ fn project_voucher_expands_a_reverse_charge_treatment_in_the_domain() {
     assert_eq!(find("1798", Side::Debit), "31.62");
     assert_eq!(find("2992", Side::Credit), "31.62");
     let provenance = draft
-        .vat_expansion()
+        .vat_expansions()
+        .first()
         .expect("import must return Domain provenance");
     assert_eq!(provenance.source_amount().amount_str(), "124.00");
     assert_eq!(provenance.resolved_percent(), Some("25.5"));

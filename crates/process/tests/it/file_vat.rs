@@ -206,6 +206,7 @@ fn domestic_input_draft() -> VoucherDraft {
         posting_date: d,
         description: "domestic purchase with deductible input VAT".into(),
         attachment_ref: None,
+        source_vat: None,
     })
     .unwrap()
 }
@@ -257,6 +258,7 @@ fn sealed_home_shared_reverse_charge_services(tagged_sale: bool) -> tempfile::Te
                 posting_date: d,
                 description: natural_key.into(),
                 attachment_ref: None,
+                source_vat: None,
             },
             CHART_VERSION,
             VatAccountRoleTable::bundled(),

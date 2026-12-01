@@ -64,8 +64,9 @@ fn provenance_is_hash_bound_and_absence_stays_omitted() {
     assert_eq!(
         verify_voucher(&bytes, &Hash::zero(), &hash)
             .unwrap()
-            .vat_expansion(),
-        body.vat_expansion()
+            .vat_expansions()
+            .first(),
+        body.vat_expansions().first()
     );
     let tampered = String::from_utf8(bytes.clone())
         .unwrap()

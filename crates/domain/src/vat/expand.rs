@@ -256,6 +256,76 @@ pub struct VatExpandInput {
     pub posting_date: Date,
     pub description: String,
     pub attachment_ref: Option<Hash>,
+    /// The VAT the supplier's invoice states for this amount, when the caller has
+    /// it. Only [`VatTreatment::DomesticInput`] takes one. It replaces the derived
+    /// figure when it is within [`SOURCE_VAT_TOLERANCE`] of it and is refused
+    /// (`VAT_SOURCE_OUTSIDE_ROUNDING`) otherwise.
+    pub source_vat: Option<Money>,
+}
+
+/// How far an invoice's own VAT figure may differ from the figure derived from
+/// the gross amount and rate and still be used: one cent per expanded amount.
+///
+/// Verohallinto's guidance *Laskutusvaatimukset arvonlisäverotuksessa*
+/// (VH/3634/00.01.00/2023, chapter 5.1.10) says the tax amount is stated to two
+/// decimals, rounded half up, and that the rounding is done on the invoice total;
+/// it names no tolerance. The derived figure comes from the gross, `round(gross ×
+/// r / (100 + r))`, while the invoice rounds from the net. When the net is `N` and
+/// the invoice VAT `V = round(N × r / 100)` (so `V = N × r / 100 + e`, `|e| ≤
+/// 0.005`), the gross-based figure is `round(N × r / 100 + e × r / (100 + r))`,
+/// whose perturbation is below 0.002 at any Finnish rate: it is `V` or a cent
+/// either side of it. One cent is therefore the smallest tolerance that accepts
+/// every correctly rounded invoice. A larger difference is not rounding of this
+/// amount: a supplier that rounds item by item states those items' VAT, and they
+/// are entered as their own lines, each checked against this same cent.
+pub const SOURCE_VAT_TOLERANCE: &str = "0.01";
+
+/// One line of a multi-line receipt: its own amount, net account and treatment,
+/// and optionally the VAT the invoice states for it. The amount follows the same
+/// rule as [`VatExpandInput::amount`] (gross for domestic input, net otherwise).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VatExpandLine {
+    pub amount: Money,
+    pub net_account: AccountId,
+    pub treatment: VatTreatment,
+    pub source_vat: Option<Money>,
+}
+
+/// A receipt with several lines sealed as one voucher with one attachment. Every
+/// line is expanded exactly as a single receipt of its own would be, without its
+/// contra leg; the voucher then carries one contra leg for the sum of the line
+/// amounts, which is what was paid.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VatExpandLinesInput {
+    pub lines: Vec<VatExpandLine>,
+    pub contra_account: AccountId,
+    pub document_date: Date,
+    pub posting_date: Date,
+    pub description: String,
+    pub attachment_ref: Option<Hash>,
+}
+
+impl VatExpandLinesInput {
+    fn line_input(&self, line: &VatExpandLine) -> VatExpandInput {
+        VatExpandInput {
+            amount: line.amount.clone(),
+            net_account: line.net_account.clone(),
+            contra_account: self.contra_account.clone(),
+            treatment: line.treatment.clone(),
+            document_date: self.document_date,
+            posting_date: self.posting_date,
+            description: self.description.clone(),
+            attachment_ref: self.attachment_ref,
+            source_vat: line.source_vat.clone(),
+        }
+    }
+}
+
+/// The resolved software state one expansion line is computed under.
+pub(super) struct LineResolution {
+    pub(super) percent: Option<Decimal>,
+    pub(super) policy_set: String,
+    pub(super) vat_rates_hash: Hash,
 }
 
 /// One expanded posting.
@@ -332,6 +402,117 @@ pub fn vat_expand_with_role_table(
         Hash::from_bytes(Sha256::digest(VAT_RATES_JSON.as_bytes()).into()),
         Some(roles),
     )
+}
+
+/// Expand a multi-line receipt against one exact active chart's VAT roles. Each
+/// line resolves its own rate from its treatment and the shared document date.
+pub fn vat_expand_lines_with_role_table(
+    input: &VatExpandLinesInput,
+    chart_version: &str,
+    role_table: &VatAccountRoleTable,
+) -> Result<VoucherDraft, DomainError> {
+    let roles = role_table.resolve(chart_version)?;
+    let policy_set = crate::PolicySet::default().id;
+    let vat_rates_hash = Hash::from_bytes(Sha256::digest(VAT_RATES_JSON.as_bytes()).into());
+    let resolutions = input
+        .lines
+        .iter()
+        .enumerate()
+        .map(|(index, line)| {
+            Ok(LineResolution {
+                percent: resolved_treatment_percent(&input.line_input(line))
+                    .map_err(|error| on_line(index, error))?,
+                policy_set: policy_set.clone(),
+                vat_rates_hash,
+            })
+        })
+        .collect::<Result<Vec<_>, DomainError>>()?;
+    vat_expand_lines_resolved(input, &resolutions, roles)
+}
+
+/// Name the line an error came from, keeping its code.
+fn on_line(index: usize, error: DomainError) -> DomainError {
+    let prefix = |message: String| format!("lines[{index}]: {message}");
+    match error {
+        DomainError::VatSourceOutsideRounding(m) => {
+            DomainError::VatSourceOutsideRounding(prefix(m))
+        }
+        DomainError::VatTreatmentClassMismatch(m) => {
+            DomainError::VatTreatmentClassMismatch(prefix(m))
+        }
+        DomainError::VatCurrency(m) => DomainError::VatCurrency(prefix(m)),
+        DomainError::VatCode(m) => DomainError::VatCode(prefix(m)),
+        DomainError::VatStructure(m) => DomainError::VatStructure(prefix(m)),
+        other => other,
+    }
+}
+
+/// Compose a multi-line receipt from per-line resolutions (current ones at the
+/// seal, the sealed ones when a voucher is verified later).
+pub(super) fn vat_expand_lines_resolved(
+    input: &VatExpandLinesInput,
+    resolutions: &[LineResolution],
+    roles: &ChartVatRoles,
+) -> Result<VoucherDraft, DomainError> {
+    if input.lines.len() < 2 || resolutions.len() != input.lines.len() {
+        return Err(DomainError::VatStructure(format!(
+            "a multi-line receipt needs at least two lines with one resolution each, got {} \
+             lines and {} resolutions",
+            input.lines.len(),
+            resolutions.len()
+        )));
+    }
+    let eur = require_eur(&input.lines.iter().map(|l| &l.amount).collect::<Vec<_>>())?;
+    let mut postings = Vec::new();
+    let mut expansions = Vec::new();
+    let mut total = Decimal::ZERO;
+    for (index, (line, resolution)) in input.lines.iter().zip(resolutions).enumerate() {
+        let line_input = input.line_input(line);
+        let mut legs = expand_line_legs(&line_input, resolution.percent, Some(roles))
+            .map_err(|error| on_line(index, error))?;
+        // The line's own contra leg is replaced by the one voucher-level contra leg
+        // below; later generated markers move down by one and then by the postings
+        // of earlier lines.
+        legs.postings.remove(legs.contra_index);
+        let offset = postings.len();
+        let generated = legs
+            .generated_vat_legs
+            .iter()
+            .map(|leg| GeneratedVatLeg {
+                posting_index: offset
+                    + if leg.posting_index > legs.contra_index {
+                        leg.posting_index - 1
+                    } else {
+                        leg.posting_index
+                    },
+                role: leg.role,
+            })
+            .collect();
+        expansions.push(
+            line_expansion(&line_input, resolution, generated, legs.recorded_source_vat)
+                .map_err(|error| on_line(index, error))?,
+        );
+        postings.extend(legs.postings);
+        total += line.amount.amount();
+    }
+    postings.push(leg(
+        input.contra_account.clone(),
+        eur_2dp(total),
+        &eur,
+        Side::Credit,
+        None,
+    ));
+    crate::build_draft(crate::DraftInput {
+        document_date: input.document_date,
+        posting_date: input.posting_date,
+        description: input.description.clone(),
+        postings,
+        attachment_ref: input.attachment_ref,
+        buyer_vat_id: None,
+        corrects_vat_period: None,
+    })?
+    .with_vat_expansion_lines(expansions)
+    .map_err(Into::into)
 }
 
 /// Rate classes of the dated table that name a Finnish domestic supply. These are
@@ -530,6 +711,68 @@ pub(super) fn vat_expand_resolved_with_roles(
     vat_rates_hash: Hash,
     roles: Option<&ChartVatRoles>,
 ) -> Result<VoucherDraft, DomainError> {
+    let legs = expand_line_legs(input, resolved_percent, roles)?;
+    let expansion = line_expansion(
+        input,
+        &LineResolution {
+            percent: resolved_percent,
+            policy_set,
+            vat_rates_hash,
+        },
+        legs.generated_vat_legs,
+        legs.recorded_source_vat,
+    )?;
+    crate::build_draft(crate::DraftInput {
+        document_date: input.document_date,
+        posting_date: input.posting_date,
+        description: input.description.clone(),
+        postings: legs.postings,
+        attachment_ref: input.attachment_ref,
+        buyer_vat_id: None,
+        corrects_vat_period: None,
+    })?
+    .with_vat_expansion(expansion)
+    .map_err(Into::into)
+}
+
+/// The postings of one expanded amount, before they become a voucher.
+struct LineLegs {
+    postings: Vec<Posting>,
+    generated_vat_legs: Vec<GeneratedVatLeg>,
+    /// Where the contra leg is, so a multi-line receipt can replace it.
+    contra_index: usize,
+    /// The invoice's VAT when it was used and differs from the derived figure.
+    recorded_source_vat: Option<Money>,
+}
+
+fn line_expansion(
+    input: &VatExpandInput,
+    resolution: &LineResolution,
+    generated_vat_legs: Vec<GeneratedVatLeg>,
+    recorded_source_vat: Option<Money>,
+) -> Result<VatExpansion, DomainError> {
+    let expansion = VatExpansion::new(
+        VAT_EXPANSION_VERSION,
+        provenance_treatment(&input.treatment)?,
+        input.amount.clone(),
+        input.net_account.clone(),
+        input.contra_account.clone(),
+        resolution.percent.map(|percent| percent.to_string()),
+        resolution.policy_set.clone(),
+        resolution.vat_rates_hash,
+        generated_vat_legs,
+    )?;
+    Ok(match recorded_source_vat {
+        Some(source_vat) => expansion.with_source_vat(source_vat)?,
+        None => expansion,
+    })
+}
+
+fn expand_line_legs(
+    input: &VatExpandInput,
+    resolved_percent: Option<Decimal>,
+    roles: Option<&ChartVatRoles>,
+) -> Result<LineLegs, DomainError> {
     let eur = require_eur(&[&input.amount])?;
     if input.amount.amount() <= Decimal::ZERO {
         return Err(DomainError::VatCurrency(format!(
@@ -546,6 +789,23 @@ pub(super) fn vat_expand_resolved_with_roles(
             input.amount.amount_str()
         )));
     }
+    // The invoice states VAT only when the seller charged it: a reverse-charge
+    // invoice has none (the buyer computes it), and no path supplies one for a
+    // partial share or a purchase without VAT.
+    let source_vat = match (&input.source_vat, &input.treatment) {
+        (None, _) => None,
+        (Some(vat), VatTreatment::DomesticInput { .. }) => {
+            require_eur(&[vat])?;
+            Some(vat.amount())
+        }
+        (Some(_), _) => {
+            return Err(DomainError::VatStructure(
+                "an invoice VAT figure applies only to a domestic-input treatment; a \
+                 reverse-charge invoice states no VAT and a no-vat purchase has none"
+                    .into(),
+            ))
+        }
+    };
     // The net and contra accounts must not themselves be VAT-role accounts: a VAT
     // account used as the expense/cash leg would collide with the expanded VAT legs —
     // the account-sum projection would over-count it as VAT, and the recompute verifier
@@ -568,8 +828,9 @@ pub(super) fn vat_expand_resolved_with_roles(
     let amount = eur_2dp(input.amount.amount());
     let mut postings = Vec::new();
     let mut generated_vat_legs = Vec::new();
+    let mut recorded_source_vat = None;
 
-    match &input.treatment {
+    let contra_index = match &input.treatment {
         VatTreatment::NoVat => {
             // Pattern C: the whole amount is the net expense; no VAT account moves.
             postings.push(leg(
@@ -586,83 +847,113 @@ pub(super) fn vat_expand_resolved_with_roles(
                 Side::Credit,
                 None,
             ));
+            1
         }
         VatTreatment::DomesticInput { .. } => {
+            let percent = resolved_percent.expect("VAT-bearing treatment has a resolved rate");
+            let full_vat = invoice_vat(amount, percent, source_vat)?;
+            if full_vat != domestic_derived_vat(amount, percent) {
+                recorded_source_vat = Some(Money::new(full_vat, eur.clone()));
+            }
             expand_domestic_input(
                 &mut postings,
                 &mut generated_vat_legs,
                 input,
                 &eur,
                 amount,
-                resolved_percent.expect("VAT-bearing treatment has a resolved rate"),
+                full_vat,
                 None,
                 domestic_input_account(roles)?,
-            )?;
+            )?
         }
         VatTreatment::DomesticInputPartial { deductibility, .. } => {
+            let percent = resolved_percent.expect("VAT-bearing treatment has a resolved rate");
             expand_domestic_input(
                 &mut postings,
                 &mut generated_vat_legs,
                 input,
                 &eur,
                 amount,
-                resolved_percent.expect("VAT-bearing treatment has a resolved rate"),
+                domestic_derived_vat(amount, percent),
                 Some(deductibility),
                 domestic_input_account(roles)?,
-            )?;
+            )?
         }
-        VatTreatment::ReverseCharge { scope, .. } => {
-            expand_reverse_charge(
-                &mut postings,
-                &mut generated_vat_legs,
-                input,
-                &eur,
-                amount,
-                resolved_percent.expect("VAT-bearing treatment has a resolved rate"),
-                None,
-                reverse_charge_accounts(roles, *scope)?,
-            )?;
-        }
+        VatTreatment::ReverseCharge { scope, .. } => expand_reverse_charge(
+            &mut postings,
+            &mut generated_vat_legs,
+            input,
+            &eur,
+            amount,
+            resolved_percent.expect("VAT-bearing treatment has a resolved rate"),
+            None,
+            reverse_charge_accounts(roles, *scope)?,
+        )?,
         VatTreatment::ReverseChargePartial {
             scope,
             deductibility,
             ..
-        } => {
-            expand_reverse_charge(
-                &mut postings,
-                &mut generated_vat_legs,
-                input,
-                &eur,
-                amount,
-                resolved_percent.expect("VAT-bearing treatment has a resolved rate"),
-                Some(deductibility),
-                reverse_charge_accounts(roles, *scope)?,
-            )?;
-        }
-    }
-
-    let expansion = VatExpansion::new(
-        VAT_EXPANSION_VERSION,
-        provenance_treatment(&input.treatment)?,
-        input.amount.clone(),
-        input.net_account.clone(),
-        input.contra_account.clone(),
-        resolved_percent.map(|percent| percent.to_string()),
-        policy_set,
-        vat_rates_hash,
-        generated_vat_legs,
-    )?;
-    crate::build_draft(crate::DraftInput {
-        document_date: input.document_date,
-        posting_date: input.posting_date,
-        description: input.description.clone(),
+        } => expand_reverse_charge(
+            &mut postings,
+            &mut generated_vat_legs,
+            input,
+            &eur,
+            amount,
+            resolved_percent.expect("VAT-bearing treatment has a resolved rate"),
+            Some(deductibility),
+            reverse_charge_accounts(roles, *scope)?,
+        )?,
+    };
+    Ok(LineLegs {
         postings,
-        attachment_ref: input.attachment_ref,
-        buyer_vat_id: None,
-        corrects_vat_period: None,
-    })?
-    .with_vat_expansion(expansion)
-    .map_err(Into::into)
+        generated_vat_legs,
+        contra_index,
+        recorded_source_vat,
+    })
+}
+
+/// The domestic input VAT derived from a gross amount: `round(gross × r / (100 + r))`.
+fn domestic_derived_vat(gross: Decimal, percent: Decimal) -> Decimal {
+    round_eur(gross * percent / (Decimal::from(100) + percent))
+}
+
+/// The full VAT of a domestic purchase: the invoice's own figure when it is given
+/// and within [`SOURCE_VAT_TOLERANCE`] of the derived one, else the derived one.
+fn invoice_vat(
+    gross: Decimal,
+    percent: Decimal,
+    source_vat: Option<Decimal>,
+) -> Result<Decimal, DomainError> {
+    let derived = domestic_derived_vat(gross, percent);
+    let Some(stated) = source_vat else {
+        return Ok(derived);
+    };
+    if stated < Decimal::ZERO || stated != round_eur(stated) || stated >= gross {
+        return Err(DomainError::VatSourceOutsideRounding(format!(
+            "invoice VAT {} must be an exact non-negative cent amount below the gross {}",
+            eur_2dp(stated),
+            gross
+        )));
+    }
+    let tolerance: Decimal = SOURCE_VAT_TOLERANCE
+        .parse()
+        .expect("tolerance is a decimal");
+    let difference = eur_2dp(stated - derived);
+    if difference.abs() > tolerance {
+        return Err(DomainError::VatSourceOutsideRounding(format!(
+            "invoice VAT {} differs from the VAT derived from the gross {} at {} % ({}) by {}; \
+             permitted rounding is {} per line. Check the amounts read from the invoice; when \
+             the invoice states VAT for several items or rates, enter each as its own line \
+             with its own VAT",
+            eur_2dp(stated),
+            gross,
+            percent,
+            derived,
+            difference,
+            SOURCE_VAT_TOLERANCE
+        )));
+    }
+    Ok(eur_2dp(stated))
 }
 
 fn domestic_input_account(roles: Option<&ChartVatRoles>) -> Result<&str, DomainError> {
@@ -710,13 +1001,12 @@ fn expand_domestic_input(
     input: &VatExpandInput,
     eur: &Currency,
     gross: Decimal,
-    pct: Decimal,
+    full_vat: Decimal,
     deductibility: Option<&VatDeductibility>,
     input_account: &str,
-) -> Result<(), DomainError> {
+) -> Result<usize, DomainError> {
     // AVL 117 § requires two distinct rounding steps: first freeze the full invoice
     // VAT, then round the deductible share of that concrete VAT euro amount.
-    let full_vat = round_eur(gross * pct / (Decimal::from(100) + pct));
     let deductible_vat = match deductibility {
         Some(share) => share.apply_to(full_vat)?,
         None => full_vat,
@@ -754,7 +1044,7 @@ fn expand_domestic_input(
         Side::Credit,
         None,
     ));
-    Ok(())
+    Ok(postings.len() - 1)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -767,7 +1057,7 @@ fn expand_reverse_charge(
     pct: Decimal,
     deductibility: Option<&VatDeductibility>,
     accounts: ReverseChargeAccounts<'_>,
-) -> Result<(), DomainError> {
+) -> Result<usize, DomainError> {
     let full_vat = round_eur(source_net * pct / Decimal::from(100));
     let deductible_vat = match deductibility {
         Some(share) => share.apply_to(full_vat)?,
@@ -781,6 +1071,7 @@ fn expand_reverse_charge(
         Side::Debit,
         None,
     ));
+    let contra_index = postings.len();
     postings.push(leg(
         input.contra_account.clone(),
         source_net,
@@ -816,7 +1107,7 @@ fn expand_reverse_charge(
             role: GeneratedVatRole::Output,
         });
     }
-    Ok(())
+    Ok(contra_index)
 }
 
 fn provenance_treatment(treatment: &VatTreatment) -> Result<VatExpansionTreatment, DomainError> {

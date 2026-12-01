@@ -154,14 +154,10 @@ pub fn classify_vat_account_postings(
     kind_of: &dyn Fn(&str) -> Option<AccountKind>,
 ) -> Result<Vec<(usize, Option<GeneratedVatRole>, VatAccountPostingClass)>, DomainError> {
     let generated: Vec<usize> = voucher
-        .vat_expansion()
-        .map(|e| {
-            e.generated_vat_legs()
-                .iter()
-                .map(|leg| leg.posting_index)
-                .collect()
-        })
-        .unwrap_or_default();
+        .vat_expansions()
+        .iter()
+        .flat_map(|e| e.generated_vat_legs().iter().map(|leg| leg.posting_index))
+        .collect();
     let direction_of = |account: &str| {
         roles
             .generated_role_of(account)

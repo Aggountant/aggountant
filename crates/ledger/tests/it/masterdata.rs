@@ -178,6 +178,7 @@ fn custom_chart_roles_are_joined_to_the_active_chart_and_drive_projection() {
             posting_date: d,
             description: "synthetic EU service".into(),
             attachment_ref: None,
+            source_vat: None,
         },
         &version,
         ledger.vat_role_table(),

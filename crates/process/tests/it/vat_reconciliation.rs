@@ -297,6 +297,7 @@ fn input_vat_on_the_input_vat_account_reconciles() {
         posting_date: d,
         description: "toimistotarvikkeet".into(),
         attachment_ref: None,
+        source_vat: None,
     })
     .unwrap();
     // Sealed as the expansion produced it, so the generated-leg markers are kept.

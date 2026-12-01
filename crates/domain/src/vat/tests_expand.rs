@@ -17,6 +17,7 @@ pub(super) fn expand_input(
         posting_date: date(document_date),
         description: "test purchase".into(),
         attachment_ref: None,
+        source_vat: None,
     }
 }
 
@@ -99,9 +100,13 @@ fn expansion_provenance_covers_treatments_and_zero_rounding() {
         .unwrap();
         let draft_round_trip: VoucherDraft =
             serde_json::from_slice(&serde_json::to_vec(&draft).unwrap()).unwrap();
-        assert_eq!(draft_round_trip.vat_expansion(), draft.vat_expansion());
+        assert_eq!(
+            draft_round_trip.vat_expansions().first(),
+            draft.vat_expansions().first()
+        );
         let expansion = draft
-            .vat_expansion()
+            .vat_expansions()
+            .first()
             .expect("every VAT-A expansion carries provenance");
         assert_eq!(expansion.version(), 1);
         assert_eq!(expansion.source_amount().amount_str(), "125.50");
@@ -184,8 +189,9 @@ fn expansion_provenance_covers_treatments_and_zero_rounding() {
         assert_eq!(
             serde_json::from_slice::<VoucherBody>(&serde_json::to_vec(&body).unwrap())
                 .unwrap()
-                .vat_expansion(),
-            draft.vat_expansion()
+                .vat_expansions()
+                .first(),
+            draft.vat_expansions().first()
         );
     }
 }
@@ -207,7 +213,7 @@ fn expansion_provenance_retains_zero_rounded_marker_shapes() {
             "2026-02-15",
         ))
         .unwrap();
-        let expansion = draft.vat_expansion().unwrap();
+        let expansion = draft.vat_expansions().first().unwrap();
         assert!(
             expansion.generated_vat_legs().is_empty(),
             "zero VAT has no physical marker"
@@ -217,8 +223,8 @@ fn expansion_provenance_retains_zero_rounded_marker_shapes() {
         let body = VoucherBody::from_draft(&draft, 1, "chart@hash".into()).unwrap();
         let decoded_body: VoucherBody =
             serde_json::from_slice(&serde_json::to_vec(&body).unwrap()).unwrap();
-        assert_eq!(decoded_draft.vat_expansion(), Some(expansion));
-        assert_eq!(decoded_body.vat_expansion(), Some(expansion));
+        assert_eq!(decoded_draft.vat_expansions().first(), Some(expansion));
+        assert_eq!(decoded_body.vat_expansions().first(), Some(expansion));
     }
 }
 
@@ -318,6 +324,7 @@ fn expand_refuses_a_sub_cent_amount_rather_than_silently_rescaling() {
         posting_date: date("2026-02-15"),
         description: "sub-cent".into(),
         attachment_ref: None,
+        source_vat: None,
     };
     let err = vat_expand(&input).unwrap_err();
     assert_eq!(err.error_code(), "VAT_CURRENCY");
@@ -511,7 +518,7 @@ fn expand_resolves_the_rate_by_document_date_across_the_2024_09_01_boundary() {
         "24.00"
     );
     assert_eq!(
-        before.vat_expansion().unwrap().resolved_percent(),
+        before.vat_expansions().first().unwrap().resolved_percent(),
         Some("24.0")
     );
 
@@ -533,7 +540,7 @@ fn expand_resolves_the_rate_by_document_date_across_the_2024_09_01_boundary() {
         "25.50"
     );
     assert_eq!(
-        after.vat_expansion().unwrap().resolved_percent(),
+        after.vat_expansions().first().unwrap().resolved_percent(),
         Some("25.5")
     );
 }
@@ -617,6 +624,7 @@ fn expand_refuses_a_foreign_currency_amount() {
         posting_date: date("2026-02-15"),
         description: "foreign".into(),
         attachment_ref: None,
+        source_vat: None,
     };
     let err = vat_expand(&input).unwrap_err();
     assert_eq!(err.error_code(), "VAT_CURRENCY");
@@ -1003,12 +1011,13 @@ fn purchase_treatments_keep_every_domestic_class_including_a_dated_zero_rate() {
     ))
     .unwrap();
     assert!(draft
-        .vat_expansion()
+        .vat_expansions()
+        .first()
         .unwrap()
         .generated_vat_legs()
         .is_empty());
     assert_eq!(
-        draft.vat_expansion().unwrap().resolved_percent(),
+        draft.vat_expansions().first().unwrap().resolved_percent(),
         Some("0.0")
     );
 
@@ -1060,7 +1069,7 @@ fn exempt_eu_goods_acquisition_is_one_documented_treatment_with_no_vat_legs() {
         vat_expand(&input).unwrap(),
         vat_expand_with_role_table(&input, DEFAULT_TEST_CHART, vat_account_role_table()).unwrap(),
     ] {
-        let expansion = draft.vat_expansion().unwrap();
+        let expansion = draft.vat_expansions().first().unwrap();
         assert!(expansion.generated_vat_legs().is_empty());
         assert_eq!(expansion.resolved_percent(), Some("0.0"));
         assert_eq!(

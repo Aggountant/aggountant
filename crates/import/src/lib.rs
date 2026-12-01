@@ -357,6 +357,7 @@ fn project_voucher_using(
             .clone()
             .unwrap_or_else(|| default_description(txn)),
         attachment_ref,
+        source_vat: None,
     };
     Ok(expand(&input)?)
 }

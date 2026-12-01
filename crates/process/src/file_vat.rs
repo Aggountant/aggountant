@@ -1953,7 +1953,7 @@ fn derive_verified_filing(
     source_hash.update(b"aggountant:file-vat:voucher-source:v1");
     source_hash.update((sealed_vouchers.len() as u64).to_be_bytes());
     for voucher in &sealed_vouchers {
-        if let Some(expansion) = voucher.vat_expansion() {
+        for expansion in voucher.vat_expansions() {
             if expansion.policy_set() != policy_set.id {
                 return Err(map_domain(aggountant_domain::DomainError::VatStructure(
                     format!(

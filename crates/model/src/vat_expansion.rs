@@ -137,6 +137,12 @@ pub struct VatExpansion {
     policy_set: String,
     vat_rates_hash: Hash,
     generated_vat_legs: Vec<GeneratedVatLeg>,
+    /// The VAT the supplier's invoice states, recorded only when it differs from
+    /// the figure derived from the source amount and rate (and the Domain has
+    /// checked it is within permitted rounding). Absent on every expansion sealed
+    /// before invoice figures existed, so their bytes are unchanged.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    source_vat: Option<Money>,
 }
 
 #[derive(Deserialize)]
@@ -151,6 +157,8 @@ struct RawVatExpansion {
     policy_set: String,
     vat_rates_hash: Hash,
     generated_vat_legs: Vec<GeneratedVatLeg>,
+    #[serde(default)]
+    source_vat: Option<Money>,
 }
 
 impl VatExpansion {
@@ -258,7 +266,33 @@ impl VatExpansion {
             policy_set,
             vat_rates_hash,
             generated_vat_legs,
+            source_vat: None,
         })
+    }
+
+    /// Record the invoice's own VAT figure. Only a full domestic input treatment
+    /// takes one: a reverse-charge invoice states no VAT (the buyer computes it),
+    /// and the partial and no-VAT treatments have no path that supplies one.
+    pub fn with_source_vat(mut self, source_vat: Money) -> Result<Self, ModelError> {
+        if !matches!(self.treatment, VatExpansionTreatment::DomesticInput { .. }) {
+            return Err(invalid(
+                "source_vat is recorded only on a domestic-input treatment",
+            ));
+        }
+        if self.source_vat.is_some() {
+            return Err(invalid("source_vat is already recorded"));
+        }
+        if source_vat.currency() != self.source_amount.currency()
+            || source_vat.amount() < Decimal::ZERO
+            || (source_vat.amount() * Decimal::from(100)).fract() != Decimal::ZERO
+            || source_vat.amount() >= self.source_amount.amount()
+        {
+            return Err(invalid(
+                "source_vat must be non-negative exact EUR cents below the source amount",
+            ));
+        }
+        self.source_vat = Some(source_vat);
+        Ok(self)
     }
     pub(crate) fn validate_postings(&self, postings: &[Posting]) -> Result<(), ModelError> {
         if postings.iter().any(|posting| posting.vat_code.is_some()) {
@@ -310,6 +344,50 @@ impl VatExpansion {
     pub fn generated_vat_legs(&self) -> &[GeneratedVatLeg] {
         &self.generated_vat_legs
     }
+    pub fn source_vat(&self) -> Option<&Money> {
+        self.source_vat.as_ref()
+    }
+}
+
+/// The checks a voucher's VAT expansions must pass together, beyond each one's own
+/// posting check. One expansion is the ordinary voucher. Several are the lines of
+/// one receipt: they share the contra account and the software state (policy set,
+/// rates file) because one expansion call produced them, and no posting is the
+/// generated VAT leg of two lines.
+pub(crate) fn validate_expansions(
+    expansions: &[VatExpansion],
+    postings: &[Posting],
+) -> Result<(), ModelError> {
+    let Some(first) = expansions.first() else {
+        return Ok(());
+    };
+    let mut indices = std::collections::BTreeSet::new();
+    for expansion in expansions {
+        if postings[0].amount.currency() != expansion.source_amount().currency() {
+            return Err(invalid(
+                "voucher currency differs from VAT expansion source currency",
+            ));
+        }
+        expansion.validate_postings(postings)?;
+        if expansion.contra_account != first.contra_account
+            || expansion.policy_set != first.policy_set
+            || expansion.vat_rates_hash != first.vat_rates_hash
+        {
+            return Err(invalid(
+                "VAT expansion lines must share contra account, policy set and rates hash",
+            ));
+        }
+        if expansion
+            .generated_vat_legs
+            .iter()
+            .any(|leg| !indices.insert(leg.posting_index))
+        {
+            return Err(invalid(
+                "a generated VAT posting belongs to more than one expansion line",
+            ));
+        }
+    }
+    Ok(())
 }
 impl<'de> Deserialize<'de> for VatExpansion {
     fn deserialize<D>(d: D) -> Result<Self, D::Error>
@@ -328,6 +406,10 @@ impl<'de> Deserialize<'de> for VatExpansion {
             r.vat_rates_hash,
             r.generated_vat_legs,
         )
+        .and_then(|expansion| match r.source_vat {
+            Some(source_vat) => expansion.with_source_vat(source_vat),
+            None => Ok(expansion),
+        })
         .map_err(serde::de::Error::custom)
     }
 }

@@ -16,6 +16,7 @@ fn expanded_draft() -> aggountant_model::VoucherDraft {
         posting_date: d,
         description: "VAT purchase".into(),
         attachment_ref: None,
+        source_vat: None,
     })
     .unwrap()
 }
@@ -36,7 +37,10 @@ fn ledger_preserves_sealed_vat_provenance() {
         )
         .unwrap();
     let view = ledger.voucher(sealed.number).unwrap();
-    assert_eq!(view.body.vat_expansion(), draft.vat_expansion());
+    assert_eq!(
+        view.body.vat_expansions().first(),
+        draft.vat_expansions().first()
+    );
     assert!(ledger.verify().unwrap().ok);
 
     let canonical: Vec<u8> = Connection::open(home.path().join("fiscal.sqlite"))
@@ -146,6 +150,7 @@ fn a_stored_no_vat_expansion_carries_no_members_and_a_member_never_decoded() {
         posting_date: d,
         description: "Fictional exempt purchase".into(),
         attachment_ref: None,
+        source_vat: None,
     })
     .unwrap();
     let sealed = ledger

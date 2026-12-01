@@ -198,14 +198,14 @@ fn shared_service_pair_preserves_treatment_and_drives_distinct_return_fields() {
         ));
     }
     assert!(matches!(
-        eu.vat_expansion().unwrap().treatment(),
+        eu.vat_expansions().first().unwrap().treatment(),
         VatExpansionTreatment::ReverseCharge {
             scope: VatExpansionScope::EuServices,
             ..
         }
     ));
     assert!(matches!(
-        non_eu.vat_expansion().unwrap().treatment(),
+        non_eu.vat_expansions().first().unwrap().treatment(),
         VatExpansionTreatment::ReverseCharge {
             scope: VatExpansionScope::NonEuServices,
             ..
@@ -986,7 +986,8 @@ fn verify_zero_rounded_vat_preserves_the_exact_rate_class() {
         "2026-02-15",
     );
     assert!(voucher
-        .vat_expansion()
+        .vat_expansions()
+        .first()
         .unwrap()
         .generated_vat_legs()
         .is_empty());
