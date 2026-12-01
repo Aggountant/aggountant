@@ -81,6 +81,13 @@ pub enum ProcessError {
     /// The approved stateless preparation binding no longer matches the projection.
     #[error("CAPTURE_PREPARATION_CHANGED: {0}")]
     CapturePreparationChanged(String),
+    /// Recording a receipt with neither an attachment nor an explicit statement
+    /// that it has none: a sealed voucher cannot gain its evidence later.
+    #[error("CAPTURE_ATTACHMENT_REQUIRED: {0}")]
+    CaptureAttachmentRequired(String),
+    /// The input gives an attachment and also states that there is none.
+    #[error("CAPTURE_ATTACHMENT_CONFLICT: {0}")]
+    CaptureAttachmentConflict(String),
     /// A fiscal effect failed; the Ledger's own code is preserved.
     #[error("{0}")]
     Ledger(#[from] LedgerError),
@@ -143,6 +150,8 @@ impl ProcessError {
             ProcessError::CaptureUnsupportedTreatment(_) => "CAPTURE_UNSUPPORTED_TREATMENT",
             ProcessError::CaptureVatClassUnknown(_) => "CAPTURE_VAT_CLASS_UNKNOWN",
             ProcessError::CapturePreparationChanged(_) => "CAPTURE_PREPARATION_CHANGED",
+            ProcessError::CaptureAttachmentRequired(_) => "CAPTURE_ATTACHMENT_REQUIRED",
+            ProcessError::CaptureAttachmentConflict(_) => "CAPTURE_ATTACHMENT_CONFLICT",
             ProcessError::InvalidKnowledge(_) => "INVALID_KNOWLEDGE",
             ProcessError::KnowledgeNotFound(_) => "KNOWLEDGE_NOT_FOUND",
             ProcessError::KnowledgeHistoryCorrupt(_) => "KNOWLEDGE_HISTORY_CORRUPT",

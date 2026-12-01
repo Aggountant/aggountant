@@ -33,7 +33,7 @@ use aggountant_domain::{
     ConsultQuestion, DraftInput, ExpenseNature, PolicySet, PurchaseAssessment,
     PurchaseAssessmentInput, ReverseChargeScope, VatExpandInput, VatTreatment,
 };
-use aggountant_ledger::{Ledger, SealRequest, SealedVoucher};
+use aggountant_ledger::{Ledger, SealRequest, SealedVoucher, ValidationWarning};
 use aggountant_model::{AccountId, Date, Hash, Money, PeriodId, VoucherDraft};
 
 use crate::journal::{EventPayload, Journal};
@@ -125,8 +125,25 @@ pub struct ReceiptSourceFacts {
     pub document_date: Option<Date>,
     #[serde(default)]
     pub description: Option<String>,
-    #[serde(default)]
+    /// The archived source file. `artifact_ref` is accepted because that is the key
+    /// `artifact attach` printed before it also printed `attachment_ref`; a script
+    /// that read the one key into the other sent a silent null.
+    #[serde(default, alias = "artifact_ref")]
     pub attachment_ref: Option<Hash>,
+    /// The explicit statement that the receipt has no evidence to attach. Recording
+    /// without `attachment_ref` is refused unless this is given; its reason is
+    /// written on the voucher.
+    #[serde(default)]
+    pub no_attachment: Option<NoAttachmentStatement>,
+}
+
+/// Why a receipt is recorded without its source file (for example a receipt the
+/// user reports lost). An object so a replacement-document reference can join the
+/// reason later without a second shape.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NoAttachmentStatement {
+    pub reason: String,
 }
 
 /// Explicit VAT proposal. Uncertainty is data and can never default to `NoVat`.
@@ -191,7 +208,30 @@ pub struct PreparedReceipt {
     pub preparation_hash: String,
     pub natural_key: String,
     pub actor: String,
+    /// Whether the draft carries an archived source file.
+    pub attachment_present: bool,
+    /// The stated reason when the receipt has no source file.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub no_attachment_reason: Option<String>,
+    /// `ATTACHMENT_MISSING` (no attachment and no statement: recording is refused
+    /// with `CAPTURE_ATTACHMENT_REQUIRED`), `ATTACHMENT_ABSENCE_STATED` (recording
+    /// seals without evidence on the stated reason), and the Ledger's own
+    /// validation warnings.
+    pub warnings: Vec<ValidationWarning>,
     pub draft: VoucherDraft,
+}
+
+const WARNING_ATTACHMENT_MISSING: &str = "ATTACHMENT_MISSING";
+const WARNING_ATTACHMENT_ABSENCE_STATED: &str = "ATTACHMENT_ABSENCE_STATED";
+
+fn receipt_warning(code: &'static str, message: String) -> ValidationWarning {
+    ValidationWarning {
+        code,
+        posting_index: None,
+        account: None,
+        voucher_number: None,
+        message,
+    }
 }
 
 /// Prepare through the one chart-owned Domain expansion path. This creates no Run,
@@ -214,6 +254,25 @@ pub fn prepare_structured_receipt(
     })?;
     let description = required_trimmed(input.source.description.as_deref(), "source.description")?;
     let actor = required_trimmed(Some(&input.actor), "actor")?;
+    let no_attachment_reason = match (&input.source.attachment_ref, &input.source.no_attachment) {
+        (Some(_), Some(_)) => {
+            return Err(ProcessError::CaptureAttachmentConflict(format!(
+                "receipt {natural_key:?} gives both source.attachment_ref and \
+                 source.no_attachment; give the attachment, or the statement when there is none"
+            )))
+        }
+        (_, Some(statement)) => Some(required_trimmed(
+            Some(&statement.reason),
+            "source.no_attachment.reason",
+        )?),
+        (_, None) => None,
+    };
+    // The reason goes on the voucher itself, where an auditor reading the journal
+    // sees why this entry has no evidence.
+    let voucher_description = match &no_attachment_reason {
+        Some(reason) => format!("{description} [liite puuttuu: {reason}]"),
+        None => description.clone(),
+    };
 
     // Validate source facts first so the first error is deterministic and actionable.
     let treatment = match &input.proposal.vat {
@@ -249,7 +308,7 @@ pub fn prepare_structured_receipt(
             treatment,
             document_date,
             posting_date: input.proposal.posting_date,
-            description: description.clone(),
+            description: voucher_description,
             attachment_ref: input.source.attachment_ref,
         },
         &chart_version,
@@ -276,6 +335,7 @@ pub fn prepare_structured_receipt(
         document_date,
         &description,
         input.source.attachment_ref,
+        no_attachment_reason.as_deref(),
     );
     let draft_request_hash = ledger.draft_request_hash(&draft)?;
     let preparation_hash = receipt_preparation_hash(
@@ -286,6 +346,28 @@ pub fn prepare_structured_receipt(
         &policy_set.id,
         &draft_request_hash,
     );
+    let attachment_present = draft.attachment_ref().is_some();
+    let mut warnings = Vec::new();
+    if !attachment_present {
+        warnings.push(match &no_attachment_reason {
+            None => receipt_warning(
+                WARNING_ATTACHMENT_MISSING,
+                format!(
+                    "receipt {natural_key:?} ({description}) has no attachment: recording is \
+                     refused (CAPTURE_ATTACHMENT_REQUIRED) until source.attachment_ref names \
+                     the archived file, or source.no_attachment.reason says why there is none"
+                ),
+            ),
+            Some(reason) => receipt_warning(
+                WARNING_ATTACHMENT_ABSENCE_STATED,
+                format!(
+                    "receipt {natural_key:?} ({description}) will be sealed without evidence; \
+                     stated reason: {reason}"
+                ),
+            ),
+        });
+    }
+    warnings.extend(validation.warnings);
     Ok(PreparedReceipt {
         projection_valid: true,
         ledger_preflight_valid: true,
@@ -295,6 +377,9 @@ pub fn prepare_structured_receipt(
         preparation_hash,
         natural_key,
         actor,
+        attachment_present,
+        no_attachment_reason,
+        warnings,
         draft,
     })
 }
@@ -308,6 +393,15 @@ pub fn record_structured_receipt(
 ) -> Result<SealedVoucher, ProcessError> {
     let approved = required_trimmed(Some(approved_preparation_hash), "approved_preparation_hash")?;
     let prepared = prepare_structured_receipt(ledger, input)?;
+    // A sealed voucher cannot gain its evidence later, so a silent null is refused.
+    if !prepared.attachment_present && prepared.no_attachment_reason.is_none() {
+        return Err(ProcessError::CaptureAttachmentRequired(format!(
+            "receipt {:?} has no attachment; archive the source with `artifact attach` and \
+             give its attachment_ref, or state why there is none in \
+             source.no_attachment.reason",
+            prepared.natural_key
+        )));
+    }
     if approved != prepared.preparation_hash {
         return Err(ProcessError::CapturePreparationChanged(format!(
             "approved preparation {approved:?} does not match current {}",
@@ -374,6 +468,7 @@ fn receipt_source_fingerprint(
     document_date: Date,
     description: &str,
     attachment_ref: Option<Hash>,
+    no_attachment_reason: Option<&str>,
 ) -> String {
     let mut hasher = Sha256::new();
     hasher.update(b"aggountant:capture-receipt-source:v1");
@@ -385,6 +480,11 @@ fn receipt_source_fingerprint(
     fingerprint_field(&mut hasher, "document_date", Some(&date_text));
     fingerprint_field(&mut hasher, "description", Some(description));
     fingerprint_field(&mut hasher, "attachment_ref", attachment_text.as_deref());
+    // Appended only when stated, so every fingerprint sealed before the statement
+    // existed keeps its bytes and a replay of such a receipt still matches.
+    if let Some(reason) = no_attachment_reason {
+        fingerprint_field(&mut hasher, "no_attachment_reason", Some(reason));
+    }
     format!("sha256:v1:{}", hex::encode(hasher.finalize()))
 }
 

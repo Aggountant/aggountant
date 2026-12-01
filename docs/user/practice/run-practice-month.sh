@@ -35,7 +35,7 @@ ag init
 
 # 2. Purchase invoice paid from the company's account: recorded against
 #    trade payables 2700, which the statement row clears in step 3.
-ref="$(agj artifact attach --file "$invoice" | jq -er '.artifact_ref')"
+ref="$(agj artifact attach --file "$invoice" | jq -er '.attachment_ref')"
 invoice_json="$(jq -n --arg ref "$ref" '{
   natural_key: "receipt:pilvipalvelu-2026-0311",
   actor: "agent",
@@ -68,7 +68,7 @@ count="$(agj voucher verify | jq '.voucher_count')"
 expect "vouchers after re-import" "$count" 3
 
 # 4. Receipt paid with the owner's own card: not on the statement.
-ref="$(agj artifact attach --file "$receipt" | jq -er '.artifact_ref')"
+ref="$(agj artifact attach --file "$receipt" | jq -er '.attachment_ref')"
 receipt_json="$(jq -n --arg ref "$ref" '{
   natural_key: "receipt:toimistotarvike-2026-03-22",
   actor: "agent",

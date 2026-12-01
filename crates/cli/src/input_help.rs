@@ -143,8 +143,17 @@ pub(crate) const CAPTURE_RECEIPT_RECORD: &str = r#"INPUT (JSON on stdin)
     document_date   required, YYYY-MM-DD. The receipt or invoice date, not the
                     bank date; it selects the dated VAT rate.
     description     required, non-empty.
-    attachment_ref  optional. The sha256 `artifact attach --file <file>` returned;
+    attachment_ref  The sha256 `artifact attach --file <file>` returned as
+                    attachment_ref (artifact_ref is accepted as an alias);
                     attach the source first so the voucher carries its evidence.
+    no_attachment   {"reason":"..."}, only when there is no source file (for
+                    example the user reports the receipt lost). The reason is
+                    written on the voucher. Recording without attachment_ref
+                    and without this statement is refused as
+                    CAPTURE_ATTACHMENT_REQUIRED; giving both is
+                    CAPTURE_ATTACHMENT_CONFLICT. The dry-run reports
+                    attachment_present and warns ATTACHMENT_MISSING or
+                    ATTACHMENT_ABSENCE_STATED, naming the receipt.
   proposal        required object:
     posting_date    required, YYYY-MM-DD.
     net_account     required. The expense account (`chart list`).

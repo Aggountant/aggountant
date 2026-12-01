@@ -35,6 +35,15 @@ aiemmin, näkyy komennoilla `aggountant voucher list` ja
 Silloin tosite kantaa todisteensa, ja `voucher list --attachment-ref` paljastaa
 myöhemmin, onko sama tiedosto jo kirjattu.
 
+Sinetöity tosite ei voi saada liitettään jälkikäteen, joten ohjelma kieltäytyy
+sinetöimästä kuittia ilman liitettä. Kun kuitti on oikeasti kadonnut, sen
+puuttuminen ja syy ovat käyttäjän väite, jonka hän hyväksyy: kysy syy häneltä,
+älä keksi sitä, ja anna se syötteessä (muoto on `capture-receipt record
+--help`issä). Syy kirjautuu tositteeseen. Katso erän jokaisesta esikatselusta
+`attachment_present` ja varoitukset ennen kuin näytät erän hyväksyttäväksi:
+erässä, jonka viitteet on koottu skriptillä, yksi väärin luettu avain jättää
+kaikki liitteet pois.
+
 ## Kuitit ja ostolaskut
 
 Tavallinen osto kirjataan komennolla `aggountant capture-receipt record`.

@@ -177,6 +177,25 @@ While the version is 0.x, a minor version bump may contain breaking changes.
   summary) are unchanged. `report statements` is the only `report`
   subcommand. No store migration.
 
+- **A receipt is not sealed without its attachment unnoticed.**
+  `capture-receipt record --dry-run` now reports `attachment_present` and
+  `warnings`; a receipt without an attachment gets an `ATTACHMENT_MISSING`
+  warning that names it, and the human summary says `attachment: MISSING`.
+  Recording such a receipt is refused with `CAPTURE_ATTACHMENT_REQUIRED`
+  unless the input states why there is none
+  (`source.no_attachment: {"reason": "..."}`); the reason is written on the
+  voucher's description as `[liite puuttuu: <reason>]`, is bound into the
+  approval and gives an `ATTACHMENT_ABSENCE_STATED` warning. Giving both an
+  attachment and the statement is `CAPTURE_ATTACHMENT_CONFLICT`. Breaking for
+  scripts that recorded receipts without an attachment.
+
+- **`artifact attach` prints `attachment_ref`,** the key every voucher and
+  receipt input uses; `artifact_ref` is still printed with the same value, and
+  the receipt input accepts `artifact_ref` as an alias. A script that read the
+  one key into the other sent a silent null. Sealed vouchers, their hashes and
+  the source fingerprints of receipts sealed so far are unchanged; no store
+  migration.
+
 - **Skills: `migrate-books` is now `migrate`, phased by domain.** The skill
   moves a company from another program one domain at a time, each on its own
   cutover date: the books (what `migrate-books` did), VAT returns, Incomes

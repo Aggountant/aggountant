@@ -948,7 +948,9 @@ enum VoucherCmd {
 
 #[derive(Subcommand, Debug)]
 enum ArtifactCmd {
-    /// Store a file as a content-addressed blob; prints its sha256 ref.
+    /// Store a file as a content-addressed blob; prints its sha256 as
+    /// `attachment_ref`, the key every voucher and receipt input uses
+    /// (`artifact_ref` carries the same value for older scripts).
     Attach {
         #[arg(long)]
         file: PathBuf,
@@ -1143,6 +1145,8 @@ impl From<aggountant_process::ProcessError> for CliError {
             | CaptureUnsupportedTreatment(_)
             | CaptureVatClassUnknown(_)
             | CapturePreparationChanged(_)
+            | CaptureAttachmentRequired(_)
+            | CaptureAttachmentConflict(_)
             | InvalidKnowledge(_)
             | KnowledgeNotFound(_)
             | OpenObligation(_)
@@ -1952,7 +1956,13 @@ fn run(cli: &Cli) -> Result<Value, CliError> {
                 let bytes = read_input_file_bytes(file)?;
                 let ledger = open_existing_ledger(cli)?;
                 let addr = ledger.attach_artifact(&bytes)?;
-                Ok(json!({ "artifact_ref": addr.to_hex(), "size": bytes.len() }))
+                // `attachment_ref` is the name the inputs take; `artifact_ref` stays
+                // for scripts written against the earlier output.
+                Ok(json!({
+                    "attachment_ref": addr.to_hex(),
+                    "artifact_ref": addr.to_hex(),
+                    "size": bytes.len(),
+                }))
             }
         },
         Command::Period { cmd } => match cmd {
@@ -3169,7 +3179,7 @@ fn human_line(command: &Command, value: &Value) -> String {
             ),
             _ => value.to_string(),
         },
-        Command::Artifact { .. } => format!("artifact_ref {}", value["artifact_ref"]),
+        Command::Artifact { .. } => format!("attachment_ref {}", value["attachment_ref"]),
         Command::Period { .. } => format!(
             "period {} — {} (owner {}, vat_filed {})",
             value["period"], value["state"], value["owning_run_id"], value["vat_filed"]
@@ -3284,10 +3294,29 @@ fn human_line(command: &Command, value: &Value) -> String {
             value["run_id"], value["status"], value["period"]
         ),
         Command::CaptureReceipt { cmd } => match cmd {
-            CaptureReceiptCmd::Record { dry_run: true, .. } => format!(
-                "receipt projection valid — preparation_hash {} (dry-run, no write)",
-                value["preparation_hash"]
-            ),
+            CaptureReceiptCmd::Record { dry_run: true, .. } => {
+                let mut out = format!(
+                    "receipt projection valid — preparation_hash {} (dry-run, no write)\nattachment: {}",
+                    value["preparation_hash"],
+                    if value["attachment_present"] == true {
+                        "present"
+                    } else {
+                        "MISSING"
+                    }
+                );
+                for warning in value["warnings"]
+                    .as_array()
+                    .map(Vec::as_slice)
+                    .unwrap_or(&[])
+                {
+                    out.push_str(&format!(
+                        "\nwarning {}: {}",
+                        warning["code"].as_str().unwrap_or("?"),
+                        warning["message"].as_str().unwrap_or("")
+                    ));
+                }
+                out
+            }
             CaptureReceiptCmd::Record { .. } => format!(
                 "sealed receipt voucher #{} (replayed={})",
                 value["number"], value["replayed"]

@@ -26,7 +26,9 @@ kirjataan velaksi, jonka
 3. **Agentti esikatselee kirjauksen.** Se pitää kuitista luetut tiedot
    (summa, kuitin päivä, kuvaus) erillään omasta ehdotuksestaan (kulutili,
    vastatili, ALV-käsittely). Ohjelma muodostaa ALV-rivit kuitin päivänä
-   voimassa olleella verokannalla. Esikatselu ei tallenna mitään. Jos
+   voimassa olleella verokannalla. Esikatselu kertoo myös, onko kuitti
+   liitteenä (`attachment_present`), ja varoittaa nimeltä kuitista, jolta
+   liite puuttuu. Esikatselu ei tallenna mitään. Jos
    [ALV-käsittelyn](../concepts/vat-treatment.md) ratkaiseva tieto puuttuu,
    agentti kysyy sen sinulta.
 
@@ -117,6 +119,13 @@ työkaluillaan sieltä, minne olet antanut sille pääsyn. Jos kuitti ei löydy,
 agentti nimeää tapahtuman avoimeksi ja kertoo, mitä puuttuu. Hanki silloin
 kuitti myyjältä tai verkkokaupan tililtä ja anna se agentille.
 
+Ostoa ei kirjata kuitista ilman liitettä huomaamatta: ohjelma kieltäytyy
+sinetöimästä kuittia, jolla ei ole liitettä, koska sinetöity tosite ei voi
+saada todistettaan myöhemmin. Jos kuitti on lopullisesti kadonnut, kerro
+agentille miksi. Syy kirjataan tositteen selitteeseen muodossa
+`[liite puuttuu: syy]`, ja hyväksyt sen esikatselussa kuten muunkin
+kirjauksen.
+
 ## Rajoitukset
 
 - Näin kirjataan kotimaiset ostot, käännetyn verovelvollisuuden ostot ja
@@ -134,6 +143,9 @@ Rajoitukset on kuvattu tarkemmin sivulla
 
 - `CAPTURE_PREPARATION_CHANGED`: jokin muuttui esikatselun jälkeen. Agentti
   tekee uuden esikatselun, ja sinä hyväksyt uudelleen.
+- `CAPTURE_ATTACHMENT_REQUIRED`: kuitilta puuttuu liite. Agentti arkistoi
+  kuitin ja kirjaa sen uudelleen, tai kerrot, miksi kuittia ei ole
+  ([Kun kuittia ei löydy](#kun-kuittia-ei-löydy)).
 - `PERIOD_CLOSING`: kuukauden sulku odottaa hyväksyntääsi. Jos kuitti kuuluu
   tälle kuukaudelle, [hylkää sulku](close-month.md) ja kirjaa kuitti. Muuten
   kirjaa se seuraavalle avoimelle kuukaudelle.

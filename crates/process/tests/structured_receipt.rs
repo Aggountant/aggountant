@@ -37,6 +37,17 @@ fn input(vat: Value) -> StructuredReceiptInput {
     .unwrap()
 }
 
+/// The receipt with an archived (fictional) source file, as `artifact attach`
+/// would have stored it.
+fn attached(ledger: &Ledger, mut input: StructuredReceiptInput) -> StructuredReceiptInput {
+    let file = format!(
+        "fictional receipt {}",
+        input.natural_key.as_deref().unwrap()
+    );
+    input.source.attachment_ref = Some(ledger.attach_artifact(file.as_bytes()).unwrap());
+    input
+}
+
 fn voucher_count(home: &Path) -> u64 {
     Ledger::open(home).unwrap().verify().unwrap().voucher_count
 }
@@ -45,10 +56,13 @@ fn voucher_count(home: &Path) -> u64 {
 fn domestic_input_preview_record_retry_and_recompute_are_one_projection() {
     let home = init_home();
     let ledger = Ledger::open(home.path()).unwrap();
-    let input = input(json!({
-        "type": "domestic-input",
-        "rate_class": "domestic-standard"
-    }));
+    let input = attached(
+        &ledger,
+        input(json!({
+            "type": "domestic-input",
+            "rate_class": "domestic-standard"
+        })),
+    );
 
     let prepared = prepare_structured_receipt(&ledger, &input).unwrap();
     assert!(prepared.projection_valid && prepared.ledger_preflight_valid);
@@ -79,7 +93,7 @@ fn domestic_input_preview_record_retry_and_recompute_are_one_projection() {
 fn no_vat_is_explicit_balanced_and_recomputable() {
     let home = init_home();
     let ledger = Ledger::open(home.path()).unwrap();
-    let mut input = input(json!({"type": "no-vat"}));
+    let mut input = attached(&ledger, input(json!({"type": "no-vat"})));
     input.source.amount = serde_json::from_value(json!({
         "amount": "80.00", "currency": "EUR"
     }))
@@ -126,19 +140,22 @@ fn missing_date_and_explicit_unsupported_or_unclear_treatment_refuse_without_wri
 fn approval_hash_binds_the_proposal() {
     let home = init_home();
     let ledger = Ledger::open(home.path()).unwrap();
-    let original = input(json!({"type": "no-vat"}));
+    let original = attached(&ledger, input(json!({"type": "no-vat"})));
     let prepared = prepare_structured_receipt(&ledger, &original).unwrap();
 
-    let mut changed_actor = input(json!({"type": "no-vat"}));
+    let mut changed_actor = original.clone();
     changed_actor.actor = "different-agent".into();
     let err =
         record_structured_receipt(&ledger, &changed_actor, &prepared.preparation_hash).unwrap_err();
     assert_eq!(err.error_code(), "CAPTURE_PREPARATION_CHANGED");
 
-    let changed = input(json!({
-        "type": "domestic-input",
-        "rate_class": "domestic-standard"
-    }));
+    let changed = attached(
+        &ledger,
+        input(json!({
+            "type": "domestic-input",
+            "rate_class": "domestic-standard"
+        })),
+    );
     let err = record_structured_receipt(&ledger, &changed, &prepared.preparation_hash).unwrap_err();
     assert_eq!(err.error_code(), "CAPTURE_PREPARATION_CHANGED");
     assert_eq!(voucher_count(home.path()), 0);
@@ -266,11 +283,14 @@ fn install_reverse_charge_chart(home: &Path) {
 fn eu_goods_reverse_charge_on_the_default_chart_files_in_the_eu_goods_fields() {
     let home = init_home();
     let ledger = Ledger::open(home.path()).unwrap();
-    let mut input = input(json!({
-        "type": "reverse-charge",
-        "rate_class": "domestic-standard",
-        "scope": "eu-goods"
-    }));
+    let mut input = attached(
+        &ledger,
+        input(json!({
+            "type": "reverse-charge",
+            "rate_class": "domestic-standard",
+            "scope": "eu-goods"
+        })),
+    );
     input.source.amount = serde_json::from_value(json!({
         "amount": "1000.00", "currency": "EUR"
     }))
@@ -320,11 +340,14 @@ fn chart_owned_reverse_charge_scopes_seal_and_recompute() {
         let home = init_home();
         install_reverse_charge_chart(home.path());
         let ledger = Ledger::open(home.path()).unwrap();
-        let mut input = input(json!({
-            "type": "reverse-charge",
-            "rate_class": "domestic-standard",
-            "scope": scope
-        }));
+        let mut input = attached(
+            &ledger,
+            input(json!({
+                "type": "reverse-charge",
+                "rate_class": "domestic-standard",
+                "scope": scope
+            })),
+        );
         input.source.amount = serde_json::from_value(json!({
             "amount": "100.00", "currency": "EUR"
         }))
@@ -348,4 +371,188 @@ fn chart_owned_reverse_charge_scopes_seal_and_recompute() {
             VatRecompute::Verified { .. }
         ));
     }
+}
+
+/// A batch reviewed with one receipt lacking its source file: every dry-run says
+/// whether evidence is present, the one without it is named in a warning, and
+/// recording it is refused without a write while the others seal.
+#[test]
+fn batch_dry_run_names_the_receipt_without_evidence_and_recording_it_is_refused() {
+    let home = init_home();
+    let ledger = Ledger::open(home.path()).unwrap();
+    let receipt = |key: &str, with_file: bool| {
+        let mut receipt = input(json!({
+            "type": "domestic-input",
+            "rate_class": "domestic-standard"
+        }));
+        receipt.natural_key = Some(key.to_string());
+        if with_file {
+            attached(&ledger, receipt)
+        } else {
+            receipt
+        }
+    };
+    let batch = [
+        receipt("receipt:batch-1", true),
+        receipt("receipt:batch-2", false),
+        receipt("receipt:batch-3", true),
+    ];
+
+    let previews: Vec<_> = batch
+        .iter()
+        .map(|receipt| prepare_structured_receipt(&ledger, receipt).unwrap())
+        .collect();
+    let present: Vec<bool> = previews.iter().map(|p| p.attachment_present).collect();
+    assert_eq!(present, [true, false, true]);
+    assert!(previews[0].warnings.is_empty() && previews[2].warnings.is_empty());
+    let warning = &previews[1].warnings[0];
+    assert_eq!(warning.code, "ATTACHMENT_MISSING");
+    assert!(
+        warning.message.contains("receipt:batch-2"),
+        "{}",
+        warning.message
+    );
+    let preview_json = serde_json::to_value(&previews[1]).unwrap();
+    assert_eq!(preview_json["attachment_present"], false);
+    assert_eq!(preview_json["warnings"][0]["code"], "ATTACHMENT_MISSING");
+
+    let err =
+        record_structured_receipt(&ledger, &batch[1], &previews[1].preparation_hash).unwrap_err();
+    assert_eq!(err.error_code(), "CAPTURE_ATTACHMENT_REQUIRED");
+    assert!(err.to_string().contains("receipt:batch-2"), "{err}");
+    assert_eq!(
+        voucher_count(home.path()),
+        0,
+        "a refused receipt writes nothing"
+    );
+
+    for i in [0, 2] {
+        record_structured_receipt(&ledger, &batch[i], &previews[i].preparation_hash).unwrap();
+    }
+    assert_eq!(voucher_count(home.path()), 2);
+}
+
+/// An explicit statement lets a receipt without a file seal; the reason is on the
+/// voucher and bound into the source fingerprint and the approval.
+#[test]
+fn stated_absence_seals_with_the_reason_on_the_voucher() {
+    let home = init_home();
+    let ledger = Ledger::open(home.path()).unwrap();
+    let bare = input(json!({"type": "domestic-input", "rate_class": "domestic-standard"}));
+    let mut stated = bare.clone();
+    stated.source.no_attachment = serde_json::from_value(json!({
+        "reason": "the user reports the paper receipt lost"
+    }))
+    .unwrap();
+
+    let bare_preview = prepare_structured_receipt(&ledger, &bare).unwrap();
+    let prepared = prepare_structured_receipt(&ledger, &stated).unwrap();
+    assert!(!prepared.attachment_present);
+    assert_eq!(
+        prepared.no_attachment_reason.as_deref(),
+        Some("the user reports the paper receipt lost")
+    );
+    assert_eq!(prepared.warnings[0].code, "ATTACHMENT_ABSENCE_STATED");
+    assert!(prepared.warnings[0]
+        .message
+        .contains("receipt:fictional-2026-07-15"));
+    assert_ne!(prepared.source_fingerprint, bare_preview.source_fingerprint);
+    assert_ne!(prepared.preparation_hash, bare_preview.preparation_hash);
+
+    // The approval binds the reason: changing it after review is refused.
+    let mut reworded = stated.clone();
+    reworded.source.no_attachment =
+        serde_json::from_value(json!({"reason": "another reason"})).unwrap();
+    let err =
+        record_structured_receipt(&ledger, &reworded, &prepared.preparation_hash).unwrap_err();
+    assert_eq!(err.error_code(), "CAPTURE_PREPARATION_CHANGED");
+
+    let sealed = record_structured_receipt(&ledger, &stated, &prepared.preparation_hash).unwrap();
+    let body = ledger.voucher(sealed.number).unwrap().body;
+    assert_eq!(
+        body.description(),
+        "Fictional office service [liite puuttuu: the user reports the paper receipt lost]"
+    );
+    assert!(body.attachment_ref().is_none());
+    let retry = record_structured_receipt(&ledger, &stated, &prepared.preparation_hash).unwrap();
+    assert!(retry.replayed);
+}
+
+#[test]
+fn attachment_and_statement_contradict_and_a_blank_reason_is_refused() {
+    let home = init_home();
+    let ledger = Ledger::open(home.path()).unwrap();
+    let mut both = attached(&ledger, input(json!({"type": "no-vat"})));
+    both.source.no_attachment = serde_json::from_value(json!({"reason": "lost"})).unwrap();
+    let err = prepare_structured_receipt(&ledger, &both).unwrap_err();
+    assert_eq!(err.error_code(), "CAPTURE_ATTACHMENT_CONFLICT");
+
+    for reason in ["", " lost", "lost "] {
+        let mut blank = input(json!({"type": "no-vat"}));
+        blank.source.no_attachment = serde_json::from_value(json!({ "reason": reason })).unwrap();
+        let err = prepare_structured_receipt(&ledger, &blank).unwrap_err();
+        assert_eq!(err.error_code(), "CAPTURE_FACT_REQUIRED", "{reason:?}");
+    }
+    let unknown_member = serde_json::from_value::<StructuredReceiptInput>(json!({
+        "natural_key": "k",
+        "source": {"no_attachment": {"reason": "lost", "note": "x"}},
+        "proposal": {"posting_date": "2026-07-16", "net_account": "7690",
+                     "contra_account": "1910", "vat": {"type": "no-vat"}}
+    }));
+    assert!(unknown_member.is_err());
+}
+
+/// `artifact attach` printed `artifact_ref`; the receipt input reads it as the
+/// attachment, and naming both is refused rather than one silently winning.
+#[test]
+fn artifact_ref_is_an_alias_of_attachment_ref() {
+    let hash = "ab".repeat(32);
+    let parse = |source: Value| {
+        serde_json::from_value::<StructuredReceiptInput>(json!({
+            "natural_key": "k",
+            "source": source,
+            "proposal": {"posting_date": "2026-07-16", "net_account": "7690",
+                         "contra_account": "1910", "vat": {"type": "no-vat"}}
+        }))
+    };
+    let via_alias = parse(json!({ "artifact_ref": hash })).unwrap();
+    assert_eq!(via_alias.source.attachment_ref.unwrap().to_hex(), hash);
+    let via_name = parse(json!({ "attachment_ref": hash })).unwrap();
+    assert_eq!(
+        via_name.source.attachment_ref,
+        via_alias.source.attachment_ref
+    );
+    assert!(parse(json!({ "attachment_ref": hash, "artifact_ref": hash })).is_err());
+}
+
+/// A receipt with its file, or one with neither file nor statement, prepares to the
+/// same fingerprint and preparation hash
+/// the build before the no-evidence statement produced, so sealed receipts replay
+/// unchanged. The expected strings were produced by that build; a change here is
+/// a format break, not a fixture update.
+#[test]
+fn receipts_with_attachment_keep_their_fingerprint_and_preparation_hash() {
+    let home = init_home();
+    let ledger = Ledger::open(home.path()).unwrap();
+    let mut receipt = input(json!({"type": "domestic-input", "rate_class": "domestic-standard"}));
+    receipt.source.attachment_ref = Some(ledger.attach_artifact(b"fictional receipt").unwrap());
+    let prepared = prepare_structured_receipt(&ledger, &receipt).unwrap();
+    assert_eq!(
+        prepared.source_fingerprint,
+        "sha256:v1:4697873dbd0958e50b39b5e9d6be1c6c0f1e80465cd7ed2ae7cf0fb9807893f4"
+    );
+    assert_eq!(
+        prepared.preparation_hash,
+        "sha256:v1:85804b9b69a87e9e8198cb7fbe208e787d391cb1e03597d30bfd3d4bf6ad5f2e"
+    );
+    let bare = input(json!({"type": "domestic-input", "rate_class": "domestic-standard"}));
+    let prepared = prepare_structured_receipt(&ledger, &bare).unwrap();
+    assert_eq!(
+        prepared.source_fingerprint,
+        "sha256:v1:f7cc82c00e60c3ac1c9428ad9f30c73657e26dd4071eadf76c727b4bb6f609ae"
+    );
+    assert_eq!(
+        prepared.preparation_hash,
+        "sha256:v1:605de9f0bf9c12190a0fbe132a532666e9e9ed0546728eb47c61ab05c481e282"
+    );
 }

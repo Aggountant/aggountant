@@ -27,7 +27,9 @@ a liability that
 3. **The agent previews the entry.** It keeps the details read from the
    receipt (amount, receipt date, description) apart from its own proposal
    (expense account, counter-account, VAT treatment). The program builds the
-   VAT lines with the rate in force on the receipt's date. The preview stores
+   VAT lines with the rate in force on the receipt's date. The preview also
+   says whether the receipt is attached (`attachment_present`) and warns,
+   naming the receipt, when the attachment is missing. The preview stores
    nothing. If a detail that decides the
    [VAT treatment](../concepts/vat-treatment.md) is missing, the agent asks
    you for it.
@@ -124,6 +126,13 @@ not found, the agent names the transaction as open and tells you what is
 missing. Then get the receipt from the seller or from your online shop account
 and give it to the agent.
 
+A purchase is not recorded from a receipt without its attachment unnoticed:
+the program refuses to seal a receipt that has no attachment, because a
+sealed voucher cannot gain its evidence later. If the receipt is lost for
+good, tell the agent why. The reason is written into the voucher's
+description as `[liite puuttuu: reason]` ("attachment missing"), and you
+approve it in the preview like the rest of the entry.
+
 ## Limitations
 
 - Domestic purchases, reverse-charge purchases and VAT-exempt purchases are
@@ -142,6 +151,9 @@ The limitations are described in full on
 
 - `CAPTURE_PREPARATION_CHANGED`: something changed after the preview. The
   agent makes a new preview, and you approve again.
+- `CAPTURE_ATTACHMENT_REQUIRED`: the receipt has no attachment. The agent
+  archives the receipt and records it again, or you tell why there is no
+  receipt ([When a receipt cannot be found](#when-a-receipt-cannot-be-found)).
 - `PERIOD_CLOSING`: the month's close is waiting for your approval. If the
   receipt belongs to this month, [reject the close](close-month.md) and
   record the receipt. Otherwise record it in the next open month.

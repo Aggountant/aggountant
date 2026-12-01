@@ -643,10 +643,21 @@ fn exempt_eu_goods_acquisition_reaches_field_312_with_zero_tax_from_bank_and_rec
     let (code, _, stderr) = run(home, &["import", "camt", "seal", "--file", &file], &input);
     assert_eq!(code, 0, "{stderr}");
 
+    let invoice = home.join("fictional-eu-invoice.txt");
+    std::fs::write(&invoice, "Fictional exempt goods invoice 356.00 EUR").unwrap();
+    let (code, stdout, stderr) = run(
+        home,
+        &["artifact", "attach", "--file", invoice.to_str().unwrap()],
+        "",
+    );
+    assert_eq!(code, 0, "{stderr}");
+    let attached: Value = serde_json::from_str(&stdout).unwrap();
+    let attachment = attached["attachment_ref"].as_str().unwrap();
     let receipt = format!(
         r#"{{"natural_key":"receipt:fictional-eu-goods-1","actor":"cli-test-agent",
       "source":{{"amount":{{"amount":"356.00","currency":"EUR"}},"document_date":"2026-03-20",
-        "description":"Fictional exempt goods from another EU state"}},
+        "description":"Fictional exempt goods from another EU state",
+        "attachment_ref":"{attachment}"}},
       "proposal":{{"posting_date":"2026-03-20","net_account":"4000","contra_account":"1910",
         "vat":{exempt}}}}}"#
     );

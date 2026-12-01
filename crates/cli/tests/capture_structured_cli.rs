@@ -56,16 +56,36 @@ fn receipt() -> Value {
     })
 }
 
+/// Archive a fictional source file and return the receipt that names it with the
+/// key `artifact attach` prints.
+fn attached_receipt(home: &Path) -> Value {
+    let file = home.join("fictional-receipt.txt");
+    std::fs::write(&file, "Fictional domestic service 125.50 EUR").unwrap();
+    let attached = success(
+        home,
+        &["artifact", "attach", "--file", file.to_str().unwrap()],
+        &json!(null),
+    );
+    // One name for one thing: the output key is the input key; the old key stays.
+    assert_eq!(attached["attachment_ref"], attached["artifact_ref"]);
+    let mut receipt = receipt();
+    receipt["source"]["attachment_ref"] = attached["attachment_ref"].clone();
+    receipt
+}
+
 #[test]
 fn dry_run_then_one_bound_approval_seals_and_retry_replays() {
     let home = tempfile::tempdir().unwrap();
     success(home.path(), &["init"], &json!(null));
+    let receipt = || attached_receipt(home.path());
 
     let preview = success(
         home.path(),
         &["capture-receipt", "record", "--dry-run"],
         &receipt(),
     );
+    assert_eq!(preview["attachment_present"], true);
+    assert_eq!(preview["warnings"], json!([]));
     assert_eq!(preview["dry_run"], true);
     assert_eq!(preview["projection_valid"], true);
     assert_eq!(preview["ledger_preflight_valid"], true);
@@ -102,6 +122,88 @@ fn dry_run_then_one_bound_approval_seals_and_retry_replays() {
     );
     assert_eq!(retry["number"], recorded["number"]);
     assert_eq!(retry["replayed"], true);
+}
+
+/// A receipt without a file: the dry-run reports it in JSON and in the human
+/// summary, and recording it is refused until the absence is stated.
+#[test]
+fn receipt_without_attachment_is_reported_and_refused_until_stated() {
+    let home = tempfile::tempdir().unwrap();
+    success(home.path(), &["init"], &json!(null));
+
+    let preview = success(
+        home.path(),
+        &["capture-receipt", "record", "--dry-run"],
+        &receipt(),
+    );
+    assert_eq!(preview["attachment_present"], false);
+    assert_eq!(preview["warnings"][0]["code"], "ATTACHMENT_MISSING");
+    let message = preview["warnings"][0]["message"].as_str().unwrap();
+    assert!(message.contains("receipt:cli-fictional-1"), "{message}");
+    let hash = preview["preparation_hash"].as_str().unwrap().to_string();
+
+    let human = Command::new(env!("CARGO_BIN_EXE_aggountant"))
+        .arg("--home")
+        .arg(home.path())
+        .args(["capture-receipt", "record", "--dry-run"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .map(|mut child| {
+            common::feed_stdin(&mut child, receipt().to_string().as_bytes());
+            child.wait_with_output().unwrap()
+        })
+        .unwrap();
+    let text = String::from_utf8_lossy(&human.stdout);
+    assert!(text.contains("attachment: MISSING"), "{text}");
+    assert!(text.contains("ATTACHMENT_MISSING"), "{text}");
+
+    let refused = failure(
+        home.path(),
+        &[
+            "capture-receipt",
+            "record",
+            "--approved-preparation-hash",
+            &hash,
+        ],
+        &receipt(),
+    );
+    assert_eq!(refused["error_code"], "CAPTURE_ATTACHMENT_REQUIRED");
+    assert_eq!(
+        success(home.path(), &["voucher", "verify"], &json!(null))["voucher_count"],
+        0
+    );
+
+    let mut stated = receipt();
+    stated["source"]["no_attachment"] = json!({"reason": "the user reports the receipt lost"});
+    let preview = success(
+        home.path(),
+        &["capture-receipt", "record", "--dry-run"],
+        &stated,
+    );
+    assert_eq!(preview["attachment_present"], false);
+    assert_eq!(preview["warnings"][0]["code"], "ATTACHMENT_ABSENCE_STATED");
+    let recorded = success(
+        home.path(),
+        &[
+            "capture-receipt",
+            "record",
+            "--approved-preparation-hash",
+            preview["preparation_hash"].as_str().unwrap(),
+        ],
+        &stated,
+    );
+    let shown = success(
+        home.path(),
+        &["voucher", "show", &recorded["number"].to_string()],
+        &json!(null),
+    );
+    assert!(
+        shown
+            .to_string()
+            .contains("[liite puuttuu: the user reports the receipt lost]"),
+        "{shown}"
+    );
 }
 
 #[test]
