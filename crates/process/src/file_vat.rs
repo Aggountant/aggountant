@@ -1949,9 +1949,6 @@ fn derive_verified_filing(
 ) -> Result<VerifiedFilingSnapshot, ProcessError> {
     ledger.verify()?;
     let sealed_vouchers = ledger.vat_period_vouchers(period)?;
-    let mut source_hash = Sha256::new();
-    source_hash.update(b"aggountant:file-vat:voucher-source:v1");
-    source_hash.update((sealed_vouchers.len() as u64).to_be_bytes());
     for voucher in &sealed_vouchers {
         for expansion in voucher.vat_expansions() {
             if expansion.policy_set() != policy_set.id {
@@ -1963,9 +1960,43 @@ fn derive_verified_filing(
                 )));
             }
         }
-        let stored = ledger.voucher(voucher.number())?;
-        hash_framed(&mut source_hash, stored.voucher_hash.as_bytes());
-        match stored.provenance.source_fingerprint {
+    }
+    let sources = voucher_sources(ledger, &sealed_vouchers)?;
+    let figures = ledger.derive_vat_filing_figures(period, &sealed_vouchers)?;
+    let filing = compute_derived_vat_filing(&figures).map_err(map_domain)?;
+    let reconciliation = reconcile_period(ledger, period, &sealed_vouchers, &figures)?;
+    Ok(VerifiedFilingSnapshot {
+        filing,
+        voucher_source_fingerprint: voucher_source_fingerprint(&sources),
+        reconciliation,
+    })
+}
+
+/// What the voucher-source fingerprint binds of one sealed voucher: its fiscal
+/// hash and its source fingerprint, in the order of `vouchers`.
+fn voucher_sources(
+    ledger: &Ledger,
+    vouchers: &[aggountant_model::VoucherBody],
+) -> Result<Vec<(String, Option<String>)>, ProcessError> {
+    vouchers
+        .iter()
+        .map(|voucher| {
+            let stored = ledger.voucher(voucher.number())?;
+            Ok((stored.voucher_hash, stored.provenance.source_fingerprint))
+        })
+        .collect()
+}
+
+/// The voucher-source fingerprint a filing proposal is bound to: the digest of
+/// the period's VAT vouchers ([`voucher_sources`]). The dispatch guard sends a
+/// return only while the books still give the fingerprint it was approved with.
+fn voucher_source_fingerprint(sources: &[(String, Option<String>)]) -> String {
+    let mut source_hash = Sha256::new();
+    source_hash.update(b"aggountant:file-vat:voucher-source:v1");
+    source_hash.update((sources.len() as u64).to_be_bytes());
+    for (voucher_hash, source) in sources {
+        hash_framed(&mut source_hash, voucher_hash.as_bytes());
+        match source {
             Some(source) => {
                 source_hash.update([1]);
                 hash_framed(&mut source_hash, source.as_bytes());
@@ -1973,14 +2004,7 @@ fn derive_verified_filing(
             None => source_hash.update([0]),
         }
     }
-    let figures = ledger.derive_vat_filing_figures(period, &sealed_vouchers)?;
-    let filing = compute_derived_vat_filing(&figures).map_err(map_domain)?;
-    let reconciliation = reconcile_period(ledger, period, &sealed_vouchers, &figures)?;
-    Ok(VerifiedFilingSnapshot {
-        filing,
-        voucher_source_fingerprint: hex::encode(source_hash.finalize()),
-        reconciliation,
-    })
+    hex::encode(source_hash.finalize())
 }
 
 fn hash_framed(hash: &mut Sha256, bytes: &[u8]) {

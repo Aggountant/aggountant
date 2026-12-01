@@ -25,7 +25,8 @@ use super::recovery::{
     describe_differences, filed_elsewhere, judge, Dispatch, Finding, Reach, Unresolved,
 };
 use super::{
-    approved_filing_request, filed_vat_return_envelope, FileVatState, EFFECT_SUBMIT_FILING,
+    approved_filing_request, filed_vat_return_envelope, voucher_source_fingerprint,
+    voucher_sources, FileVatState, EFFECT_SUBMIT_FILING,
 };
 use crate::journal::EventPayload;
 use crate::{fold, EffectStatus, ProcessEngine, ProcessError};
@@ -522,12 +523,20 @@ impl ProcessEngine {
     }
 
     /// The correction vouchers of `period`'s VAT return that the return in force
-    /// does not cover: sealed for the period after that return's figures were
-    /// fixed. For a return a Run sent, that is when the Run began dispatching (the
-    /// dispatch guard had just checked the sealed vouchers against the approved
-    /// request), which can be days before `file-vat reconcile` records the filing.
-    /// A filing no Run holds (a manual one) has only the time it was recorded.
-    /// Empty for a period that is not filed.
+    /// does not cover. Empty for a period that is not filed.
+    ///
+    /// A return a Run sent covers exactly the vouchers its approved proposal was
+    /// bound to: the dispatch guard sends only while the period's VAT vouchers
+    /// still give the proposal's voucher-source fingerprint, and sealed vouchers
+    /// are only ever appended, so the covered vouchers are the prefix (by voucher
+    /// number) of today's VAT vouchers with that fingerprint. Deciding by that
+    /// prefix needs no clock; comparing seal and dispatch times would misjudge a
+    /// correction whenever the wall clock is stepped between the two.
+    ///
+    /// A filing no Run holds (a manual one), or a Run whose fingerprint no prefix
+    /// gives, has only times to go by: a correction sealed after the filing's
+    /// figures were fixed, which for a Run is when it began dispatching and
+    /// otherwise when the filing was recorded.
     pub(super) fn unfiled_vat_corrections(
         &self,
         ledger: &Ledger,
@@ -541,6 +550,7 @@ impl ProcessEngine {
                 .map_err(|_| ProcessError::JournalCorrupt(format!("bad timestamp {value:?}")))
         };
         let mut cutoff = instant(&in_force.recorded_at)?;
+        let mut fingerprints = Vec::new();
         if let Some(sent_hash) = &in_force.sent_hash {
             for run in self.file_vat_filing_runs(period)? {
                 // A Run whose start failed before its proposal was stored sent nothing.
@@ -550,13 +560,37 @@ impl ProcessEngine {
                 if &state.filing_sent_hash != sent_hash {
                     continue;
                 }
+                let mut dispatched = false;
                 for event in self.open_journal(&run.run_id)?.read_all()? {
                     if matches!(&event.payload, EventPayload::EffectExecuting { effect_key }
                         if effect_key == EFFECT_SUBMIT_FILING)
                     {
+                        dispatched = true;
                         cutoff = cutoff.min(instant(&event.ts)?);
                     }
                 }
+                if dispatched {
+                    fingerprints.push(state.voucher_source_fingerprint);
+                }
+            }
+        }
+        if !fingerprints.is_empty() {
+            let vouchers = ledger.vat_period_vouchers(period)?;
+            let sources = voucher_sources(ledger, &vouchers)?;
+            let covered: Option<Vec<usize>> = fingerprints
+                .iter()
+                .map(|fingerprint| {
+                    (0..=sources.len())
+                        .find(|&len| voucher_source_fingerprint(&sources[..len]) == *fingerprint)
+                })
+                .collect();
+            // Two Runs that sent the same request: the smaller cover is the safe one.
+            if let Some(covered) = covered.and_then(|lens| lens.into_iter().min()) {
+                return Ok(vouchers[covered..]
+                    .iter()
+                    .filter(|voucher| voucher.corrects_vat_period() == Some(period))
+                    .map(|voucher| voucher.number())
+                    .collect());
             }
         }
         Ok(ledger.vat_corrections_sealed_after(period, cutoff)?)
