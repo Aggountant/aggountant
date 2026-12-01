@@ -41,8 +41,9 @@ pub(crate) enum ReportCmd {
 const STATEMENTS_HELP: &str = r#"OUTPUT
   Without --output (or with --output -) the report goes to stdout, native-json
   unless --format says otherwise. In text mode stdout is the report document
-  itself; with --json it is the usual summary object with the document's exact
-  text in "content" and "output":"-". With --output FILE, --format is
+  itself. With --json it is the usual summary object with "output":"-" and the
+  document inside it: a native-json report as a nested object in "report", an
+  HTML document as its exact text in "content". With --output FILE, --format is
   required, the file must not exist, and stdout carries only the summary.
 
 NEW FISCAL YEAR
@@ -121,7 +122,11 @@ fn opening_not_sealed(period: &PeriodId, reason: &str) -> CliError {
     )
 }
 
-pub(crate) fn run(cmd: &ReportCmd, home: &Path) -> Result<Value, CliError> {
+/// `json` is the global `--json` flag. It decides how a stdout document rides in
+/// the result: as exact text in `content` for text mode, which prints it
+/// verbatim, and for `--json` as a nested `report` object when the document is
+/// native-json, so a consumer does not parse JSON out of a string.
+pub(crate) fn run(cmd: &ReportCmd, home: &Path, json: bool) -> Result<Value, CliError> {
     match cmd {
         ReportCmd::Statements {
             period,
@@ -214,7 +219,11 @@ pub(crate) fn run(cmd: &ReportCmd, home: &Path) -> Result<Value, CliError> {
                 "source_set_hash": report.provenance.source_set_hash,
                 "completeness": report.completeness.state,
             });
-            if output.is_none() {
+            if output.is_none() && json && matches!(format, ReportFormat::NativeJson) {
+                summary["report"] = serde_json::to_value(&report).map_err(|error| {
+                    CliError::system("REPORT_SERIALIZE_ERROR", error.to_string())
+                })?;
+            } else if output.is_none() {
                 // Bytes from serde_json and the HTML renderer are UTF-8.
                 let content = String::from_utf8(bytes).map_err(|error| {
                     CliError::system("REPORT_SERIALIZE_ERROR", error.to_string())
@@ -227,8 +236,7 @@ pub(crate) fn run(cmd: &ReportCmd, home: &Path) -> Result<Value, CliError> {
 }
 
 /// The report document a stdout-mode `report statements` prints verbatim in
-/// text mode, instead of the summary line. `--json` keeps the envelope, which
-/// carries the same bytes in `content`.
+/// text mode, instead of the summary line. `--json` keeps the envelope instead.
 pub(crate) fn stdout_content(value: &Value) -> Option<&str> {
     value["content"].as_str()
 }

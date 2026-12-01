@@ -220,14 +220,40 @@ fn report_statements_defaults_to_native_json_on_stdout() {
     assert_eq!(code, 0);
     assert!(stdout.contains("1 234,50 EUR"));
 
-    // --json keeps one JSON object on stdout with the document in `content`.
+    // --json keeps one JSON object on stdout with the native-json report
+    // nested as an object in `report`, equal to the file form, and no string
+    // copy of it. The whole envelope is pinned.
     let (code, stdout, stderr) = run(home.path(), &base, "");
     assert_eq!(code, 0, "{stderr}");
     let envelope: Value = serde_json::from_str(&stdout).unwrap();
+    let file_report: Value = serde_json::from_str(&file_bytes).unwrap();
+    assert!(envelope["report"].is_object());
+    assert_eq!(
+        envelope,
+        serde_json::json!({
+            "schema_version": 1,
+            "report_schema_version": file_report["schema_version"],
+            "format": "native-json",
+            "output": "-",
+            "bytes": file_bytes.len(),
+            "period": "2026-07",
+            "source_set_hash": file_report["provenance"]["source_set_hash"],
+            "completeness": file_report["completeness"]["state"],
+            "report": file_report,
+        })
+    );
+
+    // --json with html to stdout keeps the document as exact text in
+    // `content`, identical to the text-mode stdout.
+    let (_, html_text, _) = run_text(home.path(), &html);
+    let (code, stdout, stderr) = run(home.path(), &html, "");
+    assert_eq!(code, 0, "{stderr}");
+    let envelope: Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(envelope["format"], "html");
     assert_eq!(envelope["output"], "-");
-    assert_eq!(envelope["format"], "native-json");
-    assert_eq!(envelope["content"], file_bytes.as_str());
-    assert_eq!(envelope["bytes"], file_bytes.len());
+    assert_eq!(envelope["content"], html_text.as_str());
+    assert_eq!(envelope["bytes"], html_text.len());
+    assert!(envelope.get("report").is_none());
 
     // The file form's summary shape is unchanged: no `content`.
     let other = home.path().join("again.json");
@@ -240,6 +266,7 @@ fn report_statements_defaults_to_native_json_on_stdout() {
     ]);
     let summary: Value = serde_json::from_str(&run(home.path(), &again, "").1).unwrap();
     assert!(summary.get("content").is_none());
+    assert!(summary.get("report").is_none());
 
     let (code, help, _) = run_text(home.path(), &["report", "statements", "--help"]);
     assert_eq!(code, 0);

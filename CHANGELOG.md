@@ -169,6 +169,14 @@ While the version is 0.x, a minor version bump may contain breaking changes.
 
 ### Changed
 
+- **`report statements --json` nests the report as an object.** Without
+  `--output`, the `--json` summary now carries a native-json report as a
+  nested object in `report` instead of an escaped string in `content`, so a
+  consumer no longer parses it twice. An HTML document to stdout keeps its
+  exact text in `content`. Text-mode stdout and `--output FILE` (file bytes and
+  summary) are unchanged. `report statements` is the only `report`
+  subcommand. No store migration.
+
 - **Skills: `migrate-books` is now `migrate`, phased by domain.** The skill
   moves a company from another program one domain at a time, each on its own
   cutover date: the books (what `migrate-books` did), VAT returns, Incomes

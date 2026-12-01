@@ -2349,7 +2349,7 @@ fn run(cli: &Cli) -> Result<Value, CliError> {
             );
             Ok(value)
         }
-        Command::Report { cmd } => reports::run(cmd, &existing_home(cli)?),
+        Command::Report { cmd } => reports::run(cmd, &existing_home(cli)?, cli.json),
         Command::FiscalYear { cmd } => {
             let ledger = open_existing_ledger(cli)?;
             match cmd {

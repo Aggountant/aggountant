@@ -2,10 +2,12 @@
 created: 2026-12-01
 updated: 2026-12-01
 type: bug
-status: open
+status: fixed
 priority: normal
 lane: unlaned
 collision: [crates/cli/src/reports.rs]
+closed: 2026-12-01
+closed_by: worker
 ---
 
 # report --json returns the report as an escaped string
@@ -25,12 +27,18 @@ for the same pattern and fix them the same way.
 
 ## Acceptance criteria
 
-- [ ] `report statements --json` returns the report as an object; golden test.
-- [ ] Non-JSON formats and `--output` unchanged; tests.
-- [ ] CHANGELOG notes the output change.
+- [x] `report statements --json` returns the report as an object; golden test.
+- [x] Non-JSON formats and `--output` unchanged; tests.
+- [x] CHANGELOG notes the output change.
 
 ## Decisions
 
 ### 2026-12-01T20:47:58Z · @conductor
 
 Product owner 2026-12-01 forwarded this production report for action; accepted and scheduled.
+
+## Resolution
+
+### 2026-12-01T20:52:54Z · @worker
+
+report statements --json nests native-json reports as an object in `report`; see result.md.
