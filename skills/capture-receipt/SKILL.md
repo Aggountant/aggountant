@@ -64,6 +64,17 @@ ALV-käsittely on aina nimenomainen väite, koska se on ilmoituksen rahaa.
   merkitseminen `no-vat`iksi olisi hiljaa väärää kirjanpitoa, jota kukaan ei
   huomaa ennen ilmoitusta.
 
+Lasku, jonka rivit menevät eri tileille tai joilla on eri ALV-käsittely,
+kirjataan yhdeksi tositteeksi riveittäin (muoto on `capture-receipt record
+--help`issä), ei useana kuittina samalla liitteellä: kaksi tositetta samasta
+laskusta liittää tiedoston kahdesti ja jakaa ostovelan, jonka tiliotteen yksi
+maksu kuittaa.
+
+Anna laskulla lukeva ALV-summa, kun lasku sen kertoo. Jos ohjelma kieltäytyy
+siitä, jokin luku on luettu laskulta väärin tai myyjä on pyöristänyt ALV:n
+tuoteriveittäin. Tarkista luvut laskulta äläkä muuta niitä, jotta kirjaus
+menisi läpi.
+
 `natural_key` johdetaan lähteestä, jotta sama kuitti tunnistetaan myöhemmin.
 Avaimen vaihtaminen kieltäytymisen kiertämiseksi tuottaa kahdennetun tositteen.
 

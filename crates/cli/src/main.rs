@@ -1147,6 +1147,8 @@ impl From<aggountant_process::ProcessError> for CliError {
             | CapturePreparationChanged(_)
             | CaptureAttachmentRequired(_)
             | CaptureAttachmentConflict(_)
+            | CaptureLinesMismatch(_)
+            | CaptureSourceTotalMismatch(_)
             | InvalidKnowledge(_)
             | KnowledgeNotFound(_)
             | OpenObligation(_)

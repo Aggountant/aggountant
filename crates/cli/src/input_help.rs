@@ -140,6 +140,8 @@ pub(crate) const CAPTURE_RECEIPT_RECORD: &str = r#"INPUT (JSON on stdin)
   source          required object (a missing fact is CAPTURE_FACT_REQUIRED):
     amount          required, {"amount":"decimal string","currency":"EUR"}.
                     Gross for domestic-input; net for reverse-charge and no-vat.
+                    With lines: the invoice total, which must equal the sum of
+                    the line amounts (CAPTURE_SOURCE_TOTAL_MISMATCH otherwise).
     document_date   required, YYYY-MM-DD. The receipt or invoice date, not the
                     bank date; it selects the dated VAT rate.
     description     required, non-empty.
@@ -154,14 +156,29 @@ pub(crate) const CAPTURE_RECEIPT_RECORD: &str = r#"INPUT (JSON on stdin)
                     CAPTURE_ATTACHMENT_CONFLICT. The dry-run reports
                     attachment_present and warns ATTACHMENT_MISSING or
                     ATTACHMENT_ABSENCE_STATED, naming the receipt.
+    vat             optional, the VAT total the invoice states. It is sealed
+                    instead of the VAT derived from the gross when it is within
+                    0.01 of it, and refused as VAT_SOURCE_OUTSIDE_ROUNDING with
+                    both figures and the difference otherwise. Only
+                    domestic-input amounts carry invoice VAT. With lines: when
+                    exactly one domestic-input line has no vat of its own, it
+                    takes this total less the other lines' vat; otherwise the
+                    total must equal the VAT the lines seal.
+    lines           optional, when the invoice's amounts take different
+                    accounts or VAT treatments: at least two
+                    {"amount":{...},"vat":{...}} entries (vat optional, the
+                    line's invoice VAT, same 0.01 rule), paired in order with
+                    proposal.lines. One voucher with one attachment and one
+                    contra leg for the total is sealed; each line files in the
+                    VAT return as it would as a receipt of its own.
   proposal        required object:
     posting_date    required, YYYY-MM-DD.
-    net_account     required. The expense account (`chart list`).
+    net_account     required without lines. The expense account (`chart list`).
     contra_account  required. How the purchase was paid: a payable when the
                     company account or card paid it (the bank line later clears
                     it), a short-term liability when the owner paid, cash when
                     paid from the till. Never the bank account itself.
-    vat             required. An explicit claim, tagged by "type":
+    vat             required without lines. An explicit claim, tagged by "type":
       {"type":"domestic-input","rate_class":"..."}
           deductible domestic input VAT; source.amount is gross.
       {"type":"reverse-charge","rate_class":"...","scope":"..."}
@@ -174,6 +191,11 @@ pub(crate) const CAPTURE_RECEIPT_RECORD: &str = r#"INPUT (JSON on stdin)
           a deciding fact is missing: refused as CAPTURE_CLARIFICATION_REQUIRED.
       {"type":"unsupported","treatment":"...","reason":"..."}
           outside this path: refused as CAPTURE_UNSUPPORTED_TREATMENT.
+    lines           with source.lines, instead of net_account and vat: one
+                    {"net_account":"...","vat":{...}} per source line, same
+                    order. Lines in only one of source and proposal, a count
+                    that differs or is below two, or net_account/vat next to
+                    lines is CAPTURE_LINES_MISMATCH.
     rate_class names the Finnish rate that applies, a domestic class of the
     dated VAT rate table such as domestic-standard, domestic-reduced-1 or
     domestic-reduced-2, also for a reverse charge (scope says EU or non-EU).
@@ -204,6 +226,15 @@ Example JSON (input-shape demonstration only, not VAT or classification advice):
   }
 }
 ```
+A multi-line invoice (goods at 25.5 % and coffee at 13.5 %, the coffee
+line's VAT as the invoice states it) replaces amount, net_account and vat with:
+  "source": {"amount": {"amount": "85.45", "currency": "EUR"}, ...,
+             "lines": [{"amount": {"amount": "62.75", "currency": "EUR"}},
+                       {"amount": {"amount": "22.70", "currency": "EUR"},
+                        "vat": {"amount": "2.70", "currency": "EUR"}}]},
+  "proposal": {"posting_date": "2026-01-16", "contra_account": "2700",
+               "lines": [{"net_account": "7700", "vat": {"type": "domestic-input", "rate_class": "domestic-standard"}},
+                         {"net_account": "5500", "vat": {"type": "domestic-input", "rate_class": "domestic-reduced-1"}}]}
 Preview, get the user's approval, then record with the returned hash:
   aggountant --home ./accounting --json capture-receipt record --dry-run < receipt.json
   aggountant --home ./accounting --json capture-receipt record \

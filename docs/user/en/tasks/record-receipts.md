@@ -78,6 +78,44 @@ aggountant capture-receipt record --approved-preparation-hash <hash> < receipt.j
 
 The program replies `sealed receipt voucher #N (replayed=false)`.
 
+## When the invoice has lines for different accounts or rates
+
+One invoice is one voucher, even when its lines go to different accounts or
+have different VAT treatments. The agent gives each line's amount, account
+and VAT treatment, and the invoice total. The program checks that the lines
+add up to the total and books the whole amount on one contra-account line,
+which the bank statement payment clears like any invoice. The invoice is
+attached to the voucher once.
+
+For example, an invoice with office supplies for €62.75 (incl. 25.5 % VAT)
+and coffee for the staff for €22.70 (incl. 13.5 % VAT), €85.45 in total:
+
+| Account | Debit | Credit |
+|---|---|---|
+| 7700 Toimistokulut (office expenses) | €50.00 | |
+| 1763 Arvonlisäverosaaminen (VAT receivable) | €12.75 | |
+| 5500 Muut henkilösivukulut (other staff costs) | €20.00 | |
+| 1763 Arvonlisäverosaaminen (VAT receivable) | €2.70 | |
+| 2700 Ostovelat (trade payables) | | €85.45 |
+
+In the VAT return the voucher gives the same figures as the lines would if
+they were recorded as separate receipts.
+
+### The invoice's own VAT amount
+
+The program computes VAT from the gross amount and the rate. The seller
+computes it from the net price, so the VAT stated on the invoice can differ
+from the program's figure by a cent. The agent then gives the VAT the invoice
+states, and the program books it when it is at most a cent from the computed
+figure. The invoice may state the VAT of a line or of the whole invoice.
+
+A larger difference is not rounding, so the program refuses and shows both
+figures and the difference (`VAT_SOURCE_OUTSIDE_ROUNDING`). Then the amount,
+the VAT or the rate was read wrongly from the invoice, or the seller rounded
+the VAT on every item separately. In the latter case the agent gives those
+items as their own lines. The Tax Administration's guidance says VAT is
+rounded to the cent on the invoice total.
+
 ## When the purchase is also on the bank statement
 
 A purchase paid from the company's account or with the company's card shows
@@ -154,6 +192,10 @@ The limitations are described in full on
 - `CAPTURE_ATTACHMENT_REQUIRED`: the receipt has no attachment. The agent
   archives the receipt and records it again, or you tell why there is no
   receipt ([When a receipt cannot be found](#when-a-receipt-cannot-be-found)).
+- `VAT_SOURCE_OUTSIDE_ROUNDING` or `CAPTURE_SOURCE_TOTAL_MISMATCH`: the
+  figures read from the invoice do not agree. The message shows the figures
+  and the difference, and the agent checks them against the invoice
+  ([The invoice's own VAT amount](#the-invoices-own-vat-amount)).
 - `PERIOD_CLOSING`: the month's close is waiting for your approval. If the
   receipt belongs to this month, [reject the close](close-month.md) and
   record the receipt. Otherwise record it in the next open month.

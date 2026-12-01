@@ -88,6 +88,16 @@ pub enum ProcessError {
     /// The input gives an attachment and also states that there is none.
     #[error("CAPTURE_ATTACHMENT_CONFLICT: {0}")]
     CaptureAttachmentConflict(String),
+    /// A multi-line receipt's lines do not pair up: `source.lines` and
+    /// `proposal.lines` must both be given with the same number (at least two) of
+    /// entries, and then without the single-amount `proposal.net_account` and
+    /// `proposal.vat`.
+    #[error("CAPTURE_LINES_MISMATCH: {0}")]
+    CaptureLinesMismatch(String),
+    /// A receipt's stated total (`source.amount` or `source.vat`) is not what its
+    /// lines add up to. The message shows both and the difference.
+    #[error("CAPTURE_SOURCE_TOTAL_MISMATCH: {0}")]
+    CaptureSourceTotalMismatch(String),
     /// A fiscal effect failed; the Ledger's own code is preserved.
     #[error("{0}")]
     Ledger(#[from] LedgerError),
@@ -152,6 +162,8 @@ impl ProcessError {
             ProcessError::CapturePreparationChanged(_) => "CAPTURE_PREPARATION_CHANGED",
             ProcessError::CaptureAttachmentRequired(_) => "CAPTURE_ATTACHMENT_REQUIRED",
             ProcessError::CaptureAttachmentConflict(_) => "CAPTURE_ATTACHMENT_CONFLICT",
+            ProcessError::CaptureLinesMismatch(_) => "CAPTURE_LINES_MISMATCH",
+            ProcessError::CaptureSourceTotalMismatch(_) => "CAPTURE_SOURCE_TOTAL_MISMATCH",
             ProcessError::InvalidKnowledge(_) => "INVALID_KNOWLEDGE",
             ProcessError::KnowledgeNotFound(_) => "KNOWLEDGE_NOT_FOUND",
             ProcessError::KnowledgeHistoryCorrupt(_) => "KNOWLEDGE_HISTORY_CORRUPT",
