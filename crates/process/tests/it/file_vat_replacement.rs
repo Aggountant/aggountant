@@ -483,6 +483,57 @@ fn status_of_a_filed_period_names_the_corrections_no_filing_covers() {
     assert!(shown.message.contains("file-vat replace"));
 }
 
+/// Restamp a voucher's seal time, as a wall clock stepped at the seal would
+/// have left it. The seal time is provenance outside the fiscal hash.
+fn restamp_seal(home: &std::path::Path, number: u64, sealed_at: &str) {
+    let db = rusqlite::Connection::open(home.join("fiscal.sqlite")).unwrap();
+    let changed = db
+        .execute(
+            "UPDATE vouchers SET sealed_at = ?1 WHERE number = ?2",
+            rusqlite::params![sealed_at, number],
+        )
+        .unwrap();
+    assert_eq!(changed, 1);
+}
+
+#[test]
+fn a_correction_the_replacement_covered_stays_filed_whatever_its_seal_time() {
+    let (home, engine, _first, correction) = corrected_home();
+    let home = home.path();
+    let (run_id, broker) = start_replacement(
+        &engine,
+        home,
+        vec![receipt("RECEIPT-2", "2026-12-03T09:00:00Z")],
+    );
+    engine
+        .answer_file_vat(&run_id, "ApproveFiling", "approve", &broker)
+        .unwrap();
+    assert_eq!(filings(home), 2);
+    // The correction's seal time reads later than the replacement's dispatch,
+    // as after a wall-clock step back: the replacement still covers it.
+    restamp_seal(home, correction, "2099-01-01T00:00:00+00:00");
+    assert!(Ledger::open(home).unwrap().verify().unwrap().ok);
+
+    let shown = status(&engine, home, vec![processed("535.50", "2026-12-03")]);
+    assert_eq!(shown.run_id.as_deref(), Some(run_id.as_str()));
+    assert!(shown.unfiled_corrections.is_empty());
+    assert!(!shown.message.contains("file-vat replace"));
+    assert!(replacement_due(&engine).is_empty());
+}
+
+#[test]
+fn a_correction_sealed_after_the_filing_is_unfiled_whatever_its_seal_time() {
+    let (home, engine, first_run, correction) = corrected_home();
+    // The correction's seal time reads earlier than the first return's dispatch,
+    // as after a wall-clock step back: the first return still does not cover it.
+    restamp_seal(home.path(), correction, "2000-01-01T00:00:00+00:00");
+
+    let shown = status(&engine, home.path(), vec![first_return()]);
+    assert_eq!(shown.run_id.as_deref(), Some(first_run.as_str()));
+    assert_eq!(shown.unfiled_corrections, [correction]);
+    assert_eq!(replacement_due(&engine), [correction]);
+}
+
 #[test]
 fn a_first_filing_is_still_refused_for_a_filed_period() {
     let (home, engine, _first, _correction) = corrected_home();

@@ -1123,7 +1123,10 @@ impl Ledger {
     /// corrections no filing covers: the return in force is short of the books and
     /// a replacement return is due. The caller supplies the cutoff because the
     /// Ledger knows when a filing was recorded, not when its figures were fixed,
-    /// and a filing can be recorded long after it was sent.
+    /// and a filing can be recorded long after it was sent. Seal times are wall
+    /// clock readings, so this is only for a filing that records nothing else
+    /// about what it covered (a manual one): a stepped clock can misplace a
+    /// correction sealed close to the cutoff.
     pub fn vat_corrections_sealed_after(
         &self,
         period: &PeriodId,

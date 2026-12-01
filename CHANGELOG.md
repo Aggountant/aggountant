@@ -259,6 +259,18 @@ While the version is 0.x, a minor version bump may contain breaking changes.
 
 ### Fixed
 
+- **Unfiled VAT corrections no longer depend on the wall clock.**
+  `file-vat status` and the `VAT_REPLACEMENT_DUE` attention item of
+  `file-vat preview` decided whether a correction voucher was covered by the
+  return in force by comparing its seal time with the time the return was
+  sent. A wall clock stepped between the two (some virtual machines step it
+  back by about a tenth of a second at regular intervals) could name a covered
+  correction as unfiled or miss an unfiled one. For a return a `file-vat` Run
+  sent, the covered vouchers are now the ones the approved proposal was bound
+  to, read from its voucher-source fingerprint, with no clock involved. A
+  manually recorded filing still goes by its recording time. No store
+  migration; stored filings, vouchers and Runs are unchanged.
+
 - **Incomes Register references are taken as the e-service shows them.**
   `file-wage complete-manual`, `file-wage correction complete-manual` and
   `file-wage employer-report complete-manual` accept `--ir-delivery-id` and
