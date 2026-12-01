@@ -267,8 +267,11 @@ While the version is 0.x, a minor version bump may contain breaking changes.
   back by about a tenth of a second at regular intervals) could name a covered
   correction as unfiled or miss an unfiled one. For a return a `file-vat` Run
   sent, the covered vouchers are now the ones the approved proposal was bound
-  to, read from its voucher-source fingerprint, with no clock involved. A
-  manually recorded filing still goes by its recording time. No store
+  to, read from its voucher-source fingerprint, with no clock involved. Only
+  the Run that recorded the filing counts, so an earlier replacement or a
+  rejected attempt that sent the same request over fewer vouchers no longer
+  makes later corrections look unfiled. A manually recorded filing still goes
+  by its recording time. No store
   migration; stored filings, vouchers and Runs are unchanged.
 
 - **Incomes Register references are taken as the e-service shows them.**

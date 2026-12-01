@@ -132,6 +132,24 @@ fn seal_sale(
     base: &str,
     corrects: Option<PeriodId>,
 ) -> u64 {
+    seal_invoice(ledger, key, document, posting, base, corrects, false)
+}
+
+/// A sales invoice, or with `credit` the credit note that reverses one.
+fn seal_invoice(
+    ledger: &Ledger,
+    key: &str,
+    document: &str,
+    posting: &str,
+    base: &str,
+    corrects: Option<PeriodId>,
+    credit: bool,
+) -> u64 {
+    let (receivable, sale) = if credit {
+        (Side::Credit, Side::Debit)
+    } else {
+        (Side::Debit, Side::Credit)
+    };
     let eur = Currency::new("EUR").unwrap();
     let line = |account: &str, side, vat_code: Option<&str>| Posting {
         account: AccountId::new(account).unwrap(),
@@ -144,8 +162,8 @@ fn seal_sale(
         posting_date: Date::parse(posting).unwrap(),
         description: "Fictional sales invoice".into(),
         postings: vec![
-            line("1910", Side::Debit, None),
-            line("3000", Side::Credit, Some("sales-domestic-standard")),
+            line("1910", receivable, None),
+            line("3000", sale, Some("sales-domestic-standard")),
         ],
         attachment_ref: None,
         buyer_vat_id: None,
@@ -528,10 +546,147 @@ fn a_correction_sealed_after_the_filing_is_unfiled_whatever_its_seal_time() {
     // as after a wall-clock step back: the first return still does not cover it.
     restamp_seal(home.path(), correction, "2000-01-01T00:00:00+00:00");
 
+    let recorded = Ledger::open(home.path())
+        .unwrap()
+        .vat_filings(&october())
+        .unwrap();
+    assert_eq!(recorded[0].run_id.as_deref(), Some(first_run.as_str()));
     let shown = status(&engine, home.path(), vec![first_return()]);
     assert_eq!(shown.run_id.as_deref(), Some(first_run.as_str()));
     assert_eq!(shown.unfiled_corrections, [correction]);
     assert_eq!(replacement_due(&engine), [correction]);
+}
+
+/// File a replacement of October with `sales_vat`, the authority showing
+/// `shown` as the return in force; the Run's id.
+fn replace_october(
+    engine: &ProcessEngine,
+    home: &std::path::Path,
+    sales_vat: &str,
+    shown: Result<RawResponse, TransportError>,
+    receipt_id: &str,
+) -> String {
+    let broker = broker(
+        home,
+        october_period("Processed"),
+        vec![receipt(receipt_id, "2026-12-03T09:00:00Z")],
+        vec![shown],
+    );
+    let start = engine
+        .start_file_vat_replacement(
+            &input(sales_vat, Some(json!(["calculation-error"]))),
+            &broker,
+            &PolicySet::default(),
+        )
+        .unwrap();
+    let done = engine
+        .answer_file_vat(&start.run.run_id, "ApproveFiling", "approve", &broker)
+        .unwrap();
+    assert_eq!(done.status, RunStatus::Completed);
+    start.run.run_id
+}
+
+#[test]
+fn a_replacement_repeating_an_earlier_one_covers_the_corrections_since() {
+    let (home, engine, _first, _correction) = corrected_home();
+    let home = home.path();
+    let first_replacement = replace_october(&engine, home, "535.50", first_return(), "R-2");
+    let ledger = Ledger::open(home).unwrap();
+    seal_sale(
+        &ledger,
+        "october-c2",
+        "2026-10-21",
+        "2026-11-21",
+        "200.00",
+        Some(october()),
+    );
+    replace_october(
+        &engine,
+        home,
+        "586.50",
+        processed("535.50", "2026-12-03"),
+        "R-3",
+    );
+    seal_invoice(
+        &ledger,
+        "october-c3",
+        "2026-11-22",
+        "2026-11-22",
+        "200.00",
+        Some(october()),
+        true,
+    );
+    // The third replacement sends the very bytes the first one did, over more
+    // vouchers: it covers both later corrections.
+    let third = replace_october(
+        &engine,
+        home,
+        "535.50",
+        processed("586.50", "2026-12-03"),
+        "R-4",
+    );
+    assert_eq!(
+        sent_request(home, &third),
+        sent_request(home, &first_replacement)
+    );
+    assert_eq!(filings(home), 4);
+
+    let shown = status(&engine, home, vec![processed("535.50", "2026-12-04")]);
+    assert_eq!(shown.filings.len(), 4);
+    assert!(
+        shown.unfiled_corrections.is_empty(),
+        "{:?}",
+        shown.unfiled_corrections
+    );
+    assert!(replacement_due(&engine).is_empty());
+}
+
+#[test]
+fn a_rejected_attempt_with_the_same_bytes_does_not_shrink_what_the_replacement_covers() {
+    let (home, engine, _first, _correction) = corrected_home();
+    let home = home.path();
+    let (rejected, rejecting) = start_replacement(
+        &engine,
+        home,
+        vec![ok(
+            400,
+            json!({"ErrorCode": "VAT999", "ErrorText": "Try again"}),
+        )],
+    );
+    engine
+        .answer_file_vat(&rejected, "ApproveFiling", "approve", &rejecting)
+        .unwrap();
+    assert_eq!(filings(home), 1);
+    // Two corrections that cancel out leave the replacement's bytes unchanged.
+    let ledger = Ledger::open(home).unwrap();
+    seal_sale(
+        &ledger,
+        "october-c2",
+        "2026-10-21",
+        "2026-11-21",
+        "200.00",
+        Some(october()),
+    );
+    seal_invoice(
+        &ledger,
+        "october-c3",
+        "2026-11-22",
+        "2026-11-22",
+        "200.00",
+        Some(october()),
+        true,
+    );
+    let sent = replace_october(&engine, home, "535.50", first_return(), "R-2");
+    assert_eq!(sent_request(home, &sent), sent_request(home, &rejected));
+    assert_eq!(filings(home), 2);
+
+    let shown = status(&engine, home, vec![processed("535.50", "2026-12-04")]);
+    assert!(
+        shown.unfiled_corrections.is_empty(),
+        "{:?}",
+        shown.unfiled_corrections
+    );
+    assert!(replacement_due(&engine).is_empty());
 }
 
 #[test]

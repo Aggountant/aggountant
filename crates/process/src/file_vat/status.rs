@@ -557,7 +557,16 @@ impl ProcessEngine {
                 let Ok(state) = self.read_file_vat_state(&run.run_id) else {
                     continue;
                 };
-                if &state.filing_sent_hash != sent_hash {
+                // Only the Run that recorded the filing in force: another Run can
+                // have sent the same bytes over fewer vouchers, as an earlier
+                // replacement or a rejected attempt of this one.
+                if &state.filing_sent_hash != sent_hash
+                    || state.replaces_filings() + 1 != in_force.filing as usize
+                    || in_force
+                        .run_id
+                        .as_deref()
+                        .is_some_and(|holder| holder != run.run_id)
+                {
                     continue;
                 }
                 let mut dispatched = false;
@@ -584,7 +593,8 @@ impl ProcessEngine {
                         .find(|&len| voucher_source_fingerprint(&sources[..len]) == *fingerprint)
                 })
                 .collect();
-            // Two Runs that sent the same request: the smaller cover is the safe one.
+            // A filing that names no Run can match several: the smaller cover is the
+            // safe one.
             if let Some(covered) = covered.and_then(|lens| lens.into_iter().min()) {
                 return Ok(vouchers[covered..]
                     .iter()
