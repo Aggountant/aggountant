@@ -100,8 +100,9 @@ runs the same checks on pull requests and on pushes to `main`, with build plus
 test on Linux (stable and MSRV) and macOS (stable), and reports them through one
 aggregate `ci` job, the only required status check. A pull request skips the
 jobs whose inputs it does not change (the `changes` job in the workflow lists
-the path sets); pushes to `main` run everything. Run the script yourself
-before you push: a red `main` blocks everyone who branches from it.
+the path sets); pushes to `main` run everything. A pull request cannot merge
+until it is green; run the script yourself before you push a branch, because a
+CI round trip is slower than a local one.
 
 **Single user, v1.** aggountant is one trusted user or agent on one machine,
 one data home per company (decided 2026-08-06; `crates/AGENTS.md`).
@@ -159,11 +160,34 @@ is never filtered out.
 
 ## Git and layout
 
-Work on `main` in small logical commits and integrate with a rebase onto the
-current `main`. Never force-push `main`: other checkouts and workers branch
-from it, and rewritten history strands them. If a rebase conflict cannot be
-resolved confidently, stop and report it rather than forcing. Outside
-contributors use pull requests as `CONTRIBUTING.md` describes.
+Changes reach `main` only through pull requests, for maintainers and their
+agents as for outside contributors (`CONTRIBUTING.md`). The repository's
+ruleset requires a pull request, green CI and linear history, so a direct push
+to `main` is refused. Work in small logical commits on a branch and rebase it
+onto the current `main` before opening or updating the pull request. A branch
+may collect several issues, or several agents' work, when they make sense to
+read and merge as one piece.
+
+A maintainer merges; agents push branches and open pull requests, and never
+merge into `main` or turn on auto-merge. The merge is the maintainer's
+approval of what enters a bookkeeping tool, and GitHub cannot enforce the
+rule because agents work with their maintainer's credentials. The merger reads
+the diff and the review and assessment files the pull request carries, and
+asks the other maintainer for a second reading when a change could alter a
+sealed voucher, a VAT computation or what is sent to an authority and one
+reader is not enough.
+
+Maintainers' pull requests are merged by rebase, so the small commits and
+their `Refs-Issue` trailers survive on `main`; squash is for an outside pull
+request with untidy history. A rebase merge gives the commits new hashes, so
+issue `commits[]` are filled from the trailers after the merge with
+`issuectl sync-commits`, not by hand on the branch. Tracker changes travel in
+the pull request of the work they belong to; filing and triage that belong to
+no branch are collected into one pull request per session.
+
+Never force-push a branch that other checkouts or workers build on, since
+rewritten history strands them. If a rebase conflict cannot be resolved
+confidently, stop and report it rather than forcing.
 
 `history/` is gitignored agent scratch. Directories that carry agent guidance
 have an `AGENTS.md` with `CLAUDE.md` symlinked to it, and `AGENTS-<TOPIC>.md`

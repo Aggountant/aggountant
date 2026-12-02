@@ -55,7 +55,8 @@ figures, counterparties, account numbers or personal data.
 ## Pull requests
 
 - Branch from `main` and open the pull request against `main`. Keep one
-  logical change per pull request.
+  logical change per pull request. The maintainers use the same path: nothing
+  reaches `main` except through a pull request with green CI.
 - A change to a command's behaviour updates the user guide under `docs/user/`
   in the same pull request.
 - Bookkeeping correctness comes first. If a change could alter a sealed
