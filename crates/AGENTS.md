@@ -95,6 +95,21 @@ and local-development double, never a production path.
   a time-zone database,** so the static binary carries no tz data. If the law
   changes, bundling Europe/Helsinki into jiff is a contained change.
 
+## Integration tests
+
+- **A crate's integration tests are one binary.** A new test file goes into
+  `tests/it/` and is declared in `tests/it/main.rs`; run one with
+  `cargo test -p <package> --test it <file>::`. Cargo links each file
+  directly under `tests/` as its own binary, and those links were most of the
+  test step's build time. A file left there still runs, only slower; it does
+  not fail. The two exceptions keep their own binary because CI and these
+  instructions name them: `cli/tests/layering.rs` and `wire/tests/golden.rs`.
+- **The tests of a crate share one process.** They run as threads, so a
+  test must not change process-wide state (environment variables, the
+  current directory, a panic hook) or use a fixed port or path; use a
+  temporary directory and port 0. A test that truly needs its own process
+  stays its own binary next to `it`, with a comment saying why.
+
 ## Scope that is decided
 
 - **One trusted user, one company per data home.** Several companies are kept in
