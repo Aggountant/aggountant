@@ -14,6 +14,7 @@ the agent).
 | `home upgrade` | adds the master data a new version needs to an existing home | [Upgrade aggountant](../tasks/upgrade.md) |
 | `config` | shows which home is in use and where that came from, and where the configuration file is | [How aggountant finds the home](../concepts/company-home.md#how-aggountant-finds-the-home) |
 | `skill` | lists, installs and prints the agent's skills | [Install aggountant and its skills](../start/install.md) |
+| `version` | shows the program version, the commit it was built from and the database format versions it expects; the same as `aggountant --version`, and it needs no company home | [Upgrade aggountant](../tasks/upgrade.md) |
 | `explain` | explains an error code: what happened and what to do | [Error codes](error-codes.md) |
 | `chart` | lists the accounts in the chart of accounts | [Set up your company's books](../start/set-up-company.md) |
 | `knowledge` | reads and maintains the company's saved facts and practices (`knowledge company`) | [The company knowledge store](../concepts/company-home.md#the-company-knowledge-store) |

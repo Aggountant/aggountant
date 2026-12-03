@@ -45,6 +45,9 @@ use crate::store::{ClaimantRows, ClaimantStore, EmployeeStore};
 /// to it, while a home predating the framework is refused (not adopted) by
 /// [`migrations::apply`]. Append later changes as new `Migration`s — never edit a
 /// landed one.
+/// The `pii` schema version this binary expects (the newest it opens).
+pub(crate) const SCHEMA_VERSION: i32 = migrations::latest_version(MIGRATIONS);
+
 const MIGRATIONS: &[Migration] = &[
     Migration {
         version: 1,
