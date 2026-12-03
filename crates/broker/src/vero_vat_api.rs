@@ -1339,6 +1339,54 @@ mod tests {
         assert!(!value.to_string().contains("308"));
     }
 
+    /// The FileVATReturn/v2 bytes for a return with every field, each with its
+    /// own amount, pinned byte for byte. The request files by element name, so
+    /// relabelling or renumbering fields for display must never change it; the
+    /// approval gate binds the hash of exactly these bytes.
+    #[test]
+    fn every_field_projects_to_the_same_bytes_as_before() {
+        let amounts = [
+            (VatReturnField::Field301, "1.01"),
+            (VatReturnField::Field302, "2.02"),
+            (VatReturnField::Field303, "3.03"),
+            (VatReturnField::Field305, "4.04"),
+            (VatReturnField::Field306, "5.05"),
+            (VatReturnField::Field307, "6.06"),
+            (VatReturnField::Field308, "7.07"),
+            (VatReturnField::Field309, "8.08"),
+            (VatReturnField::Field310, "9.09"),
+            (VatReturnField::Field311, "10.10"),
+            (VatReturnField::Field312, "11.11"),
+            (VatReturnField::Field313, "12.12"),
+            (VatReturnField::Field314, "13.13"),
+            (VatReturnField::Field315, "14.14"),
+            (VatReturnField::Field316, "15.15"),
+            (VatReturnField::Field317, "16.16"),
+            (VatReturnField::Field318, "17.17"),
+        ];
+        let mut fields = VatReturnFields::new();
+        for (field, amount) in amounts {
+            fields.try_insert(field, eur(amount)).unwrap();
+        }
+        let request = project_file_vat_return(
+            &PeriodId::parse("2026-10").unwrap(),
+            &fields,
+            &BusinessId::parse("1234567-1").unwrap(),
+            &FilingContactName::parse("Esimerkki Oy").unwrap(),
+            &FilingContactPhone::parse("+358401234567").unwrap(),
+        )
+        .unwrap();
+        let bytes = String::from_utf8(request.bytes().unwrap()).unwrap();
+        assert_eq!(
+            bytes,
+            concat!(
+                r#"{"BusinessId":"1234567-1","FilingPeriod":"2026-10-31","ContactDetails":{"FullName":"Esimerkki Oy","PhoneNumber":"+358401234567"},"NoActivity":false,"V"#,
+                r#"ATDetails":{"DeductibleVAT":6.06,"SalesPurchasesImports":{"ImportsOfGoodsFromOutsideEU":13.13,"PurchasesOfConstructionServicesAndScrapMetal":16.16,"PurchasesOfGoodsFromEUMemberStates":11.11,"PurchasesOfServicesFromEUMemberStates":12.12,"SalesOfConstr"#,
+                r#"uctionServicesAndScrapMetal":15.15,"SalesOfGoodsToEUMemberStates":9.09,"SalesOfServicesToEUMemberStates":10.10,"ZeroVATRateTurnover":8.08},"VATOnDomesticSalesByTaxRate":{"HighVATRate":1.01,"LowVATRate":3.03,"MediumVATRate":2.02},"VATOnPurchasesAndImports":{"ConstructionServicesAndScrapMetal":17.17,"GoodsFromEUMemberStates":4.04,"ImportOfGoodsOutsideEU":14.14,"ServicesFromEUMemberStates":5.05}},"ReplacementReturn":false}"#,
+            )
+        );
+    }
+
     #[test]
     fn projection_omits_308_and_requires_bases_for_purchase_vat() {
         let mut fields = VatReturnFields::new();
