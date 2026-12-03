@@ -787,14 +787,16 @@ impl Ledger {
     /// Every voucher a new entry is checked against, decoded once per batch:
     /// each voucher not sealed under the import's own key prefix, and each one
     /// sealed under it whose bank leg can be told, which also makes its bank
-    /// leg's account an imported bank account. A bank account is an asset, so
-    /// a bank leg read on any other kind of account is not believed.
+    /// leg's account an imported bank account. A bank account is an asset (or,
+    /// for a credit or overdraft account, a liability), so a bank leg read on
+    /// any other kind of account is not believed.
     fn candidate_vouchers(&self, batch: &BankBatch<'_>) -> Result<CandidateVouchers, LedgerError> {
-        let assets: std::collections::BTreeSet<AccountId> = self
+        use aggountant_model::AccountKind;
+        let balance_sheet: std::collections::BTreeSet<AccountId> = self
             .masterdata
             .list_accounts()?
             .into_iter()
-            .filter(|a| a.kind == aggountant_model::AccountKind::Asset)
+            .filter(|a| matches!(a.kind, AccountKind::Asset | AccountKind::Liability))
             .map(|a| a.id)
             .collect();
         let mut candidates = CandidateVouchers::default();
@@ -805,7 +807,8 @@ impl Ledger {
                 .natural_key
                 .starts_with(batch.event_key_prefix)
             {
-                let Some(account) = imported_bank_leg(&body).filter(|a| assets.contains(a)) else {
+                let Some(account) = imported_bank_leg(&body).filter(|a| balance_sheet.contains(a))
+                else {
                     continue;
                 };
                 // Vouchers come in number order, so the last one is kept.
