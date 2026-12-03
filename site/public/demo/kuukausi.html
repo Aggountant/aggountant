@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="fi">
-<head>
+<head><script>window.LIVE_PAGE = true;</script>
 <meta charset="utf-8" />
 <title>aggountant · kuukauden kirjanpito yhdellä kehotteella</title>
 <style>/* scene-kit.css: the stage, pointer and caption band scene-kit.js draws.
@@ -79,6 +79,7 @@ html[data-scenecast=preview] #world { will-change: transform; }
   .card .num { text-align: end; white-space: nowrap; padding-inline-start: 14px; }
   .card tr.total td { border-bottom: 3px double var(--agg-ink); font-weight: 700; }
   .card tr.more td { color: var(--agg-ink-soft); font-style: italic; }
+  .card tr.hl td { background: rgba(47, 93, 80, var(--hl, 0)); }
   .card tr.miss td { color: var(--agg-margin); }
   .card tr.miss td:first-child { padding-left: 10px; box-shadow: inset 4px 0 0 var(--agg-margin); }
   .card tr.found td { color: var(--agg-seal); }
@@ -134,11 +135,9 @@ html[data-scenecast=preview] #world { will-change: transform; }
     <table>
       <tr><td class="d">2.3.</td><td>Myyntilasku 1012</td><td class="num">+7 781,00</td></tr>
       <tr><td class="d">5.3.</td><td>Pilvipalvelu Oy</td><td class="num">−89,90</td></tr>
-      <tr><td class="d">8.3.</td><td>Verohallinto</td><td class="num">−1 210,40</td></tr>
       <tr id="row-miss"><td class="d">12.3.</td><td>Ohjelmistolisenssi</td><td class="num">−124,00</td></tr>
-      <tr><td class="d">15.3.</td><td>Puhelinoperaattori</td><td class="num">−39,90</td></tr>
       <tr><td class="d">20.3.</td><td>Myyntilasku 1013</td><td class="num">+3 890,50</td></tr>
-      <tr class="more"><td class="d"></td><td>… ja 32 muuta tapahtumaa</td><td class="num"></td></tr>
+      <tr class="more"><td class="d"></td><td>… ja 34 muuta tapahtumaa</td><td class="num"></td></tr>
       <tr class="total"><td class="d"></td><td>Loppusaldo 31.3.</td><td class="num">12 480,15</td></tr>
     </table>
   </div>
@@ -150,9 +149,8 @@ html[data-scenecast=preview] #world { will-change: transform; }
       <tr><td>Kilometrikorvaus, 344,6 km</td><td class="num">189,53</td></tr>
       <tr><td>Kokopäiväraha</td><td class="num">54,00</td></tr>
       <tr><td>Pysäköinti, kuitti</td><td class="num">12,40</td></tr>
-      <tr class="total"><td>Yhteensä</td><td class="num">255,93</td></tr>
+      <tr class="total" id="hl-claim"><td>Yhteensä</td><td class="num">255,93</td></tr>
     </table>
-    <p class="note">Korvaukset Verohallinnon vuoden 2026 päätöksen mukaan.</p>
   </div>
 
   <div class="pile" id="pile2"></div><div class="pile" id="pile1"></div>
@@ -173,7 +171,6 @@ html[data-scenecast=preview] #world { will-change: transform; }
       <dt>Laatinut</dt><dd><span class="agent">agentti</span></dd>
       <dt>Hyväksynyt</dt><dd id="v-you"><span class="you">Sinä</span></dd>
     </dl>
-    <p class="note">Tositteet 40–77 · kululasku 3/2026</p>
   </div>
 
   <div class="card" id="c-month">
@@ -183,9 +180,8 @@ html[data-scenecast=preview] #world { will-change: transform; }
     <table>
       <tr><td>Pankkitili kirjanpidossa</td><td class="num">12 480,15</td></tr>
       <tr><td>Tiliotteen loppusaldo</td><td class="num">12 480,15</td></tr>
-      <tr class="total"><td>Erotus</td><td class="num">0,00</td></tr>
+      <tr class="total" id="hl-month"><td>Erotus</td><td class="num">0,00</td></tr>
     </table>
-    <p class="note">Suljetulle kuukaudelle ei voi enää kirjata.</p>
   </div>
 
   <div class="card" id="c-vat">
@@ -193,9 +189,7 @@ html[data-scenecast=preview] #world { will-change: transform; }
     <p class="head">ALV-ilmoitus · Verohallinto</p>
     <p class="title">Maaliskuu 2026</p>
     <table>
-      <tr><td>Vero kotimaan myynnistä 25,5 %</td><td class="num" data-v="2 371,50">2 371,50</td></tr>
-      <tr><td>Verokauden vähennettävä vero</td><td class="num" data-v="1 028,90">1 028,90</td></tr>
-      <tr class="total"><td>Maksettava vero</td><td class="num" data-v="1 342,60">1 342,60</td></tr>
+      <tr class="total" id="hl-vat"><td>Maksettava vero</td><td class="num" data-v="1 342,60">1 342,60</td></tr>
     </table>
     <p class="note">Eräpäivä 12.5.2026</p>
   </div>
@@ -205,9 +199,9 @@ html[data-scenecast=preview] #world { will-change: transform; }
     <p class="head">Tulorekisteri · matkakorvaukset</p>
     <p class="title">Maaliskuu 2026</p>
     <table>
-      <tr><td>311 Verovapaa kilometrikorvaus</td><td class="num">189,53</td></tr>
-      <tr><td>331 Kotimaan päiväraha</td><td class="num">54,00</td></tr>
-      <tr class="total"><td>Yhteensä</td><td class="num">243,53</td></tr>
+      <tr><td>Kilometrikorvaus</td><td class="num">189,53</td></tr>
+      <tr><td>Päiväraha</td><td class="num">54,00</td></tr>
+      <tr class="total" id="hl-ir"><td>Yhteensä</td><td class="num">243,53</td></tr>
     </table>
   </div>
 
@@ -233,7 +227,6 @@ html[data-scenecast=preview] #world { will-change: transform; }
   <div class="brand"><svg viewBox="0 0 26 26"><rect x="1.5" y="1.5" width="23" height="23" fill="none" stroke="#1f2a33" stroke-width="1.5"/><path d="M6 9h14M6 13h14M6 17h9" stroke="#1f2a33" stroke-width="1.5"/><path d="M9 2.25v21.5" stroke="#b4493c" stroke-width="1.5"/></svg>aggountant</div>
   <div class="url">aggountant.dev</div>
 </div></div>
-<script>window.NO_ENDCARD = true;</script>
 <script>// scene-kit.js: helpers for a scenecast scene that shows a product's own UI. Everything is a pure function of t, so any frame renders the same
 // in any order (scenecast's contract).
 //
@@ -416,45 +409,90 @@ html[data-scenecast=preview] #world { will-change: transform; }
 </script>
 <script>
 // ---------- Timeline ----------
-// A command shows first and its result about a second later, so the
-// viewer sees what the agent ran before what came of it.
+// The terminal tells the story; the desk on the right follows it quietly, for
+// a viewer who watches again. A command shows first and its result about a
+// second later, on the left and on the desk at the same moment.
 const T = {
-  type0: [0.6, 1.9], send0: 2.2,
-  fetch: 3.0, bankCmd: 3.8, bankIn: 4.8, rcpt: [5.4, 8.6], trip: 9.0,
-  miss: 10.4, press: 11.1, drop: 12.6, type1: [12.7, 13.1], send1: 13.4, found: 14.3,
-  claim: 15.2, claimCard: 16.4,
-  ask1: 21.4, type2: [23.2, 23.7], send2: 23.9, sealed: 24.8, stamp1: 25.3,
-  close: 28.0, ask2: 29.1, type3: [30.4, 30.8], send3: 31.0, closed: 31.8, stamp2: 32.2,
-  vat: 34.2, ask3: 35.3, type4: [36.6, 37.0], send4: 37.2, filed: 38.2, stamp3: 38.7,
-  ir: 40.2, ask4: 41.3, type5: [42.6, 43.0], send5: 43.2, irfiled: 44.2, stamp4: 44.7,
-  pay: 46.4, payPress: 49.2,
-  endIn: 51.6, reset: 55.8, end: 57.0,
+  type0: [0.67, 2.13],
+  send0: 2.46,
+  fetch: 3.36,
+  bankCmd: 4.26,
+  bankIn: 5.49,
+  rcpt: [5.94, 9.3],
+  trip: 9.52,
+  tripMsg: 9.97,
+  missMsg: 11.54,
+  missRow: 11.54,
+  press: 12.66,
+  drop: 14.34,
+  type1: [14.45, 14.9],
+  send1: 15.23,
+  found: 16.24,
+  foundMsg: 16.24,
+  claim: 17.47,
+  claimCmd: 18.0,
+  claimCard: 19.0,
+  claimMsg: 19.0,
+  voucherCard: 20.83,
+  ask1: 20.83,
+  type2: [22.62, 23.18],
+  send2: 23.41,
+  sealed: 24.3,
+  stamp1: 24.86,
+  close: 26.88,
+  monthCard: 28.11,
+  ask2: 28.11,
+  type3: [29.57, 30.02],
+  send3: 30.24,
+  stamp2: 31.14,
+  vat: 33.15,
+  vatCard: 34.38,
+  ask3: 34.38,
+  type4: [35.84, 36.29],
+  send4: 36.51,
+  stamp3: 37.41,
+  filedMsg: 38.08,
+  ir: 39.87,
+  irCard: 41.1,
+  ask4: 41.1,
+  type5: [42.56, 43.01],
+  send5: 43.23,
+  stamp4: 44.13,
+  irfiledMsg: 44.8,
+  pay: 46.59,
+  payCard: 46.59,
+  payPress: 49.06,
+  endIn: 51.97,
+  reset: 58.8,
+  end: 60.15,
 };
-// The page's copy has no end card: the page gives the title (scene-sivu.html).
-if (window.NO_ENDCARD) { T.reset = T.endIn; T.end = T.endIn + 1.2; }
+// The page's copy has no end card: the page gives the title. pack-live.mjs sets
+// LIVE_PAGE in every live file; NO_ENDCARD does the same for a render.
+const PAGE = !!(window.NO_ENDCARD || window.LIVE_PAGE);
+if (PAGE) { T.reset = T.endIn; T.end = T.endIn + 1.2; }
 const DURATION = T.end;
 const SEGMENTS = [
   { id: 'prompt', label: 'Kehote', start: 0, end: T.fetch },
-  { id: 'fetch', label: 'Aineisto', start: T.fetch, end: T.miss },
-  { id: 'missing', label: 'Puuttuva kuitti', start: T.miss, end: T.claim },
-  { id: 'claim', label: 'Kululasku', start: T.claim, end: T.ask1 },
-  { id: 'seal', label: 'Hyväksyntä', start: T.ask1, end: T.close },
+  { id: 'fetch', label: 'Aineisto', start: T.fetch, end: T.missMsg },
+  { id: 'missing', label: 'Puuttuva kuitti', start: T.missMsg, end: T.claim },
+  { id: 'claim', label: 'Kululasku', start: T.claim, end: T.voucherCard },
+  { id: 'seal', label: 'Hyväksyntä', start: T.voucherCard, end: T.close },
   { id: 'close', label: 'Sulku', start: T.close, end: T.vat },
   { id: 'vat', label: 'ALV', start: T.vat, end: T.ir },
   { id: 'ir', label: 'Tulorekisteri', start: T.ir, end: T.pay },
-  { id: 'pay', label: 'Maksut', start: T.pay, end: T.endIn },
-  { id: 'end', label: 'Loppu', start: T.endIn, end: T.end },
+  { id: 'pay', label: 'Maksut', start: T.pay, end: PAGE ? T.end : T.endIn },
+  ...(PAGE ? [] : [{ id: 'end', label: 'Loppu', start: T.endIn, end: T.end }]),
 ];
 const CAPTIONS = [
-  [0.1, 4.6, 'Yksi lause riittää alkuun.'],
-  [4.8, 10.1, 'Agentti hakee tiliotteen, kuitit ja matkat.'],
-  [10.4, 15.0, 'Puuttuvan kuitin se kysyy sinulta.'],
-  [15.2, 21.0, 'Kululaskun korvaukset laskee ohjelma.'],
-  [21.4, 27.6, 'Hyväksyt tositteet ja kululaskun, ja ne sinetöidään.'],
-  [28.0, 33.8, 'Kun saldo täsmää, kuukausi suljetaan.'],
-  [34.2, 39.8, 'ALV-ilmoitus lähtee, kun hyväksyt.'],
-  [40.2, 46.0, 'Tulorekisteri-ilmoitus samoin.'],
-  [46.4, 51.2, 'Maksut vahvistat itse pankissa.'],
+  [0.1, 4.0, 'Yksi lause riittää alkuun.'],
+  [4.2, 11.44, 'Agentti hakee tiliotteen, kuitit ja matkat.'],
+  [11.64, 17.37, 'Puuttuvat kuitit se kysyy sinulta.'],
+  [17.57, 21.4, 'Korvaukset laskee ohjelma.'],
+  [21.6, 26.78, 'Hyväksytyt tositteet sinetöidään.'],
+  [26.98, 33.05, 'Kun saldo täsmää, kuukausi suljetaan.'],
+  [33.25, 39.77, 'ALV-ilmoitus lähtee, kun hyväksyt.'],
+  [39.97, 46.49, 'Tulorekisteri-ilmoitus samoin.'],
+  [46.69, 51.87, 'Maksut vahvistat itse pankissa.'],
 ];
 window.CAPTIONS = CAPTIONS;
 
@@ -465,12 +503,13 @@ const FEED = [
   [T.send0, 'you', 'Tee maaliskuun kirjanpito.'],
   [T.fetch, 'agent', 'Haen aineiston.'],
   [T.bankCmd, 'tool', '<span class="cmd">aggountant import camt parse --file tiliote-2026-03.xml</span>'],
-  [T.trip - .6, 'agent', 'Sähköpostista 20 kuittia, tuntikirjanpidosta yksi matka.'],
-  [T.miss, 'agent', 'Puuttuu yksi kuitti: 12.3. ohjelmistolisenssi 124,00 €.'],
+  [T.tripMsg, 'agent', 'Sähköpostista 20 kuittia, tuntikirjanpidosta yksi matka.'],
+  [T.missMsg, 'agent', 'Puuttuu yksi kuitti: 12.3. ohjelmistolisenssi 124,00 €.'],
   [T.send1, 'you', '<span class="file">lisenssi-maaliskuu.pdf</span> Tässä.'],
-  [T.found, 'agent', 'Kaikki 21 kuittia löytyivät.'],
-  [T.claim, 'tool', '<span class="cmd">aggountant claim compute &lt; matka-tampere.json</span>'],
-  [T.claimCard, 'agent', 'Kululasku: Tampereen matka 10.3., 255,93 €.'],
+  [T.foundMsg, 'agent', 'Kaikki 21 kuittia löytyivät.'],
+  [T.claim, 'agent', 'Lasken korvaukset tuntikirjanpidon matkasta.'],
+  [T.claimCmd, 'tool', '<span class="cmd">aggountant claim compute</span>'],
+  [T.claimMsg, 'agent', 'Kululasku: Tampereen matka 10.3., 255,93 €.'],
   [T.ask1, 'agent', '38 tositetta ja kululasku valmiina. Hyväksytkö?'],
   [T.send2, 'you', 'Hyväksyn.'],
   [T.close, 'tool', '<span class="cmd">aggountant run start close-period --period 2026-03</span>'],
@@ -479,11 +518,11 @@ const FEED = [
   [T.vat, 'tool', '<span class="cmd">aggountant file-vat preview --period 2026-03</span>'],
   [T.ask3, 'agent', 'Maksettava ALV 1 342,60 €. Lähetänkö?'],
   [T.send4, 'you', 'Lähetä.'],
-  [T.filed, 'agent', 'Verohallinto vastaanotti ilmoituksen.'],
+  [T.filedMsg, 'agent', 'Verohallinto vastaanotti ilmoituksen.'],
   [T.ir, 'tool', '<span class="cmd">aggountant file-wage preview</span>'],
   [T.ask4, 'agent', 'Matkakorvaukset Tulorekisteriin, 243,53 €. Lähetänkö?'],
   [T.send5, 'you', 'Lähetä.'],
-  [T.irfiled, 'agent', 'Tulorekisteri vastaanotti ilmoituksen.'],
+  [T.irfiledMsg, 'agent', 'Tulorekisteri vastaanotti ilmoituksen.'],
   [T.pay, 'agent', 'Maksut odottavat pankissa.'],
 ];
 const feedEl = document.getElementById('feed');
@@ -506,12 +545,12 @@ const { $ } = K;
 const CARDS = [
   ['#c-leaf', -1, T.bankIn],
   ['#c-bank', T.bankIn, T.claimCard],
-  ['#c-claim', T.claimCard, T.ask1],
-  ['#c-voucher', T.ask1, T.ask2],
-  ['#c-month', T.ask2, T.ask3],
-  ['#c-vat', T.ask3, T.ask4],
-  ['#c-ir', T.ask4, T.pay],
-  ['#c-pay', T.pay, T.reset],
+  ['#c-claim', T.claimCard, T.voucherCard],
+  ['#c-voucher', T.voucherCard, T.monthCard],
+  ['#c-month', T.monthCard, T.vatCard],
+  ['#c-vat', T.vatCard, T.irCard],
+  ['#c-ir', T.irCard, T.payCard],
+  ['#c-pay', T.payCard, T.reset],
 ].map(([s, a, b]) => [$(s), a, b]);
 // A card rises in and lifts away; the next arrives as the last leaves.
 function card(el, t, a, b) {
@@ -549,13 +588,17 @@ function seek(t) {
 
   // The missing row: red from the question, green once the receipt is in.
   const row = $('#row-miss');
-  row.className = t >= T.found ? 'found' : t >= T.miss ? 'miss' : '';
+  row.className = t >= T.found ? 'found' : t >= T.missRow ? 'miss' : '';
   // The voucher pile behind the sealed voucher.
-  const vIn = Math.min(K.easeOut(K.prog(t, T.ask1, T.ask1 + .55)), 1 - K.ease(K.prog(t, T.ask2, T.ask2 + .4)));
+  const vIn = Math.min(K.easeOut(K.prog(t, T.voucherCard, T.voucherCard + .55)), 1 - K.ease(K.prog(t, T.monthCard, T.monthCard + .4)));
   const vh = $('#c-voucher').offsetHeight + 'px'; $('#pile1').style.height = vh; $('#pile2').style.height = vh;
   $('#pile1').style.opacity = vIn; $('#pile1').style.transform = `translate(10px, 10px) rotate(.8deg)`;
   $('#pile2').style.opacity = vIn; $('#pile2').style.transform = `translate(20px, 20px) rotate(1.6deg)`;
   $('#v-you').style.opacity = K.easeOut(K.prog(t, T.sealed, T.sealed + .4));
+  for (const [sel, at] of [['#row-miss', T.found], ['#hl-claim', T.claimCard + .7], ['#hl-month', T.monthCard + .7], ['#hl-vat', T.vatCard + .7], ['#hl-ir', T.irCard + .7]]) {
+    const el = $(sel); el.classList.add('hl');
+    el.style.setProperty('--hl', (.16 * Math.min(K.easeOut(K.prog(t, at, at + .35)), 1 - K.ease(K.prog(t, at + 2.2, at + 2.8)))).toFixed(3));
+  }
   stamp($('#s-voucher'), t, T.stamp1);
   stamp($('#s-month'), t, T.stamp2);
   stamp($('#s-vat'), t, T.stamp3);
@@ -569,9 +612,10 @@ function seek(t) {
   tray.forEach(([el, at]) => { el.style.opacity = K.easeOut(K.prog(t, at, at + .4)) * out; });
   const n = t >= T.found ? 21 : Math.round(20 * K.prog(t, ...T.rcpt));
   $('#t-rcpt-n').textContent = `${n}/21`;
-  $('#t-rcpt-n').style.color = t >= T.miss && t < T.found ? 'var(--agg-margin)' : t >= T.found ? 'var(--agg-seal)' : '';
+  $('#t-rcpt-n').style.color = t >= T.missRow && t < T.found ? 'var(--agg-margin)' : t >= T.found ? 'var(--agg-seal)' : '';
 
-  $('#clock').textContent = K.clock(t, [[0, '09:05'], [T.miss, '09:12'], [T.ask1, '09:20'], [T.ask2, '09:48'], [T.ask3, '09:50'], [T.ask4, '09:51'], [T.pay, '09:53'], [T.reset, '09:53'], [T.reset + .01, '09:05']]);
+  $('#clock').textContent = K.clock(t, [[0, '09:05'], [T.missRow, '09:12'], [T.voucherCard, '09:20'], [T.monthCard, '09:48'], [T.vatCard, '09:50'], [T.irCard, '09:51'], [T.payCard, '09:53'], [T.reset, '09:53'], [T.reset + .01, '09:05']]);
+
 
   K.applyCamera(K.camera(SHOTS, CAMERA, t, DURATION));
 
@@ -590,7 +634,7 @@ function seek(t) {
 
   // End card: rises over everything, then fades away into frame 0.
   const ec = $('#endcard');
-  ec.style.opacity = window.NO_ENDCARD ? 0 : Math.min(K.easeOut(K.prog(t, T.endIn, T.endIn + .6)), 1 - K.ease(K.prog(t, T.reset + .2, T.end)));
+  ec.style.opacity = PAGE ? 0 : Math.min(K.easeOut(K.prog(t, T.endIn, T.endIn + .6)), 1 - K.ease(K.prog(t, T.reset + .2, T.end)));
   $('#mins').style.opacity = K.easeOut(K.prog(t, T.endIn + .8, T.endIn + 1.3));
 
   K.captionBand(t, CAPTIONS);
@@ -619,13 +663,18 @@ addEventListener('resize', fitStage); fitStage();
 //   {scenecast: 'play'}   continues from that frame (also after reduced
 //                         motion's poster: the person asked for it)
 //   {scenecast: 'state'}  asks for the state
+//   {scenecast: 'seek', t: <seconds>}
+//                         draws that moment; a playing scene plays on from it
+//   {scenecast: 'follow'} the sender wants a state on every frame while the
+//                         scene plays (a host with its own progress bar)
 //   {scenecast: 'theme', theme: <name>}
 //                         redraws the moment shown in that theme, playing or
 //                         not, without reloading (a file packed with --themes)
 // After each of these the scene answers the sender with
 //   {scenecast: 'state', playing: <boolean>, t: <seconds>, duration: <seconds>,
-//    theme: <name>, themes: [<names>]}
-// (theme and themes only in a file packed with --themes). A hosted scene
+//    chapters: [{label, start, end}], theme: <name>, themes: [<names>]}
+// (chapters only when the scene defines SEGMENTS, theme and themes only in a
+// file packed with --themes). A hosted scene
 // (taken over as above) ignores pause and play and answers playing: false; it
 // still changes theme. ?theme=<name> in the address picks the first theme.
 (() => {
@@ -649,18 +698,28 @@ addEventListener('resize', fitStage); fitStage();
   // Before the first frame, so a reader of the other theme sees no flash of this one.
   if (THEMES.length) setTheme(new URLSearchParams(location.search).get('theme') || THEMES[0]);
   let playing = false, t = 0, from = 0, frame = 0;
+  // Chapters for a host's progress bar: the scene's SEGMENTS, if it has them.
+  const CHAPTERS = typeof SEGMENTS !== 'undefined' && Array.isArray(SEGMENTS)
+    ? SEGMENTS.filter((c) => c.start < DURATION).map((c) => ({ label: c.label, start: c.start, end: Math.min(c.end, DURATION) })) : null;
+  let follower = null;
   const tick = (now) => {
     if (!playing || hosted) { playing = false; return; }
     t = Math.max(0, (now - from) / 1000) % DURATION;
     draw(t);
+    if (follower) tell(follower);
     frame = requestAnimationFrame(tick);
   };
   const play = () => { if (playing || hosted) return; playing = true; from = performance.now() - t * 1000; frame = requestAnimationFrame(tick); };
   const pause = () => { playing = false; cancelAnimationFrame(frame); };
-  const tell = (to) => to && to.postMessage({ scenecast: 'state', playing: playing && !hosted, t: Math.round((hosted ? shown : t) * 1000) / 1000, duration: DURATION, ...(THEMES.length ? { theme, themes: THEMES } : {}) }, '*');
+  const tell = (to) => to && to.postMessage({ scenecast: 'state', playing: playing && !hosted, t: Math.round((hosted ? shown : t) * 1000) / 1000, duration: DURATION, ...(CHAPTERS ? { chapters: CHAPTERS } : {}), ...(THEMES.length ? { theme, themes: THEMES } : {}) }, '*');
   const act = (m, data) => {
     if (m === 'pause') pause();
     if (m === 'play') play();
+    if (m === 'seek' && Number.isFinite(+data.t)) {
+      t = Math.min(Math.max(0, +data.t), DURATION - 0.001);
+      from = performance.now() - t * 1000;
+      draw(t);
+    }
     // The moment on screen is drawn again in the new theme; a playing scene
     // draws its next frame in it anyway.
     if (m === 'theme' && setTheme(data.theme) && !playing) draw(shown);
@@ -669,7 +728,8 @@ addEventListener('resize', fitStage); fitStage();
   addEventListener('message', (e) => {
     const m = e.data && e.data.scenecast;
     if (m === 'host') { hosted = true; pause(); return; }
-    if (m !== 'pause' && m !== 'play' && m !== 'state' && !(m === 'theme' && THEMES.length)) return;
+    if (m === 'follow') follower = e.source;
+    if (m !== 'pause' && m !== 'play' && m !== 'state' && m !== 'seek' && m !== 'follow' && !(m === 'theme' && THEMES.length)) return;
     if (!armed) { queue.push([m, e.data, e.source]); return; }
     act(m, e.data);
     tell(e.source);
@@ -677,7 +737,7 @@ addEventListener('resize', fitStage); fitStage();
   window.ready.then(() => {
     armed = true;
     if (!hosted) {
-      if (matchMedia('(prefers-reduced-motion: reduce)').matches) { t = 26; draw(t); }
+      if (matchMedia('(prefers-reduced-motion: reduce)').matches) { t = 19.5; draw(t); }
       else play();
     }
     // Messages that came before the scene was ready, in order.
