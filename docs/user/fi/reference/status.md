@@ -61,6 +61,15 @@ käännetään lähdekoodista Rust-työkaluilla. Windowsia ei ole testattu. Ohje
   maksetuksi tai ettei samaa ostoa ole kirjattu myös tiliotteen riviltä
   kuluksi. Tarkista kuun lopussa, että ostovelkojen saldo on vain
   maksamattomien laskujen summa.
+- Siirto omien tilien välillä kirjataan siirtotilin kautta, jos kummankin
+  tilin tiliotteita tuodaan. Tilikartassa ei ole omaa siirtotiliä, joten
+  siirtotilinä on 1730 Muut lyhytaikaiset saamiset
+  (`chart-dedicated-transfer-account`). Ohjelma tunnistaa tilin tuoduksi vasta
+  sen ensimmäisen tiliotteen jälkeen. Yksi tosite ei voi seistä kahden
+  tiliotteen tapahtuman takana, joten suoraan toiselle pankkitilille
+  kirjattu siirto korjataan korjaustositteella
+  (`bank-event-several-per-voucher`,
+  [Tuo pankin tiliote](../tasks/import-bank-statement.md#kun-siirrät-rahaa-omien-tilien-välillä)).
 
 ## Kuitit ja kirjaukset
 

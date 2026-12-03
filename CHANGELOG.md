@@ -259,6 +259,21 @@ While the version is 0.x, a minor version bump may contain breaking changes.
 
 ### Fixed
 
+- **Bank import: an own-account transfer between two imported accounts is no
+  longer booked twice.** When the statements of both bank accounts are
+  imported, `import camt seal` (preview and seal) refuses a new voucher whose
+  contra posting is the other imported bank account with
+  `CONTRA_IS_IMPORTED_BANK_ACCOUNT`, because that account's own statement
+  books the same money again. A ledger account counts as imported once a
+  voucher sealed by the import has its bank leg on it. Book the transfer
+  through a clearing account instead (1730 in the bundled chart): each
+  statement books its own leg and the clearing account nets to zero. A
+  transfer booked directly before the second account was imported now stops
+  that account's import with `BANK_ENTRY_POSSIBLY_BOOKED`, naming the
+  earlier voucher. Companies that import one account see no change, vouchers
+  already sealed are untouched, and a re-export of an earlier transfer is
+  still a duplicate observation. No store migration.
+
 - **Unfiled VAT corrections no longer depend on the wall clock.**
   `file-vat status` and the `VAT_REPLACEMENT_DUE` attention item of
   `file-vat preview` decided whether a correction voucher was covered by the
