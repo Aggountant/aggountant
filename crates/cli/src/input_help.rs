@@ -450,6 +450,8 @@ pub(crate) const IMPORT_CAMT_SEAL: &str = r#"INPUT (JSON on stdin)
   Each assignment:
     bank_ref         required. The entry's bank_ref from `parse`.
     bank_account     required. The ledger account of the bank leg, e.g. 1910.
+                     The same for every assignment and binding of a statement
+                     (INVALID_ASSIGNMENT otherwise).
     contra_postings  required, non-empty list of {account, amount, vat_code?}.
                      Amounts are gross and sum exactly to the entry's amount.
                      vat_code is optional and only a zero-rate code is accepted.

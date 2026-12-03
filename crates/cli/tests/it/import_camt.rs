@@ -1264,13 +1264,24 @@ fn a_binding_is_refused_when_its_input_is_inconsistent() {
     // A binding for an entry that is not in the statement.
     let mut unknown = binding_input(&year_a);
     unknown["existing_vouchers"][0]["bank_ref"] = "REF-NOWHERE".into();
-    // A binding to a voucher whose bank leg is on another account.
-    let mut wrong = binding_input(&year_a);
-    wrong["existing_vouchers"][0]["bank_account"] = "1911".into();
+    // A binding to a voucher whose bank leg is another amount (#1 posts 20.00,
+    // REF-1229-A is 10.00). A binding on another bank account than the
+    // assignments is refused earlier, as INVALID_ASSIGNMENT.
+    let mut wrong: Value = serde_json::from_str(&assignments(&year_a, None)).unwrap();
+    wrong["assignments"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|a| a["bank_ref"] != "REF-1229-A");
+    wrong["existing_vouchers"] = serde_json::json!([
+        {"bank_ref": "REF-1229-A", "bank_account": "1910", "voucher_number": 1}
+    ]);
+    let mut other_account = binding_input(&year_a);
+    other_account["existing_vouchers"][0]["bank_account"] = "1911".into();
     for (input, code) in [
         (both, "INVALID_ASSIGNMENT"),
         (unknown, "INVALID_ASSIGNMENT"),
         (wrong, "BANK_VOUCHER_MISMATCH"),
+        (other_account, "INVALID_ASSIGNMENT"),
     ] {
         let (status, _, err) = seal(home, &file_a, &json_string(&input));
         assert_eq!(status, 1);
@@ -1996,4 +2007,71 @@ fn a_transfer_booked_directly_before_the_other_account_was_imported_stops_its_im
     assert_eq!(code, 0, "{err}");
     assert_eq!(replay["replayed_count"], 1);
     assert_eq!(voucher_count(home), 3);
+}
+
+#[test]
+fn a_statement_whose_entries_name_different_bank_accounts_is_refused() {
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    assert_eq!(run(home, &["init"], "").0, 0);
+    let entries = [
+        entry("REF-1201-A", "2026-12-01", "4.00"),
+        entry("REF-1202-B", "2026-12-02", "6.00"),
+    ];
+    let file = write_export(home, "current-12.xml", &export("CUR-2026-12", &entries));
+    // A slip on one entry would book it on 1920 and make 1920 look imported.
+    let input = input_of(vec![
+        transfer_assignment("REF-1201-A", "1910", "7690", "4.00"),
+        transfer_assignment("REF-1202-B", "1920", "7690", "6.00"),
+    ]);
+    let (code, _, err) = seal(home, &file, &input);
+    assert_eq!(code, 1);
+    assert_eq!(err["error_code"], "INVALID_ASSIGNMENT");
+    let message = err["message"].as_str().unwrap();
+    assert!(
+        message.contains("REF-1202-B") && message.contains("1920"),
+        "{message}"
+    );
+    assert_eq!(voucher_count(home), 0);
+}
+
+#[test]
+fn an_imported_credit_account_kept_on_a_liability_account_is_an_imported_bank_account() {
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    assert_eq!(run(home, &["init"], "").0, 0);
+    // The second imported account is a credit account kept on liability 2600.
+    let charge = [entry("REF-1130-CHG", "2026-11-30", "3.00")];
+    let file = write_export(
+        home,
+        "credit-11.xml",
+        &export_for(IBAN_SAVINGS, "CRD-2026-11", &charge),
+    );
+    let (code, _, err) = seal(
+        home,
+        &file,
+        &input_of(vec![transfer_assignment(
+            "REF-1130-CHG",
+            "2600",
+            "8300",
+            "3.00",
+        )]),
+    );
+    assert_eq!(code, 0, "{err}");
+
+    let out = [entry("REF-1210-OUT", "2026-12-10", "500.00")];
+    let file = write_export(home, "current-12.xml", &export("CUR-2026-12", &out));
+    let (code, _, err) = seal(
+        home,
+        &file,
+        &input_of(vec![transfer_assignment(
+            "REF-1210-OUT",
+            "1910",
+            "2600",
+            "500.00",
+        )]),
+    );
+    assert_eq!(code, 1);
+    assert_eq!(err["error_code"], "CONTRA_IS_IMPORTED_BANK_ACCOUNT");
+    assert_eq!(voucher_count(home), 1);
 }

@@ -393,15 +393,32 @@ pub fn check_assignments_unique(assignments: &[Assignment]) -> Result<(), Import
 
 /// Check the input's bookings against the statement before anything is
 /// prepared: each `bank_ref` has at most one assignment and at most one
-/// existing-voucher binding, never both, and every binding names an entry of
-/// the statement (a binding for an entry that is not there is a mistake, not
-/// something to ignore).
+/// existing-voucher binding, never both, every binding names an entry of the
+/// statement (a binding for an entry that is not there is a mistake, not
+/// something to ignore), and every assignment and binding names the same
+/// `bank_account`. A statement is one bank account; an entry booked on another
+/// one would also make the Ledger treat that account as an imported bank
+/// account from then on.
 pub fn check_bookings(
     statement: &ParsedStatement,
     assignments: &[Assignment],
     existing: &[ExistingVoucher],
 ) -> Result<(), ImportError> {
     check_assignments_unique(assignments)?;
+    let mut accounts = assignments
+        .iter()
+        .map(|a| (&a.bank_ref, &a.bank_account))
+        .chain(existing.iter().map(|e| (&e.bank_ref, &e.bank_account)));
+    if let Some((first_ref, first)) = accounts.next() {
+        if let Some((other_ref, other)) = accounts.find(|(_, account)| *account != first) {
+            return Err(ImportError::InvalidAssignment(format!(
+                "the statement of {} is one bank account, but bank_ref {first_ref} names \
+                 bank_account {first} and bank_ref {other_ref} names {other}; give every entry \
+                 the ledger account this statement's bank account is kept on",
+                statement.account_iban
+            )));
+        }
+    }
     let mut seen = std::collections::HashSet::new();
     for binding in existing {
         if !seen.insert(binding.bank_ref.as_str()) {

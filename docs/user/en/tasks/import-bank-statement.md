@@ -138,9 +138,10 @@ account 1910 to the savings account 1920:
 - the savings account's statement records the incoming transfer: 1920
   debit, 1730 credit.
 
-Once both statements are imported, the transfer account's balance is zero.
-If it is not, the other account's statement has not been imported yet or the
-transfer was recorded wrongly.
+Once both statements are imported, the transfer's entries on the transfer
+account cancel out. Account 1730 can hold other receivables too, so look at
+the transfer's own rows: if they leave a balance, the other account's
+statement has not been imported yet or the transfer was recorded wrongly.
 
 The program refuses a transfer recorded directly against another bank
 account whose statements are imported (`CONTRA_IS_IMPORTED_BANK_ACCOUNT`),

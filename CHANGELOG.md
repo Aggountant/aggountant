@@ -272,7 +272,10 @@ While the version is 0.x, a minor version bump may contain breaking changes.
   that account's import with `BANK_ENTRY_POSSIBLY_BOOKED`, naming the
   earlier voucher. Companies that import one account see no change, vouchers
   already sealed are untouched, and a re-export of an earlier transfer is
-  still a duplicate observation. No store migration.
+  still a duplicate observation. Every assignment and `existing_vouchers`
+  binding of one statement must now name the same `bank_account`
+  (`INVALID_ASSIGNMENT` otherwise), since a statement is one bank account.
+  No store migration.
 
 - **Unfiled VAT corrections no longer depend on the wall clock.**
   `file-vat status` and the `VAT_REPLACEMENT_DUE` attention item of

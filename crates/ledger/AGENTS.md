@@ -105,7 +105,9 @@ so its rules are the ones whose violation produces silently wrong bookkeeping.
   account is an imported bank account when a voucher the import sealed has
   its bank leg on it; nothing else records it, so the bank leg is read from
   the voucher's shape (`imported_bank_leg`, pinned by a test in
-  `crates/import/tests/parse.rs`) and believed only on an asset account. A
+  `crates/import/tests/parse.rs`) and believed only on an asset or liability
+  account; the import requires one `bank_account` per statement so a slip on
+  one entry cannot mark another account. A
   new voucher whose contra posting is another imported bank account is
   refused (`CONTRA_IS_IMPORTED_BANK_ACCOUNT`), because that account's own
   statement books the leg too; the way out is a clearing account. An import

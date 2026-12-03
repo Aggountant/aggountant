@@ -125,8 +125,10 @@ siirretään käyttötililtä 1910 säästötilille 1920:
 - käyttötilin tiliote kirjaa lähtevän siirron: 1730 debet, 1910 kredit,
 - säästötilin tiliote kirjaa saapuvan siirron: 1920 debet, 1730 kredit.
 
-Kun molemmat tiliotteet on tuotu, siirtotilin saldo on nolla. Jos se ei ole,
-toisen tilin tiliote on vielä tuomatta tai siirto on kirjattu väärin.
+Kun molemmat tiliotteet on tuotu, siirron kirjaukset siirtotilillä kumoavat
+toisensa. Tilillä 1730 voi olla muitakin saamisia, joten katso siirron omat
+rivit: jos niistä jää saldoa, toisen tilin tiliote on vielä tuomatta tai
+siirto on kirjattu väärin.
 
 Ohjelma ei hyväksy siirtoa, joka kirjataan suoraan toiselle pankkitilille,
 jonka tiliotteita tuodaan (`CONTRA_IS_IMPORTED_BANK_ACCOUNT`), koska sen
