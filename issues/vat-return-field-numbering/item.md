@@ -2,7 +2,7 @@
 created: 2026-11-27
 updated: 2026-12-03
 type: bug
-status: open
+status: fixed
 priority: high
 provenance: other
 provenance_detail: agent finding while implementing vat-zero-rated-sales-fields
@@ -12,6 +12,8 @@ originating_run_kind: spinoff
 lane: vat-filing
 lane_seq: 6
 collision: [crates/domain/src/vat/filing.rs]
+closed: 2026-12-03
+closed_by: agent
 ---
 
 # VAT return field labels 310-317 are not the Tax Administration's VSRALVKV codes
@@ -61,3 +63,9 @@ https://www.vero.fi/en/About-us/it_developer/data-format-specifications/specific
 ### 2026-12-03T19:02:23Z · @conductor
 
 Product owner 2026-12-03: accepted as recommended (wrong field numbers on the manual-filing path are a silent wrong figure in an authority return). Decide the serialized-key compatibility in the slice.
+
+## Resolution
+
+### 2026-12-03T19:42:50Z · @agent
+
+Fields are shown by their VSRALVKV codes and OmaVero names; run state keeps the old keys internally so earlier runs keep their meaning; FileVATReturn bytes pinned unchanged. See result.md, review.md, assessment.md.
