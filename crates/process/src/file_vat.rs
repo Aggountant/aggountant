@@ -248,6 +248,7 @@ pub struct OfflineVatPreview {
     pub fileable: bool,
     /// The return's fields in form order, each with its VSRALVKV `code`, its
     /// OmaVero labels and its amount.
+    #[serde(serialize_with = "VatReturnFields::serialize_rows")]
     pub return_fields: VatReturnFields,
     pub sales_vat: String,
     pub purchase_vat: String,

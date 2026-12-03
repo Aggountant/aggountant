@@ -273,31 +273,22 @@ pub enum VatReturnFieldsError {
 /// and lets later derivation slices populate EU and reverse-charge fields
 /// independently without changing this API.
 ///
-/// Serialized, it is what a person or a tool transcribes into OmaVero or an
-/// Ilmoitin.fi file: a list in form order of `{code, label_fi, label_en,
-/// amount}`, `code` being the VSRALVKV code as a string. Run state keeps the
-/// different, stable stored form of [`to_stored_value`](Self::to_stored_value).
+/// It has deliberately no `Serialize`: it is written in one of two forms, and
+/// the writer names which. [`rows`](Self::rows) is what a person or a tool
+/// transcribes into OmaVero or an Ilmoitin.fi file;
+/// [`to_stored_value`](Self::to_stored_value) is the stable form run state
+/// keeps.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct VatReturnFields(std::collections::BTreeMap<VatReturnField, Money>);
 
-/// One field of a serialized [`VatReturnFields`].
-#[derive(Serialize)]
-struct VatReturnFieldEntry<'a> {
-    code: String,
-    label_fi: &'static str,
-    label_en: &'static str,
-    amount: &'a Money,
-}
-
-impl Serialize for VatReturnFields {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_seq(self.iter().map(|(field, amount)| VatReturnFieldEntry {
-            code: field.code().to_string(),
-            label_fi: field.label_fi(),
-            label_en: field.label_en(),
-            amount,
-        }))
-    }
+/// One field of the return as it is shown: the VSRALVKV `code` (as a string),
+/// the OmaVero labels and the amount.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct VatReturnFieldRow {
+    pub code: String,
+    pub label_fi: &'static str,
+    pub label_en: &'static str,
+    pub amount: Money,
 }
 
 impl VatReturnFields {
@@ -367,6 +358,27 @@ impl VatReturnFields {
         Ok(())
     }
 
+    /// The fields as they are shown, in the order of the return form.
+    pub fn rows(&self) -> Vec<VatReturnFieldRow> {
+        self.iter()
+            .map(|(field, amount)| VatReturnFieldRow {
+                code: field.code().to_string(),
+                label_fi: field.label_fi(),
+                label_en: field.label_en(),
+                amount: amount.clone(),
+            })
+            .collect()
+    }
+
+    /// Serialize as [`rows`](Self::rows), for a `#[serde(serialize_with)]`
+    /// output field.
+    pub fn serialize_rows<S: serde::Serializer>(
+        fields: &Self,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        fields.rows().serialize(serializer)
+    }
+
     /// The stored form, as earlier builds wrote it into run state: an object
     /// keyed by each field's stored key (not its code) with the amount as
     /// [`Money`]. It stays byte-compatible so that a run prepared by an earlier
@@ -427,7 +439,7 @@ pub struct VatFilingInput {
 
 /// The computed VAT filing for a period (the `CorePayload::Filing` figures). The
 /// `net_vat` is signed: **positive = payable to Vero**, negative = refund/credit.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VatFiling {
     pub period: PeriodId,
     pub sales_vat: Money,
@@ -650,8 +662,8 @@ mod return_field_tests {
         }
     }
 
-    /// The serialized form is for transcription: VSRALVKV codes and the
-    /// OmaVero labels, in form order.
+    /// The shown form is for transcription: VSRALVKV codes and the OmaVero
+    /// labels, in form order.
     #[test]
     fn serialized_fields_carry_codes_and_labels_in_form_order() {
         let mut fields = VatReturnFields::new();
@@ -665,7 +677,7 @@ mod return_field_tests {
             .try_insert(VatReturnField::DomesticSalesTaxStandard, eur("255.00"))
             .unwrap();
         assert_eq!(
-            serde_json::to_value(&fields).unwrap(),
+            serde_json::to_value(fields.rows()).unwrap(),
             serde_json::json!([
                 {
                     "code": "301",
