@@ -851,7 +851,7 @@ fn foreign_table_matches_the_decisions() {
     // Row count: the decision's own rows (countries, regions, cities and the
     // "not separately listed" row), against `foreign_rows` taken from it.
     let table: Value =
-        serde_json::from_str(include_str!("../data/fi-travel-allowances.json")).unwrap();
+        serde_json::from_str(include_str!("../../data/fi-travel-allowances.json")).unwrap();
     for edition in table["editions"].as_array().unwrap() {
         let countries = edition["foreign"]["countries"].as_object().unwrap();
         let mut rows = std::collections::BTreeSet::new();
@@ -914,7 +914,7 @@ fn foreign_table_matches_the_decisions() {
 #[test]
 fn domestic_amounts_match_the_decisions() {
     let table: Value =
-        serde_json::from_str(include_str!("../data/fi-travel-allowances.json")).unwrap();
+        serde_json::from_str(include_str!("../../data/fi-travel-allowances.json")).unwrap();
     let e26 = &table["editions"][0];
     assert_eq!(e26["mileage_eur_per_km"]["car"], "0.55");
     assert_eq!(e26["car_benefit_fuel_eur_per_km"], "0.11");
