@@ -68,6 +68,7 @@ Vero.fi-valmiuden esteiden koodit (`VERO_…`) ovat omalla sivullaan:
 | `EMPLOYER_REPORT_STATUS_UNKNOWN` | Tulorekisteri ei antanut lopullista tilaa | kysy myöhemmin uudelleen tai tarkista asiointipalvelusta; älä lähetä uudelleen |
 | `EMPLOYER_REPORT_TRANSCRIPT_CONFLICT` | tuodut raportit 630 ovat eri mieltä kuukaudesta | tarkista kuukausi asiointipalvelusta ja kirjaa ilmoituksen viite (`complete-manual`) |
 | `EMPLOYER_REPORT_WAGES_UNSUPPORTED` | kuukaudella maksettiin palkkaa, eikä aggountant laske sairausvakuutusmaksua | anna ilmoitus asiointipalvelussa ([Mitä on valmista ja mitä ei](status.md#tulorekisteri-ja-työntekijät)) |
+| `EXPORT_RANGE_SPANS_FISCAL_YEARS` | vietävä neljännes osuu kahdelle tilikaudelle, eikä yksi vienti voi kattaa niitä molempia | vie neljänneksen kuukaudet erikseen ([Vie kirjanpito hledgeriin](../tasks/export-journal.md)) |
 | `FISCAL_YEAR_CONFLICT` | tilikauden määrittely siirtäisi kirjattuja tositteita tai suljetun tilikauden toiselle tilikaudelle | lue viesti; määrittely ei voi muuttaa jo kirjattua |
 | `FISCAL_YEAR_UNDEFINED` | päivä on ennen yrityksen ensimmäistä tilikautta, tai annettuna vuonna ei pääty tilikautta | tarkista päivä tai vuosi; `fiscal-year list` näyttää määrittelyt |
 | `GATE_NOT_OPEN` | hyväksyntään on jo vastattu tai se ei ole auki | pyydä agenttia näyttämään ajon tila |
@@ -81,7 +82,7 @@ Vero.fi-valmiuden esteiden koodit (`VERO_…`) ovat omalla sivullaan:
 | `MISSING_ASSIGNMENT` | tiliotteen jollekin tapahtumalle ei ole kirjausta, joten koko tiliote hylättiin | agentti täydentää kirjaukset ([Tuo pankin tiliote](../tasks/import-bank-statement.md)) |
 | `NATURAL_KEY_ALREADY_SEALED` | `voucher validate` -komennon varoitus: sama sisältö on jo sinetöity tällä `natural_key`-avaimella | ei mitään; sinetöinti palauttaa olemassa olevan tositteen eikä kirjoita uutta. Älä vaihda avainta varoituksen ohittamiseksi |
 | `OPEN_OBLIGATION` | avoin velvoite estää kauden sulun | hoida asia ja merkitse velvoite ratkaistuksi ([Kaudet](../concepts/periods.md#velvoitteet)) |
-| `OUTPUT_EXISTS` | raporttitiedosto on jo olemassa | anna uusi tiedostonimi |
+| `OUTPUT_EXISTS` | raportti- tai vientitiedosto on jo olemassa | anna uusi tiedostonimi |
 | `PERIOD_CLOSING` | kauden sulku on kesken | jos tosite kuuluu tälle kaudelle, hylkää sulku ja kirjaa se; muuten kirjaa seuraavalle kaudelle ([Sulje kuukausi](../tasks/close-month.md)) |
 | `PERIOD_NOT_SEALED` | ALV-ilmoitusta yritettiin kaudelle, jota ei ole suljettu, tai raportti tarvitsee edellisen tilikauden loppusaldot, eikä sitä tilikautta ole suljettu | sulje ensin kausi tai edellinen tilikausi. Uuden tilikauden kuukausiraportti odottaa edellisen tilikauden tilinpäätösajoa, mutta kirjaaminen, kuukausien sulku ja ALV-ilmoitukset eivät odota ([Valmistele tilinpäätös](../tasks/year-end.md)). Jos edellisellä tilikaudella on vain käyttöönoton avaavat saldot, katso niiden päiväys kohdasta [Ota yrityksesi kirjanpito käyttöön](../start/set-up-company.md) |
 | `PERIOD_SEALED` | kausi on suljettu, tai päivä osuu suljetulle tai sitä edeltävälle tilikaudelle | kirjaa seuraavalle avoimelle kaudelle |

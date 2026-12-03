@@ -215,8 +215,8 @@ tilikauden. Sinetöintiä ei voi perua. Vaiheet ovat sivulla
 
 ## Yrityskoti ja käyttöönotto
 
-- Varmuuskopio- tai vientikomentoa ei ole. Varmuuskopio on tavallinen
-  hakemiston kopio:
+- Varmuuskopiokomentoa ei ole. Varmuuskopio on tavallinen hakemiston kopio
+  (`export journal` on luettava näkymä muille ohjelmille, ei varmuuskopio):
   [Varmuuskopioi ja palauta kirjanpito](../tasks/back-up-and-restore.md)
   (`home-backup-coverage`).
 - Monivuotisen historian tuonti ei ole valmis. Käyttöönotto alkaa avaavista
@@ -236,6 +236,30 @@ tilikauden. Sinetöintiä ei voi perua. Vaiheet ovat sivulla
   on asetettuna, `file-vat` voi merkitä kauden ilmoitetuksi, vaikka mitään ei
   lähetetty. Tällaisessa tulosteessa on kenttä `test_seam`. Varmista, ettei
   muuttuja ole asetettuna, kun teet oikeaa ilmoitusta.
+
+## Vienti muihin ohjelmiin
+
+[Vie kirjanpito hledgeriin](../tasks/export-journal.md) kertoo, miten vienti
+tehdään. Sen rajat:
+
+- Vienti tekee vain hledger-päiväkirjaa. Beancount-muotoa ei ole.
+- Yksi vienti kattaa kuukauden, neljänneksen tai tilikauden, mutta ei
+  enempää kuin yhden tilikauden. Jokaisen tilikauden tiedostossa on omat
+  avaavat saldonsa, joten usean vuoden tiedostoja ei voi liittää yhteen
+  sellaisinaan: avaavat saldot laskettaisiin silloin kahteen kertaan.
+- Tiedosto noudattaa raporttien näkymää. Tilinpäätösajon edelliselle
+  tilikaudelle kohdistama oikaisu näkyy sen tilikauden viimeisenä päivänä, ja
+  sen oma kirjauspäivä on tunnisteessa `sealed_posting_date`.
+- Tilien nimet tulevat käytössä olevasta tilikartasta. hledger erottaa
+  alatilit kaksoispisteellä, joten nimen kaksoispiste on tiedostossa pisteenä
+  (`3300 Myynti, vienti EU.n ulkopuolelle`). Selitteen rivinvaihdot ja
+  sarkaimet ovat välilyöntejä ja puolipisteet pilkkuja, koska hledger
+  aloittaisi niistä kommentin. Alkuperäinen teksti on sinetöidyssä
+  tositteessa.
+- Sinetöidyt tositteet tulevat mukaan, vaikka kautta ei olisi vielä suljettu,
+  kuten kuukausiraportissakin. Kauden tila ei näy tiedostossa.
+- Vain euromääräiset tositteet. Muun valuutan vienti hylätään, kuten
+  raporteissa.
 
 ## Katso myös
 

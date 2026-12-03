@@ -54,6 +54,7 @@ mod claim;
 mod claim_draft;
 mod claimant;
 mod explain;
+mod export;
 mod home;
 mod input_help;
 mod knowledge;
@@ -64,6 +65,7 @@ mod tulorekisteri;
 mod vero_fi;
 mod wage;
 
+use export::ExportCmd;
 use home::HomeCmd;
 use knowledge::KnowledgeCmd;
 use reports::ReportCmd;
@@ -249,6 +251,12 @@ enum Command {
     Report {
         #[command(subcommand)]
         cmd: ReportCmd,
+    },
+    /// Read-only export of sealed vouchers for other tools: `export journal`
+    /// writes a plain text accounting journal (hledger).
+    Export {
+        #[command(subcommand)]
+        cmd: ExportCmd,
     },
     /// Fiscal years: define a fiscal year that is not the calendar year, list the
     /// definitions, and show a year's dates and authoritative `Open`/`Sealed` state.
@@ -1081,6 +1089,7 @@ fn classify_ledger_error(error: &aggountant_ledger::LedgerError) -> ErrorClass {
         | EmployeeNotFound(_)
         | Claimant(_)
         | FiscalYearConflict(_)
+        | ExportRangeSpansFiscalYears(_)
         | Statements(_)
         | InvalidHash(_)
         | Wire(_)
@@ -2362,6 +2371,7 @@ fn run(cli: &Cli) -> Result<Value, CliError> {
             Ok(value)
         }
         Command::Report { cmd } => reports::run(cmd, &existing_home(cli)?, cli.json),
+        Command::Export { cmd } => export::run(cmd, &existing_home(cli)?),
         Command::FiscalYear { cmd } => {
             let ledger = open_existing_ledger(cli)?;
             match cmd {
@@ -3388,6 +3398,7 @@ fn human_line(command: &Command, value: &Value) -> String {
             close_year_next_human(value)
         ),
         Command::Report { .. } => reports::human_line(value),
+        Command::Export { .. } => export::human_line(value),
         Command::FiscalYear { cmd } => match cmd {
             FiscalYearCmd::Show { .. } => format!(
                 "fiscal year {} ({}..{}, {} months) — {} (statements_hash {})",
@@ -3594,6 +3605,7 @@ fn main() -> ExitCode {
                 );
             let report_document = match &cli.command {
                 Command::Report { .. } if !cli.json => reports::stdout_content(&value),
+                Command::Export { .. } if !cli.json => export::stdout_content(&value),
                 _ => None,
             };
             let write_result = if raw_skill {

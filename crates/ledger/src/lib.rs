@@ -17,6 +17,7 @@ mod bank_event;
 mod claimant;
 mod employee;
 mod error;
+mod journal_export;
 mod period;
 mod reports;
 mod store;
@@ -49,6 +50,10 @@ pub use bank_event::{
 pub use claimant::ClaimantHistory;
 pub use employee::EmployeeState;
 pub use error::LedgerError;
+pub use journal_export::{
+    render_hledger, JournalAccount, JournalExport, JournalFormat, JournalOpening, JournalPosting,
+    JournalRange, JournalTransaction,
+};
 pub use period::{
     AdjustmentAttributionView, ClosingAuthority, FilingAuthority, FiscalYearDefinitionView,
     FiscalYearState, FiscalYearView, ManualVatFilingEvidence, PeriodState, PeriodView,

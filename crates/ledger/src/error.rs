@@ -84,6 +84,11 @@ pub enum LedgerError {
     /// recorded (issue `non-calendar-fiscal-year`).
     #[error("FISCAL_YEAR_CONFLICT: {0}")]
     FiscalYearConflict(String),
+    /// A journal export range is not inside one fiscal year. The export is the
+    /// statement view of one fiscal year, so a range across a year boundary has
+    /// no single opening balance.
+    #[error("EXPORT_RANGE_SPANS_FISCAL_YEARS: {0}")]
+    ExportRangeSpansFiscalYears(String),
     #[error("EMPLOYEE_NOT_FOUND: {0}")]
     EmployeeNotFound(String),
     /// The claimant register refused a write or a snapshot (ADR-11 sections 1
@@ -133,6 +138,7 @@ impl LedgerError {
             LedgerError::MasterDataCorrupt(_) => "MASTERDATA_CORRUPT",
             LedgerError::ChartVersionChanged(_) => "CHART_VERSION_CHANGED",
             LedgerError::FiscalYearConflict(_) => "FISCAL_YEAR_CONFLICT",
+            LedgerError::ExportRangeSpansFiscalYears(_) => "EXPORT_RANGE_SPANS_FISCAL_YEARS",
             LedgerError::EmployeeNotFound(_) => "EMPLOYEE_NOT_FOUND",
             LedgerError::Claimant(e) => e.error_code(),
             LedgerError::Statements(e) => e.error_code(),

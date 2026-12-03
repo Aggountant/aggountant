@@ -67,6 +67,7 @@ The Vero.fi readiness blocker codes (`VERO_…`) have their own page:
 | `EMPLOYER_REPORT_STATUS_UNKNOWN` | Tulorekisteri gave no final state | ask again later or check the e-service; do not send again |
 | `EMPLOYER_REPORT_TRANSCRIPT_CONFLICT` | imported transcripts 630 disagree about the month | check the month in the e-service and record the report reference (`complete-manual`) |
 | `EMPLOYER_REPORT_WAGES_UNSUPPORTED` | wages were paid in the month, and aggountant does not compute the health insurance contribution | file the report in the e-service ([What is ready and what is not](status.md#tulorekisteri-and-employees)) |
+| `EXPORT_RANGE_SPANS_FISCAL_YEARS` | the quarter to export falls on two fiscal years, and one export cannot cover both | export the quarter's months separately ([Export the books to hledger](../tasks/export-journal.md)) |
 | `FISCAL_YEAR_CONFLICT` | a fiscal-year definition would move recorded vouchers or a closed year to another fiscal year | read the message; a definition cannot change what has already been recorded |
 | `FISCAL_YEAR_UNDEFINED` | the date is before the company's first fiscal year, or no fiscal year ends in the given year | check the date or the year; `fiscal-year list` shows the definitions |
 | `GATE_NOT_OPEN` | the approval has already been answered or is not open | ask the agent to show the run's state |
@@ -80,7 +81,7 @@ The Vero.fi readiness blocker codes (`VERO_…`) have their own page:
 | `MISSING_ASSIGNMENT` | a transaction on the bank statement has no entry, so the whole statement was rejected | the agent completes the entries ([Import the bank statement](../tasks/import-bank-statement.md)) |
 | `NATURAL_KEY_ALREADY_SEALED` | warning from `voucher validate`: the same content has already been sealed under this `natural_key` | nothing; sealing returns the existing voucher and writes nothing new. Do not change the key to get past it |
 | `OPEN_OBLIGATION` | an open obligation blocks the period's close | deal with the matter and mark the obligation resolved ([Periods](../concepts/periods.md#obligations)) |
-| `OUTPUT_EXISTS` | the report file already exists | give a new file name |
+| `OUTPUT_EXISTS` | the report or export file already exists | give a new file name |
 | `PERIOD_CLOSING` | the period's close is in progress | if the voucher belongs to this period, reject the close and record it; otherwise record it in the next period ([Close the month](../tasks/close-month.md)) |
 | `PERIOD_NOT_SEALED` | a VAT return was attempted for a period that has not been closed, or a report needs the previous fiscal year's closing balances and that year has not been closed | close the period or the previous fiscal year first. The new fiscal year's monthly report waits for the previous year's year-end close, but recording, month closes and VAT returns do not ([Prepare the financial statements](../tasks/year-end.md)). If the previous fiscal year holds only the opening balances from setup, see how to date them in [Set up your company's books](../start/set-up-company.md) |
 | `PERIOD_SEALED` | the period is closed, or the date falls in a closed fiscal year or one before it | record it in the next open period |
