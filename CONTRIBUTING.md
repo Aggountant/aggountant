@@ -94,3 +94,4 @@ request with unsigned commits cannot be merged until they are signed off
 
 By contributing, you agree that your contributions are licensed under the
 project's MIT license. See [LICENSE](LICENSE).
+
