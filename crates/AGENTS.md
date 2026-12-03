@@ -85,7 +85,7 @@ and local-development double, never a production path.
   fiscal store, the outbox and authority payloads: 0, 3, 6 or 9 fractional
   digits. jiff's own `Timestamp` output picks the fewest digits of any count, so
   a `jiff::Timestamp` must never reach a stored or sent value through its own
-  `Display` or serde. `crates/model/tests/time_golden.rs` pins the forms; a
+  `Display` or serde. `crates/model/tests/it/time_golden.rs` pins the forms; a
   change in its expected strings is a format break, not a fixture update.
 - **`model::Date` is the one strict date parser.** jiff alone accepts
   `2026-1-5` and `2026-01-05T00:00`; parse user and outside input through
