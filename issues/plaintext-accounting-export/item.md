@@ -1,9 +1,14 @@
 ---
 created: 2026-12-02
-updated: 2026-12-02
+updated: 2026-12-03
 type: feature
-status: open
+status: done
 priority: normal
+closed: 2026-12-03
+closed_by: claude-opus-5-5
+commits:
+- hash: f995af3
+  summary: 'export journal: sealed vouchers as an hledger journal'
 ---
 
 # Plain text accounting export of sealed vouchers (hledger/Beancount)
@@ -46,3 +51,9 @@ directives.
       parser) on the output
 - [ ] the export is read-only: it writes nothing to the company home
 - [ ] user guide documents the command and its limits
+
+## Resolution
+
+### 2026-12-03T17:04:54Z · @claude-opus-5-5
+
+Implemented as `export journal` (hledger). See result.md, review.md and assessment.md.
