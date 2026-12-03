@@ -13,7 +13,7 @@ collision: [crates/process/src/file_vat.rs]
 
 ## Problem
 
-`crates/process/tests/file_vat_replacement.rs`,
+`crates/process/tests/it/file_vat_replacement.rs`,
 `a_replacement_is_previewed_approved_sent_and_receipted_beside_the_first`,
 fails intermittently (about one run in seven on an aarch64 host) at
 `assert!(shown.unfiled_corrections.is_empty())`. The code it covers has not
