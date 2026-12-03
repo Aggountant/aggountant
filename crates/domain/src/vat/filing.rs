@@ -1,99 +1,209 @@
 use super::*;
 
-/// A monetary field on Finland's VAT return, identified by Verohallinto's stable
-/// field number rather than its rate-dependent display label.
+/// A monetary field on Finland's VAT return (for tax periods from 2025 on).
 ///
-/// This is the complete monetary field set for accounting periods beginning on
-/// or after 2025-01-01, following Verohallinto's *Arvonlisäveroilmoituksen
-/// täyttöohje*. The pre-2025 lower-limit-relief fields 319–321 are deliberately
-/// outside this edition; field 304 is an intentional numbering gap.
+/// A field has three identities, each with one owner here:
 ///
-/// The three domestic-rate slots (301–303) deliberately do not encode percentages:
-/// rates change over time while the return slots remain the same. Fields 309–318
-/// cover zero-rated turnover, EU trade, imports, and domestic reverse charge.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[repr(u16)]
+/// - [`code`](Self::code): the Tax Administration's data-element code from the
+///   VSRALVKV data-file specification (*Description of the data file*,
+///   A86/200/2016, version 1.10 of 27 February 2026, section 7). This is the
+///   only number aggountant presents as the field's number: in the offline
+///   preview, in error messages and in the user guide.
+/// - [`label_fi`](Self::label_fi) / [`label_en`](Self::label_en): the field's
+///   name as the Tax Administration's return instructions and OmaVero show it.
+/// - the stored key: the number earlier builds used for the field, kept as the
+///   key of the stored form ([`VatReturnFields::to_stored_value`]) so that run
+///   state they wrote keeps its meaning. For 310–317 it is *not* the field's
+///   code (stored `310` is code 311, sales of goods to other EU countries), so
+///   it never leaves storage.
+///
+/// The direct Vero API files by element name (the broker's projection), not by
+/// any of these numbers.
+///
+/// The variants are declared in the order of the return form, which is the
+/// order a [`VatReturnFields`] iterates and is shown in. The domestic-rate
+/// slots (301–303) are rate classes, not percentages: the slot stays when the
+/// rate changes, and only the label names the rates. The pre-2025 VAT-relief
+/// fields (codes 315–317) are outside this edition.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum VatReturnField {
-    /// Tax on domestic sales, standard-rate slot.
-    #[serde(rename = "301")]
-    Field301 = 301,
-    /// Tax on domestic sales, first reduced-rate slot.
-    #[serde(rename = "302")]
-    Field302 = 302,
-    /// Tax on domestic sales, second reduced-rate slot.
-    #[serde(rename = "303")]
-    Field303 = 303,
-    /// Tax on intra-Community acquisitions of goods.
-    #[serde(rename = "305")]
-    Field305 = 305,
-    /// Tax on intra-Community purchases of services.
-    #[serde(rename = "306")]
-    Field306 = 306,
-    /// Deductible tax for the period.
-    #[serde(rename = "307")]
-    Field307 = 307,
-    /// Tax payable (positive) or refundable (negative).
-    #[serde(rename = "308")]
-    Field308 = 308,
-    /// Zero-rated turnover other than the EU supplies reported separately in
-    /// fields 310 and 311 (including non-EU exports).
-    #[serde(rename = "309")]
-    Field309 = 309,
-    /// Intra-Community supplies of goods.
-    #[serde(rename = "310")]
-    Field310 = 310,
-    /// Intra-Community supplies of services.
-    #[serde(rename = "311")]
-    Field311 = 311,
-    /// Intra-Community acquisitions of goods, taxable amount.
-    #[serde(rename = "312")]
-    Field312 = 312,
-    /// Intra-Community purchases of services, taxable amount.
-    #[serde(rename = "313")]
-    Field313 = 313,
-    /// Imports of goods from outside the EU, taxable amount.
-    #[serde(rename = "314")]
-    Field314 = 314,
-    /// Tax on imports of goods from outside the EU.
-    #[serde(rename = "315")]
-    Field315 = 315,
-    /// Sales of construction services and scrap metal subject to domestic
-    /// reverse charge.
-    #[serde(rename = "316")]
-    Field316 = 316,
-    /// Purchases of construction services and scrap metal subject to domestic
-    /// reverse charge, taxable amount.
-    #[serde(rename = "317")]
-    Field317 = 317,
-    /// Tax on purchases reported in field 317.
-    #[serde(rename = "318")]
-    Field318 = 318,
+    /// Tax on domestic sales, standard-rate slot (code 301).
+    DomesticSalesTaxStandard,
+    /// Tax on domestic sales, first reduced-rate slot (code 302).
+    DomesticSalesTaxReduced1,
+    /// Tax on domestic sales, second reduced-rate slot (code 303).
+    DomesticSalesTaxReduced2,
+    /// Tax on intra-Community acquisitions of goods (code 305).
+    EuGoodsPurchaseTax,
+    /// Tax on intra-Community purchases of services (code 306).
+    EuServicesPurchaseTax,
+    /// Tax on imports of goods from outside the EU (code 304).
+    NonEuGoodsImportTax,
+    /// Tax on purchases of construction services and scrap metal under
+    /// domestic reverse charge (code 318).
+    ConstructionScrapPurchaseTax,
+    /// Deductible tax for the period (code 307).
+    DeductibleTax,
+    /// Tax payable (positive) or refundable (negative) (code 308).
+    TaxPayable,
+    /// Zero-rated turnover other than the EU supplies reported in their own
+    /// fields, including exports outside the EU (code 309).
+    ZeroRatedTurnover,
+    /// Intra-Community supplies of goods (code 311).
+    EuGoodsSales,
+    /// Intra-Community supplies of services (code 312).
+    EuServicesSales,
+    /// Intra-Community acquisitions of goods, taxable amount (code 313).
+    EuGoodsPurchases,
+    /// Intra-Community purchases of services, taxable amount (code 314).
+    EuServicesPurchases,
+    /// Imports of goods from outside the EU, taxable amount (code 310).
+    NonEuGoodsImports,
+    /// Sales of construction services and scrap metal under domestic reverse
+    /// charge (code 319).
+    ConstructionScrapSales,
+    /// Purchases of construction services and scrap metal under domestic
+    /// reverse charge, taxable amount (code 320).
+    ConstructionScrapPurchases,
 }
 
 impl VatReturnField {
+    /// Every field, in the order of the return form.
     pub const ALL: &'static [Self] = &[
-        Self::Field301,
-        Self::Field302,
-        Self::Field303,
-        Self::Field305,
-        Self::Field306,
-        Self::Field307,
-        Self::Field308,
-        Self::Field309,
-        Self::Field310,
-        Self::Field311,
-        Self::Field312,
-        Self::Field313,
-        Self::Field314,
-        Self::Field315,
-        Self::Field316,
-        Self::Field317,
-        Self::Field318,
+        Self::DomesticSalesTaxStandard,
+        Self::DomesticSalesTaxReduced1,
+        Self::DomesticSalesTaxReduced2,
+        Self::EuGoodsPurchaseTax,
+        Self::EuServicesPurchaseTax,
+        Self::NonEuGoodsImportTax,
+        Self::ConstructionScrapPurchaseTax,
+        Self::DeductibleTax,
+        Self::TaxPayable,
+        Self::ZeroRatedTurnover,
+        Self::EuGoodsSales,
+        Self::EuServicesSales,
+        Self::EuGoodsPurchases,
+        Self::EuServicesPurchases,
+        Self::NonEuGoodsImports,
+        Self::ConstructionScrapSales,
+        Self::ConstructionScrapPurchases,
     ];
 
-    /// Verohallinto's numeric identifier for the field.
-    pub const fn number(self) -> u16 {
-        self as u16
+    /// The Tax Administration's VSRALVKV data-element code of the field.
+    pub const fn code(self) -> u16 {
+        match self {
+            Self::DomesticSalesTaxStandard => 301,
+            Self::DomesticSalesTaxReduced1 => 302,
+            Self::DomesticSalesTaxReduced2 => 303,
+            Self::NonEuGoodsImportTax => 304,
+            Self::EuGoodsPurchaseTax => 305,
+            Self::EuServicesPurchaseTax => 306,
+            Self::DeductibleTax => 307,
+            Self::TaxPayable => 308,
+            Self::ZeroRatedTurnover => 309,
+            Self::NonEuGoodsImports => 310,
+            Self::EuGoodsSales => 311,
+            Self::EuServicesSales => 312,
+            Self::EuGoodsPurchases => 313,
+            Self::EuServicesPurchases => 314,
+            Self::ConstructionScrapPurchaseTax => 318,
+            Self::ConstructionScrapSales => 319,
+            Self::ConstructionScrapPurchases => 320,
+        }
+    }
+
+    /// The field's name in Finnish, as OmaVero and the Tax Administration's
+    /// return instructions (*Ilmoituksen täyttöohje*) show it. The domestic
+    /// slots add the rate OmaVero shows beside the shared heading.
+    pub const fn label_fi(self) -> &'static str {
+        match self {
+            Self::DomesticSalesTaxStandard => "Vero kotimaan myynnistä verokannoittain, 25,5 %",
+            Self::DomesticSalesTaxReduced1 => {
+                "Vero kotimaan myynnistä verokannoittain, 13,5 % (14 % ennen vuotta 2026)"
+            }
+            Self::DomesticSalesTaxReduced2 => "Vero kotimaan myynnistä verokannoittain, 10 %",
+            Self::EuGoodsPurchaseTax => "Vero tavaraostoista muista EU-maista",
+            Self::EuServicesPurchaseTax => "Vero palveluostoista muista EU-maista",
+            Self::NonEuGoodsImportTax => "Vero tavaroiden maahantuonneista EU:n ulkopuolelta",
+            Self::ConstructionScrapPurchaseTax => "Vero rakentamispalvelun ja metalliromun ostosta",
+            Self::DeductibleTax => "Vähennettävä vero",
+            Self::TaxPayable => "Maksettava vero tai palautukseen oikeuttava vero",
+            Self::ZeroRatedTurnover => "0-verokannan alainen liikevaihto",
+            Self::EuGoodsSales => "Tavaroiden myynnit muihin EU-maihin",
+            Self::EuServicesSales => "Palvelujen myynnit muihin EU-maihin",
+            Self::EuGoodsPurchases => "Tavaraostot muista EU-maista",
+            Self::EuServicesPurchases => "Palveluostot muista EU-maista",
+            Self::NonEuGoodsImports => "Tavaroiden maahantuonnit EU:n ulkopuolelta",
+            Self::ConstructionScrapSales => {
+                "Rakentamispalvelun ja metalliromun myynnit (käännetty verovelvollisuus)"
+            }
+            Self::ConstructionScrapPurchases => "Rakentamispalvelun ja metalliromun ostot",
+        }
+    }
+
+    /// The field's name in English, as the English version of OmaVero (MyTax)
+    /// and the Tax Administration's *Instructions for completing the VAT
+    /// return* show it.
+    pub const fn label_en(self) -> &'static str {
+        match self {
+            Self::DomesticSalesTaxStandard => "Tax on domestic sales by tax rate, 25.5%",
+            Self::DomesticSalesTaxReduced1 => {
+                "Tax on domestic sales by tax rate, 13.5% (14% before 2026)"
+            }
+            Self::DomesticSalesTaxReduced2 => "Tax on domestic sales by tax rate, 10%",
+            Self::EuGoodsPurchaseTax => "Tax on goods purchased from other EU Member States",
+            Self::EuServicesPurchaseTax => "Tax on services purchased from other EU Member States",
+            Self::NonEuGoodsImportTax => "Tax on imports of goods from outside the EU",
+            Self::ConstructionScrapPurchaseTax => {
+                "Tax on purchases of construction services and scrap metal"
+            }
+            Self::DeductibleTax => "Deductible tax",
+            Self::TaxPayable => "Tax payable or tax that qualifies for refund",
+            Self::ZeroRatedTurnover => "Turnover subject to 0% VAT",
+            Self::EuGoodsSales => "Sales of goods to other EU Member States",
+            Self::EuServicesSales => "Sales of services to other EU Member States",
+            Self::EuGoodsPurchases => "Purchases of goods from other EU Member States",
+            Self::EuServicesPurchases => "Purchases of services from other EU Member States",
+            Self::NonEuGoodsImports => "Imports of goods from outside the EU",
+            Self::ConstructionScrapSales => {
+                "Sales of construction services and scrap metal (reverse charge)"
+            }
+            Self::ConstructionScrapPurchases => {
+                "Purchases of construction services and scrap metal"
+            }
+        }
+    }
+
+    /// The key of the field in the stored form. These are the numbers earlier
+    /// builds wrote, and they must stay exactly as they are: changing one
+    /// would move a stored amount to another field. Never shown to anyone.
+    const fn stored_key(self) -> &'static str {
+        match self {
+            Self::DomesticSalesTaxStandard => "301",
+            Self::DomesticSalesTaxReduced1 => "302",
+            Self::DomesticSalesTaxReduced2 => "303",
+            Self::EuGoodsPurchaseTax => "305",
+            Self::EuServicesPurchaseTax => "306",
+            Self::DeductibleTax => "307",
+            Self::TaxPayable => "308",
+            Self::ZeroRatedTurnover => "309",
+            Self::EuGoodsSales => "310",
+            Self::EuServicesSales => "311",
+            Self::EuGoodsPurchases => "312",
+            Self::EuServicesPurchases => "313",
+            Self::NonEuGoodsImports => "314",
+            Self::NonEuGoodsImportTax => "315",
+            Self::ConstructionScrapSales => "316",
+            Self::ConstructionScrapPurchases => "317",
+            Self::ConstructionScrapPurchaseTax => "318",
+        }
+    }
+
+    fn from_stored_key(key: &str) -> Option<Self> {
+        Self::ALL
+            .iter()
+            .copied()
+            .find(|field| field.stored_key() == key)
     }
 }
 
@@ -102,9 +212,9 @@ impl VatReturnField {
 /// (the standard slot remained 301 when 24% changed to 25.5%).
 pub(super) fn vat_rate_class_field(rate_class: &str) -> Result<VatReturnField, DomainError> {
     match rate_class {
-        "domestic-standard" => Ok(VatReturnField::Field301),
-        "domestic-reduced-1" => Ok(VatReturnField::Field302),
-        "domestic-reduced-2" => Ok(VatReturnField::Field303),
+        "domestic-standard" => Ok(VatReturnField::DomesticSalesTaxStandard),
+        "domestic-reduced-1" => Ok(VatReturnField::DomesticSalesTaxReduced1),
+        "domestic-reduced-2" => Ok(VatReturnField::DomesticSalesTaxReduced2),
         other => Err(DomainError::VatStructure(format!(
             "VAT rate class {other:?} has no Finnish return rate slot (expected domestic-standard, domestic-reduced-1, or domestic-reduced-2)"
         ))),
@@ -113,7 +223,7 @@ pub(super) fn vat_rate_class_field(rate_class: &str) -> Result<VatReturnField, D
 
 /// The turnover field a zero-rated sale's value is reported in, by rate class;
 /// `None` for every class that is not a zero-rated sale. This is the one owner
-/// of the `rate_class → 309/310/311` rule, as [`vat_rate_class_field`] is of
+/// of the `rate_class → 309/311/312` rule, as [`vat_rate_class_field`] is of
 /// `301/302/303`.
 ///
 /// Field definitions, from the Tax Administration's *Näin ilmoitat
@@ -121,16 +231,16 @@ pub(super) fn vat_rate_class_field(rate_class: &str) -> Result<VatReturnField, D
 /// (<https://www.vero.fi/yritykset-ja-yhteisot/verot-ja-maksut/arvonlisaverotus/ilmoitus-ja-maksuohjeet/>,
 /// <https://www.vero.fi/en/businesses-and-corporations/taxes-and-charges/vat/when-to-file-and-pay/instructions-for-completing-the-vat-return/>):
 ///
-/// - *0-verokannan alainen liikevaihto* (Vero API `ZeroVATRateTurnover`, field
-///   309 here): all zero-rated sales of goods and services, such as exports
+/// - *0-verokannan alainen liikevaihto* (Vero API `ZeroVATRateTurnover`, code
+///   309): all zero-rated sales of goods and services, such as exports
 ///   outside the EU. The EU supplies below have their own fields, and exempt
 ///   sales whose purchases are not deductible (health and social care) are not
 ///   reported at all. `zero-rated` is the class of these sales.
 /// - *Tavaroiden myynnit muihin EU-maihin* (`SalesOfGoodsToEUMemberStates`,
-///   310 here): intra-Community supplies of goods to VAT-registered buyers in
+///   code 311): intra-Community supplies of goods to VAT-registered buyers in
 ///   other member states, the goods being transported there. `eu-goods`.
 /// - *Palvelujen myynnit muihin EU-maihin* (`SalesOfServicesToEUMemberStates`,
-///   311 here): services taxed in the buyer's member state under the general
+///   code 312): services taxed in the buyer's member state under the general
 ///   rule; a service exempt in the buyer's country, or one under a special
 ///   place-of-supply rule, belongs to 309 instead. `eu-services`.
 ///
@@ -138,22 +248,18 @@ pub(super) fn vat_rate_class_field(rate_class: &str) -> Result<VatReturnField, D
 /// nothing separate on credit notes; a credit note reduces the value sold, so
 /// it reduces the same field, as it reduces 301–303.
 ///
-/// The field numbers are this crate's [`VatReturnField`] labels. The Vero API
-/// files by element name (the broker's projection maps each label); Ilmoitin's
-/// VSRALVKV data-file codes for the two EU fields are 311 and 312.
+/// The codes are the VSRALVKV codes of [`VatReturnField::code`]; the Vero API
+/// files by element name (the broker's projection).
 pub(super) fn zero_rated_sales_field(rate_class: &str) -> Option<VatReturnField> {
     match rate_class {
-        "zero-rated" => Some(VatReturnField::Field309),
-        "eu-goods" => Some(VatReturnField::Field310),
-        "eu-services" => Some(VatReturnField::Field311),
+        "zero-rated" => Some(VatReturnField::ZeroRatedTurnover),
+        "eu-goods" => Some(VatReturnField::EuGoodsSales),
+        "eu-services" => Some(VatReturnField::EuServicesSales),
         _ => None,
     }
 }
 
-/// Sparse, number-keyed VAT-return fields. Missing means "not derived", which is
-/// distinct from a reported zero. A map avoids baking the form into another flat
-/// struct and lets later derivation slices populate EU and reverse-charge fields
-/// independently without changing this API.
+/// Why a field could not be added; `field` is the field's VSRALVKV code.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum VatReturnFieldsError {
     #[error("VAT return field {field} must be EUR, got {currency}")]
@@ -162,9 +268,37 @@ pub enum VatReturnFieldsError {
     Duplicate { field: u16 },
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(transparent)]
+/// Sparse VAT-return fields. Missing means "not derived", which is distinct
+/// from a reported zero. A map avoids baking the form into another flat struct
+/// and lets later derivation slices populate EU and reverse-charge fields
+/// independently without changing this API.
+///
+/// Serialized, it is what a person or a tool transcribes into OmaVero or an
+/// Ilmoitin.fi file: a list in form order of `{code, label_fi, label_en,
+/// amount}`, `code` being the VSRALVKV code as a string. Run state keeps the
+/// different, stable stored form of [`to_stored_value`](Self::to_stored_value).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct VatReturnFields(std::collections::BTreeMap<VatReturnField, Money>);
+
+/// One field of a serialized [`VatReturnFields`].
+#[derive(Serialize)]
+struct VatReturnFieldEntry<'a> {
+    code: String,
+    label_fi: &'static str,
+    label_en: &'static str,
+    amount: &'a Money,
+}
+
+impl Serialize for VatReturnFields {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_seq(self.iter().map(|(field, amount)| VatReturnFieldEntry {
+            code: field.code().to_string(),
+            label_fi: field.label_fi(),
+            label_en: field.label_en(),
+            amount,
+        }))
+    }
+}
 
 impl VatReturnFields {
     pub fn new() -> Self {
@@ -180,13 +314,13 @@ impl VatReturnFields {
     ) -> Result<(), VatReturnFieldsError> {
         if amount.currency().as_str() != "EUR" {
             return Err(VatReturnFieldsError::NonEur {
-                field: field.number(),
+                field: field.code(),
                 currency: amount.currency().as_str().to_owned(),
             });
         }
         if self.0.contains_key(&field) {
             return Err(VatReturnFieldsError::Duplicate {
-                field: field.number(),
+                field: field.code(),
             });
         }
         self.0.insert(field, amount);
@@ -212,7 +346,7 @@ impl VatReturnFields {
     ) -> Result<(), VatReturnFieldsError> {
         if amount.currency().as_str() != "EUR" {
             return Err(VatReturnFieldsError::NonEur {
-                field: field.number(),
+                field: field.code(),
                 currency: amount.currency().as_str().to_owned(),
             });
         }
@@ -231,6 +365,40 @@ impl VatReturnFields {
             }
         }
         Ok(())
+    }
+
+    /// The stored form, as earlier builds wrote it into run state: an object
+    /// keyed by each field's stored key (not its code) with the amount as
+    /// [`Money`]. It stays byte-compatible so that a run prepared by an earlier
+    /// build is compared with the same meaning.
+    pub fn to_stored_value(&self) -> serde_json::Value {
+        serde_json::Value::Object(
+            self.iter()
+                .map(|(field, amount)| {
+                    let amount = serde_json::to_value(amount).expect("Money serializes");
+                    (field.stored_key().to_owned(), amount)
+                })
+                .collect(),
+        )
+    }
+
+    /// Read the stored form back. An unknown key, a repeated field or an
+    /// amount that is not EUR is refused, never skipped.
+    pub fn from_stored_value(value: &serde_json::Value) -> Result<Self, String> {
+        let members = value
+            .as_object()
+            .ok_or_else(|| "stored VAT return fields are not an object".to_owned())?;
+        let mut fields = Self::new();
+        for (key, amount) in members {
+            let field = VatReturnField::from_stored_key(key)
+                .ok_or_else(|| format!("unknown stored VAT return field key {key:?}"))?;
+            let amount: Money = serde_json::from_value(amount.clone())
+                .map_err(|error| format!("stored VAT return field {key:?}: {error}"))?;
+            fields
+                .try_insert(field, amount)
+                .map_err(|error| error.to_string())?;
+        }
+        Ok(fields)
     }
 
     pub(super) fn merge_from(
@@ -356,8 +524,8 @@ fn compute_vat_filing_with_fields(
     // ("0.00", not "0") — the payment amount and its `sent_hash` depend on it.
     let net = eur_2dp(input.sales_vat.amount() - input.purchase_vat.amount());
     let net_vat = Money::new(net, eur);
-    fields.set_computed(VatReturnField::Field307, input.purchase_vat.clone());
-    fields.set_computed(VatReturnField::Field308, net_vat.clone());
+    fields.set_computed(VatReturnField::DeductibleTax, input.purchase_vat.clone());
+    fields.set_computed(VatReturnField::TaxPayable, net_vat.clone());
     Ok(VatFiling {
         period: input.period.clone(),
         sales_vat: input.sales_vat.clone(),
@@ -394,32 +562,141 @@ mod return_field_tests {
         Money::parse(amount, Currency::new("EUR").unwrap()).unwrap()
     }
 
+    /// Every field's VSRALVKV code, checked against the specification's list
+    /// of data content (A86/200/2016 v1.10, section 7), and its stored key,
+    /// which must never change.
     #[test]
-    fn current_edition_has_the_exact_numbered_field_set() {
-        let numbers: Vec<_> = VatReturnField::ALL
-            .iter()
-            .map(|field| field.number())
-            .collect();
+    fn every_field_has_its_vsralvkv_code_and_its_old_stored_key() {
+        use VatReturnField::*;
+        let table = [
+            (DomesticSalesTaxStandard, 301, "301"),
+            (DomesticSalesTaxReduced1, 302, "302"),
+            (DomesticSalesTaxReduced2, 303, "303"),
+            (EuGoodsPurchaseTax, 305, "305"),
+            (EuServicesPurchaseTax, 306, "306"),
+            (NonEuGoodsImportTax, 304, "315"),
+            (ConstructionScrapPurchaseTax, 318, "318"),
+            (DeductibleTax, 307, "307"),
+            (TaxPayable, 308, "308"),
+            (ZeroRatedTurnover, 309, "309"),
+            (EuGoodsSales, 311, "310"),
+            (EuServicesSales, 312, "311"),
+            (EuGoodsPurchases, 313, "312"),
+            (EuServicesPurchases, 314, "313"),
+            (NonEuGoodsImports, 310, "314"),
+            (ConstructionScrapSales, 319, "316"),
+            (ConstructionScrapPurchases, 320, "317"),
+        ];
+        let fields: Vec<_> = table.iter().map(|(field, _, _)| *field).collect();
+        assert_eq!(fields, VatReturnField::ALL, "ALL is the form order");
+        for (field, code, stored) in table {
+            assert_eq!(field.code(), code, "{field:?}");
+            assert_eq!(field.stored_key(), stored, "{field:?}");
+            assert_eq!(VatReturnField::from_stored_key(stored), Some(field));
+        }
+    }
+
+    /// A run state written by an earlier build keeps its meaning: stored key
+    /// 310 is still the EU goods sales, 314 the imports from outside the EU,
+    /// and so on, whatever code each field now shows.
+    #[test]
+    fn stored_form_written_by_earlier_builds_reads_back_with_the_same_meaning() {
+        let stored = serde_json::json!({
+            "301": {"amount": "255.00", "currency": "EUR"},
+            "307": {"amount": "102.00", "currency": "EUR"},
+            "308": {"amount": "153.00", "currency": "EUR"},
+            "309": {"amount": "40.00", "currency": "EUR"},
+            "310": {"amount": "1000.00", "currency": "EUR"},
+            "311": {"amount": "200.00", "currency": "EUR"},
+            "312": {"amount": "300.00", "currency": "EUR"},
+            "313": {"amount": "400.00", "currency": "EUR"},
+            "314": {"amount": "500.00", "currency": "EUR"},
+            "315": {"amount": "127.50", "currency": "EUR"},
+            "316": {"amount": "600.00", "currency": "EUR"},
+            "317": {"amount": "700.00", "currency": "EUR"},
+            "318": {"amount": "178.50", "currency": "EUR"}
+        });
+        let fields = VatReturnFields::from_stored_value(&stored).unwrap();
+        let amount = |field| fields.get(field).unwrap().amount_str();
+        use VatReturnField::*;
+        assert_eq!(amount(EuGoodsSales), "1000.00");
+        assert_eq!(amount(EuServicesSales), "200.00");
+        assert_eq!(amount(EuGoodsPurchases), "300.00");
+        assert_eq!(amount(EuServicesPurchases), "400.00");
+        assert_eq!(amount(NonEuGoodsImports), "500.00");
+        assert_eq!(amount(NonEuGoodsImportTax), "127.50");
+        assert_eq!(amount(ConstructionScrapSales), "600.00");
+        assert_eq!(amount(ConstructionScrapPurchases), "700.00");
+        assert_eq!(amount(ConstructionScrapPurchaseTax), "178.50");
+        assert_eq!(amount(DeductibleTax), "102.00");
+        // Written again, the stored form is the same bytes.
+        assert_eq!(fields.to_stored_value(), stored);
         assert_eq!(
-            numbers,
-            [
-                301, 302, 303, 305, 306, 307, 308, 309, 310, 311, 312, 313, 314, 315, 316, 317,
-                318,
-            ]
+            serde_json::to_string(&fields.to_stored_value()).unwrap(),
+            serde_json::to_string(&stored).unwrap()
         );
     }
 
     #[test]
-    fn every_field_serializes_and_round_trips_by_its_number() {
+    fn stored_form_refuses_what_it_cannot_read() {
+        for bad in [
+            serde_json::json!({"304": {"amount": "1.00", "currency": "EUR"}}),
+            serde_json::json!({"319": {"amount": "1.00", "currency": "EUR"}}),
+            serde_json::json!({"301": {"amount": "1.00", "currency": "SEK"}}),
+            serde_json::json!({"301": "1.00"}),
+            serde_json::json!([]),
+        ] {
+            assert!(VatReturnFields::from_stored_value(&bad).is_err(), "{bad}");
+        }
+    }
+
+    /// The serialized form is for transcription: VSRALVKV codes and the
+    /// OmaVero labels, in form order.
+    #[test]
+    fn serialized_fields_carry_codes_and_labels_in_form_order() {
+        let mut fields = VatReturnFields::new();
+        fields
+            .try_insert(VatReturnField::NonEuGoodsImports, eur("500.00"))
+            .unwrap();
+        fields
+            .try_insert(VatReturnField::EuGoodsSales, eur("1000.00"))
+            .unwrap();
+        fields
+            .try_insert(VatReturnField::DomesticSalesTaxStandard, eur("255.00"))
+            .unwrap();
+        assert_eq!(
+            serde_json::to_value(&fields).unwrap(),
+            serde_json::json!([
+                {
+                    "code": "301",
+                    "label_fi": "Vero kotimaan myynnistä verokannoittain, 25,5 %",
+                    "label_en": "Tax on domestic sales by tax rate, 25.5%",
+                    "amount": {"amount": "255.00", "currency": "EUR"}
+                },
+                {
+                    "code": "311",
+                    "label_fi": "Tavaroiden myynnit muihin EU-maihin",
+                    "label_en": "Sales of goods to other EU Member States",
+                    "amount": {"amount": "1000.00", "currency": "EUR"}
+                },
+                {
+                    "code": "310",
+                    "label_fi": "Tavaroiden maahantuonnit EU:n ulkopuolelta",
+                    "label_en": "Imports of goods from outside the EU",
+                    "amount": {"amount": "500.00", "currency": "EUR"}
+                }
+            ])
+        );
+    }
+
+    #[test]
+    fn every_field_round_trips_through_the_stored_form() {
         for &field in VatReturnField::ALL {
             let mut fields = VatReturnFields::new();
             fields.try_insert(field, eur("1.00")).unwrap();
-            let json = serde_json::to_value(&fields).unwrap();
-            assert!(json.get(field.number().to_string()).is_some());
-            assert_eq!(
-                serde_json::from_value::<VatReturnFields>(json).unwrap(),
-                fields
-            );
+            let stored = fields.to_stored_value();
+            assert!(stored.get(field.stored_key()).is_some());
+            assert_eq!(VatReturnFields::from_stored_value(&stored).unwrap(), fields);
         }
     }
 
@@ -427,12 +704,12 @@ mod return_field_tests {
     fn independently_derived_fields_cannot_overwrite_each_other() {
         let mut fields = VatReturnFields::new();
         fields
-            .try_insert(VatReturnField::Field310, eur("300.00"))
+            .try_insert(VatReturnField::EuGoodsSales, eur("300.00"))
             .unwrap();
         let err = fields
-            .try_insert(VatReturnField::Field310, eur("400.00"))
+            .try_insert(VatReturnField::EuGoodsSales, eur("400.00"))
             .unwrap_err();
-        assert_eq!(err, VatReturnFieldsError::Duplicate { field: 310 });
+        assert_eq!(err, VatReturnFieldsError::Duplicate { field: 311 });
     }
 
     #[test]
@@ -446,7 +723,7 @@ mod return_field_tests {
         assert_eq!(
             filing
                 .fields
-                .get(VatReturnField::Field307)
+                .get(VatReturnField::DeductibleTax)
                 .unwrap()
                 .amount_str(),
             "25.00"
@@ -454,12 +731,15 @@ mod return_field_tests {
         assert_eq!(
             filing
                 .fields
-                .get(VatReturnField::Field308)
+                .get(VatReturnField::TaxPayable)
                 .unwrap()
                 .amount_str(),
             "75.00"
         );
-        assert!(filing.fields.get(VatReturnField::Field301).is_none());
+        assert!(filing
+            .fields
+            .get(VatReturnField::DomesticSalesTaxStandard)
+            .is_none());
     }
 }
 

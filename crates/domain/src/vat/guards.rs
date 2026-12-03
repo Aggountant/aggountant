@@ -87,7 +87,7 @@ pub(super) fn check_direction_cancellation(
 // v1.x correctness gap `build_draft` closes below at record time.
 //
 // The validated buyer VAT-ID is stored on the draft for the EC sales list, and
-// the sale's value is reported in return field 310 or 311 (see
+// the sale's value is reported in return field 311 or 312 (see
 // `zero_rated_sales_field`).
 
 /// The intra-Community treatment a `sales-eu-*` code denotes. Goods and services
@@ -245,7 +245,7 @@ pub fn check_eu_sale_buyer_vat_id(
 
 /// Record-time guard that keeps a zero-rated or EU sale out of a voucher that
 /// also carries a `purchase-` line. The return reports such a sale's value in
-/// field 309, 310 or 311, but [`derive_vat_figures`] leaves the sales fields of a
+/// field 309, 311 or 312, but [`derive_vat_figures`] leaves the sales fields of a
 /// mixed-direction voucher empty, because legacy self-assessed acquisitions were
 /// booked that way and their `sales-` line is not a sale. A new sale in a mixed
 /// voucher would therefore be left out of the return silently; refuse it here
@@ -271,7 +271,7 @@ pub fn check_zero_rated_sale_not_mixed(postings: &[Posting]) -> Result<(), Domai
     match zero_rated_sale {
         Some(code) if has_purchase => Err(DomainError::VatStructure(format!(
             "this voucher has a zero-rated sale ({code}) and a purchase- VAT line; the \
-             return reports the sale's value in field 309, 310 or 311 only when the \
+             return reports the sale's value in field 309, 311 or 312 only when the \
              sale is in a voucher of its own, so record the sale and the purchase as \
              separate vouchers"
         ))),

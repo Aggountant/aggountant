@@ -274,9 +274,9 @@ fn a_processed_return_with_other_values_is_flagged() {
     assert_eq!(
         differences,
         json!([
-            {"field": "VATOnDomesticSalesByTaxRate.HighVATRate", "return_field": 301,
+            {"field": "VATOnDomesticSalesByTaxRate.HighVATRate", "code": "301",
              "approved": 255, "authority": 999},
-            {"field": "DeductibleVAT", "return_field": 307, "approved": 102, "authority": 1},
+            {"field": "DeductibleVAT", "code": "307", "approved": 102, "authority": 1},
         ])
     );
     assert!(

@@ -11,15 +11,15 @@ pub(super) fn q1() -> PeriodId {
 fn generic_rate_classes_own_the_three_domestic_return_slots() {
     assert_eq!(
         vat_rate_class_field("domestic-standard").unwrap(),
-        VatReturnField::Field301
+        VatReturnField::DomesticSalesTaxStandard
     );
     assert_eq!(
         vat_rate_class_field("domestic-reduced-1").unwrap(),
-        VatReturnField::Field302
+        VatReturnField::DomesticSalesTaxReduced1
     );
     assert_eq!(
         vat_rate_class_field("domestic-reduced-2").unwrap(),
-        VatReturnField::Field303
+        VatReturnField::DomesticSalesTaxReduced2
     );
     assert!(vat_rate_class_field("domestic-electricity").is_err());
 }

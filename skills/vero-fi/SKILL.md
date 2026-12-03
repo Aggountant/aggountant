@@ -57,7 +57,7 @@ Tällainen ajo ei kaipaa mitään toimia eikä estä uutta. Jos ajo on jäänyt 
 `aggountant run resume --run-id …` päättää sen tilaan `not_filed`; jos ajon
 lähetysvaihe on ehtinyt alkaa, komento kieltäytyy ja ohjaa komentoon `file-vat status`.
 
-Näytä käyttäjälle se, minkä hän hyväksyy: yritys, kausi ja eräpäivä, numeroidut kentät
+Näytä käyttäjälle se, minkä hän hyväksyy: yritys, kausi ja eräpäivä, kentät tunnuksineen ja OmaVeron nimineen
 euroina, nettosumma ja maksettava määrä. Hyväksyntä koskee juuri tätä ehdotusta, ja
 `aggountant file-vat approve-filing` lähettää sen. Hylkäys päättää ajon; jos luvut
 muuttuvat, uusi kierros alkaa esikatselusta.
@@ -132,8 +132,9 @@ ilmoitukset ja sen, mikä on voimassa.
 ## Käsin annettu ilmoitus
 
 Kun suora reitti ei ole käytössä tai käyttäjä haluaa asioida itse, esikatselun
-numeroidut kentät ovat ilmoitettavat luvut, ellei niistä puutu veroa (yllä). Käyttäjä antaa ne OmaVerossa tai
-Ilmoitin.fi-tiedostona ja maksaa erikseen. Jos hän pyytää sinua täyttämään OmaVeron
+kentät (`return_fields`) ovat ilmoitettavat luvut, ellei niistä puutu veroa (yllä). Näytä
+kukin OmaVeron nimellä ja tunnuksella, sillä käyttäjä etsii kentän lomakkeelta nimeltä. Hän
+antaa ne OmaVerossa tai Ilmoitin.fi-tiedostona ja maksaa erikseen. Jos hän pyytää sinua täyttämään OmaVeron
 lomakkeen, [e-services](../e-services/SKILL.md) kertoo rajan ja
 [omavero.md](../e-services/omavero.md) sen, miten sivu toimii; lähetys ja sen vahvistus
 ovat hänen. Arkistoi hänen toimittamansa kuitti tai muu yksilöity näyttö ja kirjaa

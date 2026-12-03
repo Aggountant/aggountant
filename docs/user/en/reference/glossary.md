@@ -244,9 +244,10 @@ aggountant picks the rate by the date of the receipt or invoice, not by the
 payment date.
 
 **VAT return (ALV-ilmoitus).** A period's VAT figures reported to the Tax
-Administration in numbered fields. In aggountant the return is made from a
-closed period's figures, either directly through the interface or by hand in
-OmaVero.
+Administration, field by field. Each field has a name in OmaVero and a
+numeric code in the Tax Administration's file specification. In aggountant
+the return is made from a closed period's figures, either directly through the
+interface or by hand in OmaVero.
 
 **Vero API.** The Tax Administration's interface through which aggountant
 sends the VAT return directly.

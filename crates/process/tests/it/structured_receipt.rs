@@ -278,7 +278,7 @@ fn install_reverse_charge_chart(home: &Path) {
 
 /// An EU goods acquisition on the chart `init` creates: the generated legs land on
 /// the default chart's domestic pair, and the return reports it in the EU goods
-/// fields (312 base, 305 tax) with the tax deductible in 307.
+/// fields (313 base, 305 tax) with the tax deductible in 307.
 #[test]
 fn eu_goods_reverse_charge_on_the_default_chart_files_in_the_eu_goods_fields() {
     let home = init_home();
@@ -317,14 +317,23 @@ fn eu_goods_reverse_charge_on_the_default_chart_files_in_the_eu_goods_fields() {
         .unwrap();
     let filing = compute_derived_vat_filing(&figures).unwrap();
     let field = |f| filing.fields.get(f).map(|m| m.amount_str());
-    assert_eq!(field(VatReturnField::Field312).as_deref(), Some("1000.00"));
-    assert_eq!(field(VatReturnField::Field305).as_deref(), Some("255.00"));
-    assert_eq!(field(VatReturnField::Field307).as_deref(), Some("255.00"));
-    assert_eq!(field(VatReturnField::Field308).as_deref(), Some("0.00"));
+    assert_eq!(
+        field(VatReturnField::EuGoodsPurchases).as_deref(),
+        Some("1000.00")
+    );
+    assert_eq!(
+        field(VatReturnField::EuGoodsPurchaseTax).as_deref(),
+        Some("255.00")
+    );
+    assert_eq!(
+        field(VatReturnField::DeductibleTax).as_deref(),
+        Some("255.00")
+    );
+    assert_eq!(field(VatReturnField::TaxPayable).as_deref(), Some("0.00"));
     for domestic_or_service in [
-        VatReturnField::Field301,
-        VatReturnField::Field306,
-        VatReturnField::Field313,
+        VatReturnField::DomesticSalesTaxStandard,
+        VatReturnField::EuServicesPurchaseTax,
+        VatReturnField::EuServicesPurchases,
     ] {
         assert!(filing.fields.get(domestic_or_service).is_none());
     }

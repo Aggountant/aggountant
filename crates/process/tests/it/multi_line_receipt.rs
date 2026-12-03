@@ -203,8 +203,8 @@ fn a_multi_line_voucher_files_the_same_return_as_its_lines_as_separate_receipts(
     };
     let (a, b) = (preview(combined_home.path()), preview(separate_home.path()));
     assert_eq!(
-        serde_json::to_value(&a.filing_fields).unwrap(),
-        serde_json::to_value(&b.filing_fields).unwrap()
+        serde_json::to_value(&a.return_fields).unwrap(),
+        serde_json::to_value(&b.return_fields).unwrap()
     );
     assert_eq!(
         (&a.sales_vat, &a.purchase_vat, &a.net_vat),

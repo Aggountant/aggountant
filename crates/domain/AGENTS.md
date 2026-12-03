@@ -25,6 +25,14 @@ sealed voucher and can only be undone by a correction voucher.
   in the filing computation; do not repeat it in chart metadata or infer it
   from a percentage. The projection lists the contributing vouchers per field so
   a shared account stays auditable.
+- **A return field is shown by its VSRALVKV code, stored by its old key.** A
+  person or tool that transcribes the return into OmaVero or an Ilmoitin.fi
+  file needs the Tax Administration's code and OmaVero label
+  (`VatReturnField::code`, `label_fi`, `label_en`). Run state written by earlier
+  builds keys the fields by aggountant's own former numbers, which differ from
+  the codes for 310–317, so the stored key never changes and never leaves
+  storage: renumbering it would move stored amounts into other fields
+  silently.
 - **Categories are closed and unmodelled cases refuse.** `NonEuServices` means
   services only; goods imported from outside the EU need customs-based
   treatment that does not exist yet and must not be classified as non-EU
