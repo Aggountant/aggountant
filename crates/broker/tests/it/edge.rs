@@ -92,7 +92,7 @@ fn adapter_not_broker_interprets_409_as_recovered() {
 
     // Guard the responsibility split structurally: the Broker source must contain
     // no `409` literal — that interpretation lives in the adapter alone.
-    let broker_src = include_str!("../src/broker.rs");
+    let broker_src = include_str!("../../src/broker.rs");
     assert!(
         !broker_src.contains("409"),
         "the Broker must not interpret status 409 — that is the adapter's job (M3)"

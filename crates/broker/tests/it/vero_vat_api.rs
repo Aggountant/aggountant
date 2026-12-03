@@ -199,8 +199,10 @@ fn absent_and_untrusted_client_identity_never_reaches_an_operation() {
     let untrusted = broker(
         &server,
         credential_json(
-            include_bytes!("../../vero-vat-api-mock/src/test_pki/untrusted-client.pem.fixture"),
-            include_bytes!("../../vero-vat-api-mock/src/test_pki/untrusted-client-key.pem.fixture"),
+            include_bytes!("../../../vero-vat-api-mock/src/test_pki/untrusted-client.pem.fixture"),
+            include_bytes!(
+                "../../../vero-vat-api-mock/src/test_pki/untrusted-client-key.pem.fixture"
+            ),
             None,
         ),
         Duration::from_secs(1),
