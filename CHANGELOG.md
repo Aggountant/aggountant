@@ -31,6 +31,18 @@ While the version is 0.x, a minor version bump may contain breaking changes.
   this one cannot read, so do not go back to an older build after sealing
   one.
 
+- **`aggountant version`.** Shows which build is running: package version,
+  the full git commit it was built from (and whether the tree had uncommitted
+  changes), the JSON schema version, the fiscal and personal-data store
+  schema versions the binary expects, and the bundled skills. `--json` gives
+  the AI-first CLI canon's drift contract (`version`, `commit`,
+  `build_provenance`, `schema_version`, `supported_schemas`,
+  `store_schema_versions`, `skill_count`, `skills`); `commit` is `null` for a
+  build without git metadata. Needs no company home. A leading `--version`
+  (or `-V`) is now the same command and prints the same output, so its text
+  gains the commit and schema lines after the `aggountant X.Y.Z` first line.
+  Guide: command reference. No store migration.
+
 - **Export the books as an hledger journal.** `aggountant export journal
   --period 2026-03` (a month or `YYYY-Qn` quarter) or `--fiscal-year 2026`
   writes the sealed vouchers of the range as a plain text accounting journal:

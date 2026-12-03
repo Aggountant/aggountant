@@ -69,6 +69,15 @@ pub(crate) struct Migration {
     pub sql: &'static str,
 }
 
+/// The schema version a store is at after every migration in `migrations` has
+/// run: what this binary writes and the newest it opens.
+pub(crate) const fn latest_version(migrations: &[Migration]) -> i32 {
+    match migrations.last() {
+        Some(m) => m.version,
+        None => 0,
+    }
+}
+
 /// Bring `conn`'s schema up to the latest `migrations` version. `label` names the
 /// store in error messages (`"fiscal"` / `"pii"`).
 ///
@@ -100,7 +109,7 @@ pub(crate) fn apply(
             )));
         }
     }
-    let latest = migrations.last().map_or(0, |m| m.version);
+    let latest = latest_version(migrations);
 
     // Fast path: a cheap unlocked read. If the DB is already current (the common
     // steady-state open), do nothing and take no write lock — so a read-only open
