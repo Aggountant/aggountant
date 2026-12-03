@@ -57,3 +57,4 @@ The `ci` gate accepts a skipped job only when its output said to skip it.
 - A commit that changes only `issues/**` skips every job but `changes` and
   `ci`, and `ci` passes.
 - A code commit runs every job.
+
