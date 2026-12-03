@@ -11,8 +11,8 @@ use aggountant_import::{
 use aggountant_model::AccountId;
 use serde_json::Value;
 
-const REFERENCES: &str = include_str!("fixtures/reference-camt053-sample.xml");
-const REFERENCES_GOLDEN: &str = include_str!("fixtures/reference-camt053-sample.parsed.json");
+const REFERENCES: &str = include_str!("../fixtures/reference-camt053-sample.xml");
+const REFERENCES_GOLDEN: &str = include_str!("../fixtures/reference-camt053-sample.parsed.json");
 
 #[test]
 fn reference_statement_matches_its_golden_output() {
