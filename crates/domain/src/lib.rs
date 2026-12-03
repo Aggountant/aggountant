@@ -69,8 +69,8 @@ pub use vat::{
     VatAccountPostingClass, VatAccountReconciliation, VatAccountRole, VatAccountRoleTable,
     VatCodeOption, VatDirectionReconciliation, VatExpandInput, VatExpandLine, VatExpandLinesInput,
     VatFiling, VatFilingInput, VatRateEdition, VatRateTable, VatRecompute, VatReconciliationStatus,
-    VatReturnField, VatReturnFields, VatReturnFieldsError, VatRoleTag, VatTreatment,
-    SOURCE_VAT_TOLERANCE,
+    VatReturnField, VatReturnFieldRow, VatReturnFields, VatReturnFieldsError, VatRoleTag,
+    VatTreatment, SOURCE_VAT_TOLERANCE,
 };
 
 #[derive(Debug, Error)]
