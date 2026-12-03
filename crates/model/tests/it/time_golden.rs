@@ -57,7 +57,7 @@ struct Row {
 }
 
 fn rows() -> Vec<Row> {
-    include_str!("golden/instants.tsv")
+    include_str!("../golden/instants.tsv")
         .lines()
         .filter(|line| !line.starts_with('#'))
         .map(|line| {
