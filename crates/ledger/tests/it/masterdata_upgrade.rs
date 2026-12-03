@@ -369,7 +369,7 @@ fn an_uninitialized_home_is_refused_without_creating_it() {
 /// The VAT role file exactly as `init` wrote it before the default chart had an
 /// `eu-goods` reverse-charge target.
 const ROLES_BEFORE_EU_GOODS: &str =
-    include_str!("../data/retired-vat-account-roles/before-eu-goods.json");
+    include_str!("../../data/retired-vat-account-roles/before-eu-goods.json");
 
 #[test]
 fn an_unedited_role_file_from_an_earlier_release_gains_only_the_new_target() {
