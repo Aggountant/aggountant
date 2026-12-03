@@ -11,8 +11,8 @@ use aggountant_import::{
 use aggountant_ledger::{Ledger, SealRequest};
 use aggountant_model::{AccountId, Currency, Money, Side, VatCode};
 
-const SAMPLE: &str = include_str!("fixtures/holvi-camt053-sample.xml");
-const SAMPLE_052: &str = include_str!("fixtures/holvi-camt052-sample.xml");
+const SAMPLE: &str = include_str!("../fixtures/holvi-camt053-sample.xml");
+const SAMPLE_052: &str = include_str!("../fixtures/holvi-camt052-sample.xml");
 
 fn contra(account: &str, amount: &str, vat_code: Option<&str>) -> ContraPosting {
     contra_in(account, amount, "EUR", vat_code)

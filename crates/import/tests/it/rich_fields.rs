@@ -11,13 +11,13 @@ use aggountant_import::{
 use aggountant_model::{AccountId, Currency, Money, Side};
 use serde_json::Value;
 
-const RICH: &str = include_str!("fixtures/rich-camt053-sample.xml");
-const RICH_GOLDEN: &str = include_str!("fixtures/rich-camt053-sample.parsed.json");
-const REVERSAL: &str = include_str!("fixtures/reversal-camt052-sample.xml");
-const REVERSAL_GOLDEN: &str = include_str!("fixtures/reversal-camt052-sample.parsed.json");
-const HOLVI: &str = include_str!("fixtures/holvi-camt053-sample.xml");
+const RICH: &str = include_str!("../fixtures/rich-camt053-sample.xml");
+const RICH_GOLDEN: &str = include_str!("../fixtures/rich-camt053-sample.parsed.json");
+const REVERSAL: &str = include_str!("../fixtures/reversal-camt052-sample.xml");
+const REVERSAL_GOLDEN: &str = include_str!("../fixtures/reversal-camt052-sample.parsed.json");
+const HOLVI: &str = include_str!("../fixtures/holvi-camt053-sample.xml");
 /// The parse output of the build before the passthrough fields, verbatim.
-const HOLVI_BEFORE: &str = include_str!("fixtures/holvi-camt053-sample.parsed.json");
+const HOLVI_BEFORE: &str = include_str!("../fixtures/holvi-camt053-sample.parsed.json");
 
 fn golden(xml: &str, expected: &str) {
     let actual = serde_json::to_value(parse_camt(xml).unwrap()).unwrap();
