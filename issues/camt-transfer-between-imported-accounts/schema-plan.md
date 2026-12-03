@@ -22,7 +22,9 @@ fiscal schema v9). Two real cases need more than one:
 The record also does not say *which posting* of a voucher a transaction
 stands for, so the import cannot tell whether a voucher still has an unbound
 bank leg. That is why the candidate search keeps already bound vouchers as
-candidates and skips vouchers the import sealed for other accounts.
+candidates. It also finds a transfer that another account's import booked
+directly, but it can only stop on it: that voucher cannot be bound to a
+second transaction.
 
 ## Proposed change
 
@@ -70,10 +72,10 @@ is unaffected.
 
 ## What it enables
 
-- **Transfers resolve without extra vouchers.** The candidate search also
-  covers the import vouchers of other accounts. The second statement's leg
-  is proposed as "booked by #7, posting 0" and bound with `existing_vouchers`,
-  as hand vouchers are today. A transfer booked directly before the second
+- **Transfers resolve without extra vouchers.** When the candidate search
+  finds another account's import voucher, the second statement's leg can be
+  bound to it ("booked by #7, posting 0") with `existing_vouchers`, as hand
+  vouchers are today. A transfer booked directly before the second
   account was imported then needs no correction voucher.
 - **One hand voucher, several payments**, when each payment has its own
   posting.
