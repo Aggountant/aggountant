@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+# The local counterpart of .github/workflows/ci.yml: fmt, clippy, cargo-deny,
+# build plus test on stable and the MSRV, and the user-guide check. Hosted CI
+# runs the same gates; it runs the MSRV build on Linux only and adds a macOS
+# stable build plus test.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
