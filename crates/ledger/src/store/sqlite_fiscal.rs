@@ -48,6 +48,9 @@ const SERIES: &str = "main";
 /// duplicates the [`SERIES`] constant, which a unit test cross-checks). From v2
 /// onward, append a new `Migration` describing the *change* (e.g.
 /// `ALTER TABLE ... ADD COLUMN`) — never edit a landed migration's SQL.
+/// The `fiscal` schema version this binary expects (the newest it opens).
+pub(crate) const SCHEMA_VERSION: i32 = migrations::latest_version(MIGRATIONS);
+
 const MIGRATIONS: &[Migration] = &[
     Migration {
         version: 1,

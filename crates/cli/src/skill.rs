@@ -211,6 +211,21 @@ pub(super) fn list() -> Value {
     })
 }
 
+/// The bundled skills as `version --json` reports them, so an agent can check
+/// installed skills against the running binary in one call.
+pub(super) fn versions() -> Vec<Value> {
+    SKILLS
+        .iter()
+        .map(|skill| {
+            json!({
+                "name": skill.name,
+                "cli_version": env!("CARGO_PKG_VERSION"),
+                "schema_version": skill.schema_version,
+            })
+        })
+        .collect()
+}
+
 /// `file` is a path as the skill's own text links it: `SKILL.md` (the default),
 /// another file of the skill, or `../<required skill>/<file>`.
 pub(super) fn printable(name: &str, file: Option<&str>) -> Result<Value, CliError> {

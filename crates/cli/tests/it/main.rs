@@ -36,6 +36,7 @@ mod stdin_input_help;
 mod tulorekisteri_cli;
 mod vat_reconciliation_cli;
 mod vero_fi_cli;
+mod version_cli;
 mod voucher_input_help;
 mod voucher_read;
 mod voucher_vat_codes_cli;

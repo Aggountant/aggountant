@@ -13,6 +13,7 @@ valitsimet `--home` (mikä koti) ja `--json` (koneluettava tuloste agentille).
 | `home upgrade` | lisää olemassa olevaan kotiin perustiedot, joita uusi versio tarvitsee | [Päivitä aggountant](../tasks/upgrade.md) |
 | `config` | näyttää, mikä koti on käytössä ja mistä tieto tuli, sekä asetustiedoston paikan | [Miten ohjelma löytää kodin](../concepts/company-home.md#miten-ohjelma-löytää-kodin) |
 | `skill` | listaa, asentaa ja näyttää agentin skillit | [Asenna aggountant ja skillit](../start/install.md) |
+| `version` | näyttää ohjelman version, commitin, josta se on käännetty, ja tietokantojen muodon version, jota se odottaa; sama kuin `aggountant --version`, eikä se tarvitse yrityskotia | [Päivitä aggountant](../tasks/upgrade.md) |
 | `explain` | selittää virhekoodin: mitä tapahtui ja mitä tehdään | [Virhekoodit](error-codes.md) |
 | `chart` | listaa tilikartan tilit | [Ota yrityksesi kirjanpito käyttöön](../start/set-up-company.md) |
 | `knowledge` | lukee ja ylläpitää yrityksen tallennettuja faktoja ja käytäntöjä (`knowledge company`) | [Yrityksen tietovarasto](../concepts/company-home.md#yrityksen-tietovarasto) |

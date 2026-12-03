@@ -63,6 +63,7 @@ mod skill;
 mod tax_payments;
 mod tulorekisteri;
 mod vero_fi;
+mod version;
 mod wage;
 
 use export::ExportCmd;
@@ -123,6 +124,10 @@ enum Command {
         #[arg(long, value_enum, default_value = "fi")]
         lang: explain::Lang,
     },
+    /// Show this build: package version, git commit, JSON schema version, the
+    /// fiscal and pii store schema versions it expects and the bundled skills.
+    /// Needs no company home. `--version` at the start is the same command.
+    Version,
     /// List, install, or print the companion AI operating manuals bundled with this binary.
     Skill {
         #[command(subcommand)]
@@ -1825,6 +1830,7 @@ fn run(cli: &Cli) -> Result<Value, CliError> {
             }
         }
         Command::Explain { code, lang } => explain::execute(code.as_deref(), *lang),
+        Command::Version => Ok(version::execute()),
         Command::Skill { cmd } => match cmd {
             SkillCmd::List => Ok(skill::list()),
             SkillCmd::Install { name, target } => {
@@ -3099,6 +3105,7 @@ fn human_line(command: &Command, value: &Value) -> String {
             VeroFiCmd::VerifyPortal => "Vero.fi API Portal verification passed".into(),
         },
         Command::Explain { .. } => explain::human(value),
+        Command::Version => version::human(value),
         Command::Skill { cmd } => match cmd {
             SkillCmd::List => value["skills"]
                 .as_array()
@@ -3562,7 +3569,8 @@ fn emit_error(error: &CliError) -> std::io::Result<()> {
 }
 
 fn main() -> ExitCode {
-    let cli = match Cli::try_parse() {
+    let cli = match Cli::try_parse_from(version::alias_version_flag(std::env::args_os().collect()))
+    {
         Ok(cli) => cli,
         Err(error) => {
             let is_display = matches!(
