@@ -62,7 +62,7 @@ progress.
 <summary>Commands the agent runs</summary>
 
 ```sh
-aggountant run list
+aggountant run list --open
 curl --proto '=https' --tlsv1.2 -LsSf https://github.com/aggountant/aggountant/releases/latest/download/aggountant-installer.sh | sh
 cargo install --git https://github.com/aggountant/aggountant aggountant --locked
 aggountant --version
@@ -85,6 +85,10 @@ earlier aggountant version wrote and the new version adds reverse-charge
 account pairs to it, for example for EU goods purchases (`eu-goods`). In the
 output this file has `"action": "update"`. Files left as they are appear
 under `skipped`. A second run does nothing.
+
+`run list --open` lists the runs that have not ended: running, awaiting an
+approval or time, or needing attention. Each shows its workflow, period,
+status and open approval. An empty list means no run is in progress.
 
 `run migrate` is needed only if a run was left in progress before the
 upgrade.

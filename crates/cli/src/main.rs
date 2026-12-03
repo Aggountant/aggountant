@@ -863,8 +863,17 @@ enum RunCmd {
         #[arg(long)]
         run_id: String,
     },
-    /// List known Run ids.
-    List,
+    /// List the Runs in this home, sorted by id: each with its workflow,
+    /// workflow version, period, derived `status` (as `run show` derives it)
+    /// and `open_gate_id`. `runs` keeps the bare ids. A Run whose journal cannot
+    /// be read is listed with `error` instead of the derived fields. Read-only.
+    List {
+        /// Only Runs that have not ended: `running`, `awaiting_gate`,
+        /// `needs_attention`, `waiting`, and unreadable ones. Leaves out
+        /// `completed`, `rejected` and `not_filed`.
+        #[arg(long)]
+        open: bool,
+    },
     /// Migrate a Run to this binary's workflow version (`WORKFLOW_VERSION_MISMATCH`).
     Migrate {
         #[arg(long)]
@@ -2012,7 +2021,15 @@ fn run(cli: &Cli) -> Result<Value, CliError> {
                     answer,
                 } => close_period_json(&engine, engine.answer(run_id, gate, answer)?),
                 RunCmd::Resume { run_id } => close_period_json(&engine, engine.resume(run_id)?),
-                RunCmd::List => Ok(json!({ "runs": engine.list()? })),
+                RunCmd::List { open } => {
+                    let entries: Vec<_> = engine
+                        .list_entries()?
+                        .into_iter()
+                        .filter(|entry| !*open || entry.is_open())
+                        .collect();
+                    let runs: Vec<&str> = entries.iter().map(|e| e.run_id.as_str()).collect();
+                    Ok(json!({ "runs": runs, "entries": entries }))
+                }
                 RunCmd::Migrate { run_id, confirm } => {
                     if !confirm {
                         return Err(CliError::user(
@@ -2974,6 +2991,55 @@ fn close_period_json(engine: &ProcessEngine, view: RunView) -> Result<Value, Cli
     Ok(serde_json::to_value(engine.close_period_view(view)?).expect("run view serializes"))
 }
 
+/// The `run list` table: one line per Run, columns aligned.
+fn run_list_human(value: &Value) -> String {
+    let entries = value["entries"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
+    if entries.is_empty() {
+        return "no runs".to_string();
+    }
+    let field = |entry: &Value, key: &str| entry[key].as_str().unwrap_or("-").to_string();
+    let mut rows = vec![[
+        "RUN".to_string(),
+        "WORKFLOW".to_string(),
+        "PERIOD".to_string(),
+        "STATUS".to_string(),
+        "OPEN GATE".to_string(),
+    ]];
+    for entry in entries {
+        let status = match entry["error"]["error_code"].as_str() {
+            Some(code) => format!("unreadable ({code})"),
+            None => field(entry, "status"),
+        };
+        rows.push([
+            field(entry, "run_id"),
+            field(entry, "workflow"),
+            field(entry, "period"),
+            status,
+            field(entry, "open_gate_id"),
+        ]);
+    }
+    let mut widths = [0usize; 5];
+    for row in &rows {
+        for (width, cell) in widths.iter_mut().zip(row) {
+            *width = (*width).max(cell.chars().count());
+        }
+    }
+    rows.iter()
+        .map(|row| {
+            let line: Vec<String> = row
+                .iter()
+                .zip(widths)
+                .map(|(cell, width)| format!("{cell:<width$}"))
+                .collect();
+            line.join("  ").trim_end().to_string()
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// The `message` and `next_command` lines of a close-year output.
 fn close_year_next_human(value: &Value) -> String {
     format!(
@@ -3204,7 +3270,7 @@ fn human_line(command: &Command, value: &Value) -> String {
             value["period"], value["state"], value["owning_run_id"], value["vat_filed"]
         ),
         Command::Run { cmd } => match cmd {
-            RunCmd::List => format!("runs: {}", value["runs"]),
+            RunCmd::List { .. } => run_list_human(value),
             RunCmd::Preview { .. } => format!(
                 "close preview {} — {} (ready {})\n{}\n{}\nnext: {}",
                 value["period"],
