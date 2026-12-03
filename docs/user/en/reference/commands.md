@@ -25,7 +25,7 @@ the agent).
 | `report statements` | produces the monthly report in HTML or JSON | [See how the month went](../tasks/monthly-report.md) |
 | `export journal` | exports the sealed vouchers of a month, a quarter or a fiscal year as an hledger journal for other tools | [Export the books to hledger](../tasks/export-journal.md) |
 | `obligation` | lists obligations and marks an open one resolved | [Obligations](../concepts/periods.md#obligations) |
-| `run` | previews the month's close, starts the close run, passes your approval to it, resumes an interrupted run, shows a run's status and moves a run to a new version | [Close the month](../tasks/close-month.md) |
+| `run` | previews the month's close, starts the close run, passes your approval to it, resumes an interrupted run, shows a run's status, lists the runs with their status and moves a run to a new version | [Close the month](../tasks/close-month.md) |
 | `period` | shows a period's state (`open`, `closing`, `sealed`) and whether its VAT return has been filed | [Periods, closing and the fiscal year](../concepts/periods.md) |
 | `fiscal-year` | shows a fiscal year's dates and state (`open`, `sealed`) and defines a fiscal year that is not the calendar year | [Fiscal-year status](../concepts/periods.md#fiscal-year-status) |
 | `file-vat` | previews the VAT return, sends it directly, sends a replacement return, shows the status of a filed return, settles a submission whose outcome is unknown and records a return made by hand | [File the VAT return in OmaVero](../tasks/file-vat-omavero.md), [Send the VAT return directly to the Tax Administration](../tasks/file-vat-direct.md) |
