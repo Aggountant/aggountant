@@ -214,26 +214,47 @@ fn shared_service_pair_preserves_treatment_and_drives_distinct_return_fields() {
 
     let filing = compute_derived_vat_filing(&test_derive(&q1(), &[eu, non_eu]).unwrap()).unwrap();
     for (field, amount) in [
-        (VatReturnField::Field313, "100.00"),
-        (VatReturnField::Field306, "25.50"),
-        (VatReturnField::Field301, "51.00"),
-        (VatReturnField::Field307, "76.50"),
-        (VatReturnField::Field308, "0.00"),
+        (VatReturnField::EuServicesPurchases, "100.00"),
+        (VatReturnField::EuServicesPurchaseTax, "25.50"),
+        (VatReturnField::DomesticSalesTaxStandard, "51.00"),
+        (VatReturnField::DeductibleTax, "76.50"),
+        (VatReturnField::TaxPayable, "0.00"),
     ] {
         assert_eq!(filing.fields.get(field).unwrap().amount_str(), amount);
     }
-    assert!(filing.fields.get(VatReturnField::Field302).is_none());
-    assert!(filing.fields.get(VatReturnField::Field303).is_none());
-    assert!(filing.fields.get(VatReturnField::Field305).is_none());
-    assert!(filing.fields.get(VatReturnField::Field312).is_none());
+    assert!(filing
+        .fields
+        .get(VatReturnField::DomesticSalesTaxReduced1)
+        .is_none());
+    assert!(filing
+        .fields
+        .get(VatReturnField::DomesticSalesTaxReduced2)
+        .is_none());
+    assert!(filing
+        .fields
+        .get(VatReturnField::EuGoodsPurchaseTax)
+        .is_none());
+    assert!(filing
+        .fields
+        .get(VatReturnField::EuGoodsPurchases)
+        .is_none());
 }
 
 #[test]
 fn non_eu_service_uses_each_generic_rate_class_slot() {
     for (rate_class, expected_field) in [
-        ("domestic-standard", VatReturnField::Field301),
-        ("domestic-reduced-1", VatReturnField::Field302),
-        ("domestic-reduced-2", VatReturnField::Field303),
+        (
+            "domestic-standard",
+            VatReturnField::DomesticSalesTaxStandard,
+        ),
+        (
+            "domestic-reduced-1",
+            VatReturnField::DomesticSalesTaxReduced1,
+        ),
+        (
+            "domestic-reduced-2",
+            VatReturnField::DomesticSalesTaxReduced2,
+        ),
     ] {
         let body = shared_expand_body(
             1,
@@ -250,8 +271,14 @@ fn non_eu_service_uses_each_generic_rate_class_slot() {
         );
         let filing = compute_derived_vat_filing(&test_derive(&q1(), &[body]).unwrap()).unwrap();
         assert!(filing.fields.get(expected_field).is_some());
-        assert!(filing.fields.get(VatReturnField::Field313).is_none());
-        assert!(filing.fields.get(VatReturnField::Field306).is_none());
+        assert!(filing
+            .fields
+            .get(VatReturnField::EuServicesPurchases)
+            .is_none());
+        assert!(filing
+            .fields
+            .get(VatReturnField::EuServicesPurchaseTax)
+            .is_none());
     }
 }
 
@@ -271,7 +298,7 @@ fn shared_non_eu_partial_keeps_full_output_and_only_deductible_share() {
     assert_eq!(
         filing
             .fields
-            .get(VatReturnField::Field301)
+            .get(VatReturnField::DomesticSalesTaxStandard)
             .unwrap()
             .amount_str(),
         "25.50"
@@ -279,7 +306,7 @@ fn shared_non_eu_partial_keeps_full_output_and_only_deductible_share() {
     assert_eq!(
         filing
             .fields
-            .get(VatReturnField::Field307)
+            .get(VatReturnField::DeductibleTax)
             .unwrap()
             .amount_str(),
         "12.75"
@@ -287,13 +314,19 @@ fn shared_non_eu_partial_keeps_full_output_and_only_deductible_share() {
     assert_eq!(
         filing
             .fields
-            .get(VatReturnField::Field308)
+            .get(VatReturnField::TaxPayable)
             .unwrap()
             .amount_str(),
         "12.75"
     );
-    assert!(filing.fields.get(VatReturnField::Field313).is_none());
-    assert!(filing.fields.get(VatReturnField::Field306).is_none());
+    assert!(filing
+        .fields
+        .get(VatReturnField::EuServicesPurchases)
+        .is_none());
+    assert!(filing
+        .fields
+        .get(VatReturnField::EuServicesPurchaseTax)
+        .is_none());
 }
 
 #[test]
@@ -367,7 +400,7 @@ fn chart_aware_partial_rounding_survives_seal_recompute_and_filing() {
     assert_eq!(
         filing
             .fields
-            .get(VatReturnField::Field307)
+            .get(VatReturnField::DeductibleTax)
             .unwrap()
             .amount_str(),
         "12.75"
@@ -375,7 +408,7 @@ fn chart_aware_partial_rounding_survives_seal_recompute_and_filing() {
     assert_eq!(
         filing
             .fields
-            .get(VatReturnField::Field308)
+            .get(VatReturnField::TaxPayable)
             .unwrap()
             .amount_str(),
         "-12.75"
@@ -404,7 +437,7 @@ fn chart_aware_reverse_charge_round_trip_uses_one_exact_role_table() {
         assert_eq!(
             filing
                 .fields
-                .get(VatReturnField::Field307)
+                .get(VatReturnField::DeductibleTax)
                 .unwrap()
                 .amount_str(),
             "2.58"
@@ -412,7 +445,7 @@ fn chart_aware_reverse_charge_round_trip_uses_one_exact_role_table() {
         assert_eq!(
             filing
                 .fields
-                .get(VatReturnField::Field308)
+                .get(VatReturnField::TaxPayable)
                 .unwrap()
                 .amount_str(),
             "0.00"
@@ -422,7 +455,7 @@ fn chart_aware_reverse_charge_round_trip_uses_one_exact_role_table() {
                 assert_eq!(
                     filing
                         .fields
-                        .get(VatReturnField::Field306)
+                        .get(VatReturnField::EuServicesPurchaseTax)
                         .unwrap()
                         .amount_str(),
                     "2.58"
@@ -430,7 +463,7 @@ fn chart_aware_reverse_charge_round_trip_uses_one_exact_role_table() {
                 assert_eq!(
                     filing
                         .fields
-                        .get(VatReturnField::Field313)
+                        .get(VatReturnField::EuServicesPurchases)
                         .unwrap()
                         .amount_str(),
                     "10.10"
@@ -440,7 +473,7 @@ fn chart_aware_reverse_charge_round_trip_uses_one_exact_role_table() {
                 assert_eq!(
                     filing
                         .fields
-                        .get(VatReturnField::Field305)
+                        .get(VatReturnField::EuGoodsPurchaseTax)
                         .unwrap()
                         .amount_str(),
                     "2.58"
@@ -448,15 +481,21 @@ fn chart_aware_reverse_charge_round_trip_uses_one_exact_role_table() {
                 assert_eq!(
                     filing
                         .fields
-                        .get(VatReturnField::Field312)
+                        .get(VatReturnField::EuGoodsPurchases)
                         .unwrap()
                         .amount_str(),
                     "10.10"
                 );
             }
             ReverseChargeScope::NonEuServices => {
-                assert!(filing.fields.get(VatReturnField::Field305).is_none());
-                assert!(filing.fields.get(VatReturnField::Field306).is_none());
+                assert!(filing
+                    .fields
+                    .get(VatReturnField::EuGoodsPurchaseTax)
+                    .is_none());
+                assert!(filing
+                    .fields
+                    .get(VatReturnField::EuServicesPurchaseTax)
+                    .is_none());
             }
         }
     }
@@ -1807,11 +1846,11 @@ fn domestic_tagged_sale_and_provenance_purchases_merge_once_per_tax_slot() {
     assert_eq!(figures.purchase_vat.amount_str(), "5.10");
     let filing = compute_derived_vat_filing(&figures).unwrap();
     for (field, amount) in [
-        (VatReturnField::Field301, "22.95"),
-        (VatReturnField::Field306, "2.55"),
-        (VatReturnField::Field313, "10.00"),
-        (VatReturnField::Field307, "5.10"),
-        (VatReturnField::Field308, "20.40"),
+        (VatReturnField::DomesticSalesTaxStandard, "22.95"),
+        (VatReturnField::EuServicesPurchaseTax, "2.55"),
+        (VatReturnField::EuServicesPurchases, "10.00"),
+        (VatReturnField::DeductibleTax, "5.10"),
+        (VatReturnField::TaxPayable, "20.40"),
     ] {
         assert_eq!(filing.fields.get(field).unwrap().amount_str(), amount);
     }
@@ -1819,12 +1858,12 @@ fn domestic_tagged_sale_and_provenance_purchases_merge_once_per_tax_slot() {
     assert_eq!(
         filing
             .fields
-            .get(VatReturnField::Field301)
+            .get(VatReturnField::DomesticSalesTaxStandard)
             .unwrap()
             .amount()
             + filing
                 .fields
-                .get(VatReturnField::Field306)
+                .get(VatReturnField::EuServicesPurchaseTax)
                 .unwrap()
                 .amount(),
         filing.sales_vat.amount()
@@ -1927,9 +1966,9 @@ fn a_voucher_sealed_before_the_treatment_class_check_still_verifies_and_files() 
 }
 
 #[test]
-fn exempt_eu_goods_acquisition_files_its_value_in_field_312_and_moves_nothing_else() {
+fn exempt_eu_goods_acquisition_files_its_value_in_field_313_and_moves_nothing_else() {
     // Verohallinto: an exempt intra-Community acquisition of goods is reported only
-    // in "Tavaraostot muista EU-maista" (312), with no tax (305) and no deduction.
+    // in "Tavaraostot muista EU-maista" (313), with no tax (305) and no deduction.
     let taxable = custom_expand_body(
         1,
         &expand_input(
@@ -1979,52 +2018,52 @@ fn exempt_eu_goods_acquisition_files_its_value_in_field_312_and_moves_nothing_el
             .map(|money: &Money| money.amount_str())
     };
     assert_eq!(
-        field(&alone, VatReturnField::Field312).as_deref(),
+        field(&alone, VatReturnField::EuGoodsPurchases).as_deref(),
         Some("480.00")
     );
     assert_eq!(
-        field(&alone, VatReturnField::Field305).as_deref(),
+        field(&alone, VatReturnField::EuGoodsPurchaseTax).as_deref(),
         Some("0.00")
     );
     assert_eq!(
-        field(&alone, VatReturnField::Field307).as_deref(),
+        field(&alone, VatReturnField::DeductibleTax).as_deref(),
         Some("0.00")
     );
     assert_eq!(
-        field(&alone, VatReturnField::Field308).as_deref(),
+        field(&alone, VatReturnField::TaxPayable).as_deref(),
         Some("0.00")
     );
     for other in VatReturnField::ALL.iter().copied().filter(|f| {
         ![
-            VatReturnField::Field312,
-            VatReturnField::Field305,
-            VatReturnField::Field307,
-            VatReturnField::Field308,
+            VatReturnField::EuGoodsPurchases,
+            VatReturnField::EuGoodsPurchaseTax,
+            VatReturnField::DeductibleTax,
+            VatReturnField::TaxPayable,
         ]
         .contains(f)
     }) {
-        assert_eq!(field(&alone, other), None, "field {}", other.number());
+        assert_eq!(field(&alone, other), None, "field {}", other.code());
     }
 
     // Beside a taxable EU goods purchase and a domestic one, the exempt value adds to
-    // 312 only; every other field is what the two others file without it.
+    // 313 only; every other field is what the two others file without it.
     let without = filing(&[taxable.clone(), domestic.clone()]);
     let with = filing(&[taxable, domestic, exempt]);
     assert_eq!(
-        field(&without, VatReturnField::Field312).as_deref(),
+        field(&without, VatReturnField::EuGoodsPurchases).as_deref(),
         Some("100.00")
     );
     assert_eq!(
-        field(&with, VatReturnField::Field312).as_deref(),
+        field(&with, VatReturnField::EuGoodsPurchases).as_deref(),
         Some("580.00")
     );
     for other in VatReturnField::ALL.iter().copied() {
-        if other != VatReturnField::Field312 {
+        if other != VatReturnField::EuGoodsPurchases {
             assert_eq!(
                 field(&with, other),
                 field(&without, other),
                 "field {}",
-                other.number()
+                other.code()
             );
         }
     }
@@ -2032,7 +2071,7 @@ fn exempt_eu_goods_acquisition_files_its_value_in_field_312_and_moves_nothing_el
 }
 
 /// A period with no zero-rated or EU sales files exactly what it filed before
-/// fields 309–311 were derived. The expected values are pinned from the build
+/// the zero-rated and EU sales fields (codes 309, 311, 312) were derived. The expected values are pinned from the build
 /// before that change; every tagged and VAT-A shape the return already reads is
 /// in the period.
 #[test]
@@ -2148,7 +2187,7 @@ fn a_period_without_zero_rated_sales_derives_the_same_return_as_before() {
     let figures = test_derive(&q1(), &vouchers).unwrap();
     let filing = compute_derived_vat_filing(&figures).unwrap();
     assert_eq!(
-        serde_json::to_string(&filing.fields).unwrap(),
+        serde_json::to_string(&filing.fields.to_stored_value()).unwrap(),
         PINNED_FIELDS_WITHOUT_ZERO_RATED_SALES
     );
     assert_eq!(

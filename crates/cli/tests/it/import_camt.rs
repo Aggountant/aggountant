@@ -621,10 +621,10 @@ fn domestic_input_with_an_eu_class_is_refused_before_sealing() {
 }
 
 #[test]
-fn exempt_eu_goods_acquisition_reaches_field_312_with_zero_tax_from_bank_and_receipt() {
+fn exempt_eu_goods_acquisition_reaches_field_313_with_zero_tax_from_bank_and_receipt() {
     // An intra-Community acquisition of goods that is exempt in Finland is reported
-    // only in "Tavaraostot muista EU-maista" (312), with no tax and no deduction.
-    // Both intake routes record it, and the return preview moves only 312 (305 is
+    // only in "Tavaraostot muista EU-maista" (313), with no tax and no deduction.
+    // Both intake routes record it, and the return preview moves only 313 (305 is
     // reported as zero; 307 and 308 stay zero).
     let home = tempfile::tempdir().unwrap();
     let home = home.path();
@@ -686,10 +686,15 @@ fn exempt_eu_goods_acquisition_reaches_field_312_with_zero_tax_from_bank_and_rec
     let (code, stdout, stderr) = run(home, &["file-vat", "preview", "--period", "2026-03"], "");
     assert_eq!(code, 0, "{stderr}");
     let preview: Value = serde_json::from_str(&stdout).unwrap();
-    let fields = preview["filing_fields"].as_object().unwrap();
+    let fields = preview["return_fields"].as_array().unwrap();
     let amounts: Vec<(&str, &str)> = fields
         .iter()
-        .map(|(field, money)| (field.as_str(), money["amount"].as_str().unwrap()))
+        .map(|field| {
+            (
+                field["code"].as_str().unwrap(),
+                field["amount"]["amount"].as_str().unwrap(),
+            )
+        })
         .collect();
     assert_eq!(
         amounts,
@@ -697,7 +702,7 @@ fn exempt_eu_goods_acquisition_reaches_field_312_with_zero_tax_from_bank_and_rec
             ("305", "0.00"),
             ("307", "0.00"),
             ("308", "0.00"),
-            ("312", "480.00")
+            ("313", "480.00")
         ],
         "{preview}"
     );

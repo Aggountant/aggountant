@@ -17,14 +17,15 @@ this way if direct filing is not set up or you prefer to file yourself.
 
    > Show the figures for March's VAT return.
 
-2. **The agent previews the return** and shows its numbered fields in euros,
-   the tax on sales and on purchases, the net amount and the amount to pay.
+2. **The agent previews the return** and shows its fields in euros, with
+   their OmaVero names and the Tax Administration's field codes, the tax on
+   sales and on purchases, the net amount and the amount to pay.
    For example, a month with just one €124.00 purchase receipt gives:
 
    | Field | Amount |
    |---|---|
-   | 307 Kohdekauden vähennettävä vero (deductible tax for the period) | €25.20 |
-   | 308 Maksettava tai palautukseen oikeuttava vero (tax payable or refundable) | −€25.20 |
+   | 307 Vähennettävä vero (deductible tax) | €25.20 |
+   | 308 Maksettava vero tai palautukseen oikeuttava vero (tax payable or tax that qualifies for refund) | −€25.20 |
    | To pay | €0.00 |
 
    The preview also reconciles the VAT accounts with the return: it compares
@@ -40,10 +41,12 @@ this way if direct filing is not set up or you prefer to file yourself.
    amount. Sort this out before you file the figures
    ([If something goes wrong](#if-something-goes-wrong)).
 
-3. **Enter the fields in OmaVero** and send the return. You can also prepare
-   an Ilmoitin.fi file yourself, because aggountant does not make one
-   (Ilmoitin.fi is the Tax Administration's service for uploading return
-   files).
+3. **Enter the fields in OmaVero** by their names and send the return. You
+   can also prepare an Ilmoitin.fi file yourself, because aggountant does not
+   make one (Ilmoitin.fi is the Tax Administration's service for uploading
+   return files). The field code is the one the Tax Administration's file
+   specification and an Ilmoitin.fi file use: for example, sales of goods to
+   other EU countries are 311 and imports of goods from outside the EU 310.
 
 4. **Pay the tax yourself**, if there is any to pay, with the OmaVero
    reference in your bank or in OmaVero. aggountant does not pay anything.

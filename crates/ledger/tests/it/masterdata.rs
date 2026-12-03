@@ -206,7 +206,7 @@ fn custom_chart_roles_are_joined_to_the_active_chart_and_drive_projection() {
     assert_eq!(
         figures
             .fields
-            .get(VatReturnField::Field306)
+            .get(VatReturnField::EuServicesPurchaseTax)
             .unwrap()
             .amount_str(),
         "25.50"
@@ -214,7 +214,7 @@ fn custom_chart_roles_are_joined_to_the_active_chart_and_drive_projection() {
     assert_eq!(
         figures
             .fields
-            .get(VatReturnField::Field313)
+            .get(VatReturnField::EuServicesPurchases)
             .unwrap()
             .amount_str(),
         "100.00"

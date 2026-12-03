@@ -121,12 +121,12 @@ käännetään lähdekoodista Rust-työkaluilla. Windowsia ei ole testattu. Ohje
   OmaVeron verotilillä. Korvaavaa ilmoitusta ei ole vielä lähetetty
   Verohallinnon tuotantoon.
 - Yhteenvetoilmoitusta aggountant ei tee. ALV-ilmoitus saa tavaroiden ja
-  palvelujen EU-myynnin (kentät 310 ja 311) sekä viennin ja muun
+  palvelujen EU-myynnin (kentät 311 ja 312) sekä viennin ja muun
   0-verokannan myynnin (309) arvot kirjanpidosta, mutta yhteenvetoilmoitus
   annetaan OmaVerossa (`vat-ec-sales-list`).
 - EU-myyntiä tai muuta 0-verokannan myyntiä ei voi kirjata samaan
   tositteeseen oston kanssa (`VAT_STRUCTURE`). Kirjaa myynti ja osto kahtena
-  tositteena, niin myynnin arvo menee kenttään 309, 310 tai 311.
+  tositteena, niin myynnin arvo menee kenttään 309, 311 tai 312.
 - Kautta, jonka ALV on korjausten vuoksi negatiivinen, ei voi ilmoittaa
   aggountantilla. Sellainen on esimerkiksi kuukausi, jonka ainoa myynti on
   hyvityslasku. Virhe nimeää harhaanjohtavasti valuutan (`VAT_CURRENCY`). Tee
