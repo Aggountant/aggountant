@@ -24,7 +24,7 @@ pub struct VatRateTable {
 /// cross-check. Each total is the **signed** EUR sum of `round(base × rate)` over
 /// the period's VAT-coded postings (a sales credit note / purchase return reduces
 /// its total), so a period dominated by corrections can be negative.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DerivedVatFigures {
     pub period: PeriodId,
     pub sales_vat: Money,
