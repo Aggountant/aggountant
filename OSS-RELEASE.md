@@ -52,4 +52,5 @@ docs_site: none
 - **Concurrency cancels superseded pull-request runs only.** On `main` the group is the commit SHA, so no `main` run is cancelled.
 - **The MSRV job uninstalls every other toolchain before `rust-cache`,** which hashes all installed toolchains into its key; the runner image's preinstalled stable otherwise changes the key.
 - **`CARGO_PROFILE_DEV_DEBUG: line-tables-only`** in the workflow env; `Cargo.toml` profiles stay as they are.
+- **Pull requests skip jobs whose inputs they do not change** (issue `@ci-skip-unaffected`). A `changes` job classifies the changed paths and the jobs read its outputs in a job-level `if`; the `ci` job accepts a skip only when `changes` asked for it. Workflow-level `paths:` must not replace it: a run that never starts reports no `ci` check and blocks the merge. Pushes to `main` run everything.
 - **Dependabot groups** all updates of an ecosystem into one weekly pull request.
