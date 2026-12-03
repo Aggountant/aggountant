@@ -6,7 +6,7 @@ status: open
 priority: normal
 lane: vat-filing
 lane_seq: 30
-collision: [crates/process/tests/file_vat.rs]
+collision: [crates/process/tests/it/file_vat.rs]
 ---
 
 # Lock in the per-direction VAT cross-check in file-vat with a test
@@ -18,7 +18,7 @@ direction (sales VAT and purchase VAT separately). A reverse-charge voucher
 tagged with swapped codes keeps the net at zero while flipping the
 per-direction totals. The existing test
 `file_vat_refuses_figures_that_disagree_with_the_sealed_ledger`
-(`crates/process/tests/file_vat.rs`) uses input that also differs in net, so a
+(`crates/process/tests/it/file_vat.rs`) uses input that also differs in net, so a
 refactor to a net-only cross-check would let the swapped-code case through with
 every test still green.
 
