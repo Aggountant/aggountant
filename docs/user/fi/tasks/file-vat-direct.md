@@ -82,7 +82,7 @@ maksetaan.
    Mitään ei ole vielä lähetetty.
 
 4. **Tarkista ja hyväksy.** Agentti näyttää yrityksen, kuukauden, eräpäivän,
-   numeroidut kentät, nettosumman ja maksettavan määrän. Tarkista, että
+   ilmoituksen kentät, nettosumman ja maksettavan määrän. Tarkista, että
    kentät ovat samat kuin esikatselussa ja että kuukausi on oikea.
    Hyväksyntä koskee täsmälleen sitä sisältöä, jonka agentti näytti.
 

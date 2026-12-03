@@ -279,8 +279,8 @@ books and does not contact anything:
 
 | Field | Amount |
 |---|---|
-| 307 Kohdekauden vähennettävä vero (deductible tax for the period) | €31.50 |
-| 308 Maksettava tai palautukseen oikeuttava vero (tax payable or refundable) | −€31.50 |
+| 307 Vähennettävä vero (deductible tax) | €31.50 |
+| 308 Maksettava vero tai palautukseen oikeuttava vero (tax payable or tax that qualifies for refund) | −€31.50 |
 | To pay | €0.00 |
 
 The deductible tax of €31.50 is the server rental's €25.20 plus the

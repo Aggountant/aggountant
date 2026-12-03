@@ -423,7 +423,7 @@ fn a_replacement_is_previewed_approved_sent_and_receipted_beside_the_first() {
     let preview = start.replacement.expect("a replacement preview");
     assert_eq!(preview.replaces_filing, 1);
     assert_eq!(preview.changes.len(), 1);
-    assert_eq!(preview.changes[0].return_field, Some(301));
+    assert_eq!(preview.changes[0].code.as_deref(), Some("301"));
     assert_eq!(preview.changes[0].approved.as_f64(), Some(535.5));
     assert_eq!(preview.changes[0].authority.as_f64(), Some(510.0));
     // The approval binds the whole return again, marked as a replacement.

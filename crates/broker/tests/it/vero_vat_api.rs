@@ -71,12 +71,15 @@ fn request() -> aggountant_broker::FileVatReturn {
     let eur = Currency::new("EUR").unwrap();
     fields
         .try_insert(
-            VatReturnField::Field301,
+            VatReturnField::DomesticSalesTaxStandard,
             Money::parse("25.50", eur.clone()).unwrap(),
         )
         .unwrap();
     fields
-        .try_insert(VatReturnField::Field307, Money::parse("5.00", eur).unwrap())
+        .try_insert(
+            VatReturnField::DeductibleTax,
+            Money::parse("5.00", eur).unwrap(),
+        )
         .unwrap();
     project_file_vat_return(
         &PeriodId::parse("2026-07").unwrap(),

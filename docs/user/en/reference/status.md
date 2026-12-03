@@ -123,12 +123,12 @@ instructions are in
   it shows on the tax account in OmaVero. A replacement return has not yet
   been sent to the Tax Administration's production service.
 - aggountant does not make the EC sales list (yhteenvetoilmoitus). The VAT
-  return takes the values of EU sales of goods and services (fields 310 and
-  311) and of exports and other zero-rated sales (309) from the books, but
+  return takes the values of EU sales of goods and services (fields 311 and
+  312) and of exports and other zero-rated sales (309) from the books, but
   the EC sales list is filed in OmaVero (`vat-ec-sales-list`).
 - An EU sale or another zero-rated sale cannot be recorded in the same
   voucher as a purchase (`VAT_STRUCTURE`). Record the sale and the purchase
-  as two vouchers, so that the sale's value goes to field 309, 310 or 311.
+  as two vouchers, so that the sale's value goes to field 309, 311 or 312.
 - A period whose VAT is negative because of corrections cannot be filed with
   aggountant. One example is a month whose only sale is a credit note. The
   error misleadingly names the currency (`VAT_CURRENCY`). File the return in

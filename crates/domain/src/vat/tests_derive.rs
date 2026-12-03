@@ -1213,7 +1213,7 @@ fn domestic_tagged_sale_populates_numbered_tax_from_the_net_base() {
     assert_eq!(
         figures
             .fields
-            .get(VatReturnField::Field301)
+            .get(VatReturnField::DomesticSalesTaxStandard)
             .unwrap()
             .amount_str(),
         "25.50"
@@ -1222,7 +1222,7 @@ fn domestic_tagged_sale_populates_numbered_tax_from_the_net_base() {
     assert_eq!(
         filing
             .fields
-            .get(VatReturnField::Field308)
+            .get(VatReturnField::TaxPayable)
             .unwrap()
             .amount_str(),
         "25.50"
@@ -1233,9 +1233,21 @@ fn domestic_tagged_sale_populates_numbered_tax_from_the_net_base() {
 #[test]
 fn domestic_tagged_sales_slots_share_signed_rounded_aggregate_contributions() {
     for (class, field, tax) in [
-        ("domestic-standard", VatReturnField::Field301, "25.50"),
-        ("domestic-reduced-1", VatReturnField::Field302, "13.50"),
-        ("domestic-reduced-2", VatReturnField::Field303, "10.00"),
+        (
+            "domestic-standard",
+            VatReturnField::DomesticSalesTaxStandard,
+            "25.50",
+        ),
+        (
+            "domestic-reduced-1",
+            VatReturnField::DomesticSalesTaxReduced1,
+            "13.50",
+        ),
+        (
+            "domestic-reduced-2",
+            VatReturnField::DomesticSalesTaxReduced2,
+            "10.00",
+        ),
     ] {
         let code = format!("sales-{class}");
         let sale = vat_voucher(
@@ -1292,7 +1304,7 @@ fn domestic_tagged_sales_slots_share_signed_rounded_aggregate_contributions() {
     assert_eq!(
         figures
             .fields
-            .get(VatReturnField::Field301)
+            .get(VatReturnField::DomesticSalesTaxStandard)
             .unwrap()
             .amount_str(),
         "24.00"
@@ -1313,19 +1325,22 @@ fn legacy_tagged_self_assessment_keeps_aggregates_without_guessing_sales_categor
         // infer 305/306, or refuse a previously sealed voucher.
         assert_eq!(figures.fields.iter().count(), 0);
         let filing = compute_derived_vat_filing(&figures).unwrap();
-        assert!(filing.fields.get(VatReturnField::Field301).is_none());
+        assert!(filing
+            .fields
+            .get(VatReturnField::DomesticSalesTaxStandard)
+            .is_none());
         assert_eq!(filing.fields.iter().count(), 2);
     }
 }
 
-// --- Zero-rated and EU sales: fields 309, 310, 311 ----------------------
+// --- Zero-rated and EU sales: fields 309, 311, 312 ----------------------
 
 fn field_str(figures: &DerivedVatFigures, field: VatReturnField) -> Option<String> {
     figures.fields.get(field).map(Money::amount_str)
 }
 
 #[test]
-fn zero_rated_eu_and_export_sales_report_their_bases_in_309_310_311() {
+fn zero_rated_eu_and_export_sales_report_their_bases_in_309_311_312() {
     let vouchers = vec![
         vat_voucher(
             1,
@@ -1386,19 +1401,19 @@ fn zero_rated_eu_and_export_sales_report_their_bases_in_309_310_311() {
     let february = PeriodId::parse("2026-02").unwrap();
     let figures = derive_vat_figures(&february, &vouchers).unwrap();
     assert_eq!(
-        field_str(&figures, VatReturnField::Field309).as_deref(),
+        field_str(&figures, VatReturnField::ZeroRatedTurnover).as_deref(),
         Some("3000.00")
     );
     assert_eq!(
-        field_str(&figures, VatReturnField::Field310).as_deref(),
+        field_str(&figures, VatReturnField::EuGoodsSales).as_deref(),
         Some("2000.00")
     );
     assert_eq!(
-        field_str(&figures, VatReturnField::Field311).as_deref(),
+        field_str(&figures, VatReturnField::EuServicesSales).as_deref(),
         Some("450.25")
     );
     assert_eq!(
-        field_str(&figures, VatReturnField::Field301).as_deref(),
+        field_str(&figures, VatReturnField::DomesticSalesTaxStandard).as_deref(),
         Some("25.50")
     );
     // Zero-rated sales carry no tax: the output total is the domestic sale alone.
@@ -1407,8 +1422,8 @@ fn zero_rated_eu_and_export_sales_report_their_bases_in_309_310_311() {
     // The filing keeps them beside 307 and 308.
     let filing = compute_derived_vat_filing(&figures).unwrap();
     assert_eq!(
-        filing.fields.get(VatReturnField::Field310),
-        figures.fields.get(VatReturnField::Field310)
+        filing.fields.get(VatReturnField::EuGoodsSales),
+        figures.fields.get(VatReturnField::EuGoodsSales)
     );
     assert_eq!(filing.net_vat.amount_str(), "25.50");
 }
@@ -1416,9 +1431,9 @@ fn zero_rated_eu_and_export_sales_report_their_bases_in_309_310_311() {
 #[test]
 fn credit_notes_reduce_the_zero_rated_sales_fields() {
     for (code, field) in [
-        ("sales-zero-rated", VatReturnField::Field309),
-        ("sales-eu-goods", VatReturnField::Field310),
-        ("sales-eu-services", VatReturnField::Field311),
+        ("sales-zero-rated", VatReturnField::ZeroRatedTurnover),
+        ("sales-eu-goods", VatReturnField::EuGoodsSales),
+        ("sales-eu-services", VatReturnField::EuServicesSales),
     ] {
         let sale = vat_voucher(
             1,
@@ -1456,7 +1471,7 @@ fn credit_notes_reduce_the_zero_rated_sales_fields() {
 #[test]
 fn a_legacy_mixed_voucher_with_an_eu_sale_tag_reports_no_sales_field() {
     // Legacy self-assessed acquisitions were tagged sales-eu-* + purchase-eu-*.
-    // Their sales- line is not a sale, so it stays out of 310/311 as before.
+    // Their sales- line is not a sale, so it stays out of 311/312 as before.
     for (input, output) in [
         ("purchase-eu-services", "sales-eu-services"),
         ("purchase-eu-goods", "sales-eu-goods"),
@@ -1492,9 +1507,9 @@ fn margin_and_domestic_sales_never_reach_the_zero_rated_fields() {
     ];
     let figures = derive_vat_figures(&q1(), &vouchers).unwrap();
     for field in [
-        VatReturnField::Field309,
-        VatReturnField::Field310,
-        VatReturnField::Field311,
+        VatReturnField::ZeroRatedTurnover,
+        VatReturnField::EuGoodsSales,
+        VatReturnField::EuServicesSales,
     ] {
         assert!(figures.fields.get(field).is_none(), "{field:?}");
     }

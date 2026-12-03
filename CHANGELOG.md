@@ -274,6 +274,29 @@ While the version is 0.x, a minor version bump may contain breaking changes.
 
 ### Fixed
 
+- **Breaking: VAT return fields are shown by the Tax Administration's codes.**
+  The numbers aggountant showed for the VAT return fields from 310 upwards
+  were not the Tax Administration's: it showed sales of goods to other EU
+  countries as 310, which in the Tax Administration's file specification
+  (VSRALVKV) and an Ilmoitin.fi file is imports of goods from outside the EU.
+  The fields now carry their VSRALVKV codes (EU sales of goods 311 and of
+  services 312, EU purchases of goods 313 and of services 314, imports of
+  goods 310, tax on imports 304, construction services and scrap metal sales
+  319 and purchases 320) and the names OmaVero shows. Anyone who filed by hand
+  from a `file-vat preview` with EU trade, imports or construction services
+  should check the return against OmaVero's field names. In `file-vat preview
+  --json`, `filing_fields` (an object keyed by the old numbers) is replaced by
+  `return_fields`, a list in the order of the return form of `{code, label_fi,
+  label_en, amount}`; the old key is removed rather than renumbered, so a
+  consumer reading it fails instead of reading another field's amount. In the
+  differences that `file-vat replace`, `file-vat status` and `file-vat
+  reconcile` report, `return_field` (a number) is replaced by `code` (a
+  string), and message texts name the codes. What the direct Vero filing sends
+  is unchanged byte for byte, since it files by element name. Runs prepared by
+  an earlier build continue with the same meaning: run state keeps the old
+  keys internally. No store migration. The `vero-fi` skill changed; run
+  `aggountant skill install`.
+
 - **Unfiled VAT corrections no longer depend on the wall clock.**
   `file-vat status` and the `VAT_REPLACEMENT_DUE` attention item of
   `file-vat preview` decided whether a correction voucher was covered by the

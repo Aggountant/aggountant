@@ -456,7 +456,7 @@ mod tests {
 
     #[test]
     fn build_draft_refuses_an_eu_sale_mixed_with_a_purchase_line() {
-        // The return would leave the sale out of field 310 (a mixed voucher may be a
+        // The return would leave the sale out of field 311 (a mixed voucher may be a
         // legacy self-assessed acquisition), so it is refused before it is sealed.
         let json = r#"{
             "document_date":"2026-05-31","posting_date":"2026-05-31",

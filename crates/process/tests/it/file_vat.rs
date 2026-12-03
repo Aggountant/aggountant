@@ -436,8 +436,8 @@ fn offline_preview_is_read_only_and_uses_sealed_ledger_figures() {
     assert_eq!(preview.net_vat, "1530.00");
     assert_eq!(preview.payment_amount, "1530.00");
     assert!(preview
-        .filing_fields
-        .get(aggountant_domain::VatReturnField::Field308)
+        .return_fields
+        .get(aggountant_domain::VatReturnField::TaxPayable)
         .is_some());
     // Both filing routes are named without checking Vero.fi readiness.
     let instruction = preview.filing_instruction;
@@ -893,8 +893,8 @@ fn file_vat_preview_contains_complete_shared_service_category_fields() {
         assert_eq!(preview.net_vat, start.net_vat);
         assert_eq!(
             preview
-                .filing_fields
-                .get(aggountant_domain::VatReturnField::Field301)
+                .return_fields
+                .get(aggountant_domain::VatReturnField::DomesticSalesTaxStandard)
                 .unwrap()
                 .amount_str(),
             if tagged_sale { "51.00" } else { "25.50" }
@@ -1419,7 +1419,7 @@ fn reconcile_names_differing_amounts_and_adopts_a_schema_shaped_match() {
     assert_eq!(differs.outcome, FileVatReconcileOutcome::Unresolved);
     assert_eq!(
         serde_json::to_value(&differs.differences).unwrap(),
-        json!([{"field": "VATOnDomesticSalesByTaxRate.HighVATRate", "return_field": 301,
+        json!([{"field": "VATOnDomesticSalesByTaxRate.HighVATRate", "code": "301",
                 "approved": 2550, "authority": 2500}])
     );
     assert!(
@@ -3253,7 +3253,7 @@ fn user_pays_on_a_refund_records_no_payment_required_instead() {
 }
 
 /// A Q1 with EU goods, EU services and export sales (and a credit note on the
-/// goods) beside a domestic sale: the return carries their values in 309–311.
+/// goods) beside a domestic sale: the return carries their values in 309, 311 and 312.
 fn sealed_home_with_zero_rated_sales() -> tempfile::TempDir {
     let home = tempfile::tempdir().unwrap();
     let ledger = Ledger::init(home.path()).unwrap();
@@ -3344,21 +3344,35 @@ fn sealed_home_with_zero_rated_sales() -> tempfile::TempDir {
 }
 
 #[test]
-fn zero_rated_and_eu_sales_are_filed_in_309_310_311() {
+fn zero_rated_and_eu_sales_are_filed_in_309_311_312() {
     let home = sealed_home_with_zero_rated_sales();
     let engine = ProcessEngine::open(home.path());
     let preview = engine
         .preview_offline_vat(&q1(), &PolicySet::default())
         .unwrap();
-    use aggountant_domain::VatReturnField::{Field301, Field309, Field310, Field311};
-    let field = |f| preview.filing_fields.get(f).map(|m: &Money| m.amount_str());
-    assert_eq!(field(Field309).as_deref(), Some("1500.00"));
-    assert_eq!(field(Field310).as_deref(), Some("4000.00"));
-    assert_eq!(field(Field311).as_deref(), Some("2500.00"));
-    assert_eq!(field(Field301).as_deref(), Some("255.00"));
+    use aggountant_domain::VatReturnField::{
+        DomesticSalesTaxStandard, EuGoodsSales, EuServicesSales, ZeroRatedTurnover,
+    };
+    let field = |f| preview.return_fields.get(f).map(|m: &Money| m.amount_str());
+    assert_eq!(field(ZeroRatedTurnover).as_deref(), Some("1500.00"));
+    assert_eq!(field(EuGoodsSales).as_deref(), Some("4000.00"));
+    assert_eq!(field(EuServicesSales).as_deref(), Some("2500.00"));
+    assert_eq!(field(DomesticSalesTaxStandard).as_deref(), Some("255.00"));
     assert_eq!(preview.sales_vat, "255.00");
 
-    let broker = broker_with(home.path(), verotili_ok(), vec![], vec![]);
+    let codes: Vec<u16> = preview
+        .return_fields
+        .iter()
+        .map(|(f, _)| f.code())
+        .collect();
+    assert_eq!(codes, [301, 307, 308, 309, 311, 312]);
+
+    let broker = broker_with(
+        home.path(),
+        verotili_ok(),
+        vec![ok(200, json!({"receipt": "VERO-EU"}))],
+        vec![],
+    );
     let claimed: FileVatInput = serde_json::from_value(json!({
         "period": "2026-Q1",
         "sales_vat": {"amount": "255.00", "currency": "EUR"},
@@ -3375,9 +3389,9 @@ fn zero_rated_and_eu_sales_are_filed_in_309_310_311() {
     let state_path = home
         .path()
         .join("process/runs")
-        .join(start.run.run_id)
+        .join(&start.run.run_id)
         .join("file_vat_state.json");
-    let state: Value = serde_json::from_slice(&std::fs::read(state_path).unwrap()).unwrap();
+    let mut state: Value = serde_json::from_slice(&std::fs::read(&state_path).unwrap()).unwrap();
     let request: Value =
         serde_json::from_str(state["filing_body"]["request_bytes"].as_str().unwrap()).unwrap();
     let sales = &request["VATDetails"]["SalesPurchasesImports"];
@@ -3387,6 +3401,46 @@ fn zero_rated_and_eu_sales_are_filed_in_309_310_311() {
         sales["SalesOfServicesToEUMemberStates"].to_string(),
         "2500.00"
     );
+
+    // The run state keeps the stored keys earlier builds wrote, where 310 and
+    // 311 are the EU sales of goods and services (codes 311 and 312), so a run
+    // prepared by an earlier build is read with the same meaning.
+    let old_form = json!({
+        "301": {"amount": "255.00", "currency": "EUR"},
+        "307": {"amount": "0.00", "currency": "EUR"},
+        "308": {"amount": "255.00", "currency": "EUR"},
+        "309": {"amount": "1500.00", "currency": "EUR"},
+        "310": {"amount": "4000.00", "currency": "EUR"},
+        "311": {"amount": "2500.00", "currency": "EUR"}
+    });
+    assert_eq!(state["filing_fields"], old_form);
+
+    // Were the stored keys read as codes, 311 would be the EU goods sales: a
+    // state keyed like that does not match the books and is refused.
+    state["filing_fields"] = json!({
+        "301": {"amount": "255.00", "currency": "EUR"},
+        "307": {"amount": "0.00", "currency": "EUR"},
+        "308": {"amount": "255.00", "currency": "EUR"},
+        "309": {"amount": "1500.00", "currency": "EUR"},
+        "311": {"amount": "4000.00", "currency": "EUR"},
+        "312": {"amount": "2500.00", "currency": "EUR"}
+    });
+    std::fs::write(&state_path, serde_json::to_vec_pretty(&state).unwrap()).unwrap();
+    let refused = engine
+        .answer_file_vat(&start.run.run_id, "ApproveFiling", "approve", &broker)
+        .unwrap_err();
+    assert!(
+        refused.to_string().contains("VAT_FILING_SOURCE_CHANGED"),
+        "{refused}"
+    );
+
+    // The state as an earlier build wrote it matches the books, and the
+    // approved filing is sent on resume.
+    state["filing_fields"] = old_form;
+    std::fs::write(&state_path, serde_json::to_vec_pretty(&state).unwrap()).unwrap();
+    engine.resume_file_vat(&start.run.run_id, &broker).unwrap();
+    let ledger = Ledger::open(home.path()).unwrap();
+    assert!(ledger.period_view(&q1()).unwrap().vat_filed);
 }
 
 /// Store the company's VAT payment reference (fictional), which a first

@@ -13,8 +13,9 @@ ALV-ilmoitus, joka tallentaa etenemisensä ja jota voi jatkaa keskeytyksen
 jälkeen. Ajolla on tunniste, kuten `cp-…` (sulku), `fv-…` (ALV-ilmoitus),
 `wr-…` (Tulorekisteri-ilmoitus) tai `cy-…` (tilinpäätös).
 
-**ALV-ilmoitus.** Kauden arvonlisäverotiedot Verohallinnolle numeroiduilla
-kentillä. aggountantissa ilmoitus tehdään suljetun kauden luvuista joko suoraan
+**ALV-ilmoitus.** Kauden arvonlisäverotiedot Verohallinnolle kenttä kentältä.
+Kentällä on nimi OmaVerossa ja numerotunnus Verohallinnon tietuekuvauksessa.
+aggountantissa ilmoitus tehdään suljetun kauden luvuista joko suoraan
 rajapinnan kautta tai käsin OmaVerossa.
 
 **ALV-kanta.** Arvonlisäveron prosentti, joka riippuu tuotteesta ja tositteen

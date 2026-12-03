@@ -548,8 +548,8 @@ pub(super) const ZERO_RATED_SALE_RATE_CLASSES: [&str; 3] =
 /// Finland (for example goods whose supply AVL 94 § exempts, or goods placed in a
 /// VAT warehouse). Verohallinto's guidance *Arvonlisäverotus EU-tavarakaupassa*
 /// (chapters 6.6 and 12) says its value is reported only in "Tavaraostot muista
-/// EU-maista" (field 312), with no tax and no deduction. The full reverse charge
-/// with scope `eu-goods` already files the source amount in field 312; at the 0 %
+/// EU-maista" (field 313), with no tax and no deduction. The full reverse charge
+/// with scope `eu-goods` already files the source amount in field 313; at the 0 %
 /// of `zero-rated` it generates no VAT legs, so field 305 is reported as zero and
 /// the deductible tax (307) does not move. The Domain cannot tell this booking from
 /// a taxable acquisition mistyped as `zero-rated` because the invoice shows 0 %, so
