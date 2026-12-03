@@ -277,6 +277,59 @@ pub struct RunView {
     pub gates: Vec<GateView>,
 }
 
+impl RunStatus {
+    /// Whether the Run has ended: `completed`, `rejected` or `not_filed`. Every
+    /// other status (`running`, `awaiting_gate`, `needs_attention`, `waiting`) is
+    /// open: someone or something still has to act on it.
+    pub fn is_terminal(self) -> bool {
+        matches!(
+            self,
+            RunStatus::Completed | RunStatus::Rejected | RunStatus::NotFiled
+        )
+    }
+}
+
+/// One entry of `run list`: the Run's id and, when its journal folds, the same
+/// workflow, version, period and derived status `run show` reports, plus the id
+/// of its open gate. A journal that cannot be read carries `error` instead, the
+/// code and message `run show` would fail with for that Run.
+#[derive(Debug, Clone, Serialize)]
+pub struct RunListEntry {
+    pub run_id: String,
+    #[serde(flatten)]
+    pub summary: Option<RunSummary>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<RunListError>,
+}
+
+impl RunListEntry {
+    /// Whether the Run is still open. An unreadable Run counts as open: nothing
+    /// shows that it ended, and it needs someone to look at it.
+    pub fn is_open(&self) -> bool {
+        self.summary
+            .as_ref()
+            .is_none_or(|summary| !summary.status.is_terminal())
+    }
+}
+
+/// The derived fields of a readable [`RunListEntry`].
+#[derive(Debug, Clone, Serialize)]
+pub struct RunSummary {
+    pub workflow: String,
+    pub workflow_version: String,
+    pub period: String,
+    pub status: RunStatus,
+    /// The first gate still waiting for an answer, `null` when none is open.
+    pub open_gate_id: Option<String>,
+}
+
+/// Why a Run in `run list` could not be read.
+#[derive(Debug, Clone, Serialize)]
+pub struct RunListError {
+    pub error_code: &'static str,
+    pub message: String,
+}
+
 /// Metadata + derived state produced by folding a run's journal.
 struct Fold {
     run_id: String,
@@ -361,6 +414,19 @@ impl Fold {
             return RunStatus::Completed;
         }
         RunStatus::Running
+    }
+    fn summary(&self) -> RunSummary {
+        RunSummary {
+            workflow: self.workflow.clone(),
+            workflow_version: self.effective_version.clone(),
+            period: self.period.clone(),
+            status: self.status(),
+            open_gate_id: self
+                .gates
+                .iter()
+                .find(|g| g.answered.is_none())
+                .map(|g| g.gate_id.clone()),
+        }
     }
     fn to_view(&self) -> RunView {
         RunView {
@@ -908,6 +974,38 @@ impl ProcessEngine {
             .collect();
         ids.sort();
         Ok(ids)
+    }
+
+    /// `run list` with each Run's derived fields: one journal read and fold per
+    /// Run, the same fold `run show` derives its status from. A pure read: no
+    /// lease, nothing written. A Run whose journal `run show` could not read
+    /// is listed with that error rather than failing the whole list.
+    pub fn list_entries(&self) -> Result<Vec<RunListEntry>, ProcessError> {
+        Ok(self
+            .list()?
+            .into_iter()
+            .map(|run_id| {
+                let folded = self
+                    .open_journal(&run_id)
+                    .and_then(|journal| journal.read_all())
+                    .and_then(|events| fold(&run_id, &events));
+                match folded {
+                    Ok(f) => RunListEntry {
+                        run_id,
+                        summary: Some(f.summary()),
+                        error: None,
+                    },
+                    Err(e) => RunListEntry {
+                        run_id,
+                        summary: None,
+                        error: Some(RunListError {
+                            error_code: e.error_code(),
+                            message: e.to_string(),
+                        }),
+                    },
+                }
+            })
+            .collect())
     }
 
     /// `run migrate` — record a workflow-version migration so the Run resumes
@@ -1473,5 +1571,204 @@ mod workflow_guard_tests {
             );
         }
         untouched(home.path(), &run_id, 2);
+    }
+}
+
+#[cfg(test)]
+mod run_list_tests {
+    use super::*;
+
+    /// Every derived status. `journal_for` matches on the status without a
+    /// wildcard, so a new variant does not compile until it has a fixture here.
+    const ALL_STATUSES: [RunStatus; 7] = [
+        RunStatus::Running,
+        RunStatus::AwaitingGate,
+        RunStatus::Completed,
+        RunStatus::Rejected,
+        RunStatus::NeedsAttention,
+        RunStatus::NotFiled,
+        RunStatus::Waiting,
+    ];
+
+    fn started(workflow: &str, period: &str) -> EventPayload {
+        EventPayload::RunStarted {
+            workflow: workflow.to_string(),
+            workflow_version: "wf-test".to_string(),
+            git_commit: "unknown".to_string(),
+            policy_set: PolicySet::default().id,
+            period: period.to_string(),
+        }
+    }
+
+    fn planned(key: &str) -> EventPayload {
+        EventPayload::EffectPlanned {
+            effect_key: key.to_string(),
+            effect_type: "Test".to_string(),
+        }
+    }
+
+    fn gate_opened() -> EventPayload {
+        EventPayload::GateOpened {
+            gate_id: GATE_APPROVE_CLOSE.to_string(),
+            gate_kind: "Approval".to_string(),
+            snapshot_hash: "0".repeat(64),
+        }
+    }
+
+    /// The journal of a Run that derives to `status`.
+    fn journal_for(status: RunStatus) -> Vec<EventPayload> {
+        let key = EFFECT_TRANSITION.to_string();
+        match status {
+            RunStatus::Running => vec![started("close-period", "2026-01"), planned(&key)],
+            RunStatus::AwaitingGate => vec![
+                started("close-period", "2026-02"),
+                planned(&key),
+                EventPayload::EffectSucceeded {
+                    effect_key: key.clone(),
+                    note: String::new(),
+                },
+                gate_opened(),
+            ],
+            RunStatus::Completed => vec![
+                started("close-period", "2026-03"),
+                planned(&key),
+                EventPayload::EffectSucceeded {
+                    effect_key: key.clone(),
+                    note: String::new(),
+                },
+            ],
+            RunStatus::Rejected => vec![
+                started("close-period", "2026-04"),
+                gate_opened(),
+                EventPayload::GateAnswered {
+                    gate_id: GATE_APPROVE_CLOSE.to_string(),
+                    answer: "reject".to_string(),
+                },
+            ],
+            RunStatus::NeedsAttention => vec![
+                started("close-period", "2026-05"),
+                planned(&key),
+                EventPayload::EffectRejected {
+                    effect_key: key.clone(),
+                    error_code: "TEST".to_string(),
+                },
+            ],
+            RunStatus::NotFiled => vec![
+                started("file-vat", "2026-06"),
+                planned("reconcile"),
+                planned("submit-filing"),
+                planned("submit-payment"),
+                EventPayload::EffectRejected {
+                    effect_key: "reconcile".to_string(),
+                    error_code: "VAT_ACCOUNTS_UNRECONCILED".to_string(),
+                },
+            ],
+            RunStatus::Waiting => vec![
+                started("close-period", "2026-07"),
+                planned(&key),
+                EventPayload::EffectWaiting {
+                    effect_key: key.clone(),
+                    resume_after_epoch_secs: 1,
+                    reason: "quota".to_string(),
+                },
+            ],
+        }
+    }
+
+    fn write_run(engine: &ProcessEngine, run_id: &str, events: Vec<EventPayload>) {
+        let journal = journal::Journal::new(&engine.run_dir(run_id));
+        for event in events {
+            journal.append(event).unwrap();
+        }
+    }
+
+    #[test]
+    fn run_list_derives_the_same_status_as_run_show_for_every_status() {
+        let home = tempfile::tempdir().unwrap();
+        Ledger::init(home.path()).unwrap();
+        let engine = ProcessEngine::open(home.path());
+        for (i, status) in ALL_STATUSES.into_iter().enumerate() {
+            write_run(&engine, &format!("run-{i}"), journal_for(status));
+        }
+
+        let entries = engine.list_entries().unwrap();
+        assert_eq!(entries.len(), ALL_STATUSES.len());
+        for (entry, expected) in entries.iter().zip(ALL_STATUSES) {
+            let shown = engine.show(&entry.run_id).unwrap();
+            let summary = entry.summary.as_ref().expect("a readable Run");
+            assert_eq!(shown.status, expected, "fixture of {expected:?}");
+            assert_eq!(summary.status, shown.status, "{}", entry.run_id);
+            assert_eq!(summary.workflow, shown.workflow);
+            assert_eq!(summary.workflow_version, shown.workflow_version);
+            assert_eq!(summary.period, shown.period);
+            let open_gate = shown
+                .gates
+                .iter()
+                .find(|g| g.answered.is_none())
+                .map(|g| g.gate_id.clone());
+            assert_eq!(summary.open_gate_id, open_gate);
+            assert_eq!(entry.is_open(), !expected.is_terminal());
+            assert!(entry.error.is_none());
+        }
+        let awaiting = &entries[1];
+        assert_eq!(
+            awaiting.summary.as_ref().unwrap().open_gate_id.as_deref(),
+            Some(GATE_APPROVE_CLOSE)
+        );
+        let open: Vec<RunStatus> = entries
+            .iter()
+            .filter(|e| e.is_open())
+            .map(|e| e.summary.as_ref().unwrap().status)
+            .collect();
+        assert_eq!(
+            open,
+            [
+                RunStatus::Running,
+                RunStatus::AwaitingGate,
+                RunStatus::NeedsAttention,
+                RunStatus::Waiting
+            ]
+        );
+    }
+
+    #[test]
+    fn an_unreadable_run_is_listed_with_the_error_run_show_gives_and_counts_as_open() {
+        let home = tempfile::tempdir().unwrap();
+        Ledger::init(home.path()).unwrap();
+        let engine = ProcessEngine::open(home.path());
+        write_run(&engine, "run-good", journal_for(RunStatus::Completed));
+        // A journal event that does not parse, and a Run directory with no journal.
+        let broken = engine.run_dir("run-broken").join("events");
+        fs::create_dir_all(&broken).unwrap();
+        fs::write(broken.join("00000001.json"), b"{ not json").unwrap();
+        fs::create_dir_all(engine.run_dir("run-empty")).unwrap();
+
+        let entries = engine.list_entries().unwrap();
+        let ids: Vec<&str> = entries.iter().map(|e| e.run_id.as_str()).collect();
+        assert_eq!(ids, ["run-broken", "run-empty", "run-good"]);
+        for entry in &entries[..2] {
+            let shown = engine.show(&entry.run_id).unwrap_err();
+            let error = entry.error.as_ref().expect("an unreadable Run");
+            assert_eq!(error.error_code, shown.error_code());
+            assert_eq!(error.message, shown.to_string());
+            assert!(entry.summary.is_none());
+            assert!(entry.is_open());
+        }
+        assert_eq!(
+            entries[0].error.as_ref().unwrap().error_code,
+            "JOURNAL_CORRUPT"
+        );
+        assert_eq!(
+            entries[1].error.as_ref().unwrap().error_code,
+            "RUN_NOT_FOUND"
+        );
+        assert!(!entries[2].is_open());
+
+        let json = serde_json::to_value(&entries).unwrap();
+        assert_eq!(json[2]["status"], "completed");
+        assert_eq!(json[2]["open_gate_id"], serde_json::Value::Null);
+        assert!(json[2].get("error").is_none());
+        assert!(json[0].get("status").is_none());
+        assert_eq!(json[0]["error"]["error_code"], "JOURNAL_CORRUPT");
     }
 }

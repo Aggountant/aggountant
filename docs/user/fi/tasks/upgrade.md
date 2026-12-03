@@ -63,7 +63,7 @@ kesken.
 <summary>Komennot, joita agentti ajaa</summary>
 
 ```sh
-aggountant run list
+aggountant run list --open
 curl --proto '=https' --tlsv1.2 -LsSf https://github.com/aggountant/aggountant/releases/latest/download/aggountant-installer.sh | sh
 cargo install --git https://github.com/aggountant/aggountant aggountant --locked
 aggountant --version
@@ -87,6 +87,11 @@ tiedosto on tavu tavulta sellainen kuin aiempi aggountantin versio sen
 kirjoitti ja uusi versio lisää siihen käännetyn verovelvollisuuden tilipareja,
 esimerkiksi EU-tavaraostoille (`eu-goods`). Tulosteessa tällä tiedostolla on `"action": "update"`. Ennalleen jätetyt
 tiedostot ovat kohdassa `skipped`. Toinen ajo ei tee mitään.
+
+`run list --open` luettelee ajot, jotka eivät ole päättyneet, eli ovat
+käynnissä, odottavat hyväksyntää tai aikaa tai tarvitsevat huomiota.
+Jokaisesta näkyy työnkulku, kausi, tila ja avoin hyväksyntä. Tyhjä lista
+tarkoittaa, että mikään ajo ei ole kesken.
 
 `run migrate` tarvitaan vain, jos ajo jäi kesken ennen päivitystä.
 </details>

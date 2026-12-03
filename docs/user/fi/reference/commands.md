@@ -24,7 +24,7 @@ valitsimet `--home` (mikä koti) ja `--json` (koneluettava tuloste agentille).
 | `report statements` | tekee kuukausiraportin HTML- tai JSON-muodossa | [Katso, miten kuukausi meni](../tasks/monthly-report.md) |
 | `export journal` | vie kuukauden, neljänneksen tai tilikauden sinetöidyt tositteet hledger-päiväkirjaksi muita ohjelmia varten | [Vie kirjanpito hledgeriin](../tasks/export-journal.md) |
 | `obligation` | listaa velvoitteet ja merkitsee avoimen velvoitteen ratkaistuksi | [Velvoitteet](../concepts/periods.md#velvoitteet) |
-| `run` | esikatselee kuukauden sulun, aloittaa sulkuajon, vie siihen hyväksyntäsi, jatkaa keskeytynyttä ajoa, näyttää ajon tilan ja siirtää ajon uuteen versioon | [Sulje kuukausi](../tasks/close-month.md) |
+| `run` | esikatselee kuukauden sulun, aloittaa sulkuajon, vie siihen hyväksyntäsi, jatkaa keskeytynyttä ajoa, näyttää ajon tilan, luettelee ajot tiloineen ja siirtää ajon uuteen versioon | [Sulje kuukausi](../tasks/close-month.md) |
 | `period` | näyttää kauden tilan (`open`, `closing`, `sealed`) ja sen, onko kauden ALV-ilmoitus tehty | [Kaudet, sulku ja tilikausi](../concepts/periods.md) |
 | `fiscal-year` | näyttää tilikauden päivät ja tilan (`open`, `sealed`) ja määrittelee kalenterivuodesta poikkeavan tilikauden | [Tilikauden tila](../concepts/periods.md#tilikauden-tila) |
 | `file-vat` | esikatselee ALV-ilmoituksen, lähettää sen suoraan, lähettää korvaavan ilmoituksen, näyttää lähetetyn ilmoituksen tilan, selvittää lähetyksen, jonka lopputulos jäi tuntemattomaksi, ja kirjaa käsin tehdyn ilmoituksen | [Tee ALV-ilmoitus OmaVerossa](../tasks/file-vat-omavero.md), [Lähetä ALV-ilmoitus suoraan Verohallinnolle](../tasks/file-vat-direct.md) |
