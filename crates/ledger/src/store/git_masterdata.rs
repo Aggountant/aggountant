@@ -43,7 +43,7 @@
 //! account with a personal name would need an
 //! explicit classification gate before it is safe as plaintext — that gate is
 //! future work; the `reference_schema_is_a_positive_non_pii_whitelist` contract
-//! test (`tests/masterdata.rs`) fails closed if the schema grows an unclassified
+//! test (`tests/it/masterdata.rs`) fails closed if the schema grows an unclassified
 //! field, and a canary scan proves no HETU/IBAN reaches the git bytes.
 
 use std::collections::{BTreeMap, HashSet};
