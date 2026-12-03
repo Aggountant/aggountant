@@ -2,7 +2,7 @@
 //! that a failed authority read is `VAT_STATUS_UNKNOWN`, never "not filed", and
 //! that an unknown filing outcome refuses a new Run.
 
-mod common;
+use crate::common;
 
 use std::path::Path;
 use std::process::{Command, Stdio};

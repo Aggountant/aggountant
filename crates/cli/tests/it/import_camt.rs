@@ -4,14 +4,14 @@
 //! dedup (idempotent re-seal of an overlapping statement) and the no-auto-assign
 //! refusal.
 
-mod common;
+use crate::common;
 
 use std::process::{Command, Stdio};
 
 use serde_json::Value;
 
 /// The same fixture the import crate's golden tests use (single source of truth).
-const SAMPLE: &str = include_str!("../../import/tests/fixtures/holvi-camt053-sample.xml");
+const SAMPLE: &str = include_str!("../../../import/tests/fixtures/holvi-camt053-sample.xml");
 
 fn bin() -> Command {
     Command::new(env!("CARGO_BIN_EXE_aggountant"))
@@ -1419,8 +1419,8 @@ fn a_malformed_camt052_reports_invalid_camt() {
 // ---------------------------------------------------------------------------
 
 const REVERSAL_SAMPLE: &str =
-    include_str!("../../import/tests/fixtures/reversal-camt052-sample.xml");
-const RICH_SAMPLE: &str = include_str!("../../import/tests/fixtures/rich-camt053-sample.xml");
+    include_str!("../../../import/tests/fixtures/reversal-camt052-sample.xml");
+const RICH_SAMPLE: &str = include_str!("../../../import/tests/fixtures/rich-camt053-sample.xml");
 
 #[test]
 fn a_payment_and_its_reversal_import_as_two_vouchers_that_cancel_out() {
@@ -1548,7 +1548,7 @@ fn a_re_export_of_a_rich_statement_is_a_duplicate_observation() {
 // ---------------------------------------------------------------------------
 
 const REFERENCE_SAMPLE: &str =
-    include_str!("../../import/tests/fixtures/reference-camt053-sample.xml");
+    include_str!("../../../import/tests/fixtures/reference-camt053-sample.xml");
 
 const REFERENCE_ASSIGNMENTS: &str = r#"{"actor":"importer","assignments":[
   {"bank_ref":"ESIM-2026-0603-001","bank_account":"1910","contra_postings":[{"account":"1700","amount":{"amount":"250.00","currency":"EUR"}}]},

@@ -3,7 +3,7 @@
 //! authority transport is supplied through `$AGGOUNTANT_BROKER_SCRIPT` (v1 ships no live
 //! adapter).
 
-mod common;
+use crate::common;
 
 use std::process::{Command, Stdio};
 

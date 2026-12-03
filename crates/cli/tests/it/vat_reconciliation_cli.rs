@@ -3,7 +3,7 @@
 //! code. `voucher validate` warns, `file-vat preview` reports the discrepancy and
 //! `file-vat start` refuses before contacting the Tax Administration.
 
-mod common;
+use crate::common;
 
 use std::process::{Command, Stdio};
 

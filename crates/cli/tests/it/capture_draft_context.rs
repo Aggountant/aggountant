@@ -1,7 +1,7 @@
 //! Regression coverage for pre-seal diagnostics produced from an approved capture draft.
 //! All fixtures are fictional and use the local scripted consult transport.
 
-mod common;
+use crate::common;
 
 use std::path::Path;
 use std::process::{Command, Stdio};

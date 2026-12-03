@@ -1,7 +1,7 @@
 //! `aggountant claim trip|line|show|list|discard`: collecting an expense
 //! claim draft, with Esimerkki Oy's synthetic claimant Maija Meikäläinen.
 
-mod common;
+use crate::common;
 
 use std::path::Path;
 use std::process::{Command, Stdio};

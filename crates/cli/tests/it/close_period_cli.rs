@@ -3,7 +3,7 @@
 //! binary boundary — a bare `voucher seal` into the Closing period is refused
 //! `PERIOD_CLOSING` with exit code 1.
 
-mod common;
+use crate::common;
 
 use std::process::{Command, Stdio};
 

@@ -63,7 +63,7 @@ fn list_exposes_bundled_skill_metadata_in_text_and_json() {
 
 #[test]
 fn print_is_byte_identical_to_the_bundled_file_and_json_carries_metadata() {
-    let expected = include_bytes!("../../../skills/capture-receipt/SKILL.md");
+    let expected = include_bytes!("../../../../skills/capture-receipt/SKILL.md");
     let output = invoke(&["skill", "print", "capture-receipt"]);
     assert_eq!(output.status.code(), Some(0));
     assert!(output.stderr.is_empty());
@@ -94,11 +94,11 @@ fn install_supports_an_explicit_runtime_root_and_all_by_default() {
     let installed = target.path().join("capture-receipt").join("SKILL.md");
     assert_eq!(
         std::fs::read(installed).unwrap(),
-        include_bytes!("../../../skills/capture-receipt/SKILL.md")
+        include_bytes!("../../../../skills/capture-receipt/SKILL.md")
     );
     assert_eq!(
         std::fs::read(target.path().join("vero-fi/SKILL.md")).unwrap(),
-        include_bytes!("../../../skills/vero-fi/SKILL.md")
+        include_bytes!("../../../../skills/vero-fi/SKILL.md")
     );
 }
 
@@ -192,11 +192,11 @@ fn selected_capture_installs_its_shared_role_and_repairs_it_on_reinstall() {
     let role = capture.join(role_link);
     assert_eq!(
         std::fs::read(&role).unwrap(),
-        include_bytes!("../../../skills/aggountant-init/SOUL.md")
+        include_bytes!("../../../../skills/aggountant-init/SOUL.md")
     );
     assert_eq!(
         std::fs::read(target.path().join("aggountant-init/SKILL.md")).unwrap(),
-        include_bytes!("../../../skills/aggountant-init/SKILL.md")
+        include_bytes!("../../../../skills/aggountant-init/SKILL.md")
     );
 
     std::fs::write(&role, "outdated role").unwrap();
@@ -206,7 +206,7 @@ fn selected_capture_installs_its_shared_role_and_repairs_it_on_reinstall() {
     assert_eq!(payload["installed"][1]["action"], "updated");
     assert_eq!(
         std::fs::read(&role).unwrap(),
-        include_bytes!("../../../skills/aggountant-init/SOUL.md")
+        include_bytes!("../../../../skills/aggountant-init/SOUL.md")
     );
 
     std::fs::remove_file(&role).unwrap();
@@ -224,19 +224,19 @@ fn selected_capture_installs_its_shared_role_and_repairs_it_on_reinstall() {
 const E_SERVICES: [(&str, &[u8]); 4] = [
     (
         "SKILL.md",
-        include_bytes!("../../../skills/e-services/SKILL.md"),
+        include_bytes!("../../../../skills/e-services/SKILL.md"),
     ),
     (
         "omavero.md",
-        include_bytes!("../../../skills/e-services/omavero.md"),
+        include_bytes!("../../../../skills/e-services/omavero.md"),
     ),
     (
         "tulorekisteri.md",
-        include_bytes!("../../../skills/e-services/tulorekisteri.md"),
+        include_bytes!("../../../../skills/e-services/tulorekisteri.md"),
     ),
     (
         "selain.md",
-        include_bytes!("../../../skills/e-services/selain.md"),
+        include_bytes!("../../../../skills/e-services/selain.md"),
     ),
 ];
 
@@ -282,11 +282,11 @@ fn selected_vero_fi_installs_its_shared_role_and_e_services() {
     );
     assert_eq!(
         std::fs::read(target.path().join("vero-fi/SKILL.md")).unwrap(),
-        include_bytes!("../../../skills/vero-fi/SKILL.md")
+        include_bytes!("../../../../skills/vero-fi/SKILL.md")
     );
     assert_eq!(
         std::fs::read(target.path().join("aggountant-init/SOUL.md")).unwrap(),
-        include_bytes!("../../../skills/aggountant-init/SOUL.md")
+        include_bytes!("../../../../skills/aggountant-init/SOUL.md")
     );
     let e_services = target.path().join("e-services");
     for (file, expected) in E_SERVICES {
@@ -325,7 +325,7 @@ fn init_can_be_printed_and_installed_without_capture() {
     assert_eq!(output.status.code(), Some(0));
     assert_eq!(
         output.stdout,
-        include_bytes!("../../../skills/aggountant-init/SKILL.md")
+        include_bytes!("../../../../skills/aggountant-init/SKILL.md")
     );
     let target = tempfile::tempdir().unwrap();
     let output = invoke(&[
@@ -346,15 +346,15 @@ fn init_can_be_printed_and_installed_without_capture() {
     for (file, expected) in [
         (
             "SOUL.md",
-            include_bytes!("../../../skills/aggountant-init/SOUL.md").as_slice(),
+            include_bytes!("../../../../skills/aggountant-init/SOUL.md").as_slice(),
         ),
         (
             "avaavat-saldot.md",
-            include_bytes!("../../../skills/aggountant-init/avaavat-saldot.md").as_slice(),
+            include_bytes!("../../../../skills/aggountant-init/avaavat-saldot.md").as_slice(),
         ),
         (
             "aineistopyynto.md",
-            include_bytes!("../../../skills/aggountant-init/aineistopyynto.md").as_slice(),
+            include_bytes!("../../../../skills/aggountant-init/aineistopyynto.md").as_slice(),
         ),
     ] {
         assert_eq!(
@@ -368,7 +368,7 @@ fn init_can_be_printed_and_installed_without_capture() {
 
 #[test]
 fn print_file_reaches_the_shared_role_through_the_link_a_skill_gives() {
-    let soul: &[u8] = include_bytes!("../../../skills/aggountant-init/SOUL.md");
+    let soul: &[u8] = include_bytes!("../../../../skills/aggountant-init/SOUL.md");
     let output = invoke(&["skill", "print", "aggountant-init", "--file", "SOUL.md"]);
     assert_eq!(output.status.code(), Some(0));
     assert!(output.stderr.is_empty());
@@ -553,7 +553,7 @@ fn installing_migrate_turns_an_old_migrate_books_install_into_a_pointer() {
         .0;
     assert_eq!(
         std::fs::read(old.join(link)).unwrap(),
-        include_bytes!("../../../skills/migrate/SKILL.md")
+        include_bytes!("../../../../skills/migrate/SKILL.md")
     );
     // Nothing is deleted: the stale reference file stays, unlinked.
     assert!(old.join("briox.md").is_file());
