@@ -1,8 +1,8 @@
 ---
 created: 2026-11-23
-updated: 2026-11-23
+updated: 2026-12-03
 type: bug
-status: untriaged
+status: open
 priority: normal
 provenance: ai-review
 source_ref: taskfleet:01m84vp4m5465em0twa01qgnc0/review-finding:transfer-two-imported-accounts
@@ -14,6 +14,9 @@ assessment_classification: CONFIRMED
 assessment_outcome: SPIN_OFF
 labels:
 - ai-review-model:claude-fable-5-2
+lane: bank-import
+lane_seq: 50
+collision: [crates/import, crates/ledger/src/bank_event.rs, skills/capture-receipt]
 ---
 
 # camt import books an own-account transfer twice when both accounts' statements are imported
@@ -60,3 +63,9 @@ each statement books only its own leg.
 
 Found by the verifier while reviewing `camt-import-manual-bank-vouchers`;
 pre-existing, not introduced by that change.
+
+## Decisions
+
+### 2026-12-03T19:02:23Z · @conductor
+
+Product owner 2026-12-03: accepted. Do the narrow fix (skill steers own-account transfers through a clearing account; the import stops or warns when a contra posting hits another imported bank account), and in the same work design the schema change that lets one voucher stand for several bank events (which posting each event stands for). The schema change is a decision to bring to the product owner before it is built: it is a one-way fiscal migration.

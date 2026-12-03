@@ -1,14 +1,15 @@
 ---
 created: 2026-11-24
-updated: 2026-11-24
+updated: 2026-12-03
 type: bug
-status: untriaged
+status: duplicate
 priority: normal
 provenance: other
 provenance_detail: observed while implementing file-vat-retire-unfiled-run
 source_ref: taskfleet:01m87655v08c65sk89wyxc8ggp/observation:run-resume-other-workflows
 originating_run: 01m87655v08c65sk89wyxc8ggp
 originating_run_kind: spinoff
+closed: 2026-12-03
 ---
 
 # run resume runs month-close recovery on other workflows' Runs and can move an open month to closing
@@ -51,3 +52,9 @@ it reads or writes fiscal state.
 - [ ] `run resume` on a `capture-receipt`, `hunt-receipts`, `run-payroll` or
       `close-year` Run changes neither the period nor the Run's journal.
 - [ ] A test that would have moved an open month to `closing`.
+
+## Decisions
+
+### 2026-12-03T19:02:39Z · @conductor
+
+Product owner 2026-12-03: closed as duplicate; run-commands-workflow-guard (39b55b9) refuses other workflows' Runs and tests this scenario.

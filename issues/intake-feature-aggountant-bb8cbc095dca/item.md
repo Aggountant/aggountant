@@ -1,12 +1,13 @@
 ---
 created: 2026-11-24
-updated: 2026-11-24
+updated: 2026-12-03
 type: feature
 reporter: jari
-status: untriaged
+status: wontfix
 priority: normal
 provenance: agent:wrap-up
 source_ref: agent:wrap-up/reporter:jari/id:wrapup-20261124-per-home-credentials
+closed: 2026-12-03
 ---
 
 # Vero credential selection is user-wide; bind it to the company home
@@ -22,3 +23,9 @@ Workaround in use: a repository-local activation script exports the environment 
 Requested: the credential reference lives with the home (e.g. the vero-filing profile names a credential id resolved under a platform-local store), or the user config maps business id -> credential and status refuses a certificate whose business id/fingerprint does not match the home's profile, with a clear code.
 
 Reported by jari via agent:wrap-up.
+
+## Decisions
+
+### 2026-12-03T19:02:39Z · @conductor
+
+Product owner 2026-12-03: closed. Each home selects its certificate in its own activation script, no user-wide setting exists, and the Vero profile checks the certificate fingerprint recorded at activation. Reopen if a home gets a Vero profile without that fingerprint attestation or a user-wide setting comes into use.
