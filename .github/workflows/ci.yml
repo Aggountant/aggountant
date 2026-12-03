@@ -4,8 +4,8 @@
 name: CI
 
 # Hosted CI runs only in the public repository: every job is guarded by
-# `github.repository == 'aggountant/aggountant'`, so forks and private mirrors
-# spend no Actions minutes. The same gates run locally via scripts/ci-local.sh.
+# `github.repository == 'aggountant/aggountant'`, directly or through the
+# `changes` job it needs, so forks and private mirrors spend no Actions minutes. The same gates run locally via scripts/ci-local.sh.
 on:
   pull_request:
   push:
@@ -29,6 +29,56 @@ env:
   CARGO_PROFILE_DEV_DEBUG: line-tables-only
 
 jobs:
+  # Which jobs a pull request needs, from the paths it changes. Pushes to
+  # `main` and manual runs run everything: they also refresh the caches. A
+  # path not listed below runs every job; a false skip leaves code unverified,
+  # a false run costs a few runner-minutes.
+  #   rust  (test, fmt + clippy, cargo-deny): every path except issues/,
+  #         site/, docs/ outside docs/user/, and *.md or LICENSE outside
+  #         crates/, skills/ and docs/user/. skills/ is bundled into the
+  #         binary and docs/user/*/reference/error-codes.md is compiled in.
+  #   guide (user guide): every path except issues/. The guide's link check
+  #         follows links into the whole repository, anchors included.
+  changes:
+    name: changes
+    if: github.repository == 'aggountant/aggountant'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      rust: ${{ steps.classify.outputs.rust }}
+      guide: ${{ steps.classify.outputs.guide }}
+    steps:
+      - uses: actions/checkout@v7
+        if: github.event_name == 'pull_request'
+        with:
+          fetch-depth: 0
+      - id: classify
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [[ "$EVENT" != pull_request ]]; then
+            printf 'rust=true\nguide=true\n' | tee -a "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          paths="$(git diff --no-renames --name-only "$BASE...$HEAD")"
+          printf '%s\n' "$paths"
+          rust=false
+          guide=false
+          while IFS= read -r path; do
+            case "$path" in
+              '' | issues/*) ;;
+              site/*) guide=true ;;
+              crates/* | skills/* | docs/user/*) rust=true ;;
+              docs/* | *.md | LICENSE) guide=true ;;
+              *) rust=true ;;
+            esac
+          done <<<"$paths"
+          [[ "$rust" == true ]] && guide=true
+          printf 'rust=%s\nguide=%s\n' "$rust" "$guide" | tee -a "$GITHUB_OUTPUT"
+
   # Build + test on Linux with stable and the MSRV, and on macOS with stable,
   # so the JCS golden fixtures are proven reproducible across platforms (no
   # accidental platform/locale dependency in the canonical hashing path) and
@@ -36,7 +86,8 @@ jobs:
   # adds no platform coverage that the other two cells do not already give.
   test:
     name: test (${{ matrix.os }}, ${{ matrix.rust }})
-    if: github.repository == 'aggountant/aggountant'
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     strategy:
@@ -72,7 +123,8 @@ jobs:
 
   lint:
     name: fmt + clippy
-    if: github.repository == 'aggountant/aggountant'
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -91,7 +143,8 @@ jobs:
   # `layering` test above.
   deny:
     name: cargo-deny
-    if: github.repository == 'aggountant/aggountant'
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -105,7 +158,8 @@ jobs:
   # against the freshly built binary in a throwaway home.
   user-guide:
     name: user guide
-    if: github.repository == 'aggountant/aggountant'
+    needs: changes
+    if: needs.changes.outputs.guide == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -123,22 +177,33 @@ jobs:
 
   # The one required status check. Branch protection names this job instead
   # of every matrix cell, so jobs can be added, removed or skipped without
-  # editing the ruleset. It fails unless every job above succeeded.
+  # editing the ruleset. It fails unless `changes` succeeded and every other
+  # job succeeded or was skipped because `changes` said its inputs did not
+  # change.
   ci:
     name: ci
     if: always() && github.repository == 'aggountant/aggountant'
-    needs: [test, lint, deny, user-guide]
+    needs: [changes, test, lint, deny, user-guide]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Every job succeeded
+      - name: Every job succeeded or was rightly skipped
         shell: bash
         env:
           NEEDS: ${{ toJSON(needs) }}
         run: |
-          failed="$(jq -r 'to_entries[] | select(.value.result != "success") | "\(.key): \(.value.result)"' <<<"$NEEDS")"
-          if [[ -n "$failed" ]]; then
-            printf 'error: a required job did not succeed:\n%s\n' "$failed" >&2
+          # job -> the `changes` output that decides whether it runs
+          wrong="$(jq -r '
+            .changes.outputs as $run
+            | {test: "rust", lint: "rust", deny: "rust", "user-guide": "guide"} as $by
+            | to_entries[]
+            | select(.value.result != "success")
+            | select(.key == "changes"
+                     or .value.result != "skipped"
+                     or ($run[$by[.key]] // "") != "false")
+            | "\(.key): \(.value.result)"' <<<"$NEEDS")"
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<<"$NEEDS"
+          if [[ -n "$wrong" ]]; then
+            printf 'error: a required job did not succeed:\n%s\n' "$wrong" >&2
             exit 1
           fi
-          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<<"$NEEDS"

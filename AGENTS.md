@@ -98,7 +98,9 @@ directories hold copies installed and owned by their tools (`project-canon`,
 check, and build plus test on both stable and the MSRV (1.89). GitHub Actions
 runs the same checks on pull requests and on pushes to `main`, with build plus
 test on Linux (stable and MSRV) and macOS (stable), and reports them through one
-aggregate `ci` job, the only required status check. Run the script yourself
+aggregate `ci` job, the only required status check. A pull request skips the
+jobs whose inputs it does not change (the `changes` job in the workflow lists
+the path sets); pushes to `main` run everything. Run the script yourself
 before you push: a red `main` blocks everyone who branches from it.
 
 **Single user, v1.** aggountant is one trusted user or agent on one machine,
