@@ -157,8 +157,8 @@ fn handshake_refuses_a_client_without_a_certificate() {
 fn handshake_refuses_a_client_signed_by_an_untrusted_ca() {
     let server = MockVeroVatServer::start_mtls(Scenario::file_receipt("mtls-untrusted")).unwrap();
     let untrusted = client_config(Some((
-        include_bytes!("../src/test_pki/untrusted-client.pem.fixture"),
-        include_bytes!("../src/test_pki/untrusted-client-key.pem.fixture"),
+        include_bytes!("../../src/test_pki/untrusted-client.pem.fixture"),
+        include_bytes!("../../src/test_pki/untrusted-client-key.pem.fixture"),
     )));
     let error = post(&server, untrusted, GET_VAT_PERIODS_PATH, &json!({})).unwrap_err();
     assert!(
