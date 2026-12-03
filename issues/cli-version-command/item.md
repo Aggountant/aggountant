@@ -1,13 +1,18 @@
 ---
 created: 2026-11-10
-updated: 2026-11-10
+updated: 2026-12-03
 type: improvement
-status: open
+status: done
 priority: normal
 labels: [cli-canon]
 lane: cli-canon
 lane_seq: 0
 collision: [crates/cli/src/main.rs]
+closed: 2026-12-03
+closed_by: claude-opus-5-5
+commits:
+- hash: '1834464'
+  summary: 'cli: aggountant version, the canon drift contract'
 ---
 
 # Add a version --json subcommand
@@ -35,3 +40,9 @@ git commit, JSON contract version and the number of bundled skills.
 - [ ] `aggountant version --json` returns the envelope with exit code 0.
 - [ ] Text output without `--json` stays human-readable.
 - [ ] A CLI test asserts the fields.
+
+## Resolution
+
+### 2026-12-03T19:21:21Z · @claude-opus-5-5
+
+Done: aggountant version (text, --json drift contract, leading --version alias). See result.md.
