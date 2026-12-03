@@ -179,6 +179,18 @@ tarvitsevat saman sidonnan. Jos ei, lisää numero kohdistuksen
 `not_booked_by`-listaan. Kumpaakaan ei valita arvaamalla: väärä valinta kirjaa
 rahan kahdesti tai jättää sen kirjaamatta.
 
+Siirto yrityksen omalta pankkitililtä toiselle kirjataan siirtotilin 1730
+kautta aina, kun myös toisen tilin tiliotteita tuodaan tai aletaan tuoda:
+lähtevä siirto 1730:tä vastaan tämän tiliotteen tuonnissa ja saapuva siirto
+1730:tä vastaan toisen tilin tuonnissa. Kumpikin tiliote kirjaa silloin vain
+oman puolensa, ja 1730 nollautuu, kun molemmat on tuotu; jäljelle jäävä saldo
+on tuomaton tiliote tai väärin kirjattu siirto. Suoraan toiselle pankkitilille
+kirjattu siirto kirjautuisi toisen tilin tiliotteelta uudelleen. Ohjelma
+hylkää sen (`CONTRA_IS_IMPORTED_BANK_ACCOUNT`) vasta, kun toiselle tilille on jo
+tuotu tiliote, joten kysy käyttäjältä ensimmäisellä siirrolla, tuodaanko
+myös toisen tilin tiliotteet. Jos vain yhden tilin tiliotteita tuodaan,
+siirto kirjataan suoraan toiselle pankkitilille kuten ennenkin.
+
 - Myynnin ALV:tä tuonti ei pura. Myyntilasku kirjataan erikoiskirjauksena ja
   asiakkaan maksu tiliotteelta myyntisaamisia vastaan.
 - ALV:n maksu tai palautus kirjataan ALV-tilille niin, että vastatilinä on vain

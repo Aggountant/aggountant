@@ -14,7 +14,9 @@
 //! anything else is a conflict that stops the batch. A transaction the input
 //! binds to a voucher sealed outside the import (`existing_vouchers`) is bound
 //! to it, not sealed again; a new transaction that such a voucher may already
-//! book stops the batch (`BANK_ENTRY_POSSIBLY_BOOKED`).
+//! book stops the batch (`BANK_ENTRY_POSSIBLY_BOOKED`). A new voucher whose
+//! contra posting is another bank account whose statements are imported stops
+//! it too (`CONTRA_IS_IMPORTED_BANK_ACCOUNT`): the Ledger decides both.
 //!
 //! An outgoing payment whose creditor reference is one of the company's stored
 //! tax references (`tax-payments show`) carries `tax_reference_match` in

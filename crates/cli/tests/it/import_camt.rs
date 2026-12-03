@@ -741,6 +741,11 @@ const fn entry(bank_ref: &'static str, date: &'static str, amount: &'static str)
 /// A camt.053 export of `entries` with a statement id, so two exports of the
 /// same transactions are different files.
 fn export(id: &str, entries: &[Entry]) -> String {
+    export_for(IBAN, id, entries)
+}
+
+/// [`export`] for the statement of account `iban`.
+fn export_for(iban: &str, id: &str, entries: &[Entry]) -> String {
     let ntry: String = entries
         .iter()
         .map(|e| {
@@ -758,7 +763,7 @@ fn export(id: &str, entries: &[Entry]) -> String {
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <Document xmlns="urn:iso:std:iso:20022:tech:xsd:camt.053.001.02"><BkToCstmrStmt>
 <GrpHdr><MsgId>{id}</MsgId><CreDtTm>2027-01-02T06:00:00</CreDtTm></GrpHdr>
-<Stmt><Id>{id}</Id><Acct><Id><IBAN>{IBAN}</IBAN></Id><Ccy>EUR</Ccy></Acct>
+<Stmt><Id>{id}</Id><Acct><Id><IBAN>{iban}</IBAN></Id><Ccy>EUR</Ccy></Acct>
 {ntry}</Stmt></BkToCstmrStmt></Document>
 "#
     )
@@ -1724,4 +1729,276 @@ fn unreadable_tax_payment_details_do_not_block_reading_the_statement() {
         "{preview}"
     );
     assert_eq!(preview["voucher_count"], 5);
+}
+
+// ---------------------------------------------------------------------------
+// Own-account transfers between two imported accounts (issue
+// `camt-transfer-between-imported-accounts`).
+// ---------------------------------------------------------------------------
+
+/// Esimerkki Oy's second bank account, kept on ledger account 1920.
+const IBAN_SAVINGS: &str = "FI1512345600000990";
+
+/// One assignment: `bank_ref` on `bank_account` against `contra`, for `amount`.
+fn transfer_assignment(bank_ref: &str, bank_account: &str, contra: &str, amount: &str) -> Value {
+    serde_json::json!({
+        "bank_ref": bank_ref,
+        "bank_account": bank_account,
+        "contra_postings": [
+            {"account": contra, "amount": {"amount": amount, "currency": "EUR"}}
+        ]
+    })
+}
+
+fn input_of(assignments: Vec<Value>) -> String {
+    json_string(&serde_json::json!({"actor": "importer", "assignments": assignments}))
+}
+
+/// The balance (debit minus credit) of `account` over every sealed voucher, in
+/// cents.
+fn account_balance(home: &std::path::Path, account: &str) -> i64 {
+    let mut balance = 0;
+    for number in 1..=voucher_count(home) {
+        let (code, stdout, stderr) = run(home, &["voucher", "show", &number.to_string()], "");
+        assert_eq!(code, 0, "{stderr}");
+        let shown: Value = serde_json::from_str(&stdout).unwrap();
+        let postings = shown["body"]["postings"]
+            .as_array()
+            .or_else(|| shown["postings"].as_array())
+            .unwrap_or_else(|| panic!("no postings in {shown}"));
+        for p in postings.iter().filter(|p| p["account"] == account) {
+            let (euros, cents) = p["amount"]["amount"]
+                .as_str()
+                .unwrap()
+                .split_once('.')
+                .unwrap();
+            let amount = euros.parse::<i64>().unwrap() * 100 + cents.parse::<i64>().unwrap();
+            match p["side"].as_str().unwrap() {
+                "debit" => balance += amount,
+                _ => balance -= amount,
+            }
+        }
+    }
+    balance
+}
+
+/// Both accounts' statements are imported: the first month books ordinary
+/// entries on each, so 1910 and 1920 are both bank accounts fed by the import.
+fn import_first_month_of_both_accounts(home: &std::path::Path) {
+    let current = [entry("REF-1102-FEE", "2026-11-02", "4.00")];
+    let file = write_export(home, "current-11.xml", &export("CUR-2026-11", &current));
+    let (code, _, err) = seal(
+        home,
+        &file,
+        &input_of(vec![transfer_assignment(
+            "REF-1102-FEE",
+            "1910",
+            "7690",
+            "4.00",
+        )]),
+    );
+    assert_eq!(code, 0, "{err}");
+    let interest = [Entry {
+        direction: "CRDT",
+        ..entry("REF-1130-INT", "2026-11-30", "1.00")
+    }];
+    let file = write_export(
+        home,
+        "savings-11.xml",
+        &export_for(IBAN_SAVINGS, "SAV-2026-11", &interest),
+    );
+    let (code, _, err) = seal(
+        home,
+        &file,
+        &input_of(vec![transfer_assignment(
+            "REF-1130-INT",
+            "1920",
+            "8000",
+            "1.00",
+        )]),
+    );
+    assert_eq!(code, 0, "{err}");
+}
+
+#[test]
+fn a_transfer_between_imported_accounts_books_each_leg_once_through_the_clearing_account() {
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    assert_eq!(run(home, &["init"], "").0, 0);
+    import_first_month_of_both_accounts(home);
+    assert_eq!(voucher_count(home), 2);
+
+    // 500.00 moves from the current account (1910) to savings (1920).
+    let out = [entry("REF-1210-OUT", "2026-12-10", "500.00")];
+    let file_current = write_export(home, "current-12.xml", &export("CUR-2026-12", &out));
+    let into = [Entry {
+        direction: "CRDT",
+        ..entry("REF-1210-IN", "2026-12-10", "500.00")
+    }];
+    let file_savings = write_export(
+        home,
+        "savings-12.xml",
+        &export_for(IBAN_SAVINGS, "SAV-2026-12", &into),
+    );
+
+    // Booked directly against the other imported account, the transfer would
+    // be booked again by the other statement: preview and seal refuse it.
+    let direct = input_of(vec![transfer_assignment(
+        "REF-1210-OUT",
+        "1910",
+        "1920",
+        "500.00",
+    )]);
+    let (code, _, stderr) = run(
+        home,
+        &[
+            "import",
+            "camt",
+            "seal",
+            "--file",
+            &file_current,
+            "--dry-run",
+        ],
+        &direct,
+    );
+    assert_eq!(code, 1, "{stderr}");
+    let err: Value = serde_json::from_str(&stderr).unwrap();
+    assert_eq!(err["error_code"], "CONTRA_IS_IMPORTED_BANK_ACCOUNT");
+    let (code, _, err) = seal(home, &file_current, &direct);
+    assert_eq!(code, 1);
+    assert_eq!(err["error_code"], "CONTRA_IS_IMPORTED_BANK_ACCOUNT");
+    let conflict = &err["details"]["conflicts"][0];
+    assert_eq!(
+        conflict["event_key"],
+        format!("bank-import:holvi:{IBAN}:REF-1210-OUT")
+    );
+    assert_eq!(
+        conflict["voucher_number"], 2,
+        "the voucher that shows 1920 is imported"
+    );
+    let message = err["message"].as_str().unwrap();
+    assert!(message.contains("clearing account"), "{message}");
+    assert_eq!(voucher_count(home), 2);
+
+    let direct_in = input_of(vec![transfer_assignment(
+        "REF-1210-IN",
+        "1920",
+        "1910",
+        "500.00",
+    )]);
+    let (code, _, err) = seal(home, &file_savings, &direct_in);
+    assert_eq!(code, 1);
+    assert_eq!(err["error_code"], "CONTRA_IS_IMPORTED_BANK_ACCOUNT");
+    assert_eq!(voucher_count(home), 2);
+
+    // Through the clearing account each statement books its own leg once.
+    let (code, out_sealed, err) = seal(
+        home,
+        &file_current,
+        &input_of(vec![transfer_assignment(
+            "REF-1210-OUT",
+            "1910",
+            "1730",
+            "500.00",
+        )]),
+    );
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(out_sealed["created_count"], 1);
+    let (code, in_sealed, err) = seal(
+        home,
+        &file_savings,
+        &input_of(vec![transfer_assignment(
+            "REF-1210-IN",
+            "1920",
+            "1730",
+            "500.00",
+        )]),
+    );
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(in_sealed["created_count"], 1);
+    assert_eq!(voucher_count(home), 4);
+    assert_eq!(account_balance(home, "1730"), 0);
+    assert_eq!(account_balance(home, "1910"), -50_400);
+    assert_eq!(account_balance(home, "1920"), 50_100);
+}
+
+#[test]
+fn a_transfer_booked_directly_before_the_other_account_was_imported_stops_its_import() {
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    assert_eq!(run(home, &["init"], "").0, 0);
+
+    // Only the current account is imported so far, so a direct contra to 1920
+    // is accepted as before: a company with one imported account sees no change.
+    let out = [entry("REF-1210-OUT", "2026-12-10", "500.00")];
+    let file_current = write_export(home, "current-12.xml", &export("CUR-2026-12", &out));
+    let direct = input_of(vec![transfer_assignment(
+        "REF-1210-OUT",
+        "1910",
+        "1920",
+        "500.00",
+    )]);
+    let (code, _, err) = seal(home, &file_current, &direct);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(voucher_count(home), 1);
+
+    // The savings statement's leg of the same transfer is already booked by #1.
+    let into = [Entry {
+        direction: "CRDT",
+        ..entry("REF-1210-IN", "2026-12-10", "500.00")
+    }];
+    let file_savings = write_export(
+        home,
+        "savings-12.xml",
+        &export_for(IBAN_SAVINGS, "SAV-2026-12", &into),
+    );
+    let through_clearing = transfer_assignment("REF-1210-IN", "1920", "1730", "500.00");
+    let (code, _, err) = seal(
+        home,
+        &file_savings,
+        &input_of(vec![through_clearing.clone()]),
+    );
+    assert_eq!(code, 1);
+    assert_eq!(err["error_code"], "BANK_ENTRY_POSSIBLY_BOOKED");
+    assert_eq!(err["details"]["conflicts"][0]["voucher_number"], 1);
+    assert!(
+        err["message"]
+            .as_str()
+            .unwrap()
+            .contains("correction voucher"),
+        "{err}"
+    );
+    assert_eq!(voucher_count(home), 1);
+
+    // The user moves #1's 1920 leg to the clearing account with a correction
+    // voucher and then books the savings leg against the clearing account.
+    let correction = json_string(&serde_json::json!({
+        "draft": {
+            "document_date": "2026-12-10",
+            "posting_date": "2026-12-10",
+            "description": "Korjaus tositteeseen 1: siirto siirtotilin kautta",
+            "postings": [
+                {"account": "1730", "amount": {"amount": "500.00", "currency": "EUR"}, "side": "debit"},
+                {"account": "1920", "amount": {"amount": "500.00", "currency": "EUR"}, "side": "credit"}
+            ]
+        },
+        "natural_key": "correction-of-1",
+    }));
+    let (code, _, stderr) = run(home, &["voucher", "seal"], &correction);
+    assert_eq!(code, 0, "{stderr}");
+    let mut ruled_out = through_clearing;
+    ruled_out["not_booked_by"] = serde_json::json!([1]);
+    let (code, sealed, err) = seal(home, &file_savings, &input_of(vec![ruled_out]));
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(sealed["created_count"], 1);
+    assert_eq!(account_balance(home, "1730"), 0);
+    assert_eq!(account_balance(home, "1920"), 50_000);
+
+    // The voucher sealed before 1920 was imported is untouched: a re-export of
+    // the current account's statement is a duplicate observation.
+    let again = write_export(home, "current-12-again.xml", &export("CUR-2026-12-B", &out));
+    let (code, replay, err) = seal(home, &again, &direct);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(replay["replayed_count"], 1);
+    assert_eq!(voucher_count(home), 3);
 }

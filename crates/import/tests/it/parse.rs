@@ -1314,3 +1314,49 @@ fn an_unbooked_entry_is_listed_unless_the_document_also_books_it() {
     assert_eq!(booked.transactions.len(), 1);
     assert!(booked.unbooked.is_empty());
 }
+
+/// The Ledger tells which account a voucher sealed by the import is the bank
+/// leg of from the voucher alone (`imported_bank_leg` in
+/// `crates/ledger/src/bank_event.rs`), to find the bank accounts whose
+/// statements are imported: without a VAT treatment the bank leg is the first
+/// posting and every contra leg is on the other side; with one, the
+/// expansion's contra account is the bank account. A projection that changes
+/// either shape must change that reading in the same commit.
+#[test]
+fn the_bank_leg_has_the_shape_the_ledger_reads_back() {
+    let stmt = parse_camt(SAMPLE).unwrap();
+    for txn in &stmt.transactions {
+        let mut split = assignment(&txn.bank_ref, "4000");
+        let half = (txn.amount.amount() / rust_decimal::Decimal::from(2)).round_dp(2);
+        let rest = txn.amount.amount() - half;
+        split.contra_postings = vec![
+            contra("4000", &half.to_string(), None),
+            contra("1730", &rest.to_string(), None),
+        ];
+        let draft = project_voucher(txn, &split, None).unwrap();
+        let (first, others) = draft.postings().split_first().unwrap();
+        assert_eq!(first.account.as_str(), "1910");
+        assert!(others.iter().all(|p| p.side != first.side));
+        assert!(draft.vat_expansions().is_empty());
+    }
+
+    let out = stmt
+        .transactions
+        .iter()
+        .find(|t| t.direction == Direction::Debit)
+        .unwrap();
+    for treatment in [
+        VatTreatment::DomesticInput {
+            rate_class: "domestic-standard".into(),
+        },
+        VatTreatment::ReverseCharge {
+            rate_class: "domestic-standard".into(),
+            scope: ReverseChargeScope::EuServices,
+        },
+        VatTreatment::NoVat,
+    ] {
+        let a = treated_with_amount(&out.bank_ref, "4020", &out.amount.amount_str(), treatment);
+        let draft = project_voucher(out, &a, None).unwrap();
+        assert_eq!(draft.vat_expansions()[0].contra_account().as_str(), "1910");
+    }
+}
