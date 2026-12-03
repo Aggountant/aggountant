@@ -101,6 +101,20 @@ so its rules are the ones whose violation produces silently wrong bookkeeping.
   the `bank_event`, so nothing can seal that key again; the voucher and its
   hash are untouched and `voucher verify` does not read `idempotency`. One
   voucher binds at most one event (`bank_event.voucher_number` is unique).
+- **An own-account transfer is booked once, one leg per statement.** An
+  account is an imported bank account when a voucher the import sealed has
+  its bank leg on it; nothing else records it, so the bank leg is read from
+  the voucher's shape (`imported_bank_leg`, pinned by a test in
+  `crates/import/tests/parse.rs`) and believed only on an asset account. A
+  new voucher whose contra posting is another imported bank account is
+  refused (`CONTRA_IS_IMPORTED_BANK_ACCOUNT`), because that account's own
+  statement books the leg too; the way out is a clearing account. An import
+  voucher of another account that posts the entry's amount on the entry's
+  bank account is a candidate like an outside voucher. Both checks apply only
+  to entries not yet booked, so a re-export of an earlier direct transfer is
+  still a duplicate observation. Letting one voucher stand for both legs
+  needs the schema change in
+  `issues/camt-transfer-between-imported-accounts/schema-plan.md`.
 
 ## Refusals
 

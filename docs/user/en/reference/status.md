@@ -62,6 +62,15 @@ instructions are in
   every receipt gets paid or that the same purchase has not also been
   recorded as an expense from the statement row. At the end of the month,
   check that the trade payables balance is only the sum of unpaid invoices.
+- A transfer between the company's own accounts is recorded through a
+  transfer account when the statements of both accounts are imported. The
+  chart of accounts has no dedicated transfer account, so 1730 Muut
+  lyhytaikaiset saamiset is used (`chart-dedicated-transfer-account`). The
+  program recognises an account as imported only after its first statement.
+  One voucher cannot stand for transactions on two statements, so a transfer
+  recorded directly against the other bank account is fixed with a correction
+  voucher (`bank-event-several-per-voucher`,
+  [Import a bank statement](../tasks/import-bank-statement.md#when-you-move-money-between-your-own-accounts)).
 
 ## Receipts and entries
 
