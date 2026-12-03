@@ -242,7 +242,7 @@ mod tests {
     fn disclosure_safe_renders_scalars() {
         // A compile-time allowlist: these types are DisclosureSafe. The PII newtypes
         // (Iban/FinnishPersonId) are NOT — putting one here would fail to compile, which
-        // is the leak barrier (`tests/boundary.rs` guards that structurally too).
+        // is the leak barrier (`tests/it/boundary.rs` guards that structurally too).
         let q = ConsultQuestion::new("t", "q")
             .with_fact("s", "text".to_string())
             .with_fact("n", 42i64);
