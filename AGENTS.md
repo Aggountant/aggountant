@@ -94,10 +94,12 @@ as the `ai-first-cli-canon` skill (`.claude/skills/`, `.codex/prompts/`). Those
 directories hold copies installed and owned by their tools (`project-canon`,
 `issuectl`); do not edit them by hand, since a reinstall overwrites the edit.
 
-**Gates.** `scripts/ci-local.sh` runs fmt, clippy, cargo-deny, and build plus
-test on both stable and the MSRV (1.89). GitHub Actions runs the same checks on
-pull requests and on pushes to `main`, but run the script yourself before you
-push: a red `main` blocks everyone who branches from it.
+**Gates.** `scripts/ci-local.sh` runs fmt, clippy, cargo-deny, the user-guide
+check, and build plus test on both stable and the MSRV (1.89). GitHub Actions
+runs the same checks on pull requests and on pushes to `main`, with build plus
+test on Linux (stable and MSRV) and macOS (stable), and reports them through one
+aggregate `ci` job, the only required status check. Run the script yourself
+before you push: a red `main` blocks everyone who branches from it.
 
 **Single user, v1.** aggountant is one trusted user or agent on one machine,
 one data home per company (decided 2026-08-06; `crates/AGENTS.md`).

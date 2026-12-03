@@ -43,3 +43,13 @@ docs_site: none
 - **Hosted CI and releases run only in `aggountant/aggountant`.** Jobs carry `if: github.repository == 'aggountant/aggountant'`, so a fork or a private mirror spends no Actions minutes; local gates run through `scripts/ci-local.sh`.
 - **A pushed tag publishes binaries.** cargo-dist's `release.yml` builds and attaches the three platform archives and the shell installer as soon as a `v*` tag reaches the public repository. A published GitHub Release can be deleted, but downloaded binaries cannot be recalled, so cut only from a green `main`.
 - **No crates.io until a library is stable.** The condition for publishing is a crate whose interface is meant for use outside aggountant and is stable enough to version on its own, such as an authority-interface client split out of the workspace. Then remove `publish = false` from that crate, add an explicit crates.io target here, and review crates.io permanence before the first upload.
+
+## Hosted CI
+`.github/workflows/ci.yml` and `.github/dependabot.yml` were edited by hand (issue `@ci-faster-runs`) because `shipshape` was not available. The contract has no dial for these choices, so a `/shipshape-ci` regeneration must carry them over from here, or the runs slow down again and pull requests stop being mergeable:
+- **One required check, `ci`.** An aggregate job `needs` every other job, runs with `if: always()`, and fails unless each succeeded. The ruleset "protect main" requires only this context; a regenerated workflow without it leaves the required check unreported and blocks every merge.
+- **Test matrix: Linux stable, Linux 1.89.0 (MSRV), macOS stable.** macOS with the MSRV is excluded: it added no coverage the other cells lack and waited longest for a runner.
+- **Caches are saved only from `main`** (`save-if: ${{ github.ref == 'refs/heads/main' }}` on every `Swatinem/rust-cache` step); pull requests restore them.
+- **Concurrency cancels superseded pull-request runs only.** On `main` the group is the commit SHA, so no `main` run is cancelled.
+- **The MSRV job uninstalls every other toolchain before `rust-cache`,** which hashes all installed toolchains into its key; the runner image's preinstalled stable otherwise changes the key.
+- **`CARGO_PROFILE_DEV_DEBUG: line-tables-only`** in the workflow env; `Cargo.toml` profiles stay as they are.
+- **Dependabot groups** all updates of an ecosystem into one weekly pull request.
