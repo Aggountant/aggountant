@@ -3,7 +3,7 @@
 //! wiring: primitive-per-command, `--json`, structured
 //! stdin, machine-readable error codes — and the `BROKER_NOT_CONFIGURED` guard.
 
-mod common;
+use crate::common;
 
 use std::process::{Command, Stdio};
 

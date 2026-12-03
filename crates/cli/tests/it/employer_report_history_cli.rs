@@ -1,7 +1,7 @@
 //! `file-wage employer-report import-transcript` and `missing` end to end. The
 //! YTJ `registration` command needs the network, so only its help is checked
 //! here; its logic is tested in the process crate behind a recorded seam.
-mod common;
+use crate::common;
 
 use aggountant_ledger::Ledger;
 use serde_json::{json, Value};

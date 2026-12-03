@@ -4,14 +4,14 @@
 //! voucher list/show contract; economic-event
 //! identity remains an agent/user judgment.
 
-mod common;
+use crate::common;
 
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
 use serde_json::{json, Value};
 
-const PREFLIGHT: &str = include_str!("fixtures/source-preflight.sh");
+const PREFLIGHT: &str = include_str!("../fixtures/source-preflight.sh");
 
 fn invoke(home: &Path, args: &[&str], stdin: &str) -> Output {
     let mut command = Command::new(env!("CARGO_BIN_EXE_aggountant"));

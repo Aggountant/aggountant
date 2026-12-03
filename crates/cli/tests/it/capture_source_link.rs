@@ -2,13 +2,13 @@
 //! All receipt content is fictional. The artifact byte read is deliberately a read-only
 //! check of the current IdentityCipher/layout, not a public retrieval API guarantee.
 
-mod common;
+use crate::common;
 
 use std::process::{Command, Output, Stdio};
 
 use serde_json::{json, Value};
 
-const CAPTURE_INPUT: &str = include_str!("fixtures/capture-input.json");
+const CAPTURE_INPUT: &str = include_str!("../fixtures/capture-input.json");
 const SOURCE_BYTES: &[u8] = b"%PDF-1.4\nFICTIONAL DOMESTIC SERVICE RECEIPT\nNET EUR 100.00\nVAT EUR 25.50\nTOTAL EUR 125.50\n";
 const CONSULT_SCRIPT: &str = r#"{"consult-llm":[{"status":200,"body":{"type":"final","advice":{"summary":"Apply the deterministic eligibility assessment to the fictional domestic fixture.","citations":["fictional policy fixture"]}}}]}"#;
 

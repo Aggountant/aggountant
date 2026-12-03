@@ -1,4 +1,4 @@
-mod common;
+use crate::common;
 
 use aggountant_domain::TaxCard;
 use aggountant_ledger::{EmployeeState, Ledger};

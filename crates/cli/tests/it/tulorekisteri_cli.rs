@@ -3,7 +3,7 @@
 //! every unmet requirement with an owner, the employer_report block written by
 //! its own command survives, and `explain` knows TULOREKISTERI_NOT_READY.
 
-mod common;
+use crate::common;
 
 use std::path::Path;
 use std::process::{Command, Stdio};

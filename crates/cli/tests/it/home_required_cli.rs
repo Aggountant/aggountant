@@ -6,7 +6,7 @@
 //! same fallback run from inside a home, a mistyped `--home`, and a bare
 //! `.aggountant` marker.
 
-mod common;
+use crate::common;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};

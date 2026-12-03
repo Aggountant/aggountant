@@ -2,7 +2,7 @@
 //! `chart list` → `voucher draft` → `voucher validate` → `artifact attach` →
 //! `voucher seal` → `voucher verify`, all with `--json`.
 
-mod common;
+use crate::common;
 
 use std::process::{Command, Stdio};
 

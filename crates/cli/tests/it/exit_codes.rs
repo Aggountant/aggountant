@@ -1,6 +1,6 @@
 //! Canon §2 exit-code contract across the complete clap command surface.
 
-mod common;
+use crate::common;
 
 use std::process::{Command, Output, Stdio};
 

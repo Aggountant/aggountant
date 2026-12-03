@@ -1,7 +1,7 @@
 //! `aggountant claimant`: the claimant register for expense claims, and the
 //! guarantee that a company without claims sees nothing of it.
 
-mod common;
+use crate::common;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};

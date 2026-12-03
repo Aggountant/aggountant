@@ -2,7 +2,7 @@
 //! offline in a fresh home are fed their own printed example. That the other
 //! stdin commands parse theirs is checked by the unit tests in `input_help.rs`.
 
-mod common;
+use crate::common;
 
 use std::path::Path;
 use std::process::{Command, Output, Stdio};

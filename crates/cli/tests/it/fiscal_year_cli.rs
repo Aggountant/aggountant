@@ -3,7 +3,7 @@
 //! reports year to date and records opening balances; the 18-month rule; and a home
 //! written by the `main` binary before fiscal-year definitions keeps working.
 
-mod common;
+use crate::common;
 
 use std::path::Path;
 use std::process::{Command, Stdio};
