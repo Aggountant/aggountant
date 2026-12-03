@@ -31,6 +31,21 @@ While the version is 0.x, a minor version bump may contain breaking changes.
   this one cannot read, so do not go back to an older build after sealing
   one.
 
+- **Export the books as an hledger journal.** `aggountant export journal
+  --period 2026-03` (a month or `YYYY-Qn` quarter) or `--fiscal-year 2026`
+  writes the sealed vouchers of the range as a plain text accounting journal:
+  one transaction per voucher, ordered by voucher number, with the voucher
+  number as its code, account number and name, exact EUR amounts, the VAT
+  code as a posting tag and the voucher's chain hash as a transaction tag. A
+  range that starts after its fiscal year opens with one "Avaavat
+  saldot" transaction, so the file's balances equal `report statements` for
+  the range's last month. Sealed vouchers only; the command writes nothing to
+  the company home, refuses unless the chain verifies, prints to stdout or a
+  new `--output` file, and `--json` carries the journal and counts. A quarter
+  across a fiscal-year boundary is refused with
+  `EXPORT_RANGE_SPANS_FISCAL_YEARS`. Guide: "Vie kirjanpito hledgeriin" /
+  "Export the books to hledger". No store migration.
+
 - **Bank import: the payment reference (viitenumero).** `import camt parse`
   and the `import camt seal --dry-run` preview now show each transaction's
   structured creditor reference (`creditor_reference`, from

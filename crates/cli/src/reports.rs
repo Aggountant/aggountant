@@ -77,7 +77,7 @@ impl ReportFormat {
     }
 }
 
-fn write_new(path: &Path, bytes: &[u8]) -> Result<(), CliError> {
+pub(crate) fn write_new(path: &Path, bytes: &[u8]) -> Result<(), CliError> {
     let mut file = OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -103,21 +103,22 @@ fn write_new(path: &Path, bytes: &[u8]) -> Result<(), CliError> {
     })
 }
 
-/// The report's only `PERIOD_NOT_SEALED` is the ledger's opening-balance gate:
-/// a month of a fiscal year whose predecessor is not sealed yet. Users meet it
-/// every January, so the refusal says why and what lifts it, in front of the
-/// ledger's own reason.
-fn opening_not_sealed(period: &PeriodId, reason: &str) -> CliError {
+/// The report's (and the journal export's) only `PERIOD_NOT_SEALED` is the
+/// ledger's opening-balance gate: a month of a fiscal year whose predecessor is
+/// not sealed yet. Users meet it every January, so the refusal says why and what
+/// lifts it, in front of the ledger's own reason. `what` names the command and
+/// its range.
+pub(crate) fn opening_not_sealed(what: &str, reason: &str) -> CliError {
     CliError::user(
         "PERIOD_NOT_SEALED",
         format!(
-            "PERIOD_NOT_SEALED: report statements for {period} needs its fiscal year's opening \
+            "PERIOD_NOT_SEALED: {what} needs its fiscal year's opening \
              balances, and they exist only once the previous fiscal year is sealed by its \
              year-end close ({reason}). Way out: finish the previous year's `close-year` run \
              (its last approval, ApproveStatements, seals the year and cannot be undone), then \
              make the report again. Nothing is wrong with the books meanwhile: the new year's \
              months can still be recorded, closed with `close-period` and their VAT filed; \
-             only this report waits."
+             only this output waits."
         ),
     )
 }
@@ -189,7 +190,9 @@ pub(crate) fn run(cmd: &ReportCmd, home: &Path, json: bool) -> Result<Value, Cli
                     },
                 )
                 .map_err(|error| match error {
-                    LedgerError::PeriodNotSealed(reason) => opening_not_sealed(&period, &reason),
+                    LedgerError::PeriodNotSealed(reason) => {
+                        opening_not_sealed(&format!("report statements for {period}"), &reason)
+                    }
                     other => other.into(),
                 })?;
             let bytes = match format {
