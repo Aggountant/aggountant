@@ -1,9 +1,10 @@
 ---
 created: 2026-11-10
-updated: 2026-11-21
+updated: 2026-12-03
 type: feature
-status: deferred
+status: wontfix
 priority: normal
+closed: 2026-12-03
 ---
 
 # Import Finvoice e-invoices into vouchers
@@ -17,3 +18,7 @@ Import received and sent Finvoice e-invoices (XML) as voucher intents through th
 ### 2026-11-21T18:50:30Z · @conductor
 
 Deferred by the product owner (2026-11-21) until a user actually receives e-invoices and would benefit from importing them.
+
+### 2026-12-03T19:02:39Z · @conductor
+
+Product owner 2026-12-03: closed. Reopen when a production company can get its received e-invoices as Finvoice XML.

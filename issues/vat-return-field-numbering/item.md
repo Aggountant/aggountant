@@ -1,14 +1,17 @@
 ---
 created: 2026-11-27
-updated: 2026-11-27
+updated: 2026-12-03
 type: bug
-status: untriaged
-priority: normal
+status: open
+priority: high
 provenance: other
 provenance_detail: agent finding while implementing vat-zero-rated-sales-fields
 source_ref: taskfleet:01m8f29v4frryht7478xt5rc4y/finding:vat-field-numbering
 originating_run: 01m8f29v4frryht7478xt5rc4y
 originating_run_kind: spinoff
+lane: vat-filing
+lane_seq: 6
+collision: [crates/domain/src/vat/filing.rs]
 ---
 
 # VAT return field labels 310-317 are not the Tax Administration's VSRALVKV codes
@@ -52,3 +55,9 @@ manual-filing view.
 
 https://www.vero.fi/en/About-us/it_developer/data-format-specifications/specifications__return_for_selfassessed/
 (VSRALVKV PDF, section 7 "List of the data content").
+
+## Decisions
+
+### 2026-12-03T19:02:23Z · @conductor
+
+Product owner 2026-12-03: accepted as recommended (wrong field numbers on the manual-filing path are a silent wrong figure in an authority return). Decide the serialized-key compatibility in the slice.
