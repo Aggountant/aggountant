@@ -122,6 +122,42 @@ A company that moves to statement import links its earlier hand-recorded
 bank transactions this way the first time it imports a statement that
 contains them.
 
+### When you move money between your own accounts
+
+When the company has two bank accounts and you import the statements of
+both, the same transfer appears on both: going out on one and coming in on
+the other. Each statement therefore records only its own side of the
+transfer, and the two sides meet on a transfer account. The chart of
+accounts has no dedicated transfer account, so account 1730 Muut
+lyhytaikaiset saamiset (other short-term receivables) is used as the
+transfer account. For example, when 500.00 € is moved from the current
+account 1910 to the savings account 1920:
+
+- the current account's statement records the outgoing transfer: 1730
+  debit, 1910 credit,
+- the savings account's statement records the incoming transfer: 1920
+  debit, 1730 credit.
+
+Once both statements are imported, the transfer's entries on the transfer
+account cancel out. Account 1730 can hold other receivables too, so look at
+the transfer's own rows: if they leave a balance, the other account's
+statement has not been imported yet or the transfer was recorded wrongly.
+
+The program refuses a transfer recorded directly against another bank
+account whose statements are imported (`CONTRA_IS_IMPORTED_BANK_ACCOUNT`),
+because that account's statement records the same money again. A bank
+account counts as imported once at least one voucher has been sealed for it
+from a statement. If the company imports the statements of only one account,
+nothing changes.
+
+If a transfer was recorded directly against the other bank account before
+that account's statements were imported, the other account's statement stops
+at the transfer (`BANK_ENTRY_POSSIBLY_BOOKED`) and names the earlier voucher.
+The agent corrects the earlier voucher with a correction voucher that moves
+its row for that bank account to the transfer account, records the incoming
+transfer against the transfer account, and marks that the earlier voucher
+does not record this transaction.
+
 ### When the statement has no transactions
 
 If the statement has balances but not a single transaction the bank has
@@ -202,6 +238,12 @@ All the limitations of statement import are on the page
   import may already record a new transaction on the statement. Nothing was
   sealed. The agent asks you whether the voucher records the transaction, as
   [When bank transactions were recorded by hand before](#when-bank-transactions-were-recorded-by-hand-before)
+  describes.
+- `CONTRA_IS_IMPORTED_BANK_ACCOUNT` means a transfer between the company's
+  own accounts was recorded directly against another bank account whose
+  statements are imported. Nothing was sealed. The agent records the
+  transfer through the transfer account, as
+  [When you move money between your own accounts](#when-you-move-money-between-your-own-accounts)
   describes.
 - `BANK_VOUCHER_MISMATCH` means a transaction was linked to a voucher that
   does not record it: its bank row has a different account, amount, side or

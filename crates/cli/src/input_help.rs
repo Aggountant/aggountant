@@ -450,6 +450,8 @@ pub(crate) const IMPORT_CAMT_SEAL: &str = r#"INPUT (JSON on stdin)
   Each assignment:
     bank_ref         required. The entry's bank_ref from `parse`.
     bank_account     required. The ledger account of the bank leg, e.g. 1910.
+                     The same for every assignment and binding of a statement
+                     (INVALID_ASSIGNMENT otherwise).
     contra_postings  required, non-empty list of {account, amount, vat_code?}.
                      Amounts are gross and sum exactly to the entry's amount.
                      vat_code is optional and only a zero-rate code is accepted.
@@ -522,6 +524,9 @@ TRANSACTIONS ALREADY IN THE BOOKS
     BANK_VOUCHER_MISMATCH          a binding's voucher does not book the entry,
                                    is bound to another transaction, or the
                                    transaction is bound to another voucher.
+    CONTRA_IS_IMPORTED_BANK_ACCOUNT  a new entry's contra posting is another
+                                   bank account whose statements are imported
+                                   (below).
   Outputs and conflict details carry new_voucher_count,
   duplicate_observation_count, bound_count, conflict_count and
   backfilled_count (vouchers sealed by an earlier release whose identity was
@@ -547,6 +552,21 @@ VOUCHERS SEALED OUTSIDE THE IMPORT
   payments). If it books another entry too, reverse that part of it with a
   correction voucher before the import books the entry, then list it in
   not_booked_by.
+
+TRANSFERS BETWEEN IMPORTED ACCOUNTS
+  A ledger account is an imported bank account once a voucher the import
+  sealed has its bank leg on it. A transfer between two such accounts appears
+  on both statements, and each statement books only its own leg: assign both
+  entries against one clearing account (1730 in the bundled chart), which
+  nets to zero once both are imported. A contra posting on the other imported
+  account would book the transfer twice and stops the batch with
+  CONTRA_IS_IMPORTED_BANK_ACCOUNT; details.conflicts names a voucher that
+  shows the account is imported. A voucher the import sealed for another
+  account that already posts this entry's amount on this entry's side of
+  its bank_account (a transfer booked directly before both accounts were
+  imported) stops it with BANK_ENTRY_POSSIBLY_BOOKED; it cannot be bound, so
+  move its leg to the clearing account with a correction voucher, assign the
+  entry against the clearing account and list the voucher in not_booked_by.
 
 PREVIEW AND APPROVAL
   --dry-run prepares and validates every voucher exactly as the seal would

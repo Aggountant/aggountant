@@ -27,6 +27,15 @@
 //! bank's dates. A candidate stops the batch until the user binds the
 //! transaction to it or states that it does not book the transaction. A false
 //! stop costs a look; a missed one books the money twice.
+//!
+//! An own-account transfer between two bank accounts whose statements are both
+//! imported has one bank event on each statement, and each statement's import
+//! books its own leg. A new voucher whose contra posting is the other bank
+//! account would book the other leg as well, so it is refused
+//! ([`BankEventConflictCode::ContraIsImportedBankAccount`]); the transfer goes
+//! through a clearing account instead. A voucher the import sealed for another
+//! account's statement that already books the transaction directly is a
+//! candidate like a voucher sealed outside the import.
 
 use serde::Serialize;
 
@@ -62,6 +71,9 @@ pub enum BankEventConflictCode {
     /// matching bank leg), is bound to another transaction, or the transaction
     /// is bound to another voucher.
     BankVoucherMismatch,
+    /// A contra posting of the new voucher is on a bank account whose own
+    /// statements are imported, so that account's import books the leg too.
+    ContraIsImportedBankAccount,
 }
 
 impl BankEventConflictCode {
@@ -72,6 +84,7 @@ impl BankEventConflictCode {
             Self::SourceIdentityUnknown => "SOURCE_IDENTITY_UNKNOWN",
             Self::BankEntryPossiblyBooked => "BANK_ENTRY_POSSIBLY_BOOKED",
             Self::BankVoucherMismatch => "BANK_VOUCHER_MISMATCH",
+            Self::ContraIsImportedBankAccount => "CONTRA_IS_IMPORTED_BANK_ACCOUNT",
         }
     }
 }
@@ -453,17 +466,18 @@ impl Ledger {
         };
 
         // Conflicts found before the store resolves the batch, by entry index:
-        // a voucher outside the import that may already book a new entry, and a
-        // binding whose voucher does not book its entry.
+        // a voucher that may already book a new entry, a new entry whose contra
+        // posting is another imported bank account, and a binding whose voucher
+        // does not book its entry.
         let mut early_conflicts: Vec<(usize, BankEventConflict)> = Vec::new();
-        let unbound = if batch
+        let candidates = if batch
             .entries
             .iter()
             .any(|e| matches!(e.booking, BankEventBooking::New { .. }))
         {
-            self.unbound_vouchers(batch)?
+            self.candidate_vouchers(batch)?
         } else {
-            Vec::new()
+            CandidateVouchers::default()
         };
         let mut requests = Vec::with_capacity(batch.entries.len());
         let mut warnings = Vec::with_capacity(batch.entries.len());
@@ -584,11 +598,23 @@ impl Ledger {
                 bind,
             });
             request_hashes.push(request_hash);
+            // A transaction already booked seals nothing: its voucher, however
+            // it was booked, stays as it is.
             if !booked {
-                if let BankEventBooking::New { not_booked_by, .. } = &entry.booking {
+                if let BankEventBooking::New {
+                    draft,
+                    not_booked_by,
+                } = &entry.booking
+                {
                     early_conflicts.extend(
-                        possible_bookings(batch, entry, not_booked_by, &unbound)
+                        imported_account_contras(entry, draft, &candidates.imported_accounts)
                             .into_iter()
+                            .chain(possible_bookings(
+                                batch,
+                                entry,
+                                not_booked_by,
+                                &candidates.vouchers,
+                            ))
                             .map(|conflict| (index, conflict)),
                     );
                 }
@@ -758,55 +784,181 @@ impl Ledger {
         })
     }
 
-    /// Every voucher not sealed under the import's own key prefix, decoded,
-    /// with the number of bank events bound to it, once per batch.
-    fn unbound_vouchers(&self, batch: &BankBatch<'_>) -> Result<Vec<OutsideVoucher>, LedgerError> {
-        self.fiscal
-            .vouchers_with_bank_event_count()?
+    /// Every voucher a new entry is checked against, decoded once per batch:
+    /// each voucher not sealed under the import's own key prefix, and each one
+    /// sealed under it whose bank leg can be told, which also makes its bank
+    /// leg's account an imported bank account. A bank account is an asset (or,
+    /// for a credit or overdraft account, a liability), so a bank leg read on
+    /// any other kind of account is not believed.
+    fn candidate_vouchers(&self, batch: &BankBatch<'_>) -> Result<CandidateVouchers, LedgerError> {
+        use aggountant_model::AccountKind;
+        let balance_sheet: std::collections::BTreeSet<AccountId> = self
+            .masterdata
+            .list_accounts()?
             .into_iter()
-            .filter(|(stored, _)| {
-                !stored
-                    .provenance
-                    .natural_key
-                    .starts_with(batch.event_key_prefix)
-            })
-            .map(|(stored, bound)| {
-                let body = aggountant_wire::decode_voucher_body(&stored.canonical)?;
-                Ok(OutsideVoucher {
-                    stored,
-                    body,
-                    bound,
-                })
-            })
-            .collect()
+            .filter(|a| matches!(a.kind, AccountKind::Asset | AccountKind::Liability))
+            .map(|a| a.id)
+            .collect();
+        let mut candidates = CandidateVouchers::default();
+        for (stored, bound) in self.fiscal.vouchers_with_bank_event_count()? {
+            let body = aggountant_wire::decode_voucher_body(&stored.canonical)?;
+            let imported_bank_account = if stored
+                .provenance
+                .natural_key
+                .starts_with(batch.event_key_prefix)
+            {
+                let Some(account) = imported_bank_leg(&body).filter(|a| balance_sheet.contains(a))
+                else {
+                    continue;
+                };
+                // Vouchers come in number order, so the last one is kept.
+                candidates
+                    .imported_accounts
+                    .insert(account.clone(), stored.number);
+                Some(account)
+            } else {
+                None
+            };
+            candidates.vouchers.push(CandidateVoucher {
+                stored,
+                body,
+                bound,
+                imported_bank_account,
+            });
+        }
+        Ok(candidates)
     }
 }
 
-/// A voucher sealed outside the import, with how many bank events are bound
-/// to it (at most one: `bank_event.voucher_number` is unique).
-struct OutsideVoucher {
+#[derive(Default)]
+struct CandidateVouchers {
+    vouchers: Vec<CandidateVoucher>,
+    /// Each ledger account a voucher sealed by the import books its bank leg
+    /// on, with the latest such voucher: the bank accounts whose statements
+    /// are imported in this home.
+    imported_accounts: std::collections::BTreeMap<AccountId, u64>,
+}
+
+/// A voucher a new entry may already be booked by, with how many bank events
+/// are bound to it (at most one: `bank_event.voucher_number` is unique).
+struct CandidateVoucher {
     stored: StoredVoucher,
     body: VoucherBody,
     bound: usize,
+    /// The account of the bank leg, for a voucher the import sealed; `None`
+    /// for a voucher sealed outside the import.
+    imported_bank_account: Option<AccountId>,
 }
 
-/// Vouchers sealed outside the import that may already book `entry`, as one
-/// conflict each. A voucher bound to another bank transaction (in the books or
-/// by this batch) stays a candidate: one voucher can book several payments, and
-/// which of its postings a binding stands for is not recorded, so no count of
-/// postings against bindings can tell that it has none left. Vouchers the user
-/// has ruled out are not candidates.
+/// The account of the bank leg of a voucher the import sealed. The import
+/// builds such a voucher in one of two shapes (`aggountant_import::project_voucher`,
+/// whose tests pin both): with a VAT treatment, the expansion's contra account
+/// is the bank account; without one, the bank leg is the first posting and
+/// every contra posting is on the other side. A voucher of neither shape is not
+/// guessed at (`None`).
+fn imported_bank_leg(body: &VoucherBody) -> Option<AccountId> {
+    if let Some(expansion) = body.vat_expansions().first() {
+        return Some(expansion.contra_account().clone());
+    }
+    let (first, rest) = body.postings().split_first()?;
+    rest.iter()
+        .all(|p| p.side != first.side)
+        .then(|| first.account.clone())
+}
+
+/// A conflict for each account a new voucher posts a contra leg on that is a
+/// bank account whose statements the import books: that account's statement
+/// carries its own leg of the transfer, so booking the leg here too would book
+/// the transfer twice. The entry's own bank account is not a contra.
+fn imported_account_contras(
+    entry: &BankEventEntry,
+    draft: &VoucherDraft,
+    imported_accounts: &std::collections::BTreeMap<AccountId, u64>,
+) -> Vec<BankEventConflict> {
+    let own = &entry.facts.bank_account;
+    let mut seen = Vec::new();
+    let mut conflicts = Vec::new();
+    for posting in draft.postings() {
+        let account = &posting.account;
+        if account == own || seen.contains(&account) {
+            continue;
+        }
+        let Some(&number) = imported_accounts.get(account) else {
+            continue;
+        };
+        seen.push(account);
+        conflicts.push(BankEventConflict {
+            event_key: entry.event_key.clone(),
+            error_code: BankEventConflictCode::ContraIsImportedBankAccount.as_str(),
+            code: BankEventConflictCode::ContraIsImportedBankAccount,
+            voucher_number: number,
+            evidence: None,
+            message: format!(
+                "bank transaction {:?} posts its contra leg to account {account}, which is a \
+                 bank account whose own statements are imported (voucher #{number} was sealed \
+                 from one of them). The statement of {account} books its own leg of this \
+                 transfer, so booking it here too would book the transfer twice. Book an \
+                 own-account transfer through a clearing account: this entry against the \
+                 clearing account (for example 1730), and the matching entry of {account}'s \
+                 statement against the same clearing account, so that each statement books \
+                 only its own leg and the clearing account nets to zero",
+                entry.event_key
+            ),
+        });
+    }
+    conflicts
+}
+
+/// Vouchers that may already book `entry`, as one conflict each. A voucher
+/// bound to another bank transaction (in the books or by this batch) stays a
+/// candidate: one voucher can book several payments, and which of its postings
+/// a binding stands for is not recorded, so no count of postings against
+/// bindings can tell that it has none left. A voucher the import sealed for
+/// another bank account's statement is a candidate when it posts the entry's
+/// amount on the entry's side of the entry's bank account: an own-account
+/// transfer booked directly between the two accounts. Vouchers the user has
+/// ruled out are not candidates.
 fn possible_bookings(
     batch: &BankBatch<'_>,
     entry: &BankEventEntry,
     not_booked_by: &[u64],
-    vouchers: &[OutsideVoucher],
+    vouchers: &[CandidateVoucher],
 ) -> Vec<BankEventConflict> {
     let facts = &entry.facts;
     let mut conflicts = Vec::new();
     for voucher in vouchers {
         let number = voucher.stored.number;
         if not_booked_by.contains(&number) {
+            continue;
+        }
+        if let Some(account) = &voucher.imported_bank_account {
+            // A voucher sealed from the entry's own account's statements books
+            // the transaction its own key names, never this one.
+            if account == &facts.bank_account || !facts.booked_by(&voucher.body) {
+                continue;
+            }
+            conflicts.push(BankEventConflict {
+                event_key: entry.event_key.clone(),
+                error_code: BankEventConflictCode::BankEntryPossiblyBooked.as_str(),
+                code: BankEventConflictCode::BankEntryPossiblyBooked,
+                voucher_number: number,
+                evidence: Some(CandidateEvidence::AccountAmountDate),
+                message: format!(
+                    "bank transaction {:?} may already be booked by voucher #{number}, which \
+                     the bank import sealed from the statement of account {account}: it posts \
+                     {} (dated within {DATE_TOLERANCE_DAYS} days), so it looks like an \
+                     own-account transfer booked directly between the two accounts. A voucher \
+                     sealed by the import books only its own statement's transaction and cannot \
+                     be bound to this one. If #{number} books this transaction too, move its \
+                     {} leg to a clearing account (for example 1730) with a correction voucher \
+                     that refers to #{number}, assign this entry against the same clearing \
+                     account, and list {number} in the assignment's not_booked_by. If it does \
+                     not, list {number} in not_booked_by",
+                    entry.event_key,
+                    facts.describe(),
+                    facts.bank_account
+                ),
+            });
             continue;
         }
         let bound = voucher.bound > 0
@@ -902,6 +1054,10 @@ fn entry_conflict(
         BankEventConflictCode::BankEntryPossiblyBooked => {
             format!("bank transaction {event_key:?} may already be booked by voucher #{number}")
         }
+        BankEventConflictCode::ContraIsImportedBankAccount => format!(
+            "bank transaction {event_key:?} posts a contra leg to a bank account whose \
+             statements are imported (voucher #{number})"
+        ),
     };
     BankEventConflict {
         event_key: event_key.to_string(),

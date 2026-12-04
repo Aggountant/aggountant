@@ -113,6 +113,36 @@ Tiliotteiden tuontiin siirtyvä yritys liittää aiemmin käsin kirjatut
 pankkitapahtumansa näin ensimmäisellä kerralla, kun se tuo niitä sisältävän
 tiliotteen.
 
+### Kun siirrät rahaa omien tilien välillä
+
+Kun yrityksellä on kaksi pankkitiliä ja tuot kummankin tiliotteet, sama
+siirto näkyy molemmilla: lähtevänä toisella ja saapuvana toisella. Kumpikin
+tiliote kirjaa siksi vain oman puolensa siirrosta, ja puolet kohtaavat
+siirtotilillä. Tilikartassa ei ole omaa siirtotiliä, joten siirtotilinä
+käytetään tiliä 1730 Muut lyhytaikaiset saamiset. Esimerkiksi kun 500,00 €
+siirretään käyttötililtä 1910 säästötilille 1920:
+
+- käyttötilin tiliote kirjaa lähtevän siirron: 1730 debet, 1910 kredit,
+- säästötilin tiliote kirjaa saapuvan siirron: 1920 debet, 1730 kredit.
+
+Kun molemmat tiliotteet on tuotu, siirron kirjaukset siirtotilillä kumoavat
+toisensa. Tilillä 1730 voi olla muitakin saamisia, joten katso siirron omat
+rivit: jos niistä jää saldoa, toisen tilin tiliote on vielä tuomatta tai
+siirto on kirjattu väärin.
+
+Ohjelma ei hyväksy siirtoa, joka kirjataan suoraan toiselle pankkitilille,
+jonka tiliotteita tuodaan (`CONTRA_IS_IMPORTED_BANK_ACCOUNT`), koska sen
+tiliote kirjaa saman rahan uudelleen. Pankkitili lasketaan tuoduksi, kun
+sille on sinetöity ainakin yksi tosite tiliotteelta. Jos yritys tuo vain
+yhden tilin tiliotteita, mikään ei muutu.
+
+Jos siirto kirjattiin suoraan toiselle pankkitilille ennen kuin sen tilin
+tiliotteita alettiin tuoda, toisen tilin tiliote pysähtyy siirron kohdalla
+(`BANK_ENTRY_POSSIBLY_BOOKED`) ja nimeää aiemman tositteen. Agentti korjaa
+aiemman tositteen korjaustositteella, joka siirtää sen pankkitilin rivin
+siirtotilille, kirjaa saapuvan siirron siirtotiliä vastaan ja merkitsee, ettei
+aiempi tosite kirjaa tätä tapahtumaa.
+
 ### Kun tiliotteella ei ole tapahtumia
 
 Jos tiliotteella on saldot mutta ei yhtään pankin vahvistamaa tapahtumaa,
@@ -190,6 +220,12 @@ Tiliotteen tuonnin kaikki rajoitukset ovat sivulla
   tapahtuman. Mitään ei sinetöity. Agentti kysyy sinulta, kirjaako tosite
   tapahtuman, kuten
   [Kun pankkitapahtumia on kirjattu aiemmin käsin](#kun-pankkitapahtumia-on-kirjattu-aiemmin-käsin)
+  kertoo.
+- `CONTRA_IS_IMPORTED_BANK_ACCOUNT` tarkoittaa, että siirto omien tilien
+  välillä kirjattiin suoraan toiselle pankkitilille, jonka tiliotteita
+  tuodaan. Mitään ei sinetöity. Agentti kirjaa siirron siirtotilin kautta,
+  kuten
+  [Kun siirrät rahaa omien tilien välillä](#kun-siirrät-rahaa-omien-tilien-välillä)
   kertoo.
 - `BANK_VOUCHER_MISMATCH` tarkoittaa, että tapahtuma liitettiin tositteeseen,
   joka ei kirjaa sitä: sen pankkirivin tili, summa, puoli tai päivä on eri,

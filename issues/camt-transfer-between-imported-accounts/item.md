@@ -2,7 +2,7 @@
 created: 2026-11-23
 updated: 2026-12-03
 type: bug
-status: open
+status: fixed
 priority: normal
 provenance: ai-review
 source_ref: taskfleet:01m84vp4m5465em0twa01qgnc0/review-finding:transfer-two-imported-accounts
@@ -17,6 +17,13 @@ labels:
 lane: bank-import
 lane_seq: 50
 collision: [crates/import, crates/ledger/src/bank_event.rs, skills/capture-receipt]
+closed: 2026-12-03
+closed_by: worker
+commits:
+- hash: 3d5a861
+  summary: refuse a transfer contra on another imported bank account
+- hash: 8a2e81a
+  summary: believe a liability bank leg, one bank_account per statement
 ---
 
 # camt import books an own-account transfer twice when both accounts' statements are imported
@@ -69,3 +76,9 @@ pre-existing, not introduced by that change.
 ### 2026-12-03T19:02:23Z · @conductor
 
 Product owner 2026-12-03: accepted. Do the narrow fix (skill steers own-account transfers through a clearing account; the import stops or warns when a contra posting hits another imported bank account), and in the same work design the schema change that lets one voucher stand for several bank events (which posting each event stands for). The schema change is a decision to bring to the product owner before it is built: it is a one-way fiscal migration.
+
+## Resolution
+
+### 2026-12-03T19:44:00Z · @worker
+
+Narrow fix built (CONTRA_IS_IMPORTED_BANK_ACCOUNT, cross-account import candidates, one bank_account per statement, clearing route via 1730 in skill and guide); schema change designed in schema-plan.md, decision tracked as bank-event-several-per-voucher. See result.md.
