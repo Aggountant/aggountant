@@ -33,5 +33,5 @@ serde_json = { workspace = true }
 [dev-dependencies]
 tempfile = "3"
 # Rewinds a test home's personal-data store to an older schema version.
-rusqlite = { version = "0.41", features = ["bundled", "fallible_uint"] }
+rusqlite = { version = "0.43", features = ["bundled", "fallible_uint"] }
 aggountant-vero-vat-api-mock = { path = "../vero-vat-api-mock" }
