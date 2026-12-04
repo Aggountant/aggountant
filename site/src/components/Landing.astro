@@ -6,6 +6,8 @@
 import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
 import ManifestoSheet from './ManifestoSheet.astro';
 import DemoFrame from './DemoFrame.astro';
+// The month demo's length and chapters, read from the live file (public/demo/kuukausi.html).
+import kuukausi from './demo-kuukausi.json';
 
 interface Props {
   lang: 'fi' | 'en';
@@ -209,7 +211,7 @@ const voucher = `
       <div class="agg-no">§ 2</div>
       <h2 id="agg-month">{text.monthTitle}</h2>
       {Astro.props.lang === 'fi' && (
-          <DemoFrame src="/demo/kuukausi.html" poster="/demo/kuukausi-poster.webp" alt={text.video.label} duration={52.8} caption={text.video.caption} />
+          <DemoFrame src="/demo/kuukausi.html" poster="/demo/kuukausi-poster.webp" alt={text.video.label} duration={kuukausi.duration} chapters={kuukausi.chapters} caption={text.video.caption} />
       )}
       <ol class="agg-journal">
         {text.steps.map(([when, who, title, body, fig, sub]) => (

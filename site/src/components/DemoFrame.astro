@@ -11,13 +11,16 @@ interface Props {
   alt: string;
   duration: number;
   caption: string;
+  // The scene's chapters (its SEGMENTS in the live file), for the bar under
+  // the video: it is the contents before play and a seek bar during.
+  chapters?: { label: string; start: number; end: number }[];
 }
-const { src, poster, alt, duration, caption } = Astro.props;
+const { src, poster, alt, duration, caption, chapters } = Astro.props;
 const n = Math.round(duration);
 const len = `${Math.floor(n / 60)}:${String(n % 60).padStart(2, '0')}`;
 ---
 
-<figure class="demo agg-demo" data-demo={src} data-dur={duration}>
+<figure class="demo agg-demo" data-demo={src} data-dur={duration} data-chapters={chapters ? JSON.stringify(chapters) : undefined}>
   <div class="demo-box" data-state="idle">
     <img class="demo-poster" src={poster} width="1920" height="1080" decoding="async" alt={alt} />
     <div class="demo-hit" aria-hidden="true"></div>
@@ -30,6 +33,12 @@ const len = `${Math.floor(n / 60)}:${String(n % 60).padStart(2, '0')}`;
       <button type="button" class="demo-btn demo-fs" aria-label="Koko näyttö"><svg class="demo-i-fs" viewBox="0 0 40 40" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 17v-4h4M27 17v-4h-4M13 23v4h4M27 23v4h-4"/></svg><svg class="demo-i-fs-exit" viewBox="0 0 40 40" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 13v4h-4M23 13v4h4M17 27v-4h-4M23 27v-4h4"/></svg></button>
     </div>
   </div>
+  {chapters && (
+    <div class="demo-chapters" hidden>
+      <div class="demo-track" role="slider" tabindex="0" aria-valuemin="0"><div class="demo-tip"></div></div>
+      <div class="demo-meta"><span class="demo-now"></span><span class="demo-dur"></span></div>
+    </div>
+  )}
   <figcaption>{caption}</figcaption>
 </figure>
 
@@ -93,6 +102,23 @@ const len = `${Math.floor(n / 60)}:${String(n % 60).padStart(2, '0')}`;
 .demo-box[data-fs] .demo-btn { width: 48px; height: 48px; }
 .demo-box[data-fs] .demo-big-i { width: 96px; height: 96px; }
 .demo figcaption { margin-top: 10px; font-size: 13.5px; color: var(--demo-ink-2, #3a453c); }
+/* The chapter bar under the box: one segment per chapter, the chapter and
+   time below. It is the video's contents before play and a seek bar during. */
+.demo-chapters { margin-top: 10px; font-size: 13px; }
+.demo-chapters[hidden] { display: none; }
+.demo-track { position: relative; display: flex; gap: 3px; align-items: center; height: 22px; cursor: pointer; touch-action: none; }
+.demo-track:focus-visible { outline: 2px solid var(--demo-accent, #2c6e3f); outline-offset: 2px; border-radius: 3px; }
+.demo-seg { position: relative; height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--demo-ink, #17201a) 16%, transparent); overflow: hidden; transition: height 150ms cubic-bezier(.23, 1, .32, 1); }
+.demo-seg i { position: absolute; inset: 0; transform-origin: 0 50%; transform: scaleX(var(--f, 0)); background: var(--demo-accent, #2c6e3f); }
+.demo-seg.hover, .demo-track.drag .demo-seg { height: 8px; }
+.demo-tip { position: absolute; bottom: calc(100% + 4px); translate: -50% 0; padding: 4px 9px; border-radius: 7px; background: var(--demo-ink, #17201a); color: #fff; font-size: 12px; white-space: nowrap; pointer-events: none; opacity: 0; transition: opacity 120ms ease-out; z-index: 3; }
+.demo-tip b { font-weight: 600; }
+.demo-tip span { margin-left: 6px; opacity: .65; font-variant-numeric: tabular-nums; }
+.demo-tip.on { opacity: 1; }
+.demo-meta { display: flex; justify-content: space-between; color: var(--demo-ink-2, #3a453c); }
+.demo-meta span, .demo-meta .demo-now span { font-variant-numeric: tabular-nums; }
+.demo-meta b { color: var(--demo-ink, #17201a); font-weight: 600; }
+@media (prefers-reduced-motion: reduce) { .demo-seg, .demo-tip { transition: none; } }
 @media (max-width: 640px) { .demo-btn { width: 34px; height: 34px; } .demo-corner { right: 8px; bottom: 8px; } }
 @media (prefers-reduced-motion: reduce) {
   .demo-box *, .demo-box *::before { transition: none !important; }
@@ -137,19 +163,22 @@ const canFs = () => !!(document.fullscreenEnabled ?? document.webkitFullscreenEn
 const fsElement = () => document.fullscreenElement || document.webkitFullscreenElement || null;
 const demos = [...document.querySelectorAll('[data-demo], [data-demo-srcdoc]')].map((fig) => {
   const box = fig.querySelector('.demo-box'), big = box.querySelector('.demo-big'), toggle = box.querySelector('.demo-toggle'), fsBtn = box.querySelector('.demo-fs');
-  const d = { fig, box, frame: null, playing: false, want: false };
-  const send = (m) => d.frame?.contentWindow?.postMessage({ scenecast: m }, '*');
+  const d = { fig, box, frame: null, playing: false, want: false, t: 0, duration: +fig.dataset.dur || 0, chapters: [], segs: [] };
+  const send = (m, extra) => d.frame?.contentWindow?.postMessage({ scenecast: m, ...extra }, '*');
   d.show = () => {
     box.dataset.state = d.playing ? 'playing' : d.frame ? 'paused' : 'idle';
     toggle.setAttribute('aria-label', d.playing ? 'Keskeytä demo' : 'Toista demo');
   };
-  d.play = () => {
+  // at: start from that moment (a chapter picked before or during play).
+  d.play = (at) => {
     for (const o of demos) if (o !== d && o.want) o.pause();
     d.want = true;
-    if (d.frame) return send('play');
+    if (d.frame) { if (at != null) send('seek', { t: at }); return send('play'); }
     const f = (d.frame = document.createElement('iframe'));
     f.className = 'demo-frame'; if (fig.dataset.demoSrcdoc) f.srcdoc = JSON.parse(document.getElementById(fig.dataset.demoSrcdoc).textContent); else f.src = fig.dataset.demo; f.title = box.querySelector('.demo-poster').alt; f.setAttribute('sandbox', 'allow-scripts'); f.tabIndex = -1;
     f.addEventListener('load', () => {
+      if (d.bar) send('follow');
+      if (at != null) send('seek', { t: at });
       send(d.want ? 'play' : 'pause');
       setTimeout(d.reveal, 4000); // a scene that never answers still shows
     }, { once: true });
@@ -170,7 +199,109 @@ const demos = [...document.querySelectorAll('[data-demo], [data-demo-srcdoc]')].
     const r = fsElement() === box ? (document.exitFullscreen || document.webkitExitFullscreen).call(document) : (box.requestFullscreen || box.webkitRequestFullscreen).call(box);
     r?.catch?.(() => {}); // refused: the frame stays in the page
   };
-  d.answer = (data) => { d.playing = !!data.playing; box.dataset.t = String(+data.t || 0); if (data.duration) box.dataset.duration = String(+data.duration); d.show(); d.reveal(); };
+  d.answer = (data) => {
+    d.playing = !!data.playing; d.t = +data.t || 0; box.dataset.t = String(d.t);
+    if (data.duration) { d.duration = +data.duration; box.dataset.duration = String(d.duration); }
+    if (d.bar && Array.isArray(data.chapters) && !d.chapters.length) d.build(data.chapters);
+    d.show(); d.reveal(); d.progress();
+  };
+
+  // ---------- The chapter bar under the box ----------
+  // One segment per chapter, as wide as the chapter is long; the label and
+  // time under it. It shows before play too, as the video's contents: picking
+  // a chapter starts the demo there. Chapters come from data-chapters (so the
+  // bar is there before the scene loads) or from the scene's first state.
+  d.bar = fig.querySelector('.demo-chapters');
+  const track = d.bar?.querySelector('.demo-track'), tip = d.bar?.querySelector('.demo-tip');
+  const clock = (s) => { const n = Math.max(0, Math.floor(s)); return `${Math.floor(n / 60)}:${String(n % 60).padStart(2, '0')}`; };
+  const chapterAt = (t) => d.chapters.findLast((c) => t >= c.start) || d.chapters[0];
+  let shown = '';
+  d.build = (list) => {
+    d.chapters = list.filter((c) => c.end > c.start);
+    if (!d.chapters.length) return;
+    d.duration ||= d.chapters.at(-1).end;
+    d.segs = d.chapters.map((c) => {
+      const el = document.createElement('div');
+      el.className = 'demo-seg'; el.style.flex = String(c.end - c.start);
+      el.append(document.createElement('i'));
+      track.insertBefore(el, tip);
+      return el;
+    });
+    track.setAttribute('aria-valuemax', String(Math.round(d.duration)));
+    d.bar.hidden = false;
+    d.progress();
+  };
+  d.progress = () => {
+    if (!d.segs.length) return;
+    d.segs.forEach((el, i) => {
+      const c = d.chapters[i], f = Math.min(1, Math.max(0, (d.t - c.start) / (c.end - c.start))).toFixed(4);
+      if (el.firstChild.dataset.f !== f) { el.firstChild.dataset.f = f; el.firstChild.style.setProperty('--f', f); }
+    });
+    const c = chapterAt(d.t), now = clock(d.t), key = c.label + now;
+    if (key === shown) return;
+    shown = key;
+    d.bar.querySelector('.demo-now').innerHTML = `<b></b> · <span>${now}</span>`;
+    d.bar.querySelector('.demo-now b').textContent = c.label;
+    d.bar.querySelector('.demo-dur').textContent = clock(d.duration);
+    track.setAttribute('aria-valuenow', String(Math.round(d.t)));
+    track.setAttribute('aria-valuetext', `${c.label}, ${now}`);
+  };
+  d.seek = (t) => {
+    t = Math.min(Math.max(0, t), Math.max(0, d.duration - 0.05));
+    d.t = t; d.progress();
+    if (d.frame) send('seek', { t });
+  };
+  // The segments sit apart, so x picks a segment, then a time within it.
+  const trackTime = (e) => {
+    let i = d.segs.findIndex((el) => e.clientX <= el.getBoundingClientRect().right);
+    if (i < 0) i = d.segs.length - 1;
+    const r = d.segs[i].getBoundingClientRect(), c = d.chapters[i];
+    return c.start + Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)) * (c.end - c.start);
+  };
+  const hover = (e) => {
+    d.segs.forEach((el) => el.classList.remove('hover'));
+    if (!e || !d.segs.length || e.pointerType === 'touch') { tip.classList.remove('on'); return; }
+    const t = trackTime(e), c = chapterAt(t);
+    d.segs[d.chapters.indexOf(c)].classList.add('hover');
+    tip.innerHTML = '<b></b><span></span>';
+    tip.firstChild.textContent = c.label; tip.lastChild.textContent = clock(t);
+    tip.style.left = `${e.clientX - track.getBoundingClientRect().left}px`;
+    tip.classList.add('on');
+  };
+  if (d.bar) {
+    let scrub = null;
+    track.setAttribute('aria-label', 'Demon kohta');
+    track.addEventListener('pointermove', (e) => { hover(e); if (scrub) d.seek(trackTime(e)); });
+    track.addEventListener('pointerleave', () => hover(null));
+    track.addEventListener('pointerdown', (e) => {
+      if (!d.segs.length) return;
+      e.preventDefault();
+      const t = trackTime(e);
+      // Before the scene exists a pick starts it there.
+      if (!d.frame) { big.hidden = true; d.t = t; d.play(t); toggle.focus({ preventScroll: true }); return; }
+      scrub = { resume: d.want };
+      track.setPointerCapture(e.pointerId);
+      track.classList.add('drag');
+      send('pause');
+      d.seek(t);
+    });
+    const end = () => {
+      if (!scrub) return;
+      track.classList.remove('drag');
+      if (scrub.resume) d.play(); else send('state');
+      scrub = null;
+    };
+    track.addEventListener('pointerup', end);
+    track.addEventListener('pointercancel', end);
+    track.addEventListener('keydown', (e) => {
+      const dt = e.key === 'ArrowLeft' ? -5 : e.key === 'ArrowRight' ? 5 : 0;
+      if (!dt || !d.segs.length) return;
+      e.preventDefault();
+      if (!d.frame) { big.hidden = true; d.play(Math.max(0, d.t + dt)); return; }
+      d.seek(d.t + dt);
+    });
+    try { if (fig.dataset.chapters) d.build(JSON.parse(fig.dataset.chapters)); } catch { /* the scene's state brings them */ }
+  }
   if (!canFs()) fsBtn.hidden = true;
   big.hidden = false;
   big.addEventListener('click', () => {
@@ -185,6 +316,7 @@ const demos = [...document.querySelectorAll('[data-demo], [data-demo-srcdoc]')].
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     if (e.target.closest('button') && (e.key === ' ' || e.key === 'Enter')) return;
     if (e.key === 'k' || e.key === 'K' || e.key === ' ') { e.preventDefault(); d.toggle(); }
+    else if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && d.frame) { e.preventDefault(); d.seek(d.t + (e.key === 'ArrowLeft' ? -5 : 5)); }
     else if ((e.key === 'f' || e.key === 'F') && canFs()) { e.preventDefault(); d.fs(); }
   });
   d.show();
