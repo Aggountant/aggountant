@@ -109,8 +109,8 @@ echo "$out"
 
 # 7. VAT figures.
 vat="$(agj file-vat preview --period 2026-03)"
-expect "field 307" "$(jq -r '.filing_fields["307"].amount' <<<"$vat")" "31.50"
-expect "field 308" "$(jq -r '.filing_fields["308"].amount' <<<"$vat")" "-31.50"
+expect "field 307" "$(jq -r '.return_fields[] | select(.code == "307") | .amount.amount' <<<"$vat")" "31.50"
+expect "field 308" "$(jq -r '.return_fields[] | select(.code == "308") | .amount.amount' <<<"$vat")" "-31.50"
 expect "payment" "$(jq -r '.payment_amount' <<<"$vat")" "0.00"
 ag file-vat preview --period 2026-03
 echo "practice-month: ok"

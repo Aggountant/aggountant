@@ -85,7 +85,7 @@ with.
    and waits for your approval. Nothing has been sent yet.
 
 4. **Check and approve.** The agent shows the company, the month, the due
-   date, the numbered fields, the net amount and the amount to pay. Check that
+   date, the return's fields, the net amount and the amount to pay. Check that
    the fields are the same as in the preview and that the month is right. The
    approval covers exactly the content the agent showed.
 

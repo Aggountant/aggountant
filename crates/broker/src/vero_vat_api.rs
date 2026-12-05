@@ -1,6 +1,6 @@
 //! Narrow ADR-9 adapter for Vero SelfAssessedTaxes VAT operations.
 //!
-//! This module owns the sole numbered-field projection, the three response
+//! This module owns the sole return-field projection, the three response
 //! schemas, and the TLS/mTLS HTTP boundary. It is intentionally not a general
 //! Vero SDK.
 
@@ -155,7 +155,7 @@ impl FileVatReturn {
     }
 }
 
-/// Project sealed, numbered fields exactly once into FileVATReturn/v2.
+/// Project the return fields exactly once into FileVATReturn/v2, by element name.
 pub fn project_file_vat_return(
     period: &PeriodId,
     fields: &VatReturnFields,
@@ -165,7 +165,7 @@ pub fn project_file_vat_return(
 ) -> Result<FileVatReturn, AdapterError> {
     let mut details = Map::new();
     for (field, money) in fields.iter() {
-        if field == VatReturnField::Field308 {
+        if field == VatReturnField::TaxPayable {
             continue;
         }
         let (group, name) = api_field(field);
@@ -201,35 +201,35 @@ pub fn project_file_vat_return(
 fn api_field(field: VatReturnField) -> (&'static str, &'static str) {
     use VatReturnField::*;
     match field {
-        Field301 => ("VATOnDomesticSalesByTaxRate", "HighVATRate"),
-        Field302 => ("VATOnDomesticSalesByTaxRate", "MediumVATRate"),
-        Field303 => ("VATOnDomesticSalesByTaxRate", "LowVATRate"),
-        Field305 => ("VATOnPurchasesAndImports", "GoodsFromEUMemberStates"),
-        Field306 => ("VATOnPurchasesAndImports", "ServicesFromEUMemberStates"),
-        Field307 => ("", "DeductibleVAT"),
-        Field308 => unreachable!("field 308 is local-only"),
-        Field309 => ("SalesPurchasesImports", "ZeroVATRateTurnover"),
-        Field310 => ("SalesPurchasesImports", "SalesOfGoodsToEUMemberStates"),
-        Field311 => ("SalesPurchasesImports", "SalesOfServicesToEUMemberStates"),
-        Field312 => (
+        DomesticSalesTaxStandard => ("VATOnDomesticSalesByTaxRate", "HighVATRate"),
+        DomesticSalesTaxReduced1 => ("VATOnDomesticSalesByTaxRate", "MediumVATRate"),
+        DomesticSalesTaxReduced2 => ("VATOnDomesticSalesByTaxRate", "LowVATRate"),
+        EuGoodsPurchaseTax => ("VATOnPurchasesAndImports", "GoodsFromEUMemberStates"),
+        EuServicesPurchaseTax => ("VATOnPurchasesAndImports", "ServicesFromEUMemberStates"),
+        DeductibleTax => ("", "DeductibleVAT"),
+        TaxPayable => unreachable!("field 308 is local-only"),
+        ZeroRatedTurnover => ("SalesPurchasesImports", "ZeroVATRateTurnover"),
+        EuGoodsSales => ("SalesPurchasesImports", "SalesOfGoodsToEUMemberStates"),
+        EuServicesSales => ("SalesPurchasesImports", "SalesOfServicesToEUMemberStates"),
+        EuGoodsPurchases => (
             "SalesPurchasesImports",
             "PurchasesOfGoodsFromEUMemberStates",
         ),
-        Field313 => (
+        EuServicesPurchases => (
             "SalesPurchasesImports",
             "PurchasesOfServicesFromEUMemberStates",
         ),
-        Field314 => ("SalesPurchasesImports", "ImportsOfGoodsFromOutsideEU"),
-        Field315 => ("VATOnPurchasesAndImports", "ImportOfGoodsOutsideEU"),
-        Field316 => (
+        NonEuGoodsImports => ("SalesPurchasesImports", "ImportsOfGoodsFromOutsideEU"),
+        NonEuGoodsImportTax => ("VATOnPurchasesAndImports", "ImportOfGoodsOutsideEU"),
+        ConstructionScrapSales => (
             "SalesPurchasesImports",
             "SalesOfConstructionServicesAndScrapMetal",
         ),
-        Field317 => (
+        ConstructionScrapPurchases => (
             "SalesPurchasesImports",
             "PurchasesOfConstructionServicesAndScrapMetal",
         ),
-        Field318 => (
+        ConstructionScrapPurchaseTax => (
             "VATOnPurchasesAndImports",
             "ConstructionServicesAndScrapMetal",
         ),
@@ -238,18 +238,30 @@ fn api_field(field: VatReturnField) -> (&'static str, &'static str) {
 
 fn validate_cross_fields(fields: &VatReturnFields) -> Result<(), AdapterError> {
     for (tax, base) in [
-        (VatReturnField::Field305, VatReturnField::Field312),
-        (VatReturnField::Field306, VatReturnField::Field313),
-        (VatReturnField::Field315, VatReturnField::Field314),
-        (VatReturnField::Field318, VatReturnField::Field317),
+        (
+            VatReturnField::EuGoodsPurchaseTax,
+            VatReturnField::EuGoodsPurchases,
+        ),
+        (
+            VatReturnField::EuServicesPurchaseTax,
+            VatReturnField::EuServicesPurchases,
+        ),
+        (
+            VatReturnField::NonEuGoodsImportTax,
+            VatReturnField::NonEuGoodsImports,
+        ),
+        (
+            VatReturnField::ConstructionScrapPurchaseTax,
+            VatReturnField::ConstructionScrapPurchases,
+        ),
     ] {
         if fields.get(tax).is_some() && fields.get(base).is_none() {
             return Err(AdapterError::Rejected {
                 code: "VERO_VAT_CROSS_FIELD".into(),
                 message: format!(
                     "VAT return fields {} and {} must be reported together",
-                    tax.number(),
-                    base.number()
+                    tax.code(),
+                    base.code()
                 ),
             });
         }
@@ -379,9 +391,9 @@ pub struct VatValueDifference {
     /// The FileVATReturn/v2 request path, such as
     /// `VATOnDomesticSalesByTaxRate.HighVATRate`.
     pub field: String,
-    /// The VAT return field number (301 to 318) when the path is one aggountant
-    /// sends.
-    pub return_field: Option<u16>,
+    /// The field's VSRALVKV code ([`VatReturnField::code`]) when the path is
+    /// one aggountant sends.
+    pub code: Option<String>,
     pub approved: Value,
     pub authority: Value,
 }
@@ -389,8 +401,8 @@ pub struct VatValueDifference {
 impl VatValueDifference {
     /// `301 VATOnDomesticSalesByTaxRate.HighVATRate: approved 255, authority 0`.
     pub fn describe(&self) -> String {
-        let field = match self.return_field {
-            Some(number) => format!("{number} {}", self.field),
+        let field = match &self.code {
+            Some(code) => format!("{code} {}", self.field),
             None => self.field.clone(),
         };
         format!(
@@ -478,7 +490,7 @@ impl FiledVatReturn {
             (_, other) => {
                 differences.push(VatValueDifference {
                     field: "VATDetails".into(),
-                    return_field: None,
+                    code: None,
                     approved: other.clone().unwrap_or(Value::Null),
                     authority: Value::Null,
                 });
@@ -495,7 +507,7 @@ impl FiledVatReturn {
             ) else {
                 differences.push(VatValueDifference {
                     field: request_group.into(),
-                    return_field: None,
+                    code: None,
                     approved: approved.cloned().unwrap_or(Value::Null),
                     authority: authority.cloned().unwrap_or(Value::Null),
                 });
@@ -505,7 +517,7 @@ impl FiledVatReturn {
                 compare_amount(
                     &mut differences,
                     format!("{request_group}.{name}"),
-                    return_field_number(request_group, name),
+                    return_field_code(request_group, name),
                     Some(value),
                     authority.get(name),
                 );
@@ -515,7 +527,7 @@ impl FiledVatReturn {
                     unapproved_value(
                         &mut differences,
                         format!("{request_group}.{name}"),
-                        return_field_number(request_group, name),
+                        return_field_code(request_group, name),
                         value,
                     );
                 }
@@ -529,7 +541,7 @@ impl FiledVatReturn {
                 compare_amount(
                     &mut differences,
                     "DeductibleVAT".into(),
-                    return_field_number("", "DeductibleVAT"),
+                    return_field_code("", "DeductibleVAT"),
                     details.get("DeductibleVAT"),
                     tax.get("DeductibleVAT"),
                 );
@@ -544,7 +556,7 @@ impl FiledVatReturn {
             }
             None => differences.push(VatValueDifference {
                 field: "DeductibleVAT".into(),
-                return_field: return_field_number("", "DeductibleVAT"),
+                code: return_field_code("", "DeductibleVAT"),
                 approved: details.get("DeductibleVAT").cloned().unwrap_or(Value::Null),
                 authority: self.values["DeductibleTax"].clone(),
             }),
@@ -559,7 +571,7 @@ impl FiledVatReturn {
             if !ANSWER_KEYS_READ.contains(&name.as_str()) && holds_amount(value) {
                 differences.push(VatValueDifference {
                     field: name.clone(),
-                    return_field: None,
+                    code: None,
                     approved: Value::Null,
                     authority: value.clone(),
                 });
@@ -574,7 +586,7 @@ impl FiledVatReturn {
             if !known && carries_value(value) {
                 differences.push(VatValueDifference {
                     field: name.clone(),
-                    return_field: None,
+                    code: None,
                     approved: value.clone(),
                     authority: Value::Null,
                 });
@@ -600,7 +612,7 @@ fn group_object<'a>(
 fn compare_amount(
     differences: &mut Vec<VatValueDifference>,
     field: String,
-    return_field: Option<u16>,
+    code: Option<String>,
     approved: Option<&Value>,
     authority: Option<&Value>,
 ) {
@@ -614,7 +626,7 @@ fn compare_amount(
     }
     differences.push(VatValueDifference {
         field,
-        return_field,
+        code,
         approved: shown(approved, &left),
         authority: shown(authority, &right),
     });
@@ -625,11 +637,11 @@ fn compare_amount(
 fn unapproved_value(
     differences: &mut Vec<VatValueDifference>,
     field: String,
-    return_field: Option<u16>,
+    code: Option<String>,
     value: &Value,
 ) {
     if carries_value(value) {
-        compare_amount(differences, field, return_field, None, Some(value));
+        compare_amount(differences, field, code, None, Some(value));
     }
 }
 
@@ -672,14 +684,14 @@ fn amount_json(amount: Decimal) -> Value {
     Number::from_str(&text).map_or(Value::String(text), Value::Number)
 }
 
-/// The VAT return field number of a request path aggountant sends.
-fn return_field_number(group: &str, name: &str) -> Option<u16> {
+/// The VSRALVKV code of the field behind a request path aggountant sends.
+fn return_field_code(group: &str, name: &str) -> Option<String> {
     VatReturnField::ALL
         .iter()
         .copied()
-        .filter(|field| *field != VatReturnField::Field308)
+        .filter(|field| *field != VatReturnField::TaxPayable)
         .find(|field| api_field(*field) == (group, name))
-        .map(VatReturnField::number)
+        .map(|field| field.code().to_string())
 }
 
 #[derive(Clone)]
@@ -1339,14 +1351,62 @@ mod tests {
         assert!(!value.to_string().contains("308"));
     }
 
+    /// The FileVATReturn/v2 bytes for a return with every field, each with its
+    /// own amount, pinned byte for byte. The request files by element name, so
+    /// relabelling or renumbering fields for display must never change it; the
+    /// approval gate binds the hash of exactly these bytes.
+    #[test]
+    fn every_field_projects_to_the_same_bytes_as_before() {
+        let amounts = [
+            (VatReturnField::DomesticSalesTaxStandard, "1.01"),
+            (VatReturnField::DomesticSalesTaxReduced1, "2.02"),
+            (VatReturnField::DomesticSalesTaxReduced2, "3.03"),
+            (VatReturnField::EuGoodsPurchaseTax, "4.04"),
+            (VatReturnField::EuServicesPurchaseTax, "5.05"),
+            (VatReturnField::DeductibleTax, "6.06"),
+            (VatReturnField::TaxPayable, "7.07"),
+            (VatReturnField::ZeroRatedTurnover, "8.08"),
+            (VatReturnField::EuGoodsSales, "9.09"),
+            (VatReturnField::EuServicesSales, "10.10"),
+            (VatReturnField::EuGoodsPurchases, "11.11"),
+            (VatReturnField::EuServicesPurchases, "12.12"),
+            (VatReturnField::NonEuGoodsImports, "13.13"),
+            (VatReturnField::NonEuGoodsImportTax, "14.14"),
+            (VatReturnField::ConstructionScrapSales, "15.15"),
+            (VatReturnField::ConstructionScrapPurchases, "16.16"),
+            (VatReturnField::ConstructionScrapPurchaseTax, "17.17"),
+        ];
+        let mut fields = VatReturnFields::new();
+        for (field, amount) in amounts {
+            fields.try_insert(field, eur(amount)).unwrap();
+        }
+        let request = project_file_vat_return(
+            &PeriodId::parse("2026-10").unwrap(),
+            &fields,
+            &BusinessId::parse("1234567-1").unwrap(),
+            &FilingContactName::parse("Esimerkki Oy").unwrap(),
+            &FilingContactPhone::parse("+358401234567").unwrap(),
+        )
+        .unwrap();
+        let bytes = String::from_utf8(request.bytes().unwrap()).unwrap();
+        assert_eq!(
+            bytes,
+            concat!(
+                r#"{"BusinessId":"1234567-1","FilingPeriod":"2026-10-31","ContactDetails":{"FullName":"Esimerkki Oy","PhoneNumber":"+358401234567"},"NoActivity":false,"V"#,
+                r#"ATDetails":{"DeductibleVAT":6.06,"SalesPurchasesImports":{"ImportsOfGoodsFromOutsideEU":13.13,"PurchasesOfConstructionServicesAndScrapMetal":16.16,"PurchasesOfGoodsFromEUMemberStates":11.11,"PurchasesOfServicesFromEUMemberStates":12.12,"SalesOfConstr"#,
+                r#"uctionServicesAndScrapMetal":15.15,"SalesOfGoodsToEUMemberStates":9.09,"SalesOfServicesToEUMemberStates":10.10,"ZeroVATRateTurnover":8.08},"VATOnDomesticSalesByTaxRate":{"HighVATRate":1.01,"LowVATRate":3.03,"MediumVATRate":2.02},"VATOnPurchasesAndImports":{"ConstructionServicesAndScrapMetal":17.17,"GoodsFromEUMemberStates":4.04,"ImportOfGoodsOutsideEU":14.14,"ServicesFromEUMemberStates":5.05}},"ReplacementReturn":false}"#,
+            )
+        );
+    }
+
     #[test]
     fn projection_omits_308_and_requires_bases_for_purchase_vat() {
         let mut fields = VatReturnFields::new();
         fields
-            .try_insert(VatReturnField::Field307, eur("12.00"))
+            .try_insert(VatReturnField::DeductibleTax, eur("12.00"))
             .unwrap();
         fields
-            .try_insert(VatReturnField::Field308, eur("-12.00"))
+            .try_insert(VatReturnField::TaxPayable, eur("-12.00"))
             .unwrap();
         let request = project_file_vat_return(
             &PeriodId::parse("2026-07").unwrap(),
@@ -1362,7 +1422,7 @@ mod tests {
         assert!(!json.to_string().contains("308"));
 
         fields
-            .try_insert(VatReturnField::Field315, eur("1.00"))
+            .try_insert(VatReturnField::NonEuGoodsImportTax, eur("1.00"))
             .unwrap();
         assert!(project_file_vat_return(
             &PeriodId::parse("2026-07").unwrap(),
@@ -1375,7 +1435,7 @@ mod tests {
 
         let mut base_only = VatReturnFields::new();
         base_only
-            .try_insert(VatReturnField::Field314, eur("1.00"))
+            .try_insert(VatReturnField::NonEuGoodsImports, eur("1.00"))
             .unwrap();
         assert!(project_file_vat_return(
             &PeriodId::parse("2026-07").unwrap(),
@@ -1392,13 +1452,13 @@ mod tests {
     fn october_request() -> FileVatReturn {
         let mut fields = VatReturnFields::new();
         fields
-            .try_insert(VatReturnField::Field301, eur("255.00"))
+            .try_insert(VatReturnField::DomesticSalesTaxStandard, eur("255.00"))
             .unwrap();
         fields
-            .try_insert(VatReturnField::Field307, eur("102.00"))
+            .try_insert(VatReturnField::DeductibleTax, eur("102.00"))
             .unwrap();
         fields
-            .try_insert(VatReturnField::Field308, eur("153.00"))
+            .try_insert(VatReturnField::TaxPayable, eur("153.00"))
             .unwrap();
         project_file_vat_return(
             &PeriodId::parse("2026-10").unwrap(),
@@ -1516,13 +1576,13 @@ mod tests {
             vec![
                 VatValueDifference {
                     field: "VATOnDomesticSalesByTaxRate.HighVATRate".into(),
-                    return_field: Some(301),
+                    code: Some("301".into()),
                     approved: json!(255),
                     authority: json!(250),
                 },
                 VatValueDifference {
                     field: "VATOnPurchasesAndImports.GoodsFromEUMemberStates".into(),
-                    return_field: Some(305),
+                    code: Some("305".into()),
                     approved: json!(0),
                     authority: json!(12.5),
                 },
@@ -1545,7 +1605,7 @@ mod tests {
             differences(deduction),
             vec![VatValueDifference {
                 field: "DeductibleVAT".into(),
-                return_field: Some(307),
+                code: Some("307".into()),
                 approved: json!(102),
                 authority: json!(0),
             }]
@@ -1561,7 +1621,7 @@ mod tests {
             differences(extra),
             vec![VatValueDifference {
                 field: "SalesPurchasesImports.SalesOfSomethingNew".into(),
-                return_field: None,
+                code: None,
                 approved: json!(0),
                 authority: json!(40),
             }]

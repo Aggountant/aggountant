@@ -30,7 +30,7 @@ use aggountant_broker::{
     GetVatPeriodsResponse, RemoteOutcome, VatReplacementReason, VatValueDifference,
     SVC_PANKKI_MAKSU, SVC_VERO_FILED_VAT_RETURN, SVC_VERO_FILE_VAT_RETURN, SVC_VERO_VAT_PERIODS,
 };
-use aggountant_domain::{compute_derived_vat_filing, PolicySet, VatFiling};
+use aggountant_domain::{compute_derived_vat_filing, PolicySet, VatFiling, VatReturnFields};
 use aggountant_ledger::{
     Ledger, ManualVatFilingEvidence, PeriodState, PeriodView, VatFilingEvidence, VatFilingRecord,
 };
@@ -127,6 +127,8 @@ struct FileVatState {
     period: String,
     policy_set: String,
     voucher_source_fingerprint: String,
+    /// The approved fields in their stored form
+    /// ([`VatReturnFields::to_stored_value`]), which earlier builds wrote too.
     filing_fields: serde_json::Value,
     sales_vat: String,
     purchase_vat: String,
@@ -230,9 +232,10 @@ const REPLACEMENT_PAYMENT_NOTE: &str =
      force. This Run does not pay: check the tax account in OmaVero for the amount due or \
      refunded, and pay a difference separately.";
 
-/// Read-only offline filing view. The numbered fields are the same Domain projection
-/// used by direct Vero filing; this type adds only operator-facing instructions, which
-/// name both filing routes because the preview does not evaluate Vero.fi readiness.
+/// Read-only offline filing view. The return fields are the same Domain projection
+/// used by direct Vero filing, shown by their VSRALVKV codes and OmaVero labels; this
+/// type adds only operator-facing instructions, which name both filing routes because
+/// the preview does not evaluate Vero.fi readiness.
 #[derive(Debug, Clone, Serialize)]
 pub struct OfflineVatPreview {
     pub period: String,
@@ -243,7 +246,10 @@ pub struct OfflineVatPreview {
     /// so an open or closing period's preview is for checking, not for filing.
     /// Whether the figures themselves need action first is in `attention`.
     pub fileable: bool,
-    pub filing_fields: aggountant_domain::VatReturnFields,
+    /// The return's fields in form order, each with its VSRALVKV `code`, its
+    /// OmaVero labels and its amount.
+    #[serde(serialize_with = "VatReturnFields::serialize_rows")]
+    pub return_fields: VatReturnFields,
     pub sales_vat: String,
     pub purchase_vat: String,
     pub net_vat: String,
@@ -414,7 +420,7 @@ impl ProcessEngine {
                 "A replacement changes the tax by the difference to the return in force; check the tax account in OmaVero for what is due or refunded.",
             ),
             PeriodState::Sealed => (
-                "Two routes; this preview is offline and did not check which one is available. Direct filing through the Vero.fi API: when `aggountant vero-fi status` reports ready, start the filing with `file-vat start` using these figures and approve it at the `ApproveFiling` gate (`file-vat approve-filing`). Manual filing otherwise: enter these numbered fields in OmaVero (or send an Ilmoitin.fi file you prepared yourself; aggountant does not create one) and record it with `file-vat complete-manual`.",
+                "Two routes; this preview is offline and did not check which one is available. Direct filing through the Vero.fi API: when `aggountant vero-fi status` reports ready, start the filing with `file-vat start` using these figures and approve it at the `ApproveFiling` gate (`file-vat approve-filing`). Manual filing otherwise: enter `return_fields` in OmaVero by their labels (or send an Ilmoitin.fi file you prepared yourself, in which each `code` is the field's data-element code; aggountant does not create one) and record it with `file-vat complete-manual`.",
                 pay_first_return.as_str(),
             ),
             PeriodState::Open => (
@@ -430,7 +436,7 @@ impl ProcessEngine {
             period: period.to_string(),
             period_state,
             fileable,
-            filing_fields: filing.fields,
+            return_fields: filing.fields,
             sales_vat: filing.sales_vat.amount_str(),
             purchase_vat: filing.purchase_vat.amount_str(),
             net_vat: filing.net_vat.amount_str(),
@@ -823,8 +829,7 @@ impl ProcessEngine {
                     period: input.period.to_string(),
                     policy_set: policy_set.id.clone(),
                     voucher_source_fingerprint: verified.voucher_source_fingerprint,
-                    filing_fields: serde_json::to_value(&filing.fields)
-                        .map_err(|e| ProcessError::Store(e.to_string()))?,
+                    filing_fields: filing.fields.to_stored_value(),
                     sales_vat: filing.sales_vat.amount_str(),
                     purchase_vat: filing.purchase_vat.amount_str(),
                     filing_body: filing_body.clone(),
@@ -1440,10 +1445,10 @@ impl ProcessEngine {
             id: state.policy_set.clone(),
         };
         let current = derive_verified_sealed_filing(&ledger, period, &policy_set)?;
-        let current_fields = serde_json::to_value(&current.filing.fields)
-            .map_err(|error| ProcessError::Store(error.to_string()))?;
+        let approved_fields = VatReturnFields::from_stored_value(&state.filing_fields)
+            .map_err(|error| ProcessError::JournalCorrupt(format!("file-vat state: {error}")))?;
         let unchanged = current.voucher_source_fingerprint == state.voucher_source_fingerprint
-            && current_fields == state.filing_fields
+            && current.filing.fields == approved_fields
             && current.filing.sales_vat.amount_str() == state.sales_vat
             && current.filing.purchase_vat.amount_str() == state.purchase_vat
             && current.filing.net_vat.amount_str() == state.net_vat;

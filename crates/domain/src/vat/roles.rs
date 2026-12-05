@@ -659,8 +659,8 @@ pub fn sum_vat_account_figures_with_role_table(
                     scope: VatExpansionScope::EuGoods,
                     ..
                 } => (
-                    Some(VatReturnField::Field312),
-                    Some(VatReturnField::Field305),
+                    Some(VatReturnField::EuGoodsPurchases),
+                    Some(VatReturnField::EuGoodsPurchaseTax),
                 ),
                 VatExpansionTreatment::ReverseCharge {
                     scope: VatExpansionScope::EuServices,
@@ -670,8 +670,8 @@ pub fn sum_vat_account_figures_with_role_table(
                     scope: VatExpansionScope::EuServices,
                     ..
                 } => (
-                    Some(VatReturnField::Field313),
-                    Some(VatReturnField::Field306),
+                    Some(VatReturnField::EuServicesPurchases),
+                    Some(VatReturnField::EuServicesPurchaseTax),
                 ),
                 VatExpansionTreatment::ReverseCharge {
                     rate_class,

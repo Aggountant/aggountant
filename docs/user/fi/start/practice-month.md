@@ -269,8 +269,8 @@ kirjanpitoa eikä ota yhteyttä minnekään:
 
 | Kenttä | Summa |
 |---|---|
-| 307 Kohdekauden vähennettävä vero | 31,50 € |
-| 308 Maksettava tai palautukseen oikeuttava vero | −31,50 € |
+| 307 Vähennettävä vero | 31,50 € |
+| 308 Maksettava vero tai palautukseen oikeuttava vero | −31,50 € |
 | Maksettavaa | 0,00 € |
 
 Vähennettävä vero 31,50 € on palvelinvuokran 25,20 € ja kuitin 6,30 € summa.

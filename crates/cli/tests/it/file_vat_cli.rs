@@ -234,9 +234,22 @@ fn offline_preview_works_while_vero_is_disabled_without_run_or_credential_access
         String::from_utf8_lossy(&output.stderr)
     );
     let preview: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(preview["filing_fields"]["301"]["amount"], "2550.00");
-    assert_eq!(preview["filing_fields"]["307"]["amount"], "1020.00");
-    assert_eq!(preview["filing_fields"]["308"]["amount"], "1530.00");
+    let fields = preview["return_fields"].as_array().unwrap();
+    let field = |code: &str| {
+        fields
+            .iter()
+            .find(|field| field["code"] == code)
+            .unwrap_or_else(|| panic!("no field {code} in {preview}"))
+    };
+    assert_eq!(field("301")["amount"]["amount"], "2550.00");
+    assert_eq!(
+        field("301")["label_fi"],
+        "Vero kotimaan myynneistä verokannoittain: 25,5 %:n vero"
+    );
+    assert_eq!(field("307")["amount"]["amount"], "1020.00");
+    assert_eq!(field("307")["label_fi"], "Verokauden vähennettävä vero");
+    assert_eq!(field("308")["amount"]["amount"], "1530.00");
+    assert!(preview.get("filing_fields").is_none());
     assert_eq!(preview["payment_amount"], "1530.00");
     assert!(preview["payment_instruction"]
         .as_str()
@@ -801,7 +814,7 @@ fn a_filed_return_is_replaced_end_to_end_via_cli() {
         started["replacement"]["reasons"],
         json!(["calculation-error"])
     );
-    assert_eq!(started["replacement"]["changes"][0]["return_field"], 301);
+    assert_eq!(started["replacement"]["changes"][0]["code"], "301");
     let request: Value = serde_json::from_str(started["filing_request"].as_str().unwrap()).unwrap();
     assert_eq!(request["ReplacementReturn"], true);
     assert_eq!(request["ReplacementReason"], "CLC");

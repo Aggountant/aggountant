@@ -634,7 +634,7 @@ fn a_correction_before_the_close_reconciles_the_draft_and_the_sealed_return() {
     // The draft figures are the figures the closed period files.
     assert_eq!(sealed.sales_vat, draft.sales_vat);
     assert_eq!(sealed.net_vat, draft.net_vat);
-    assert_eq!(sealed.filing_fields, draft.filing_fields);
+    assert_eq!(sealed.return_fields, draft.return_fields);
     assert!(sealed
         .attention
         .iter()

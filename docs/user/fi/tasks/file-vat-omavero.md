@@ -17,14 +17,15 @@ tai haluat asioida itse.
 
    > Näytä maaliskuun ALV-ilmoituksen luvut.
 
-2. **Agentti esikatselee ilmoituksen** ja näyttää sen numeroidut kentät
-   euroina, myynnin ja ostojen veron, nettosumman ja maksettavan määrän.
+2. **Agentti esikatselee ilmoituksen** ja näyttää sen kentät euroina
+   OmaVeron nimillä ja Verohallinnon kenttätunnuksilla, myynnin ja ostojen
+   veron, nettosumman ja maksettavan määrän.
    Esimerkiksi kuukausi, jolla on vain yksi 124,00 euron ostokuitti, antaa:
 
    | Kenttä | Summa |
    |---|---|
-   | 307 Kohdekauden vähennettävä vero | 25,20 € |
-   | 308 Maksettava tai palautukseen oikeuttava vero | −25,20 € |
+   | 307 Vähennettävä vero | 25,20 € |
+   | 308 Maksettava vero tai palautukseen oikeuttava vero | −25,20 € |
    | Maksettavaa | 0,00 € |
 
    Esikatselu myös täsmäyttää ALV-tilit ilmoitukseen: se vertaa kuukauden
@@ -39,8 +40,11 @@ tai haluat asioida itse.
    summan. Selvitä asia ennen kuin ilmoitat luvut
    ([Jos jokin menee pieleen](#jos-jokin-menee-pieleen)).
 
-3. **Syötä kentät OmaVeroon** ja lähetä ilmoitus. Voit myös laatia
-   Ilmoitin.fi-tiedoston itse, sillä aggountant ei laadi sitä.
+3. **Syötä kentät OmaVeroon** nimen mukaan ja lähetä ilmoitus. Voit myös
+   laatia Ilmoitin.fi-tiedoston itse, sillä aggountant ei laadi sitä.
+   Kenttätunnus on sama, jota Verohallinnon tietuekuvaus ja Ilmoitin.fi-tiedosto
+   käyttävät: esimerkiksi tavaroiden myynnit muihin EU-maihin on 311 ja
+   tavaroiden maahantuonnit EU:n ulkopuolelta 310.
 
 4. **Maksa vero itse**, jos maksettavaa on, OmaVeron viitteellä pankissa tai
    OmaVerossa. aggountant ei maksa mitään.
