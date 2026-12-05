@@ -112,25 +112,31 @@ impl VatReturnField {
         }
     }
 
-    /// The field's name in Finnish, as OmaVero and the Tax Administration's
-    /// return instructions (*Ilmoituksen täyttöohje*) show it. The domestic
-    /// slots add the rate OmaVero shows beside the shared heading.
+    /// The Finnish label on the OmaVero form. For domestic sales, combine the
+    /// shared heading and the individual rate label so the row stands alone.
+    /// Keep the previous reduced rate visible when transcribing older returns.
     pub const fn label_fi(self) -> &'static str {
         match self {
-            Self::DomesticSalesTaxStandard => "Vero kotimaan myynnistä verokannoittain, 25,5 %",
-            Self::DomesticSalesTaxReduced1 => {
-                "Vero kotimaan myynnistä verokannoittain, 13,5 % (14 % ennen vuotta 2026)"
+            Self::DomesticSalesTaxStandard => {
+                "Vero kotimaan myynneistä verokannoittain: 25,5 %:n vero"
             }
-            Self::DomesticSalesTaxReduced2 => "Vero kotimaan myynnistä verokannoittain, 10 %",
+            Self::DomesticSalesTaxReduced1 => {
+                "Vero kotimaan myynneistä verokannoittain: 13,5 %:n vero (14 % ennen vuotta 2026)"
+            }
+            Self::DomesticSalesTaxReduced2 => {
+                "Vero kotimaan myynneistä verokannoittain: 10 %:n vero"
+            }
             Self::EuGoodsPurchaseTax => "Vero tavaraostoista muista EU-maista",
             Self::EuServicesPurchaseTax => "Vero palveluostoista muista EU-maista",
             Self::NonEuGoodsImportTax => "Vero tavaroiden maahantuonneista EU:n ulkopuolelta",
-            Self::ConstructionScrapPurchaseTax => "Vero rakentamispalvelun ja metalliromun ostosta",
-            Self::DeductibleTax => "Vähennettävä vero",
+            Self::ConstructionScrapPurchaseTax => {
+                "Vero rakentamispalvelun ja metalliromun ostoista"
+            }
+            Self::DeductibleTax => "Verokauden vähennettävä vero",
             Self::TaxPayable => "Maksettava vero tai palautukseen oikeuttava vero",
             Self::ZeroRatedTurnover => "0-verokannan alainen liikevaihto",
             Self::EuGoodsSales => "Tavaroiden myynnit muihin EU-maihin",
-            Self::EuServicesSales => "Palvelujen myynnit muihin EU-maihin",
+            Self::EuServicesSales => "Palveluiden myynnit muihin EU-maihin",
             Self::EuGoodsPurchases => "Tavaraostot muista EU-maista",
             Self::EuServicesPurchases => "Palveluostot muista EU-maista",
             Self::NonEuGoodsImports => "Tavaroiden maahantuonnit EU:n ulkopuolelta",
@@ -141,29 +147,28 @@ impl VatReturnField {
         }
     }
 
-    /// The field's name in English, as the English version of OmaVero (MyTax)
-    /// and the Tax Administration's *Instructions for completing the VAT
-    /// return* show it.
+    /// The English label on the MyTax form, with the same domestic-sales
+    /// heading and historical-rate convention as in Finnish.
     pub const fn label_en(self) -> &'static str {
         match self {
-            Self::DomesticSalesTaxStandard => "Tax on domestic sales by tax rate, 25.5%",
+            Self::DomesticSalesTaxStandard => "VAT on domestic sales by tax rate: 25,5% VAT",
             Self::DomesticSalesTaxReduced1 => {
-                "Tax on domestic sales by tax rate, 13.5% (14% before 2026)"
+                "VAT on domestic sales by tax rate: 13,5% VAT (14% before 2026)"
             }
-            Self::DomesticSalesTaxReduced2 => "Tax on domestic sales by tax rate, 10%",
-            Self::EuGoodsPurchaseTax => "Tax on goods purchased from other EU Member States",
-            Self::EuServicesPurchaseTax => "Tax on services purchased from other EU Member States",
-            Self::NonEuGoodsImportTax => "Tax on imports of goods from outside the EU",
+            Self::DomesticSalesTaxReduced2 => "VAT on domestic sales by tax rate: 10% VAT",
+            Self::EuGoodsPurchaseTax => "VAT on goods purchased from other EU Member States",
+            Self::EuServicesPurchaseTax => "VAT on services purchased from other EU Member States",
+            Self::NonEuGoodsImportTax => "VAT on import of goods from outside the EU",
             Self::ConstructionScrapPurchaseTax => {
-                "Tax on purchases of construction services and scrap metal"
+                "VAT on purchases of construction services and scrap metal"
             }
-            Self::DeductibleTax => "Deductible tax",
+            Self::DeductibleTax => "VAT deductible for tax period",
             Self::TaxPayable => "Tax payable or tax that qualifies for refund",
-            Self::ZeroRatedTurnover => "Turnover subject to 0% VAT",
-            Self::EuGoodsSales => "Sales of goods to other EU Member States",
-            Self::EuServicesSales => "Sales of services to other EU Member States",
-            Self::EuGoodsPurchases => "Purchases of goods from other EU Member States",
-            Self::EuServicesPurchases => "Purchases of services from other EU Member States",
+            Self::ZeroRatedTurnover => "Turnover taxable at zero VAT rate",
+            Self::EuGoodsSales => "Sales of goods to other EU member states",
+            Self::EuServicesSales => "Sales of services to other EU member states",
+            Self::EuGoodsPurchases => "Purchases of goods from other EU member states",
+            Self::EuServicesPurchases => "Purchases of services from other EU member states",
             Self::NonEuGoodsImports => "Imports of goods from outside the EU",
             Self::ConstructionScrapSales => {
                 "Sales of construction services and scrap metal (reverse charge)"
@@ -681,14 +686,14 @@ mod return_field_tests {
             serde_json::json!([
                 {
                     "code": "301",
-                    "label_fi": "Vero kotimaan myynnistä verokannoittain, 25,5 %",
-                    "label_en": "Tax on domestic sales by tax rate, 25.5%",
+                    "label_fi": "Vero kotimaan myynneistä verokannoittain: 25,5 %:n vero",
+                    "label_en": "VAT on domestic sales by tax rate: 25,5% VAT",
                     "amount": {"amount": "255.00", "currency": "EUR"}
                 },
                 {
                     "code": "311",
                     "label_fi": "Tavaroiden myynnit muihin EU-maihin",
-                    "label_en": "Sales of goods to other EU Member States",
+                    "label_en": "Sales of goods to other EU member states",
                     "amount": {"amount": "1000.00", "currency": "EUR"}
                 },
                 {
@@ -699,6 +704,104 @@ mod return_field_tests {
                 }
             ])
         );
+    }
+
+    // Transcribed from the Finnish and English December 2026 form. The three
+    // domestic rows include their group heading; 302 also keeps the old rate hint.
+    #[test]
+    fn every_display_label_matches_the_omavero_form() {
+        let expected = [
+            (
+                301,
+                "Vero kotimaan myynneistä verokannoittain: 25,5 %:n vero",
+                "VAT on domestic sales by tax rate: 25,5% VAT",
+            ),
+            (
+                302,
+                "Vero kotimaan myynneistä verokannoittain: 13,5 %:n vero (14 % ennen vuotta 2026)",
+                "VAT on domestic sales by tax rate: 13,5% VAT (14% before 2026)",
+            ),
+            (
+                303,
+                "Vero kotimaan myynneistä verokannoittain: 10 %:n vero",
+                "VAT on domestic sales by tax rate: 10% VAT",
+            ),
+            (
+                305,
+                "Vero tavaraostoista muista EU-maista",
+                "VAT on goods purchased from other EU Member States",
+            ),
+            (
+                306,
+                "Vero palveluostoista muista EU-maista",
+                "VAT on services purchased from other EU Member States",
+            ),
+            (
+                304,
+                "Vero tavaroiden maahantuonneista EU:n ulkopuolelta",
+                "VAT on import of goods from outside the EU",
+            ),
+            (
+                318,
+                "Vero rakentamispalvelun ja metalliromun ostoista",
+                "VAT on purchases of construction services and scrap metal",
+            ),
+            (
+                307,
+                "Verokauden vähennettävä vero",
+                "VAT deductible for tax period",
+            ),
+            (
+                308,
+                "Maksettava vero tai palautukseen oikeuttava vero",
+                "Tax payable or tax that qualifies for refund",
+            ),
+            (
+                309,
+                "0-verokannan alainen liikevaihto",
+                "Turnover taxable at zero VAT rate",
+            ),
+            (
+                311,
+                "Tavaroiden myynnit muihin EU-maihin",
+                "Sales of goods to other EU member states",
+            ),
+            (
+                312,
+                "Palveluiden myynnit muihin EU-maihin",
+                "Sales of services to other EU member states",
+            ),
+            (
+                313,
+                "Tavaraostot muista EU-maista",
+                "Purchases of goods from other EU member states",
+            ),
+            (
+                314,
+                "Palveluostot muista EU-maista",
+                "Purchases of services from other EU member states",
+            ),
+            (
+                310,
+                "Tavaroiden maahantuonnit EU:n ulkopuolelta",
+                "Imports of goods from outside the EU",
+            ),
+            (
+                319,
+                "Rakentamispalvelun ja metalliromun myynnit (käännetty verovelvollisuus)",
+                "Sales of construction services and scrap metal (reverse charge)",
+            ),
+            (
+                320,
+                "Rakentamispalvelun ja metalliromun ostot",
+                "Purchases of construction services and scrap metal",
+            ),
+        ];
+        let actual: Vec<_> = VatReturnField::ALL
+            .iter()
+            .map(|&field| (field.code(), field.label_fi(), field.label_en()))
+            .collect();
+        assert_eq!(actual, expected);
     }
 
     #[test]

@@ -27,10 +27,12 @@ The doc comment also had the edition wrong. It called 304 a numbering gap
 
 - `VatReturnField` has semantic variants in the order of the return form.
   Each has one `match` for its VSRALVKV `code()`, one for its `label_fi()` and
-  one for its `label_en()`; the labels are the field names on the Tax
-  Administration's return instructions in Finnish and English, which OmaVero
-  uses. A private `stored_key()` holds the old number. A single test pins all
-  three columns against the specification table.
+  one for its `label_en()`. The codes were checked against the VSRALVKV
+  specification. The labels were checked against the actual December 2026
+  OmaVero/MyTax form in both languages; the three domestic sales fields include
+  their group heading, and 302 retains a note about the previous reduced rate.
+  A test pins all 17 bilingual labels, codes and their order. A private
+  `stored_key()` holds the old number.
 - `file-vat preview --json` now has `return_fields`: a list in form order of
   `{code, label_fi, label_en, amount}`. It replaces `filing_fields`.
   `VatValueDifference` (in the output of `file-vat replace`, `status` and

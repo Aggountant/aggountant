@@ -244,10 +244,10 @@ fn offline_preview_works_while_vero_is_disabled_without_run_or_credential_access
     assert_eq!(field("301")["amount"]["amount"], "2550.00");
     assert_eq!(
         field("301")["label_fi"],
-        "Vero kotimaan myynnistä verokannoittain, 25,5 %"
+        "Vero kotimaan myynneistä verokannoittain: 25,5 %:n vero"
     );
     assert_eq!(field("307")["amount"]["amount"], "1020.00");
-    assert_eq!(field("307")["label_fi"], "Vähennettävä vero");
+    assert_eq!(field("307")["label_fi"], "Verokauden vähennettävä vero");
     assert_eq!(field("308")["amount"]["amount"], "1530.00");
     assert!(preview.get("filing_fields").is_none());
     assert_eq!(preview["payment_amount"], "1530.00");
