@@ -3,13 +3,18 @@ created: 2026-11-24
 updated: 2026-12-03
 type: feature
 reporter: jari
-status: open
+status: done
 priority: normal
 provenance: agent:wrap-up
 source_ref: agent:wrap-up/reporter:jari/id:wrapup-20261124-run-list-fields
 lane: cli-canon
 lane_seq: 5
 collision: [crates/cli/src/main.rs]
+closed: 2026-12-03
+closed_by: agent
+commits:
+- hash: 8d5ce0b
+  summary: 'run list: workflow, period, derived status and open gate; --open'
 ---
 
 # run list --json: include workflow, period and status; filter to open ru…
@@ -29,3 +34,9 @@ Reported by jari via agent:wrap-up.
 ### 2026-12-03T19:02:23Z · @conductor
 
 Product owner 2026-12-03: accepted (fix). run list entries carry workflow, period, derived status and open gate; --open filter.
+
+## Resolution
+
+### 2026-12-03T19:35:37Z · @agent
+
+Done: run list entries carry workflow, period, derived status and open gate; --open filter. See result.md.

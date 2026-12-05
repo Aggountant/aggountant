@@ -13,6 +13,7 @@ valitsimet `--home` (mikä koti) ja `--json` (koneluettava tuloste agentille).
 | `home upgrade` | lisää olemassa olevaan kotiin perustiedot, joita uusi versio tarvitsee | [Päivitä aggountant](../tasks/upgrade.md) |
 | `config` | näyttää, mikä koti on käytössä ja mistä tieto tuli, sekä asetustiedoston paikan | [Miten ohjelma löytää kodin](../concepts/company-home.md#miten-ohjelma-löytää-kodin) |
 | `skill` | listaa, asentaa ja näyttää agentin skillit | [Asenna aggountant ja skillit](../start/install.md) |
+| `version` | näyttää ohjelman version, commitin, josta se on käännetty, ja tietokantojen muodon version, jota se odottaa; sama kuin `aggountant --version`, eikä se tarvitse yrityskotia | [Päivitä aggountant](../tasks/upgrade.md) |
 | `explain` | selittää virhekoodin: mitä tapahtui ja mitä tehdään | [Virhekoodit](error-codes.md) |
 | `chart` | listaa tilikartan tilit | [Ota yrityksesi kirjanpito käyttöön](../start/set-up-company.md) |
 | `knowledge` | lukee ja ylläpitää yrityksen tallennettuja faktoja ja käytäntöjä (`knowledge company`) | [Yrityksen tietovarasto](../concepts/company-home.md#yrityksen-tietovarasto) |
@@ -23,7 +24,7 @@ valitsimet `--home` (mikä koti) ja `--json` (koneluettava tuloste agentille).
 | `report statements` | tekee kuukausiraportin HTML- tai JSON-muodossa | [Katso, miten kuukausi meni](../tasks/monthly-report.md) |
 | `export journal` | vie kuukauden, neljänneksen tai tilikauden sinetöidyt tositteet hledger-päiväkirjaksi muita ohjelmia varten | [Vie kirjanpito hledgeriin](../tasks/export-journal.md) |
 | `obligation` | listaa velvoitteet ja merkitsee avoimen velvoitteen ratkaistuksi | [Velvoitteet](../concepts/periods.md#velvoitteet) |
-| `run` | esikatselee kuukauden sulun, aloittaa sulkuajon, vie siihen hyväksyntäsi, jatkaa keskeytynyttä ajoa, näyttää ajon tilan ja siirtää ajon uuteen versioon | [Sulje kuukausi](../tasks/close-month.md) |
+| `run` | esikatselee kuukauden sulun, aloittaa sulkuajon, vie siihen hyväksyntäsi, jatkaa keskeytynyttä ajoa, näyttää ajon tilan, luettelee ajot tiloineen ja siirtää ajon uuteen versioon | [Sulje kuukausi](../tasks/close-month.md) |
 | `period` | näyttää kauden tilan (`open`, `closing`, `sealed`) ja sen, onko kauden ALV-ilmoitus tehty | [Kaudet, sulku ja tilikausi](../concepts/periods.md) |
 | `fiscal-year` | näyttää tilikauden päivät ja tilan (`open`, `sealed`) ja määrittelee kalenterivuodesta poikkeavan tilikauden | [Tilikauden tila](../concepts/periods.md#tilikauden-tila) |
 | `file-vat` | esikatselee ALV-ilmoituksen, lähettää sen suoraan, lähettää korvaavan ilmoituksen, näyttää lähetetyn ilmoituksen tilan, selvittää lähetyksen, jonka lopputulos jäi tuntemattomaksi, ja kirjaa käsin tehdyn ilmoituksen | [Tee ALV-ilmoitus OmaVerossa](../tasks/file-vat-omavero.md), [Lähetä ALV-ilmoitus suoraan Verohallinnolle](../tasks/file-vat-direct.md) |

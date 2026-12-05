@@ -232,6 +232,14 @@ pub fn close_package_hash(
 /// git metadata degrade explicitly to `unknown-no-git`.
 pub const SOFTWARE_VERSION: &str = env!("AGGOUNTANT_SOFTWARE_VERSION");
 
+/// The fiscal store schema version (`PRAGMA user_version`) this binary migrates
+/// a home to; a home written at a newer version is refused.
+pub const FISCAL_STORE_SCHEMA_VERSION: i32 = store::sqlite_fiscal::SCHEMA_VERSION;
+
+/// The personal-data store schema version this binary migrates a home to; a
+/// home written at a newer version is refused.
+pub const PII_STORE_SCHEMA_VERSION: i32 = store::sqlite_pii::SCHEMA_VERSION;
+
 /// Inputs a caller supplies to `seal` beyond the draft itself.
 pub struct SealRequest {
     /// Source-based idempotency key (`candidate.md §3`), e.g.
