@@ -249,9 +249,10 @@ export is done. Its limits:
 
 - The export writes only an hledger journal. There is no Beancount format.
 - One export covers a month, a quarter or a fiscal year, but never more than
-  one fiscal year. Each fiscal year's file has its own opening balances, so
-  files of several years cannot be joined as they are: the opening balances
-  would then be counted twice.
+  one fiscal year. Do not join separate exports as they are, even for months
+  or quarters within the same fiscal year: the later file's opening balances
+  already reflect earlier transactions. If you need one file for several
+  months, export the whole quarter or fiscal year at once.
 - The file follows the reports' view. An adjustment the year-end close
   attributes to the previous fiscal year shows on that year's last day, and
   its own posting date is in the tag `sealed_posting_date`.
