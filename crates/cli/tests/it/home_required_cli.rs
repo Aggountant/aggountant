@@ -94,6 +94,7 @@ const READ_COMMANDS: &[&[&str]] = &[
         "--company",
         "Esimerkki Oy",
     ],
+    &["export", "journal", "--period", "2026-01"],
     &["chart", "list"],
     &["fiscal-year", "list"],
     &["fiscal-year", "show", "--year", "2026"],

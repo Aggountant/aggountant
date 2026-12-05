@@ -220,8 +220,8 @@ steps are in [Prepare the financial statements](../tasks/year-end.md).
 
 ## Company home and setup
 
-- There is no backup or export command. A backup is an ordinary copy of the
-  directory:
+- There is no backup command. A backup is an ordinary copy of the directory
+  (`export journal` is a read-only view for other tools, not a backup):
   [Back up and restore your books](../tasks/back-up-and-restore.md)
   (`home-backup-coverage`).
 - Importing several years of history is not ready. The setup starts from
@@ -241,6 +241,30 @@ steps are in [Prepare the financial statements](../tasks/year-end.md).
   set, `file-vat` can mark a period as filed even though nothing was sent.
   Such output carries the field `test_seam`. Make sure the variable is not
   set when you file a real return.
+
+## Export to other tools
+
+[Export the books to hledger](../tasks/export-journal.md) tells how the
+export is done. Its limits:
+
+- The export writes only an hledger journal. There is no Beancount format.
+- One export covers a month, a quarter or a fiscal year, but never more than
+  one fiscal year. Do not join separate exports as they are, even for months
+  or quarters within the same fiscal year: the later file's opening balances
+  already reflect earlier transactions. If you need one file for several
+  months, export the whole quarter or fiscal year at once.
+- The file follows the reports' view. An adjustment the year-end close
+  attributes to the previous fiscal year shows on that year's last day, and
+  its own posting date is in the tag `sealed_posting_date`.
+- Account names come from the chart of accounts in use. hledger separates
+  subaccounts with a colon, so a colon in a name is a full stop in the file
+  (`3300 Myynti, vienti EU.n ulkopuolelle`). Line breaks and tabs in a
+  description become spaces and semicolons commas, because hledger would
+  start a comment at them. The original text is in the sealed voucher.
+- Sealed vouchers are included even when their period is not closed yet, as
+  in the monthly report. The period's state does not show in the file.
+- Euro vouchers only. An export with another currency is refused, as in the
+  reports.
 
 ## See also
 

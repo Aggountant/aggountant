@@ -1,0 +1,36 @@
+; aggountant journal export (hledger)
+; fiscal year 2026 (2026-01-01..2026-12-31), range 2026-03-01..2026-03-31
+; sealed vouchers only, read at chain head #7 d1cea6111a5098c6d7e0a3caa0df9854ca68db958c35b855c10030f437b9c206
+; amounts in EUR: debit positive, credit negative
+
+decimal-mark .
+
+commodity 1000.00 EUR
+
+account 1700 Myyntisaamiset  ; type:A
+account 1763 Arvonlisäverosaaminen  ; type:A
+account 1910 Pankkitili  ; type:A
+account 2000 Osake- tai osuuspääoma  ; type:E
+account 2250 Edellisten tilikausien voitto tai tappio  ; type:E
+account 2939 Suoritettava arvonlisävero  ; type:L
+account 3000 Myynti  ; type:R
+account 3300 Myynti, vienti EU.n ulkopuolelle  ; type:R
+account 7690 Atk-laite- ja ohjelmistokulut  ; type:X
+
+2026-03-01 * Avaavat saldot  ; opening:, fiscal_year:2026, vouchers_folded:3, opening_source:external_cutover, prior_year:2025, source_head_hash:6eac63bedcdc5ff607c1aecbc935d5c16592cd531ea776c536dd1e61e9238eec
+    1763 Arvonlisäverosaaminen                        25.50 EUR
+    1910 Pankkitili                                 6129.50 EUR
+    2000 Osake- tai osuuspääoma                    -2500.00 EUR
+    2250 Edellisten tilikausien voitto tai tappio  -2500.00 EUR
+    2939 Suoritettava arvonlisävero                 -255.00 EUR
+    3000 Myynti                                    -1000.00 EUR
+    7690 Atk-laite- ja ohjelmistokulut               100.00 EUR
+
+2026-03-05 * (5) Hyvityslasku 1002 laskulle 1001  ; voucher:5, hash:248dc53382e7e4343d702164fbaf488a8e77b88e080435a13bfb245f16e3abfd, document_date:2026-03-05
+    3000 Myynti                                      200.00 EUR  ; vat:sales-domestic-standard
+    2939 Suoritettava arvonlisävero                   51.00 EUR
+    1700 Myyntisaamiset                             -251.00 EUR
+
+2026-03-12 * (6) Vientimyynti 1003  ; voucher:6, hash:f24234e54d507fb071f08bd65c38f15c771990c84f4bfc69e77e5331365c75cf, document_date:2026-03-12
+    1700 Myyntisaamiset                              480.00 EUR
+    3300 Myynti, vienti EU.n ulkopuolelle           -480.00 EUR  ; vat:sales-export-goods

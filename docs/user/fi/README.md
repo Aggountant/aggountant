@@ -51,6 +51,7 @@ Jos haluat mukaan ensimmäisten joukossa tai kehittämään, lue
 - [Kirjaa varsinainen työpaikka](tasks/record-regular-workplace.md) ennen
   ensimmäistä kululaskua
 - [Korjaa virheellinen tosite](tasks/correct-voucher.md)
+- [Vie kirjanpito hledgeriin](tasks/export-journal.md) muita ohjelmia varten
 - [Varmuuskopioi ja palauta kirjanpito](tasks/back-up-and-restore.md)
 - [Päivitä aggountant](tasks/upgrade.md)
 

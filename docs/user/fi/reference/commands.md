@@ -21,6 +21,7 @@ valitsimet `--home` (mikä koti) ja `--json` (koneluettava tuloste agentille).
 | `capture-receipt record` | kirjaa tavallisen ostokuitin esikatselun ja hyväksynnän kautta | [Kirjaa kuitit ja ostolaskut](../tasks/record-receipts.md) |
 | `voucher` | laatii tositeluonnoksen, tarkistaa ja sinetöi sen, hakee sinetöityjä tositteita, tarkistaa ketjun ja listaa päivänä voimassa olevat ALV-koodit | [Kirjaa myyntilasku, palkka tai muu erikoiskirjaus](../tasks/record-other-entries.md), [Korjaa virheellinen tosite](../tasks/correct-voucher.md) |
 | `report statements` | tekee kuukausiraportin HTML- tai JSON-muodossa | [Katso, miten kuukausi meni](../tasks/monthly-report.md) |
+| `export journal` | vie kuukauden, neljänneksen tai tilikauden sinetöidyt tositteet hledger-päiväkirjaksi muita ohjelmia varten | [Vie kirjanpito hledgeriin](../tasks/export-journal.md) |
 | `obligation` | listaa velvoitteet ja merkitsee avoimen velvoitteen ratkaistuksi | [Velvoitteet](../concepts/periods.md#velvoitteet) |
 | `run` | esikatselee kuukauden sulun, aloittaa sulkuajon, vie siihen hyväksyntäsi, jatkaa keskeytynyttä ajoa, näyttää ajon tilan ja siirtää ajon uuteen versioon | [Sulje kuukausi](../tasks/close-month.md) |
 | `period` | näyttää kauden tilan (`open`, `closing`, `sealed`) ja sen, onko kauden ALV-ilmoitus tehty | [Kaudet, sulku ja tilikausi](../concepts/periods.md) |

@@ -56,6 +56,7 @@ If you want to join early or help build it, read
 - [Record your regular workplace](tasks/record-regular-workplace.md) before
   the first expense claim
 - [Correct a wrong voucher](tasks/correct-voucher.md)
+- [Export the books to hledger](tasks/export-journal.md) for other tools
 - [Back up and restore your books](tasks/back-up-and-restore.md)
 - [Upgrade aggountant](tasks/upgrade.md)
 

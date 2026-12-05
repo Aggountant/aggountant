@@ -22,6 +22,7 @@ the agent).
 | `capture-receipt record` | records an ordinary purchase receipt through a preview and an approval | [Record receipts and purchase invoices](../tasks/record-receipts.md) |
 | `voucher` | drafts a voucher, validates and seals it, searches sealed vouchers, checks the chain and lists the VAT codes valid on a date | [Record a sales invoice, payroll or another manual entry](../tasks/record-other-entries.md), [Correct a wrong voucher](../tasks/correct-voucher.md) |
 | `report statements` | produces the monthly report in HTML or JSON | [See how the month went](../tasks/monthly-report.md) |
+| `export journal` | exports the sealed vouchers of a month, a quarter or a fiscal year as an hledger journal for other tools | [Export the books to hledger](../tasks/export-journal.md) |
 | `obligation` | lists obligations and marks an open one resolved | [Obligations](../concepts/periods.md#obligations) |
 | `run` | previews the month's close, starts the close run, passes your approval to it, resumes an interrupted run, shows a run's status and moves a run to a new version | [Close the month](../tasks/close-month.md) |
 | `period` | shows a period's state (`open`, `closing`, `sealed`) and whether its VAT return has been filed | [Periods, closing and the fiscal year](../concepts/periods.md) |
