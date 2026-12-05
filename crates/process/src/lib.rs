@@ -757,8 +757,8 @@ impl ProcessEngine {
         answer: &str,
         seam: Seam,
     ) -> Result<RunView, ProcessError> {
-        let _lease = self.acquire_lease(run_id)?;
         let journal = self.open_journal(run_id)?;
+        let _lease = self.acquire_lease(run_id)?;
         let events = journal.read_all()?;
         let f = fold(run_id, &events)?;
         self.check_version(&f, "close-period")?;
@@ -825,8 +825,8 @@ impl ProcessEngine {
     /// converge to the parked-at-gate state. A `file-vat` Run is handed to
     /// [`Self::resume_file_vat_before_filing`] instead.
     pub fn resume(&self, run_id: &str) -> Result<RunView, ProcessError> {
-        let _lease = self.acquire_lease(run_id)?;
         let journal = self.open_journal(run_id)?;
+        let _lease = self.acquire_lease(run_id)?;
         let f = fold(run_id, &journal.read_all()?)?;
         // A `file-vat` Run is not a close: its own recovery decides what resume may
         // do with it, and the close-period steps below must never touch it.
@@ -1011,8 +1011,8 @@ impl ProcessEngine {
     /// `run migrate` — record a workflow-version migration so the Run resumes
     /// under this engine's version (`candidate.md §9`).
     pub fn migrate(&self, run_id: &str) -> Result<RunView, ProcessError> {
-        let _lease = self.acquire_lease(run_id)?;
         let journal = self.open_journal(run_id)?;
+        let _lease = self.acquire_lease(run_id)?;
         let f = fold(run_id, &journal.read_all()?)?;
         let target_version = self.expected_version(&f.workflow).ok_or_else(|| {
             ProcessError::InvalidAnswer(format!(
@@ -1729,6 +1729,22 @@ mod run_list_tests {
                 RunStatus::Waiting
             ]
         );
+    }
+
+    #[test]
+    fn a_mistyped_run_id_does_not_create_a_run_directory() {
+        let home = tempfile::tempdir().unwrap();
+        let engine = ProcessEngine::open(home.path());
+        let id = "run-mistyped";
+        for result in [
+            engine.resume(id),
+            engine.answer(id, "ApproveClose", "approve"),
+            engine.migrate(id),
+        ] {
+            assert!(matches!(result, Err(ProcessError::RunNotFound(found)) if found == id));
+        }
+        assert!(!engine.run_dir(id).exists());
+        assert!(engine.list_entries().unwrap().is_empty());
     }
 
     #[test]
