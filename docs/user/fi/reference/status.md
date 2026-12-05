@@ -244,9 +244,11 @@ tehdään. Sen rajat:
 
 - Vienti tekee vain hledger-päiväkirjaa. Beancount-muotoa ei ole.
 - Yksi vienti kattaa kuukauden, neljänneksen tai tilikauden, mutta ei
-  enempää kuin yhden tilikauden. Jokaisen tilikauden tiedostossa on omat
-  avaavat saldonsa, joten usean vuoden tiedostoja ei voi liittää yhteen
-  sellaisinaan: avaavat saldot laskettaisiin silloin kahteen kertaan.
+  enempää kuin yhden tilikauden. Älä liitä erillisiä vientitiedostoja
+  sellaisinaan yhteen, edes saman tilikauden kuukausilta tai neljänneksiltä:
+  myöhemmän tiedoston avaaviin saldoihin sisältyy jo aiempien tapahtumien
+  vaikutus. Jos tarvitset yhden tiedoston usealta kuukaudelta, vie koko
+  neljännes tai tilikausi kerralla.
 - Tiedosto noudattaa raporttien näkymää. Tilinpäätösajon edelliselle
   tilikaudelle kohdistama oikaisu näkyy sen tilikauden viimeisenä päivänä, ja
   sen oma kirjauspäivä on tunnisteessa `sealed_posting_date`.
