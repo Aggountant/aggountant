@@ -1,6 +1,6 @@
 ---
 created: 2026-11-27
-updated: 2026-12-03
+updated: 2026-12-06
 type: bug
 status: fixed
 priority: high
@@ -14,6 +14,17 @@ lane_seq: 6
 collision: [crates/domain/src/vat/filing.rs]
 closed: 2026-12-03
 closed_by: agent
+commits:
+- hash: 5c8066200d40518ef5ce8211efee7c826d5e77f0
+  summary: 'fix(vat): match the bilingual OmaVero field labels'
+- hash: 7a17f4c3dc181f271161d4deb0f9ad1d017ea292
+  summary: 'issues: close vat-return-field-numbering with result, review and assessment'
+- hash: c3ef484ed36998636405b1919bfd67cf77509ade
+  summary: 'vat: give VatReturnFields no default serialization'
+- hash: a98906484dff5b23078ef67f9c490dfc9ea368fc
+  summary: 'vat: show return fields by their VSRALVKV codes and OmaVero names'
+- hash: 107b1e7ef5bcb83eae61b7a02f17a2109d4d6154
+  summary: 'broker: pin the FileVATReturn bytes of a return with every field'
 ---
 
 # VAT return field labels 310-317 are not the Tax Administration's VSRALVKV codes

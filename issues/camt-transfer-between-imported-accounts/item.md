@@ -1,6 +1,6 @@
 ---
 created: 2026-11-23
-updated: 2026-12-03
+updated: 2026-12-06
 type: bug
 status: fixed
 priority: normal
@@ -24,6 +24,14 @@ commits:
   summary: refuse a transfer contra on another imported bank account
 - hash: 8a2e81a
   summary: believe a liability bank leg, one bank_account per statement
+- hash: 5397b95c88f77291f03595fb8f4a07160d245a42
+  summary: 'issues: close camt-transfer-between-imported-accounts'
+- hash: c8bec29f1cd65008606c0ed955a0fadbab2da7ee
+  summary: 'bank import: believe a liability bank leg, one bank_account per statement'
+- hash: 5f86695f53de259347ee53736f9ab336c25ada19
+  summary: 'bank import: refuse a transfer contra on another imported bank account'
+- hash: ae769716eed41b6381d62e8a2354813e5a36ae74
+  summary: 'issues: file follow-ups of camt-transfer-between-imported-accounts'
 ---
 
 # camt import books an own-account transfer twice when both accounts' statements are imported

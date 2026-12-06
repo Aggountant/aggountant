@@ -1,6 +1,6 @@
 ---
 created: 2026-11-24
-updated: 2026-12-03
+updated: 2026-12-06
 type: feature
 reporter: jari
 status: done
@@ -14,6 +14,14 @@ closed: 2026-12-03
 closed_by: agent
 commits:
 - hash: 8d5ce0b
+  summary: 'run list: workflow, period, derived status and open gate; --open'
+- hash: 38601d21efdfb0fac497acadf3dc2ed9bea2ffe2
+  summary: 'fix(run): check for the journal before taking the lease'
+- hash: f8dd15af443b3fd7042d54b159fe0f021e75d992
+  summary: 'issues: close intake-feature-aggountant-1630db2e4a06'
+- hash: e04eb458ff66e9d0470d01453c73ba6871ba820d
+  summary: 'issues: run list fields result, review and assessment'
+- hash: 7d549e1cccd6fddc4b526715ee064806b30ff1b3
   summary: 'run list: workflow, period, derived status and open gate; --open'
 ---
 
