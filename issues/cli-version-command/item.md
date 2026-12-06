@@ -1,6 +1,6 @@
 ---
 created: 2026-11-10
-updated: 2026-12-03
+updated: 2026-12-06
 type: improvement
 status: done
 priority: normal
@@ -12,6 +12,12 @@ closed: 2026-12-03
 closed_by: claude-opus-5-5
 commits:
 - hash: '1834464'
+  summary: 'cli: aggountant version, the canon drift contract'
+- hash: 90617829fb0ab39252a95757a59f8618c069d9b8
+  summary: 'issues: close cli-version-command'
+- hash: e51f448c3bf5f12332da611a70eac55c5b4f388b
+  summary: 'issues: cli-version-command result, review and assessment'
+- hash: ba4d9886d2aa8fd1b82868169725cce8d807f6fc
   summary: 'cli: aggountant version, the canon drift contract'
 ---
 

@@ -1,6 +1,6 @@
 ---
 created: 2026-12-02
-updated: 2026-12-03
+updated: 2026-12-06
 type: feature
 status: done
 priority: normal
@@ -8,6 +8,12 @@ closed: 2026-12-03
 closed_by: claude-opus-5-5
 commits:
 - hash: f995af3
+  summary: 'export journal: sealed vouchers as an hledger journal'
+- hash: 24e35f58f039a8571c67af6e89d993d05521c319
+  summary: 'docs: warn against joining separate journal exports'
+- hash: 9d79957399f1b8ff0ba2a8fe95da869d77b028c4
+  summary: 'issues: close plaintext-accounting-export with result, review and assessment'
+- hash: cce1cd723bf16be34452e28fd43714fd2182e589
   summary: 'export journal: sealed vouchers as an hledger journal'
 ---
 
