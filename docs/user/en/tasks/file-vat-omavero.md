@@ -24,7 +24,7 @@ this way if direct filing is not set up or you prefer to file yourself.
 
    | Field | Amount |
    |---|---|
-   | 307 Vähennettävä vero (deductible tax) | €25.20 |
+   | 307 Verokauden vähennettävä vero (VAT deductible for tax period) | €25.20 |
    | 308 Maksettava vero tai palautukseen oikeuttava vero (tax payable or tax that qualifies for refund) | −€25.20 |
    | To pay | €0.00 |
 

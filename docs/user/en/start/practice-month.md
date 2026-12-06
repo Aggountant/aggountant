@@ -279,7 +279,7 @@ books and does not contact anything:
 
 | Field | Amount |
 |---|---|
-| 307 Vähennettävä vero (deductible tax) | €31.50 |
+| 307 Verokauden vähennettävä vero (VAT deductible for tax period) | €31.50 |
 | 308 Maksettava vero tai palautukseen oikeuttava vero (tax payable or tax that qualifies for refund) | −€31.50 |
 | To pay | €0.00 |
 

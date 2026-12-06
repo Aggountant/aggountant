@@ -24,7 +24,7 @@ tai haluat asioida itse.
 
    | Kenttä | Summa |
    |---|---|
-   | 307 Vähennettävä vero | 25,20 € |
+   | 307 Verokauden vähennettävä vero | 25,20 € |
    | 308 Maksettava vero tai palautukseen oikeuttava vero | −25,20 € |
    | Maksettavaa | 0,00 € |
 

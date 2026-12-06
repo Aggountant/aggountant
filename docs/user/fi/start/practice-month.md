@@ -269,7 +269,7 @@ kirjanpitoa eikä ota yhteyttä minnekään:
 
 | Kenttä | Summa |
 |---|---|
-| 307 Vähennettävä vero | 31,50 € |
+| 307 Verokauden vähennettävä vero | 31,50 € |
 | 308 Maksettava vero tai palautukseen oikeuttava vero | −31,50 € |
 | Maksettavaa | 0,00 € |
 
