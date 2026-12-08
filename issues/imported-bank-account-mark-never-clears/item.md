@@ -1,10 +1,11 @@
 ---
 created: 2026-12-06
-updated: 2026-12-06
+updated: 2026-12-08
 type: bug
-status: open
+status: fixed
 priority: normal
 related: ['@camt-transfer-between-imported-accounts']
+closed: 2026-12-08
 ---
 
 # An account stays an imported bank account after a mistaken import is corrected

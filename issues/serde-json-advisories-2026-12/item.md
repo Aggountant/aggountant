@@ -2,8 +2,9 @@
 created: 2026-12-08
 updated: 2026-12-08
 type: chore
-status: open
+status: done
 priority: normal
+closed: 2026-12-08
 ---
 
 # Update serde_json past RUSTSEC-2026-0649, -0650 and -0659
