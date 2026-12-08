@@ -427,6 +427,27 @@ pub fn check_bookings(
             )));
         }
     }
+    for assignment in assignments {
+        let listed = &assignment.not_imported_bank_accounts;
+        if listed.contains(&assignment.bank_account) {
+            return Err(ImportError::InvalidAssignment(format!(
+                "bank_ref {} lists its own bank_account {} in not_imported_bank_accounts; the \
+                 list names other accounts that are not imported bank accounts, and the \
+                 entry's own bank account is never refused as a contra",
+                assignment.bank_ref, assignment.bank_account
+            )));
+        }
+        if let Some((_, account)) = listed
+            .iter()
+            .enumerate()
+            .find(|(i, a)| listed[..*i].contains(a))
+        {
+            return Err(ImportError::InvalidAssignment(format!(
+                "bank_ref {} lists account {account} twice in not_imported_bank_accounts",
+                assignment.bank_ref
+            )));
+        }
+    }
     let mut seen = std::collections::HashSet::new();
     for binding in existing {
         if !seen.insert(binding.bank_ref.as_str()) {

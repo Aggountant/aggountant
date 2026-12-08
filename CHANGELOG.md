@@ -19,7 +19,8 @@ While the version is 0.x, a minor version bump may contain breaking changes.
   `CONTRA_IS_IMPORTED_BANK_ACCOUNT`, with no override. An assignment's
   `not_imported_bank_accounts` lists accounts the user has checked are not
   bank accounts whose statements are imported; contra postings on them are
-  no longer refused. The list is bound into the preparation hash. The
+  no longer refused. The list is bound into the preparation hash; listing the entry's own
+  `bank_account` or an account twice is `INVALID_ASSIGNMENT`. The
   refusal no longer suggests 1730 when 1730 is the refused account. Input
   without the field hashes and seals as before.
 - **Receipts with several lines, and the invoice's own VAT.**
