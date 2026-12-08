@@ -1,6 +1,6 @@
 ---
 created: 2026-11-27
-updated: 2026-12-06
+updated: 2026-12-08
 type: bug
 status: fixed
 priority: high
@@ -25,6 +25,8 @@ commits:
   summary: 'vat: show return fields by their VSRALVKV codes and OmaVero names'
 - hash: 107b1e7ef5bcb83eae61b7a02f17a2109d4d6154
   summary: 'broker: pin the FileVATReturn bytes of a return with every field'
+- hash: 48fe625625aa27a83ee933f866c96a900fc7c144
+  summary: 'docs: name field 307 as the return shows it'
 ---
 
 # VAT return field labels 310-317 are not the Tax Administration's VSRALVKV codes
