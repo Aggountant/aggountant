@@ -2130,9 +2130,15 @@ fn an_account_marked_by_a_mistaken_import_can_be_ruled_out_as_an_imported_bank_a
 
     // Ruling 1730 out lets the entry post to it; the ruling is part of what
     // the preview approves.
+    let mut own = through_clearing.clone();
+    own["not_imported_bank_accounts"] = serde_json::json!(["1910"]);
+    let (code, _, err) = seal(home, &file_current, &input_of(vec![own]));
+    assert_eq!(code, 1);
+    assert_eq!(err["error_code"], "INVALID_ASSIGNMENT", "{err}");
+
     let mut ruled_out = through_clearing;
     ruled_out["not_imported_bank_accounts"] = serde_json::json!(["1730"]);
-    let input = input_of(vec![ruled_out]);
+    let input = input_of(vec![ruled_out.clone()]);
     let (code, preview, stderr) = run(
         home,
         &[
@@ -2147,9 +2153,33 @@ fn an_account_marked_by_a_mistaken_import_can_be_ruled_out_as_an_imported_bank_a
     );
     assert_eq!(code, 0, "{stderr}");
     let preview: Value = serde_json::from_str(&preview).unwrap();
-    assert!(preview["preparation_hash"].is_string(), "{preview}");
-    let (code, _, err) = seal(home, &file_current, &input);
-    assert_eq!(code, 0, "{err}");
+    let hash = preview["preparation_hash"].as_str().unwrap();
+    // A different list is a different preparation: the approval does not
+    // cover it.
+    let mut widened = ruled_out;
+    widened["not_imported_bank_accounts"] = serde_json::json!(["1730", "1740"]);
+    let approved = |input: &str| {
+        run(
+            home,
+            &[
+                "import",
+                "camt",
+                "seal",
+                "--file",
+                &file_current,
+                "--approved-preparation-hash",
+                hash,
+            ],
+            input,
+        )
+    };
+    let (code, _, stderr) = approved(&input_of(vec![widened]));
+    assert_eq!(code, 1, "{stderr}");
+    let err: Value = serde_json::from_str(&stderr).unwrap();
+    assert_eq!(err["error_code"], "IMPORT_PREPARATION_CHANGED");
+    assert_eq!(voucher_count(home), 1);
+    let (code, _, stderr) = approved(&input);
+    assert_eq!(code, 0, "{stderr}");
     assert_eq!(voucher_count(home), 2);
     assert_eq!(account_balance(home, "1730"), 100 + 50_000);
 }

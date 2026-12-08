@@ -488,6 +488,8 @@ pub(crate) const IMPORT_CAMT_SEAL: &str = r#"INPUT (JSON on stdin)
                      import once sealed a voucher with its bank leg on one (a
                      statement imported to the wrong account); silences
                      CONTRA_IS_IMPORTED_BANK_ACCOUNT for exactly those accounts.
+                     The entry's own bank_account or a repeated account is
+                     INVALID_ASSIGNMENT.
   A payment whose receipt is recorded with `capture-receipt record` against a
   payable is assigned to that payable here, without VAT.
 
@@ -577,7 +579,8 @@ TRANSFERS BETWEEN IMPORTED ACCOUNTS
   too, and the mark stays after the vouchers are corrected. Once those
   vouchers are corrected and no statement of that account is imported, list
   it in the assignment's not_imported_bank_accounts on each entry that posts
-  to it.
+  to it. Do so only when the user confirms it: listing a real imported bank
+  account books the transfer twice.
 
 PREVIEW AND APPROVAL
   --dry-run prepares and validates every voucher exactly as the seal would
