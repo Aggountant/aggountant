@@ -91,6 +91,7 @@ fn prepare<'a>(
                     BankEventBooking::New {
                         draft,
                         not_booked_by: assignment.not_booked_by.clone(),
+                        not_imported_bank_accounts: assignment.not_imported_bank_accounts.clone(),
                     },
                     Some(request_hash),
                 )
@@ -123,9 +124,20 @@ fn prepare<'a>(
         .iter()
         .zip(&request_hashes)
         .map(|(entry, request_hash)| {
-            let (existing_voucher, not_booked_by) = match &entry.booking {
-                BankEventBooking::New { not_booked_by, .. } => (None, not_booked_by.as_slice()),
-                BankEventBooking::Existing { voucher_number } => (Some(*voucher_number), &[][..]),
+            let (existing_voucher, not_booked_by, not_imported_bank_accounts) = match &entry.booking
+            {
+                BankEventBooking::New {
+                    not_booked_by,
+                    not_imported_bank_accounts,
+                    ..
+                } => (
+                    None,
+                    not_booked_by.as_slice(),
+                    not_imported_bank_accounts.as_slice(),
+                ),
+                BankEventBooking::Existing { voucher_number } => {
+                    (Some(*voucher_number), &[][..], &[][..])
+                }
             };
             PreparedEntryBinding {
                 natural_key: &entry.event_key,
@@ -133,6 +145,7 @@ fn prepare<'a>(
                 draft_request_hash: request_hash.as_deref(),
                 existing_voucher,
                 not_booked_by,
+                not_imported_bank_accounts,
             }
         })
         .collect();

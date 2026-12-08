@@ -110,7 +110,12 @@ so its rules are the ones whose violation produces silently wrong bookkeeping.
   one entry cannot mark another account. A
   new voucher whose contra posting is another imported bank account is
   refused (`CONTRA_IS_IMPORTED_BANK_ACCOUNT`), because that account's own
-  statement books the leg too; the way out is a clearing account. An import
+  statement books the leg too; the way out is a clearing account. The mark
+  never clears, since a correction voucher carries no machine-readable link
+  to the voucher it corrects: an account marked by a statement imported to
+  it by mistake is released only by the user, per entry, through
+  `not_imported_bank_accounts`. Do not clear the mark by guessing from
+  voucher shapes which import vouchers were corrected. An import
   voucher of another account that posts the entry's amount on the entry's
   bank account is a candidate like an outside voucher. Both checks apply only
   to entries not yet booked, so a re-export of an earlier direct transfer is

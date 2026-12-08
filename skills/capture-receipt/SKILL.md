@@ -192,6 +192,13 @@ tuotu tiliote, joten kysy käyttäjältä ensimmäisellä siirrolla, tuodaanko
 myös toisen tilin tiliotteet. Jos vain yhden tilin tiliotteita tuodaan,
 siirto kirjataan suoraan toiselle pankkitilille kuten ennenkin.
 
+Jos `CONTRA_IS_IMPORTED_BANK_ACCOUNT` nimeää tilin, joka ei ole pankkitili
+(esimerkiksi 1730, jolle tiliote on joskus tuotu vahingossa), kysy
+käyttäjältä. Vasta kun hän vahvistaa, ettei tilin tiliotteita tuoda ja väärin
+tuodut tositteet on korjattu, lisää tili kohdistuksen
+`not_imported_bank_accounts`-listaan jokaisella rivillä, joka kirjataan sille.
+Älä lisää sitä arvaamalla: oikea pankkitili listalla kirjaa siirron kahdesti.
+
 - Myynnin ALV:tä tuonti ei pura. Myyntilasku kirjataan erikoiskirjauksena ja
   asiakkaan maksu tiliotteelta myyntisaamisia vastaan.
 - ALV:n maksu tai palautus kirjataan ALV-tilille niin, että vastatilinä on vain

@@ -158,6 +158,14 @@ its row for that bank account to the transfer account, records the incoming
 transfer against the transfer account, and marks that the earlier voucher
 does not record this transaction.
 
+If a statement was once imported to the wrong account, for example to the
+transfer account 1730, that account counts as an imported bank account even
+after the vouchers are corrected, and every later transfer through it stops
+with `CONTRA_IS_IMPORTED_BANK_ACCOUNT`. When you confirm that the account is
+not a bank account whose statements are imported, the agent marks that on
+each transaction that is recorded against it, and the transfer is recorded
+normally. Confirm it only once the mistaken vouchers have been corrected.
+
 ### When the statement has no transactions
 
 If the statement has balances but not a single transaction the bank has

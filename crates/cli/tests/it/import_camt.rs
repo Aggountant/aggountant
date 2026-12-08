@@ -2080,3 +2080,76 @@ fn an_imported_credit_account_kept_on_a_liability_account_is_an_imported_bank_ac
     assert_eq!(err["error_code"], "CONTRA_IS_IMPORTED_BANK_ACCOUNT");
     assert_eq!(voucher_count(home), 1);
 }
+
+#[test]
+fn an_account_marked_by_a_mistaken_import_can_be_ruled_out_as_an_imported_bank_account() {
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    assert_eq!(run(home, &["init"], "").0, 0);
+
+    // The savings statement is imported to the clearing account 1730 by
+    // mistake, which marks 1730 as an imported bank account.
+    let interest = [Entry {
+        direction: "CRDT",
+        ..entry("REF-1130-INT", "2026-11-30", "1.00")
+    }];
+    let file = write_export(
+        home,
+        "savings-11.xml",
+        &export_for(IBAN_SAVINGS, "SAV-2026-11", &interest),
+    );
+    let (code, _, err) = seal(
+        home,
+        &file,
+        &input_of(vec![transfer_assignment(
+            "REF-1130-INT",
+            "1730",
+            "8000",
+            "1.00",
+        )]),
+    );
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(voucher_count(home), 1);
+
+    // A transfer through 1730 is then refused, and the message does not send
+    // the user back to 1730.
+    let out = [entry("REF-1210-OUT", "2026-12-10", "500.00")];
+    let file_current = write_export(home, "current-12.xml", &export("CUR-2026-12", &out));
+    let through_clearing = transfer_assignment("REF-1210-OUT", "1910", "1730", "500.00");
+    let (code, _, err) = seal(
+        home,
+        &file_current,
+        &input_of(vec![through_clearing.clone()]),
+    );
+    assert_eq!(code, 1);
+    assert_eq!(err["error_code"], "CONTRA_IS_IMPORTED_BANK_ACCOUNT");
+    let message = err["message"].as_str().unwrap();
+    assert!(message.contains("not_imported_bank_accounts"), "{message}");
+    assert!(!message.contains("for example 1730"), "{message}");
+    assert_eq!(voucher_count(home), 1);
+
+    // Ruling 1730 out lets the entry post to it; the ruling is part of what
+    // the preview approves.
+    let mut ruled_out = through_clearing;
+    ruled_out["not_imported_bank_accounts"] = serde_json::json!(["1730"]);
+    let input = input_of(vec![ruled_out]);
+    let (code, preview, stderr) = run(
+        home,
+        &[
+            "import",
+            "camt",
+            "seal",
+            "--file",
+            &file_current,
+            "--dry-run",
+        ],
+        &input,
+    );
+    assert_eq!(code, 0, "{stderr}");
+    let preview: Value = serde_json::from_str(&preview).unwrap();
+    assert!(preview["preparation_hash"].is_string(), "{preview}");
+    let (code, _, err) = seal(home, &file_current, &input);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(voucher_count(home), 2);
+    assert_eq!(account_balance(home, "1730"), 100 + 50_000);
+}

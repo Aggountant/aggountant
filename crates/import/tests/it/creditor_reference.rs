@@ -124,6 +124,7 @@ fn description(txn: &aggountant_import::BankTransaction) -> String {
         document_date: None,
         description: None,
         not_booked_by: Vec::new(),
+        not_imported_bank_accounts: Vec::new(),
     };
     project_voucher(txn, &assignment, None)
         .unwrap()

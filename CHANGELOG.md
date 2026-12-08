@@ -11,6 +11,17 @@ While the version is 0.x, a minor version bump may contain breaking changes.
 
 ### Added
 
+- **A bank import can rule out an account marked by a mistaken import.**
+  An account counts as an imported bank account once the import has sealed
+  a voucher with its bank leg on it, and that mark never clears, so a
+  statement once imported to the wrong account (for example the clearing
+  account 1730) made every later transfer through that account fail with
+  `CONTRA_IS_IMPORTED_BANK_ACCOUNT`, with no override. An assignment's
+  `not_imported_bank_accounts` lists accounts the user has checked are not
+  bank accounts whose statements are imported; contra postings on them are
+  no longer refused. The list is bound into the preparation hash. The
+  refusal no longer suggests 1730 when 1730 is the refused account. Input
+  without the field hashes and seals as before.
 - **Receipts with several lines, and the invoice's own VAT.**
   `capture-receipt record` takes `source.lines` and `proposal.lines` for an
   invoice whose amounts go to different accounts or VAT treatments (for

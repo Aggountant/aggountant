@@ -116,6 +116,11 @@ pub enum BankEventBooking {
         /// Vouchers the user has checked do not book the transaction; they are
         /// not reported as candidates for it.
         not_booked_by: Vec<u64>,
+        /// Accounts the user has checked are not bank accounts whose statements
+        /// are imported, although a voucher the import sealed has its bank leg
+        /// on one (a statement once imported to the wrong account). Contra
+        /// postings on them are not refused as `CONTRA_IS_IMPORTED_BANK_ACCOUNT`.
+        not_imported_bank_accounts: Vec<AccountId>,
     },
     /// Bind the event key to this voucher, already sealed outside the import.
     Existing { voucher_number: u64 },
@@ -604,18 +609,24 @@ impl Ledger {
                 if let BankEventBooking::New {
                     draft,
                     not_booked_by,
+                    not_imported_bank_accounts,
                 } = &entry.booking
                 {
                     early_conflicts.extend(
-                        imported_account_contras(entry, draft, &candidates.imported_accounts)
-                            .into_iter()
-                            .chain(possible_bookings(
-                                batch,
-                                entry,
-                                not_booked_by,
-                                &candidates.vouchers,
-                            ))
-                            .map(|conflict| (index, conflict)),
+                        imported_account_contras(
+                            entry,
+                            draft,
+                            not_imported_bank_accounts,
+                            &candidates.imported_accounts,
+                        )
+                        .into_iter()
+                        .chain(possible_bookings(
+                            batch,
+                            entry,
+                            not_booked_by,
+                            &candidates.vouchers,
+                        ))
+                        .map(|conflict| (index, conflict)),
                     );
                 }
             }
@@ -869,10 +880,12 @@ fn imported_bank_leg(body: &VoucherBody) -> Option<AccountId> {
 /// A conflict for each account a new voucher posts a contra leg on that is a
 /// bank account whose statements the import books: that account's statement
 /// carries its own leg of the transfer, so booking the leg here too would book
-/// the transfer twice. The entry's own bank account is not a contra.
+/// the transfer twice. The entry's own bank account is not a contra, and
+/// neither is an account the user has ruled out as an imported bank account.
 fn imported_account_contras(
     entry: &BankEventEntry,
     draft: &VoucherDraft,
+    not_imported: &[AccountId],
     imported_accounts: &std::collections::BTreeMap<AccountId, u64>,
 ) -> Vec<BankEventConflict> {
     let own = &entry.facts.bank_account;
@@ -880,7 +893,7 @@ fn imported_account_contras(
     let mut conflicts = Vec::new();
     for posting in draft.postings() {
         let account = &posting.account;
-        if account == own || seen.contains(&account) {
+        if account == own || seen.contains(&account) || not_imported.contains(account) {
             continue;
         }
         let Some(&number) = imported_accounts.get(account) else {
@@ -898,10 +911,13 @@ fn imported_account_contras(
                  bank account whose own statements are imported (voucher #{number} was sealed \
                  from one of them). The statement of {account} books its own leg of this \
                  transfer, so booking it here too would book the transfer twice. Book an \
-                 own-account transfer through a clearing account: this entry against the \
-                 clearing account (for example 1730), and the matching entry of {account}'s \
+                 own-account transfer through a clearing account other than {account}: this \
+                 entry against the clearing account, and the matching entry of {account}'s \
                  statement against the same clearing account, so that each statement books \
-                 only its own leg and the clearing account nets to zero",
+                 only its own leg and the clearing account nets to zero. If {account} is not \
+                 a bank account at all (a statement was imported to it by mistake and its \
+                 vouchers have been corrected), list {account} in the assignment's \
+                 not_imported_bank_accounts",
                 entry.event_key
             ),
         });

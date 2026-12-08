@@ -78,6 +78,7 @@ fn new_entry(
         booking: BankEventBooking::New {
             draft,
             not_booked_by,
+            not_imported_bank_accounts: Vec::new(),
         },
     }
 }

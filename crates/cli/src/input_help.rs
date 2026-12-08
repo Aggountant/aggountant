@@ -482,6 +482,12 @@ pub(crate) const IMPORT_CAMT_SEAL: &str = r#"INPUT (JSON on stdin)
     not_booked_by    optional list of voucher numbers you have checked do not
                      book this entry; silences BANK_ENTRY_POSSIBLY_BOOKED for
                      exactly those vouchers.
+    not_imported_bank_accounts
+                     optional list of accounts you have checked are not bank
+                     accounts whose statements are imported, although the
+                     import once sealed a voucher with its bank leg on one (a
+                     statement imported to the wrong account); silences
+                     CONTRA_IS_IMPORTED_BANK_ACCOUNT for exactly those accounts.
   A payment whose receipt is recorded with `capture-receipt record` against a
   payable is assigned to that payable here, without VAT.
 
@@ -567,6 +573,11 @@ TRANSFERS BETWEEN IMPORTED ACCOUNTS
   imported) stops it with BANK_ENTRY_POSSIBLY_BOOKED; it cannot be bound, so
   move its leg to the clearing account with a correction voucher, assign the
   entry against the clearing account and list the voucher in not_booked_by.
+  A statement imported to the wrong account (say 1730) marks that account
+  too, and the mark stays after the vouchers are corrected. Once those
+  vouchers are corrected and no statement of that account is imported, list
+  it in the assignment's not_imported_bank_accounts on each entry that posts
+  to it.
 
 PREVIEW AND APPROVAL
   --dry-run prepares and validates every voucher exactly as the seal would

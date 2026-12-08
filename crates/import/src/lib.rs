@@ -91,6 +91,14 @@ pub struct Assignment {
     /// the entry be sealed despite exactly that voucher.
     #[serde(default)]
     pub not_booked_by: Vec<u64>,
+    /// Accounts the user has checked are not bank accounts whose statements are
+    /// imported, although the import once sealed a voucher with its bank leg on
+    /// one (a statement imported to the wrong account, since corrected). The
+    /// import refuses a contra posting on an imported bank account
+    /// (`CONTRA_IS_IMPORTED_BANK_ACCOUNT`); listing the account here lets the
+    /// entry post to it.
+    #[serde(default)]
+    pub not_imported_bank_accounts: Vec<AccountId>,
 }
 
 /// An entry that a voucher sealed outside the import (for example through
@@ -490,13 +498,15 @@ pub struct PreparedEntryBinding<'a> {
     pub existing_voucher: Option<u64>,
     /// Vouchers the user ruled out as bookings of the entry.
     pub not_booked_by: &'a [u64],
+    /// Accounts the user ruled out as imported bank accounts for the entry.
+    pub not_imported_bank_accounts: &'a [AccountId],
 }
 
 /// The hash a bank-import preview returns for approval and the seal compares
 /// against. It binds the sealing actor, the active chart and policy set, the
 /// content address of the retained statement bytes, and every entry in order
 /// (natural key, source fingerprint, the draft request hash or the existing
-/// voucher it is bound to, and the vouchers ruled out for it), so a seal can
+/// voucher it is bound to, and the vouchers and accounts ruled out for it), so a seal can
 /// only produce the vouchers and bindings that were shown. Fields are name- and length-framed like
 /// [`BankTransaction::source_fingerprint`].
 pub fn import_preparation_hash(
@@ -534,6 +544,18 @@ pub fn import_preparation_hash(
         if !entry.not_booked_by.is_empty() {
             let numbers: Vec<String> = entry.not_booked_by.iter().map(u64::to_string).collect();
             field(&mut hasher, "not_booked_by", &numbers.join(","));
+        }
+        if !entry.not_imported_bank_accounts.is_empty() {
+            let accounts: Vec<&str> = entry
+                .not_imported_bank_accounts
+                .iter()
+                .map(AccountId::as_str)
+                .collect();
+            field(
+                &mut hasher,
+                "not_imported_bank_accounts",
+                &accounts.join(","),
+            );
         }
     }
     format!("sha256:v1:{}", hex::encode(hasher.finalize()))
