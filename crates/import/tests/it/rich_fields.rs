@@ -145,6 +145,7 @@ fn passthrough_fields_leave_entry_identity_unchanged() {
             document_date: None,
             description: None,
             not_booked_by: Vec::new(),
+            not_imported_bank_accounts: Vec::new(),
         };
         let draft = project_voucher(txn, &assignment, None).unwrap();
         assert_eq!(draft.description(), description, "{key}");
@@ -186,6 +187,7 @@ fn a_reversal_is_booked_in_its_own_direction() {
         document_date: None,
         description: None,
         not_booked_by: Vec::new(),
+        not_imported_bank_accounts: Vec::new(),
     };
     let side_of = |draft: &aggountant_model::VoucherDraft, account: &str| {
         draft

@@ -143,6 +143,14 @@ aiemman tositteen korjaustositteella, joka siirtää sen pankkitilin rivin
 siirtotilille, kirjaa saapuvan siirron siirtotiliä vastaan ja merkitsee, ettei
 aiempi tosite kirjaa tätä tapahtumaa.
 
+Jos tiliote on joskus tuotu väärälle tilille, esimerkiksi siirtotilille 1730,
+se tili lasketaan tuoduksi pankkitiliksi vielä tositteiden korjaamisen
+jälkeenkin, ja jokainen myöhempi siirto sen kautta pysähtyy
+(`CONTRA_IS_IMPORTED_BANK_ACCOUNT`). Kun vahvistat, ettei tili ole
+pankkitili, jonka tiliotteita tuodaan, agentti merkitsee sen jokaiselle sille
+kirjattavalle tapahtumalle, ja siirto kirjataan tavalliseen tapaan. Vahvista
+tämä vasta, kun väärin tuodut tositteet on korjattu.
+
 ### Kun tiliotteella ei ole tapahtumia
 
 Jos tiliotteella on saldot mutta ei yhtään pankin vahvistamaa tapahtumaa,
