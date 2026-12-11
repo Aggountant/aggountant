@@ -18,8 +18,12 @@ VAT on a payment basis: sales VAT falls due in the month the customer pays,
 and input VAT is deducted in the month the company pays, instead of on
 delivery or invoicing (AVL 137 and 143 §;
 [Verohallinto](https://www.vero.fi/yritykset-ja-yhteisot/verot-ja-maksut/arvonlisaverotus/pienyrityksen-maksuperusteinen-alv/)).
-aggountant does not support this today: `file-vat` always sends
-`VATOnCashBasis = false` and refuses any other value
+aggountant does not support this today: the VAT computation assigns tax to
+periods by delivery or invoice date only (`crates/domain/src/vat/`). The VAT
+return itself needs no new field: the return's payment-basis marker (data
+item 337) was removed from periods starting 1/2025, so a payment-basis return
+looks like any other. `file-vat` only reads `VATOnCashBasis` from a filed
+return and treats a non-empty, non-false value as a difference
 (`crates/broker/src/vero_vat_api.rs`).
 
 Payment-basis VAT is a feature of its own, not part of the first open-items
