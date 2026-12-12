@@ -1,11 +1,13 @@
 ---
 created: 2026-12-03
-updated: 2026-12-03
+updated: 2026-12-12
 type: improvement
 reporter: akonan
 status: open
 priority: normal
 related: ['@ci-faster-runs']
+lane: ci
+lane_seq: 1
 ---
 
 # Hosted CI: skip jobs whose inputs a pull request does not touch
