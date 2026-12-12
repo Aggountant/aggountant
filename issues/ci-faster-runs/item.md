@@ -6,7 +6,7 @@ reporter: akonan
 status: open
 priority: normal
 lane: ci
-lane_seq: '0'
+lane_seq: 0
 ---
 
 # Hosted CI: faster runs without losing required checks
