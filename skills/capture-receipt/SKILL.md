@@ -267,8 +267,8 @@ kuitataan ilmoitusta lähetettäessä (`vero-fi`).
 
 ## Sulku
 
-Sulku lukitsee kauden kirjaukset pysyvästi, ja ALV-ilmoitus tehdään sen
-luvuista. Suljettava kausi on yrityksen ALV-kausi: neljännesvuosittain
+Sulku lukitsee kauden kirjaukset pysyvästi. Se ei tarkoita, että ALV-ilmoitus
+on valmis. Suljettava kausi on yrityksen ALV-kausi: neljännesvuosittain
 ilmoittava sulkee neljänneksen, eikä samana vuonna voi sulkea sekä kuukausia
 että neljänneksiä. Myöhemmin löytynyt virhe korjataan tositteella seuraavalle
 avoimelle kaudelle; jos virhe muuttaa suljetun kauden ALV:tä, `vero-fi` kertoo
@@ -281,8 +281,9 @@ täsmäytys on tehty, avoimia velvoitteita ei ole (avoin velvoite estää sulun)
 käyttäjä on päättänyt, mitä `TODO.md`:n avoimille kohdille tehdään.
 
 Hyväksyntäportti näyttää, mitä hyväksyntä lukitsee, ja sen tiiviste sitoo juuri
-sen sisällön. Näytä se käyttäjälle ja lisää siihen, mitä ohjelma ei kokoa
-porttiin: täsmääkö pankkitili tiliotteeseen, ALV-täsmäytyksen tila,
+sen sisällön. Näytä se varoituksineen käyttäjälle. Jos ALV-ilmoitusta ei voi
+laskea, älä käsittele sitä valmiina, vaikka kausi suljettaisiin. Lisää se,
+mitä ohjelma ei kokoa porttiin: täsmääkö pankkitili tiliotteeseen, ALV-täsmäytyksen tila,
 selittyvätkö ostovelat ja mitä jää avoimeksi. Vastaa porttiin komennolla
 `aggountant run answer` vasta hänen vastauksensa jälkeen.
 Avoin kohta ei estä sulkua, jos käyttäjä päättää niin tietäen, että se jää pois

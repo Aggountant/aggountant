@@ -559,6 +559,26 @@ pub struct TaseErittelyt {
 }
 
 impl TaseErittelyt {
+    /// Opposite-sign balances in the KPA rows for receivables and debt. A
+    /// negative balance in another row (such as accumulated depreciation or
+    /// an overdrawn bank account) is not evidence of this particular problem.
+    pub fn wrong_sign_receivables_and_payables(&self) -> impl Iterator<Item = &TaseErittelyLine> {
+        self.lines.iter().filter(|line| {
+            line.closing_balance.starts_with('-')
+                && row_for_account(kpa_policy(), StatementKind::Balance, &line.account).is_some_and(
+                    |row| {
+                        match row.row_id.as_str() {
+                            "BS-SAAMISET" | "BS-PITKA-VELKA" | "BS-LYHYT-VELKA" => true,
+                            // The bundled chart's long-term receivables are
+                            // presented under Investments, unlike trade receivables.
+                            "BS-SIJOITUKSET" => line.account == "1250",
+                            _ => false,
+                        }
+                    },
+                )
+        })
+    }
+
     pub fn statements_hash(&self) -> String {
         let mut h = Sha256::new();
         h.update(serde_json::to_vec(self).expect("TaseErittelyt serializes"));

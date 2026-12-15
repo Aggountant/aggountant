@@ -25,6 +25,7 @@
 mod authority;
 mod capture_receipt;
 mod close_period;
+mod close_warning;
 mod close_year;
 mod company_knowledge;
 mod error;
@@ -50,6 +51,7 @@ pub use close_period::{
     AccountBalance, ClosePeriodContent, ClosePeriodGate, ClosePeriodPreview, ClosePeriodRunView,
     PeriodBalance, PeriodIncome, PeriodVouchers,
 };
+pub use close_warning::CloseWarning;
 pub use close_year::{
     AdjustmentsContent, CloseYearGateView, CloseYearInput, CloseYearNext, CloseYearNextFor,
     CloseYearPreview, CloseYearShow, CloseYearStart, CorrectionInput, CorrectionStatus,

@@ -3120,6 +3120,13 @@ open obligation {}: {}",
 {}",
         content["locks"].as_str().unwrap_or("")
     ));
+    for warning in content["warnings"].as_array().into_iter().flatten() {
+        out.push_str(&format!(
+            "\nWarning {}: {}",
+            warning["code"].as_str().unwrap_or("?"),
+            warning["message"].as_str().unwrap_or("?")
+        ));
+    }
     out
 }
 

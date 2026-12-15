@@ -30,6 +30,228 @@ fn run(home: &std::path::Path, args: &[&str], stdin: &str) -> (i32, String, Stri
     )
 }
 
+fn json_command(home: &std::path::Path, args: &[&str], stdin: &str) -> Value {
+    let (code, out, err) = run(home, args, stdin);
+    assert_eq!(code, 0, "{args:?}: {err}");
+    serde_json::from_str(&out).unwrap()
+}
+
+fn assert_human_warning(home: &std::path::Path, args: &[&str], code: &str) {
+    let output = bin().arg("--home").arg(home).args(args).output().unwrap();
+    assert!(output.status.success(), "{:?}", output.stderr);
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(text.contains(code), "{text}");
+}
+
+fn approve_month(home: &std::path::Path, run_id: &str) -> Value {
+    json_command(
+        home,
+        &[
+            "run",
+            "answer",
+            "--run-id",
+            run_id,
+            "--gate",
+            "ApproveClose",
+            "--answer",
+            "approve",
+        ],
+        "",
+    )
+}
+
+#[test]
+fn a_month_with_only_a_credit_note_warns_that_vat_is_uncomputable() {
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    json_command(home, &["init"], "");
+    let credit_note = r#"{
+      "draft": {
+        "document_date": "2026-02-15",
+        "posting_date": "2026-02-15",
+        "description": "Credit note for earlier sale",
+        "postings": [
+          {"account":"3000","amount":{"amount":"400.00","currency":"EUR"},"side":"debit","vat_code":"sales-domestic-standard"},
+          {"account":"1910","amount":{"amount":"400.00","currency":"EUR"},"side":"credit"}
+        ]
+      },
+      "natural_key": "credit-note"
+    }"#;
+    json_command(home, &["voucher", "seal"], credit_note);
+
+    let preview = json_command(
+        home,
+        &["run", "preview", "close-period", "--period", "2026-02"],
+        "",
+    );
+    assert_eq!(preview["ready"], true);
+    assert_eq!(preview["content"]["vouchers"]["count"], 1);
+    let started = json_command(
+        home,
+        &["run", "start", "close-period", "--period", "2026-02"],
+        "",
+    );
+    let gate = &started["open_gate"];
+    assert_eq!(gate["bound"], true);
+    assert_eq!(gate["content"], preview["content"]);
+    let warnings = gate["content"]["warnings"].as_array().unwrap();
+    assert_eq!(
+        warnings.len(),
+        1,
+        "the negative bank balance is not a receivable warning"
+    );
+    let warning = &warnings[0];
+    assert_eq!(warning["code"], "CLOSE_VAT_UNCOMPUTABLE");
+    assert_eq!(warning["related_issue"], "vat-negative-period-filing");
+    let message = warning["message"].as_str().unwrap();
+    assert!(message.contains("cannot be computed yet"), "{message}");
+    assert!(message.contains("must be non-negative totals"), "{message}");
+    assert!(message.contains("sales VAT -102.00 EUR"), "{message}");
+    assert!(!gate["content"]["locks"]
+        .as_str()
+        .unwrap()
+        .contains("VAT return is made"));
+    let run_id = started["run_id"].as_str().unwrap();
+    assert_human_warning(
+        home,
+        &["run", "show", "--run-id", run_id],
+        "CLOSE_VAT_UNCOMPUTABLE",
+    );
+    assert_eq!(approve_month(home, run_id)["status"], "completed");
+
+    let (code, _, err) = run(home, &["file-vat", "preview", "--period", "2026-02"], "");
+    assert_ne!(code, 0, "filing is still uncomputable");
+    assert!(
+        err.contains("VAT_CURRENCY") && err.contains("must be non-negative totals"),
+        "{err}"
+    );
+}
+
+fn seal_postings(
+    home: &std::path::Path,
+    date: &str,
+    key: &str,
+    debit: &str,
+    credit: &str,
+    amount: &str,
+) {
+    json_command(home, &["voucher", "seal"], &serde_json::json!({
+        "draft": {
+            "document_date": date, "posting_date": date, "description": key,
+            "postings": [
+                {"account": debit, "amount": {"amount": amount, "currency": "EUR"}, "side": "debit"},
+                {"account": credit, "amount": {"amount": amount, "currency": "EUR"}, "side": "credit"},
+            ]
+        },
+        "natural_key": key
+    }).to_string());
+}
+
+#[test]
+fn a_payment_of_last_years_payable_does_not_warn_when_opening_balances_are_unavailable() {
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    json_command(home, &["init"], "");
+    seal_postings(
+        home,
+        "2026-12-10",
+        "purchase-invoice",
+        "4000",
+        "2700",
+        "627.50",
+    );
+    seal_postings(home, "2027-01-05", "payment", "2700", "1910", "627.50");
+    let january = json_command(
+        home,
+        &["run", "preview", "close-period", "--period", "2027-01"],
+        "",
+    );
+    assert_eq!(january["ready"], true);
+    let balance = &january["content"]["balance_sheet"];
+    assert!(balance["opening_note"].is_string());
+    assert!(balance["accounts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|a| { a["account"] == "2700" && a["balance"] == "-627.50" }));
+    assert!(january["content"]["warnings"].is_null());
+}
+
+#[test]
+fn a_twice_paid_purchase_warns_at_month_close_and_in_year_end_balance_specs() {
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    json_command(home, &["init"], "");
+    let seal =
+        |key, debit, credit, amount| seal_postings(home, "2026-12-10", key, debit, credit, amount);
+    seal("purchase-invoice", "4000", "2700", "627.50");
+    seal("first-payment", "2700", "1910", "627.50");
+    seal("duplicate-payment", "2700", "1910", "627.50");
+    seal("customer-overpayment", "1910", "1700", "45.00");
+    seal("credit-on-long-term-receivable", "1910", "1250", "50.00");
+    seal("accumulated-depreciation", "6000", "1130", "100.00");
+
+    let ledger = aggountant_ledger::Ledger::open(home).unwrap();
+    for month in 1..=11 {
+        let period = aggountant_model::PeriodId::parse(&format!("2026-{month:02}")).unwrap();
+        let authority = ledger.begin_close(&period, "cp-test", "test").unwrap();
+        ledger.seal_period(&period, &authority, "test").unwrap();
+    }
+    let month = json_command(
+        home,
+        &["run", "start", "close-period", "--period", "2026-12"],
+        "",
+    );
+    let month_warnings = &month["open_gate"]["content"]["warnings"];
+    let warnings = month_warnings.as_array().unwrap();
+    assert_eq!(warnings.len(), 3, "{warnings:?}");
+    for (warning, account, balance) in [
+        (&warnings[0], "1250", "-50.00"),
+        (&warnings[1], "1700", "-45.00"),
+        (&warnings[2], "2700", "-627.50"),
+    ] {
+        assert_eq!(warning["code"], "CLOSE_WRONG_SIGN_BALANCE");
+        assert_eq!(warning["account"], account);
+        assert_eq!(warning["balance"], balance);
+    }
+    let run_id = month["run_id"].as_str().unwrap();
+    assert_human_warning(
+        home,
+        &["run", "show", "--run-id", run_id],
+        "CLOSE_WRONG_SIGN_BALANCE",
+    );
+    assert_eq!(approve_month(home, run_id)["status"], "completed");
+
+    let year = json_command(home, &["close-year", "start"], r#"{"year":2026}"#);
+    let run_id = year["run_id"].as_str().unwrap();
+    let approve_year_gate = |gate| {
+        json_command(
+            home,
+            &[
+                "close-year",
+                "answer",
+                "--run-id",
+                run_id,
+                "--gate",
+                gate,
+                "--answer",
+                "approve",
+            ],
+            "",
+        )
+    };
+    approve_year_gate("ApproveAdjustments");
+    let args = ["close-year", "show", "--run-id", run_id];
+    let shown = json_command(home, &args, "");
+    assert_eq!(shown["open_gate"]["gate_id"], "ApproveTaseErittelyt");
+    assert_eq!(&shown["open_gate"]["warnings"], month_warnings);
+    assert_human_warning(home, &args, "CLOSE_WRONG_SIGN_BALANCE");
+    approve_year_gate("ApproveTaseErittelyt");
+    let shown = json_command(home, &args, "");
+    assert_eq!(shown["open_gate"]["gate_id"], "ApproveLiitetiedot");
+    assert!(shown["open_gate"]["warnings"].is_null());
+}
+
 const SEAL_INPUT: &str = r#"{
   "draft": {
     "document_date": "2026-02-10",

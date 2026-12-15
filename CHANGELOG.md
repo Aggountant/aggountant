@@ -309,6 +309,12 @@ While the version is 0.x, a minor version bump may contain breaking changes.
 
 ### Fixed
 
+- **Close approvals warn about VAT and opposite-side balances.** Period close
+  explains when it cannot compute the VAT return. Period close and the
+  year-end balance sheet breakdowns flag opposite-side receivable and payable
+  balances, such as a purchase invoice paid twice. These are non-blocking
+  warnings in both text and JSON; filings and statement layout are unchanged.
+
 - **Breaking: VAT return fields are shown by the Tax Administration's codes.**
   The numbers aggountant showed for the VAT return fields from 310 upwards
   were not the Tax Administration's: it showed sales of goods to other EU

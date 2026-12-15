@@ -55,13 +55,20 @@ figures. A close cannot be undone, so do it only when the month is finished.
 
    If the previous fiscal year has not been closed yet, the balances show only
    this fiscal year's transactions without the opening balances, and the
-   content says so. The close does not wait for the year-end close.
+   content says so. In that case the check for opposite-side balances is
+   skipped. The close does not wait for the year-end close.
+
+   The agent also shows warnings. If the VAT return cannot be computed, the
+   warning explains why. If a receivable or payable account has a balance on
+   the opposite side to normal, check the entries on that account. Warnings
+   do not prevent closing, but closing does not resolve them.
 
    You approve exactly the content you were shown. If the books change after
    that, for example because a voucher recorded in an earlier open month
    changes the closing balances, the approval is refused with
    `CLOSE_CONTENT_CHANGED`. The close is then rejected and started again, and
-   you approve what the books say now.
+   you approve what the books say now. Also reject and restart the close if a
+   software update added warnings to an approval that was already open.
 
 <details>
 <summary>Commands the agent runs</summary>
@@ -90,7 +97,8 @@ can start.
 
 The close waits at the approval `ApproveClose`. `run start` and `run show`
 return the content to approve in `open_gate.content` and the command that
-answers it in `next_command`. That command has `'<approve|reject>'` in place
+answers it in `next_command`. Any warnings are in `content.warnings`
+(the preview puts `content` at the top level). That command has `'<approve|reject>'` in place
 of the answer, and the agent puts in `approve` or `reject` according to your
 decision. The placeholder as it stands is refused as an error. `--answer
 reject` returns the month to `open`.

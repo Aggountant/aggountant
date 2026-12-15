@@ -37,8 +37,11 @@ use aggountant_domain::{
 use aggountant_ledger::{FiscalYearState, Ledger, PeriodState};
 use aggountant_model::{AccountId, Date, Money, PeriodId};
 
+use crate::close_warning::wrong_sign_warnings;
 use crate::journal::{EventPayload, Journal};
-use crate::{fold, EffectStatus, Fold, ProcessEngine, ProcessError, RunStatus, RunView};
+use crate::{
+    fold, CloseWarning, EffectStatus, Fold, ProcessEngine, ProcessError, RunStatus, RunView,
+};
 
 const EFFECT_COMPUTE_ADJ: &str = "compute-adjustments";
 const EFFECT_SEAL_ADJ: &str = "seal-adjustments";
@@ -200,6 +203,10 @@ pub struct CloseYearGateView {
     /// approves.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub corrections: Vec<CorrectionStatus>,
+    /// Advisories derived from the bound balance specifications, not part of
+    /// the financial-statement artifacts or their hashes.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<CloseWarning>,
 }
 
 /// One D7 correction and whether it is already sealed.
@@ -1518,12 +1525,17 @@ impl ProcessEngine {
                 ))
             });
         }
+        let warnings = match &content {
+            GateContent::TaseErittelyt(te) => wrong_sign_warnings(te).collect(),
+            _ => Vec::new(),
+        };
         Ok(CloseYearGateView {
             gate_id: gate.gate_id.clone(),
             gate_kind: gate.gate_kind.clone(),
             snapshot_hash: gate.snapshot_hash.clone(),
             content,
             corrections,
+            warnings,
         })
     }
 

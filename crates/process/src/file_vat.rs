@@ -1954,7 +1954,26 @@ fn derive_verified_filing(
 ) -> Result<VerifiedFilingSnapshot, ProcessError> {
     ledger.verify()?;
     let sealed_vouchers = ledger.vat_period_vouchers(period)?;
-    for voucher in &sealed_vouchers {
+    let sources = voucher_sources(ledger, &sealed_vouchers)?;
+    let figures = derive_period_filing_figures(ledger, period, policy_set, &sealed_vouchers)?;
+    let filing = compute_derived_vat_filing(&figures).map_err(map_domain)?;
+    let reconciliation = reconcile_period(ledger, period, &sealed_vouchers, &figures)?;
+    Ok(VerifiedFilingSnapshot {
+        filing,
+        voucher_source_fingerprint: voucher_source_fingerprint(&sources),
+        reconciliation,
+    })
+}
+
+/// The local VAT projection shared with period close, without sources,
+/// reconciliation, or any checks that need the period to be sealed.
+pub(crate) fn derive_period_filing_figures(
+    ledger: &Ledger,
+    period: &PeriodId,
+    policy_set: &PolicySet,
+    vouchers: &[aggountant_model::VoucherBody],
+) -> Result<aggountant_domain::DerivedVatFigures, ProcessError> {
+    for voucher in vouchers {
         for expansion in voucher.vat_expansions() {
             if expansion.policy_set() != policy_set.id {
                 return Err(map_domain(aggountant_domain::DomainError::VatStructure(
@@ -1966,15 +1985,7 @@ fn derive_verified_filing(
             }
         }
     }
-    let sources = voucher_sources(ledger, &sealed_vouchers)?;
-    let figures = ledger.derive_vat_filing_figures(period, &sealed_vouchers)?;
-    let filing = compute_derived_vat_filing(&figures).map_err(map_domain)?;
-    let reconciliation = reconcile_period(ledger, period, &sealed_vouchers, &figures)?;
-    Ok(VerifiedFilingSnapshot {
-        filing,
-        voucher_source_fingerprint: voucher_source_fingerprint(&sources),
-        reconciliation,
-    })
+    Ok(ledger.derive_vat_filing_figures(period, vouchers)?)
 }
 
 /// What the voucher-source fingerprint binds of one sealed voucher: its fiscal

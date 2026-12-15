@@ -17,14 +17,16 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 
 use aggountant_domain::{
-    compute_statements, kpa_policy, kpa_policy_version, tase_erittelyt, PolicySet,
-    StatementProvenance, StatementRow,
+    compute_derived_vat_filing, compute_statements, kpa_policy, kpa_policy_version, tase_erittelyt,
+    DomainError, PolicySet, StatementProvenance, StatementRow,
 };
 use aggountant_ledger::{Ledger, PeriodState};
 use aggountant_model::{Date, PeriodId};
 
+use crate::close_warning::wrong_sign_warnings;
 use crate::close_year::map_domain;
-use crate::{Obligation, ProcessEngine, ProcessError, RunView, GATE_APPROVE_CLOSE};
+use crate::file_vat::derive_period_filing_figures;
+use crate::{CloseWarning, Obligation, ProcessEngine, ProcessError, RunView, GATE_APPROVE_CLOSE};
 
 /// The vouchers whose posting date falls in the period.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -85,6 +87,8 @@ pub struct ClosePeriodContent {
     /// The monthly report with the same figures and their vouchers (months only).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub report_command: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<CloseWarning>,
 }
 
 impl ClosePeriodContent {
@@ -149,6 +153,35 @@ fn non_zero(rows: Vec<StatementRow>) -> Vec<StatementRow> {
     rows.into_iter()
         .filter(|row| row.amount != "0.00")
         .collect()
+}
+
+fn vat_warning(ledger: &Ledger, period: &PeriodId) -> Result<Option<CloseWarning>, ProcessError> {
+    // Use the filing period, not the posting-date slice: a later correction can
+    // belong to this return instead of to the return of its own posting month.
+    let vouchers = ledger.vat_period_vouchers(period)?;
+    let (reason, related_issue) =
+        match derive_period_filing_figures(ledger, period, &PolicySet::default(), &vouchers) {
+            Ok(figures) => match compute_derived_vat_filing(&figures) {
+                Ok(_) => return Ok(None),
+                // The ledger projection produces EUR totals. This refusal from
+                // the computation therefore means a negative total.
+                Err(err @ DomainError::VatCurrency(_)) => (
+                    format!(
+                        "{err} (sales VAT {} EUR, purchase VAT {} EUR)",
+                        figures.sales_vat.amount_str(),
+                        figures.purchase_vat.amount_str()
+                    ),
+                    Some("vat-negative-period-filing"),
+                ),
+                Err(err) => (err.to_string(), None),
+            },
+            Err(err) => (err.to_string(), None),
+        };
+    let reference = related_issue.map_or_else(String::new, |issue| format!(" (see {issue})"));
+    Ok(Some(CloseWarning::VatUncomputable {
+        message: format!("The VAT return for {period} cannot be computed yet: {reason}{reference}"),
+        related_issue,
+    }))
 }
 
 impl ProcessEngine {
@@ -238,6 +271,23 @@ impl ProcessEngine {
         )
         .map_err(map_domain)?;
 
+        let vat_warning = vat_warning(ledger, period)?;
+        // Keep the existing snapshot bytes for warning-free gates opened by
+        // earlier builds. With a VAT refusal, do not claim a return can be made.
+        let mut locks = format!(
+            "Approving seals period {period}: nothing dated {first_date}..{last_date} \
+             can be recorded afterwards, a later correction goes to the next open period"
+        );
+        if vat_warning.is_none() {
+            locks.push_str(", and the period's VAT return is made from these figures");
+        }
+        locks.push('.');
+        let mut warnings = Vec::from_iter(vat_warning);
+        // A payment of last year's invoice may have the opposite sign in the
+        // current year's movements without any opposite-side closing balance.
+        if opening_note.is_none() {
+            warnings.extend(wrong_sign_warnings(&balances));
+        }
         let numbers = in_period.iter().map(|v| v.number());
         let open_obligations = self.obligations().open_for_period(period)?;
         Ok(ClosePeriodContent {
@@ -272,14 +322,11 @@ impl ProcessEngine {
                 opening_note,
             },
             open_obligations,
-            locks: format!(
-                "Approving seals period {period}: nothing dated {first_date}..{last_date} \
-                 can be recorded afterwards, a later correction goes to the next open \
-                 period, and the period's VAT return is made from these figures."
-            ),
+            locks,
             report_command: period.is_month().then(|| {
                 format!("aggountant report statements --period {period} --company \"<company>\"")
             }),
+            warnings,
         })
     }
 
@@ -401,7 +448,7 @@ impl ProcessEngine {
             )
         } else {
             (
-                "The books changed after the gate opened, so approval is refused \
+                "The close content changed after the gate opened, so approval is refused \
                  (CLOSE_CONTENT_CHANGED). Reject this close and start a new one to approve the \
                  content shown here."
                     .to_string(),

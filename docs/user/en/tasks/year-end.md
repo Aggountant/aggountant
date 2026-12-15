@@ -73,6 +73,12 @@ with an accounting firm or a bookkeeper, or by yourself.
    3. the notes (liitetiedot): the depreciation methods and rates
    4. the financial statements: the income statement and the balance sheet
 
+   When you review the balance sheet breakdowns, the run warns if a
+   receivable or payable account has a balance on the opposite side to
+   normal. Check the entries on that account. The warning does not prevent
+   approval or move the balance on the balance sheet.
+   `close-year show --json` lists any warnings in `open_gate.warnings`.
+
    An approval covers exactly the content the agent showed you. The first
    approval seals the depreciation and accrual vouchers into the books
    permanently. Each correction is sealed as a voucher of its own before

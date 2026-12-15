@@ -100,7 +100,9 @@ hyväksyntä sen sitoo; näytä se käyttäjälle, älä omaa yhteenvetoasi muis
    jaksotukset, oikeilla tileillä ja summilla, ja onko jokainen oikaisu mukana.
 2. **Tase-erittelyt** (`ApproveTaseErittelyt`). Vastaako jokaisen tasetilin
    loppusaldo todellisuutta: pankkitili tiliotetta tilikauden viimeisenä päivänä,
-   saamiset ja velat oikeita avoimia eriä, ALV-velka ilmoitettua. Ajo ei tarkista,
+   saamiset ja velat oikeita avoimia eriä, ALV-velka ilmoitettua. Näytä myös
+   portin varoitukset: tase-erittelyn poikkeava saldo voi olla todellinen, joten
+   selvitä syy äläkä oikaise sitä pelkän varoituksen perusteella. Ajo ei tarkista,
    että vuoden ALV-ilmoitukset on annettu: katso se itse (`file-vat status`), ja
    puuttuva ilmoitus annetaan ennen kuin vuosi sinetöidään. Tässä kuukausien aikana huomaamatta
    jääneet virheet tulevat näkyviin, ja käyttäjä tietää saldoista sen, mitä

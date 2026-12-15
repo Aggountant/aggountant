@@ -68,6 +68,12 @@ tilitoimiston tai kirjanpitäjän kanssa tai itse.
    3. liitetiedot: poistomenetelmät ja -prosentit
    4. tilinpäätöslaskelmat: tuloslaskelma ja tase
 
+   Tase-erittelyjen hyväksynnässä ajo varoittaa, jos saamis- tai velkatilin
+   saldo on vastakkaisella puolella kuin tavallisesti. Tarkista tilin
+   kirjaukset. Varoitus ei estä hyväksyntää eikä siirrä saldoa taseessa.
+   `close-year show --json` näyttää mahdolliset varoitukset kentässä
+   `open_gate.warnings`.
+
    Hyväksyntä koskee täsmälleen sitä sisältöä, jonka agentti näytti.
    Ensimmäinen hyväksyntä sinetöi poisto- ja jaksotustositteet pysyvästi
    kirjanpitoon. Jokainen oikaisu sinetöidään omana tositteenaan ennen sitä,
