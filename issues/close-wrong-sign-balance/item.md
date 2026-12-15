@@ -2,9 +2,10 @@
 created: 2026-12-15
 updated: 2026-12-15
 type: bug
-status: open
+status: fixed
 priority: normal
 related: ['@contra-accounts-fiscal-periods', '@close-open-item-balance-check']
+closed: 2026-12-15
 ---
 
 # Close and year-end gate accept a receivable or payable account with the wrong sign
@@ -39,8 +40,14 @@ balance on the side it belongs to.
 
 ## Acceptance Criteria
 
-- [ ] Month close and year-end gate warn on a wrong-sign balance on
+- [x] Month close and year-end gate warn on a wrong-sign balance on
       receivable and payable accounts.
-- [ ] A test covers a purchase invoice paid twice.
+- [x] A test covers a purchase invoice paid twice.
 
 Found by running the product on invented company data (commit `37417f5`).
+
+## Resolution
+
+### 2026-12-15T12:12:19Z · @issuectl
+
+Period close and the year-end balance-specification gate warn without blocking approval. How to present genuine opposite-side balances in the financial statements is left for later, as recorded in result.md.

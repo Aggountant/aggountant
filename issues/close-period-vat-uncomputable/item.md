@@ -2,9 +2,10 @@
 created: 2026-12-15
 updated: 2026-12-15
 type: bug
-status: open
+status: fixed
 priority: normal
 related: ['@vat-negative-period-filing']
+closed: 2026-12-15
 ---
 
 # Month close accepts a period whose VAT return cannot be computed
@@ -33,8 +34,14 @@ computed, naming `vat-negative-period-filing`.
 
 ## Acceptance Criteria
 
-- [ ] Closing a period whose VAT return cannot be computed stops or warns
+- [x] Closing a period whose VAT return cannot be computed stops or warns
       with the reason.
-- [ ] A test covers a month with only a credit note.
+- [x] A test covers a month with only a credit note.
 
 Found by running the product on invented company data (commit `37417f5`).
+
+## Resolution
+
+### 2026-12-15T12:12:19Z · @issuectl
+
+Period preview and ApproveClose give a non-blocking warning with the computation refusal. A negative total points to @vat-negative-period-filing; filing is unchanged.
