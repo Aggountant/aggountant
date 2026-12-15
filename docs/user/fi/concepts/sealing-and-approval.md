@@ -19,11 +19,19 @@ tarkistus tulostaa:
 chain ok — 3 vouchers, head #3
 ```
 
-Vaatimus tulee kirjanpitolaista: kirjausten on perustuttava päivättyihin ja
-numeroituihin tositteisiin, ne on tehtävä pysyvällä tavalla, ja virheen
-korjauksen on jätettävä alkuperäinen kirjaus näkyviin. Paperikirjanpidossa
-tämä hoidettiin kirjoittamalla musteella, aggountantissa sen tekee
-tositeketju.
+Sinetöinti kirjaushetkellä on aggountantin valinta. Kun myös korjaus lisätään
+ketjuun omana tositteenaan, samasta ketjusta voi tarkistaa, mitä alun perin
+kirjattiin ja mitä korjattiin myöhemmin.
+
+[Kirjanpitolain 2 luvun 7 §:n 2 momentti](https://www.finlex.fi/fi/lainsaadanto/1997/1336)
+kieltää muuttamasta tai poistamasta kirjanpitoaineiston sisältöä, kun
+tilinpäätös on laadittu (esimerkiksi allekirjoitettu), aineistoon perustuva
+ALV-ilmoitus tai muu 2 luvun 6 §:ssä tarkoitettu ilmoitus on annettu tai
+aineistosta laadittu välitilinpäätös tai vastaava asiakirja on julkistettu tai
+annettu ulkopuolisen käyttöön. Ennen muutoskieltoa kirjauksen saa korjata
+sovellettavien määräaikojen rajoissa ilman korjausmerkintää tai erillistä
+korjaustositetta
+([Kirjanpitolautakunnan menetelmäohje 20.4.2021, kohta 3.1](https://kirjanpitolautakunta.fi/-/kirjanpitolautakunnan-yleisohje-kirjanpidon-menetelmista-ja-aineistoista-20.4.2021)).
 
 ## Virhe korjataan uudella tositteella
 
@@ -32,8 +40,9 @@ palvelinvuokra on kirjattu toimistokuluihin, uusi tosite siirtää summan
 oikealle tilille ja viittaa alkuperäiseen. Kirjanpitoon jäävät molemmat, ja
 kuka tahansa näkee myöhemmin, mitä tapahtui ja milloin.
 
-Suljetulle kuukaudelle ei kirjata, joten sen virheen korjaus menee seuraavalle
-avoimelle kuukaudelle.
+Aggountantissa [kauden sulku](periods.md#kauden-tilat) estää uudet kirjaukset
+jo ennen ilmoitusta. Suljetun kuukauden virhe korjataan seuraavalla avoimella
+kuukaudella.
 
 ## Miksi hyväksyntä tulee ennen sinetöintiä
 

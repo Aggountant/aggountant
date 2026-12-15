@@ -253,9 +253,10 @@ Esikatselu onnistuu, mutta sinetöinti ei:
 PERIOD_SEALED: period 2026-03 is Sealed; corrections go to the next open period
 ```
 
-Kirjanpitolaki edellyttää, että suljettua kautta ei muuteta ja korjaus
-kirjataan avoimelle kaudelle. Jos huomaat puutteen jo ennen kuin hyväksyt
-sulun, hylkää sulku, niin
+Aggountant estää kirjaukset suljetulle kaudelle, vaikka ALV-ilmoitusta ei
+olisi vielä annettu. Jos suljetulta kaudelta löytyy virhe, agentti kirjaa
+korjauksen seuraavalle avoimelle kaudelle. Jos huomaat puutteen ennen kuin
+hyväksyt sulun, hylkää sulku, niin
 [kuukausi palaa avoimeksi](../concepts/periods.md#kauden-tilat).
 
 ## 7. Katso ALV-ilmoituksen luvut

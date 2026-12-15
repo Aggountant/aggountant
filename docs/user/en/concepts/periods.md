@@ -52,11 +52,10 @@ reopened.
 
 ## Why nothing is recorded in a closed period
 
-Once a month's figures have been reported and its VAT filed, they must stay
-the same. If a voucher is added to a closed month, the filed VAT and the books
-no longer match. That is why a gap or mistake noticed later is
-[recorded in the next open period](../tasks/correct-voucher.md), as has always
-been done in bookkeeping.
+Aggountant locks the period before the VAT return is filed so its figures
+can later be reproduced from the same records. If you find a missing entry
+or a mistake in a closed period, [correct it in the next open period](../tasks/correct-voucher.md).
+Closing a period on its own does not trigger the [legal prohibition on changes](sealing-and-approval.md#what-sealing-is).
 
 ## Obligations
 

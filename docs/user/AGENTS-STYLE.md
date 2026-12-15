@@ -125,10 +125,9 @@ Wave 2 (front page, install, status, early-users, monthly-routine,
 sealing-and-approval):
 
 - **"X ei ole Y. Se on Z."** and its cousins: "päivien, ei viikkojen",
-  "esimerkkejä, eivät taikasanoja", "… koottuina, ei kuitti kerrallaan",
-  "Sinetöinti ei ole aggountantin oma keksintö. Kirjanpitolaki …". Say the one
-  true thing: "Hyväksyntä koskee täsmälleen sitä sisältöä, jonka agentti
-  näytti", "Vaatimus tulee kirjanpitolaista".
+  "esimerkkejä, eivät taikasanoja", "… koottuina, ei kuitti kerrallaan".
+  Say the one true thing: "Hyväksyntä koskee täsmälleen sitä sisältöä,
+  jonka agentti näytti".
 - **A slogan label and its restatement.** "**Vastaamme nopeasti.** Kysymykset
   käsitellään yleensä päivien …" → "Vastaamme kysymyksiin yleensä muutaman
   päivän sisällä." Keep the body, drop the slogan.
