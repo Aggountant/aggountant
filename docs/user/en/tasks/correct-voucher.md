@@ -1,8 +1,8 @@
 # Correct a wrong voucher
 
-A sealed voucher is never edited or deleted. A mistake is corrected with a new
-voucher that refers to the original, and both stay in the books, as the
-Accounting Act requires.
+In aggountant you correct a mistake with a new voucher that refers to the
+original. Both stay in the books even when you make the correction in an open
+period. This is how [sealing at posting](../concepts/sealing-and-approval.md#what-sealing-is) works.
 
 ## Before you start
 

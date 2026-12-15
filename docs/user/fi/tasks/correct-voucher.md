@@ -1,8 +1,8 @@
 # Korjaa virheellinen tosite
 
-Sinetöityä tositetta ei muokata eikä poisteta. Virhe korjataan uudella
-tositteella, joka viittaa alkuperäiseen, ja molemmat jäävät kirjanpitoon,
-kuten kirjanpitolaki edellyttää.
+Aggountantissa virhe korjataan uudella tositteella, joka viittaa
+alkuperäiseen. Molemmat jäävät kirjanpitoon myös silloin, kun korjaat virheen
+avoimella kaudella. Näin toimii [sinetöinti kirjaushetkellä](../concepts/sealing-and-approval.md#mitä-sinetöinti-on).
 
 ## Ennen kuin aloitat
 

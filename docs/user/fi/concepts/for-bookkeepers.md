@@ -1,19 +1,21 @@
 # Kirjanpitäjälle
 
-Kun hoidat kirjanpitoa omistajan puolesta aggountantilla tai saat siitä
-aineiston tilinpäätöstä varten, sinun on tiedettävä, miten ohjelma vastaa
-kirjanpitolain vaatimuksiin, mitä aineistoa siitä saa ja mitä sillä ei tehdä.
+Voit hoitaa kirjanpitoa omistajan puolesta aggountantilla tai käyttää siitä
+saatavaa aineistoa tilinpäätökseen.
 
 ## Tositteet ja kirjausketju
 
-- Tositteet numeroidaan aukottomasti yhteen juoksevaan sarjaan
+- Kirjauksen perusteena on päivätty ja yksilöity tosite
+  ([kirjanpitolaki 2 luvun 5 §](https://www.finlex.fi/fi/lainsaadanto/1997/1336)).
+  Aggountant numeroi tositteet aukottomasti yhteen juoksevaan sarjaan
   sinetöintijärjestyksessä.
 - Sinetöidyn tositteen sisällöstä lasketaan tunniste, joka ketjutetaan
   edelliseen.
   [Ketjun tarkistus](sealing-and-approval.md#mitä-sinetöinti-on) paljastaa,
   jos tositetta on muutettu tai se on poistettu jälkikäteen.
-- Sinetöityä tositetta ei muokata. Virhe korjataan korjaustositteella, joka
-  viittaa alkuperäiseen, ja molemmat jäävät kirjanpitoon.
+- Aggountant [sinetöi tositteen kirjaushetkellä](sealing-and-approval.md#mitä-sinetöinti-on).
+  Virhe korjataan korjaustositteella, joka viittaa alkuperäiseen. Molemmat
+  jäävät kirjanpitoon.
 - Tositteella on erikseen tositepäivä (kuitin tai laskun päivä) ja
   kirjauspäivä. Tiliotteelta kirjatun tapahtuman kirjauspäivä on pankin
   kirjauspäivä.

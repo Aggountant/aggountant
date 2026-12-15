@@ -51,11 +51,11 @@ perua, eikä suljettua kautta avata uudelleen.
 
 ## Miksi suljettuun kauteen ei kirjata
 
-Kun kuukauden luvut on raportoitu ja ALV ilmoitettu, niiden on pysyttävä
-samoina. Jos suljettuun kuukauteen lisätään tosite, ilmoitettu ALV ja
-kirjanpito eivät enää vastaa toisiaan. Siksi myöhemmin huomattu puute tai
-virhe [kirjataan seuraavalle avoimelle kaudelle](../tasks/correct-voucher.md),
-kuten kirjanpidossa on aina tehty.
+Aggountant lukitsee kauden jo ennen ALV-ilmoitusta, jotta ilmoituksen luvut
+voi myöhemmin laskea samasta kirjanpidosta. Suljetun kauden puute tai virhe
+[korjataan seuraavalla avoimella kaudella](../tasks/correct-voucher.md).
+[Lain muutoskielto](sealing-and-approval.md#mitä-sinetöinti-on) ei ala
+pelkästä kauden sulusta.
 
 ## Velvoitteet
 

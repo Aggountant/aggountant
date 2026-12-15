@@ -69,9 +69,13 @@ muistiinpanot ja kirjanpito eivät kulje eri tahtiin.
 
 ## Mikä on pysyvää
 
-Kolmea tekoa ei saa takaisin. Sinetöityä tositetta ei muokata eikä poisteta: virhe
-korjataan uudella tositteella, joka viittaa siihen. Suljettu kausi lukitsee
-kirjauksensa. Viranomaiselle lähetetty ilmoitus on annettu.
+Aggountant sinetöi tositteen kirjaushetkellä. Sinetöityä tositetta ei muokata eikä
+poisteta. Virhe korjataan uudella tositteella, joka viittaa alkuperäiseen, jotta
+sekä alkuperäinen kirjaus että korjaus jäävät samaan tositeketjuun. Sulku estää
+uudet kirjaukset kaudelle. Kun selität näitä rajoja käyttäjälle, kerro, että ne
+ovat aggountantin sääntöjä: kirjanpitolain muutoskielto ei ala kirjaushetkestä
+eikä pelkästä ohjelmassa tehdystä sulusta. Viranomaiselle lähetetty ilmoitus
+on annettu.
 
 Kirjanpitovelvollinen on käyttäjä, ja hän tietää sen, mitä aineistosta ei näe. Siksi
 hän hyväksyy nämä teot etukäteen, ja hyväksyy sen, minkä näkee: näytä ehdotus
