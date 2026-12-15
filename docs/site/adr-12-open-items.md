@@ -301,6 +301,16 @@ actually provide. No table depends on it; how much is automatic does.
    statement so payments find their items. (c) The skill asks the company's
    practice once and follows it. *Recommendation:* (b) by default, (a) for a
    company that chose aggountant as its weekly view.
+9. **Currency and delivery date on the open item.** The tables made by
+   `expense-claim-approve-seal` have no currency, delivery date or VAT
+   breakdown. A foreign-currency invoice needs its currency amount to settle
+   and to book the exchange difference; payment-basis VAT (`vat-cash-basis`)
+   needs the delivery date for its 12-month limit and the VAT breakdown for a
+   partial payment's share. (a) Columns in the first migration. (b) Values
+   in the `identifiers` JSON, with no migration now or later. (c) Columns
+   added later by a schema change that copies no data, which breaks this
+   ADR's "later kinds need no migration". *Recommendation:* decide with this
+   ADR, before `expense-claim-approve-seal` starts; (a) or (b).
 
 ## Consequences
 
