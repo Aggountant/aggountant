@@ -1,21 +1,20 @@
 # For bookkeepers
 
-If you keep the books with aggountant on the owner's behalf, or receive
-material from it for the financial statements, you need to know how the
-program meets the requirements of the Finnish Accounting Act
-(kirjanpitolaki), what material you can get from it and what it is not used
-for.
+You can keep the books with aggountant on the owner's behalf or use the
+records it produces to prepare the financial statements.
 
 ## Vouchers and the audit trail
 
-- Vouchers are numbered without gaps in one running series, in the order they
-  are sealed.
+- Entries must be based on dated, individually identified vouchers
+  ([Finnish Accounting Act, chapter 2, section 5](https://www.finlex.fi/fi/lainsaadanto/1997/1336)).
+  Aggountant numbers vouchers without gaps in one running series, in the order
+  they are sealed.
 - A hash is calculated from a sealed voucher's content and chained to the
   previous voucher.
   [The chain check](sealing-and-approval.md#what-sealing-is) reveals if a
   voucher has been changed or deleted afterwards.
-- A sealed voucher is not edited. A mistake is corrected with a correcting
-  voucher that refers to the original, and both stay in the books.
+- Aggountant [seals vouchers at posting](sealing-and-approval.md#what-sealing-is).
+  A correcting voucher refers to the original. Both stay in the books.
 - A voucher has a document date (the date of the receipt or invoice) and a
   separate posting date. For a transaction recorded from the bank statement,
   the posting date is the bank's booking date.

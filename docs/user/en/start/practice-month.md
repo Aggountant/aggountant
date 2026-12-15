@@ -263,9 +263,10 @@ The preview succeeds, but the sealing does not:
 PERIOD_SEALED: period 2026-03 is Sealed; corrections go to the next open period
 ```
 
-The Finnish Accounting Act (kirjanpitolaki) requires that a closed period is
-not changed and a correction is recorded in an open period. If you notice a
-gap before you approve a close, reject the close and
+Aggountant blocks entries in a closed period even if the VAT return has not
+yet been filed. If you find an error in a closed period, the agent records
+the correction in the next open period. If you notice something missing
+before you approve the close, reject the close and
 [the month returns to open](../concepts/periods.md#period-states).
 
 ## 7. Look at the VAT return figures

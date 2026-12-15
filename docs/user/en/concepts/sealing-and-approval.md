@@ -18,11 +18,20 @@ check prints:
 chain ok — 3 vouchers, head #3
 ```
 
-The requirement comes from the Finnish Accounting Act (kirjanpitolaki):
-entries must be based on dated and numbered vouchers and made in a permanent
-way, and a correction must leave the original entry visible. Paper
-bookkeeping did this by writing in ink; aggountant does it with the voucher
-chain.
+Sealing at posting is aggountant's choice. Each correction is added to the
+same chain as a new voucher, so you can verify what was originally posted
+and what was corrected later.
+
+The [Finnish Accounting Act (kirjanpitolaki), chapter 2, section 7(2)](https://www.finlex.fi/fi/lainsaadanto/1997/1336)
+prohibits changing or deleting the contents of the accounting records once
+the financial statements have been prepared (for example, by signing them),
+a VAT return or other report under chapter 2, section 6 based on the records
+has been filed, or an interim financial statement or similar document based
+on the records has been published or made available to an outside party.
+Before the prohibition takes effect, an entry can be corrected within the
+applicable deadlines
+without a correction entry or a separate correcting voucher
+([Finnish Accounting Board guidance, 20 April 2021, section 3.1](https://kirjanpitolautakunta.fi/-/kirjanpitolautakunnan-yleisohje-kirjanpidon-menetelmista-ja-aineistoista-20.4.2021)).
 
 ## A mistake is corrected with a new voucher
 
@@ -31,8 +40,9 @@ Esimerkki Oy's server rental was recorded as office expenses, a new voucher
 moves the amount to the right account and refers to the original. Both stay
 in the books, and anyone can see later what happened and when.
 
-Nothing is recorded in a closed month, so the correction of a mistake there
-goes into the next open month.
+In aggountant, [closing a period](periods.md#period-states) blocks new entries
+even before a return is filed. A mistake in a closed month is corrected in
+the next open month.
 
 ## Why approval comes before sealing
 
