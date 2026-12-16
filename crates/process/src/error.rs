@@ -123,6 +123,12 @@ pub enum ProcessError {
     /// close is rejected and started again so the user approves current content.
     #[error("CLOSE_CONTENT_CHANGED: {0}")]
     CloseContentChanged(String),
+    /// The period cannot be sealed until its VAT return can be computed.
+    #[error("CLOSE_VAT_UNCOMPUTABLE: {0}")]
+    CloseVatUncomputable(String),
+    /// A receivable or payable must be corrected before the close can proceed.
+    #[error("CLOSE_WRONG_SIGN_BALANCE: {0}")]
+    CloseWrongSignBalance(String),
     /// A `close-year` step was refused because a precondition is unmet: a subperiod is
     /// not `Sealed`, must-seal intake/obligations are unresolved, or a D7 correction is
     /// unsealed. The message lists the blockers with stable ids (S6, ADR-5).
@@ -171,6 +177,8 @@ impl ProcessError {
             ProcessError::Store(_) => "PROCESS_STORE",
             ProcessError::OpenObligation(_) => "OPEN_OBLIGATION",
             ProcessError::CloseContentChanged(_) => "CLOSE_CONTENT_CHANGED",
+            ProcessError::CloseVatUncomputable(_) => "CLOSE_VAT_UNCOMPUTABLE",
+            ProcessError::CloseWrongSignBalance(_) => "CLOSE_WRONG_SIGN_BALANCE",
             ProcessError::CloseYearBlocked(_) => "CLOSE_YEAR_BLOCKED",
             ProcessError::IncomesRegister { code, .. } => code,
             ProcessError::TaxPayments { code, .. } => code,

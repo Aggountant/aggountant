@@ -1,10 +1,12 @@
 use aggountant_domain::TaseErittelyt;
 use serde::Serialize;
 
-/// Advisory findings shown before an approval; they do not prevent it.
+use crate::ProcessError;
+
+/// Findings shown before an approval that cannot proceed while they are present.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(tag = "code")]
-pub enum CloseWarning {
+pub enum CloseFinding {
     #[serde(rename = "CLOSE_VAT_UNCOMPUTABLE")]
     VatUncomputable {
         message: String,
@@ -19,15 +21,29 @@ pub enum CloseWarning {
     },
 }
 
-pub(crate) fn wrong_sign_warnings(
+impl CloseFinding {
+    pub(crate) fn approval_error(&self, next_step: &str) -> ProcessError {
+        match self {
+            Self::VatUncomputable { message, .. } => {
+                ProcessError::CloseVatUncomputable(format!("{message} {next_step}"))
+            }
+            Self::WrongSignBalance { message, .. } => {
+                ProcessError::CloseWrongSignBalance(format!("{message} {next_step}"))
+            }
+        }
+    }
+}
+
+pub(crate) fn wrong_sign_findings(
     balances: &TaseErittelyt,
-) -> impl Iterator<Item = CloseWarning> + '_ {
+) -> impl Iterator<Item = CloseFinding> + '_ {
     balances
         .wrong_sign_receivables_and_payables()
-        .map(|line| CloseWarning::WrongSignBalance {
+        .map(|line| CloseFinding::WrongSignBalance {
             message: format!(
                 "Account {} ({}) has a closing balance of {} EUR, opposite to its normal side. \
-                 Check the entries and any necessary reclassification before approving.",
+                 Check the entries and correct their classification before approving. For example, \
+                 reclassify a duplicate supplier payment from payables to receivables.",
                 line.account, line.account_name, line.closing_balance
             ),
             account: line.account.clone(),

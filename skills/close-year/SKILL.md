@@ -100,13 +100,12 @@ hyväksyntä sen sitoo; näytä se käyttäjälle, älä omaa yhteenvetoasi muis
    jaksotukset, oikeilla tileillä ja summilla, ja onko jokainen oikaisu mukana.
 2. **Tase-erittelyt** (`ApproveTaseErittelyt`). Vastaako jokaisen tasetilin
    loppusaldo todellisuutta: pankkitili tiliotetta tilikauden viimeisenä päivänä,
-   saamiset ja velat oikeita avoimia eriä, ALV-velka ilmoitettua. Näytä myös
-   portin varoitukset: tase-erittelyn poikkeava saldo voi olla todellinen, joten
-   selvitä syy äläkä oikaise sitä pelkän varoituksen perusteella. Ajo ei tarkista,
-   että vuoden ALV-ilmoitukset on annettu: katso se itse (`file-vat status`), ja
-   puuttuva ilmoitus annetaan ennen kuin vuosi sinetöidään. Tässä kuukausien aikana huomaamatta
-   jääneet virheet tulevat näkyviin, ja käyttäjä tietää saldoista sen, mitä
-   aineistosta ei näe.
+   saamiset ja velat oikeita avoimia eriä, ALV-velka ilmoitettua. Vastakkaiselle
+   puolelle jäänyt saamis- tai velkatilin saldo estää hyväksynnän. Selvitä,
+   mitä saldo vastaa, ennen kuin ehdotat siirtoa. Hylkää vaihe ja tuo
+   tarvittavat siirrot uuteen ajoon oikaisuina. Ajo ei tarkista, että vuoden
+   ALV-ilmoitukset on annettu: katso se itse (`file-vat status`), ja puuttuva
+   ilmoitus annetaan ennen kuin vuosi sinetöidään.
 3. **Liitetiedot** (`ApproveLiitetiedot`). Sisältönä ovat vain ohjelman laskemien
    poistojen menetelmät ja prosentit; oikaisuna annettu poisto ei näy niissä, ja
    sanalliset liitetiedot tehdään muualla. Käyttäjä vahvistaa, että näytetty ei ole

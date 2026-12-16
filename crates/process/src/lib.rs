@@ -24,8 +24,8 @@
 
 mod authority;
 mod capture_receipt;
+mod close_finding;
 mod close_period;
-mod close_warning;
 mod close_year;
 mod company_knowledge;
 mod error;
@@ -47,11 +47,11 @@ pub use capture_receipt::{
     ReceiptSourceLine, ReceiptTreatmentProposal, ReceiptVatProposal, StructuredReceiptInput,
     ToolResult,
 };
+pub use close_finding::CloseFinding;
 pub use close_period::{
     AccountBalance, ClosePeriodContent, ClosePeriodGate, ClosePeriodPreview, ClosePeriodRunView,
     PeriodBalance, PeriodIncome, PeriodVouchers,
 };
-pub use close_warning::CloseWarning;
 pub use close_year::{
     AdjustmentsContent, CloseYearGateView, CloseYearInput, CloseYearNext, CloseYearNextFor,
     CloseYearPreview, CloseYearShow, CloseYearStart, CorrectionInput, CorrectionStatus,
@@ -785,10 +785,16 @@ impl ProcessEngine {
             // close content. Closing blocks writes into the period, but the
             // content also reads earlier periods' balances and the period's
             // obligations, so it is recomputed and compared. A gate opened by an
-            // older version bound only the period lock; it is checked as it was.
+            // older version may have bound only the period lock. It must still
+            // pass today's checks before the historical hash can be accepted.
             let ledger = Ledger::open(&self.home)?;
+            let content = self.close_period_content(&ledger, &period)?;
+            if let Some(finding) = content.blocking_findings.first() {
+                return Err(finding.approval_error(
+                    "Reject this close to reopen the period, resolve the findings, then start a new close.",
+                ));
+            }
             if self.snapshot_hash(&ledger, &period, None)? != gate.snapshot_hash {
-                let content = self.close_period_content(&ledger, &period)?;
                 let recomputed =
                     self.snapshot_hash(&ledger, &period, Some(&content.content_hash()))?;
                 if recomputed != gate.snapshot_hash {

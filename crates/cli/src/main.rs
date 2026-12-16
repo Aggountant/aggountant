@@ -1178,6 +1178,8 @@ impl From<aggountant_process::ProcessError> for CliError {
             | KnowledgeNotFound(_)
             | OpenObligation(_)
             | CloseContentChanged(_)
+            | CloseVatUncomputable(_)
+            | CloseWrongSignBalance(_)
             | CloseYearBlocked(_)
             | IncomesRegister { .. }
             | TaxPayments { .. } => ErrorClass::CallerActionable,
@@ -3120,11 +3122,15 @@ open obligation {}: {}",
 {}",
         content["locks"].as_str().unwrap_or("")
     ));
-    for warning in content["warnings"].as_array().into_iter().flatten() {
+    for finding in content["blocking_findings"]
+        .as_array()
+        .into_iter()
+        .flatten()
+    {
         out.push_str(&format!(
-            "\nWarning {}: {}",
-            warning["code"].as_str().unwrap_or("?"),
-            warning["message"].as_str().unwrap_or("?")
+            "\nBlocking finding {}: {}",
+            finding["code"].as_str().unwrap_or("?"),
+            finding["message"].as_str().unwrap_or("?")
         ));
     }
     out

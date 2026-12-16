@@ -68,11 +68,12 @@ tilitoimiston tai kirjanpitäjän kanssa tai itse.
    3. liitetiedot: poistomenetelmät ja -prosentit
    4. tilinpäätöslaskelmat: tuloslaskelma ja tase
 
-   Tase-erittelyjen hyväksynnässä ajo varoittaa, jos saamis- tai velkatilin
-   saldo on vastakkaisella puolella kuin tavallisesti. Tarkista tilin
-   kirjaukset. Varoitus ei estä hyväksyntää eikä siirrä saldoa taseessa.
-   `close-year show --json` näyttää mahdolliset varoitukset kentässä
-   `open_gate.warnings`.
+   Tase-erittelyjä ei voi hyväksyä, jos saamis- tai velkatilin saldo on
+   vastakkaisella puolella kuin tavallisesti. Selvitä ensin, mistä saldo
+   johtuu. Ajo ei siirrä saldoa automaattisesti. Hylkää vaihe ja aloita uusi
+   ajo, jossa tarvittavat siirrot ovat tilinpäätösoikaisuina.
+   `close-year show --json` näyttää hyväksynnän esteet kentässä
+   `open_gate.blocking_findings`.
 
    Hyväksyntä koskee täsmälleen sitä sisältöä, jonka agentti näytti.
    Ensimmäinen hyväksyntä sinetöi poisto- ja jaksotustositteet pysyvästi

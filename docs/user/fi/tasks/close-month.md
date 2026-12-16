@@ -55,17 +55,18 @@ ei voi perua, joten tee se vasta, kun kuukausi on valmis.
    tilikauden tapahtumat ilman avaavia saldoja, ja sisältö sanoo sen. Silloin
    saldon puolta ei tarkisteta. Sulku ei odota tilinpäätöstä.
 
-   Agentti näyttää myös varoitukset. Jos ALV-ilmoitusta ei voi laskea,
-   varoitus kertoo syyn. Jos saamis- tai velkatilin saldo on vastakkaisella
-   puolella kuin tavallisesti, tarkista tilin kirjaukset. Varoitukset eivät
-   estä sulkemista, mutta sulkeminen ei ratkaise niiden syytä.
+   Agentti näyttää myös hyväksynnän esteet. Jos ALV-ilmoitusta ei voi
+   laskea, kausi jää sulkematta. Jos saamis- tai velkatilin saldo on
+   vastakkaisella puolella kuin tavallisesti, selvitä syy. Esimerkiksi
+   kahdesti maksetun ostolaskun liikamaksu siirretään ostoveloista
+   saamisiin. Jos sulku on jo aloitettu, hylkää se ennen korjauskirjausta.
 
    Hyväksyt juuri sen sisällön, jonka näit. Jos kirjanpito muuttuu sen jälkeen,
    esimerkiksi aiemmalle avoimelle kuukaudelle kirjataan tosite, joka muuttaa
    loppusaldoja, hyväksyntä hylätään koodilla `CLOSE_CONTENT_CHANGED`. Silloin
    sulku hylätään ja aloitetaan uudelleen, ja hyväksyt sen, mitä kirjanpito
-   nyt sanoo. Hylkää ja aloita sulku uudelleen myös, jos ohjelmapäivitys lisäsi
-   jo avoinna olleeseen hyväksyntään varoituksia.
+   nyt sanoo. Ohjelmapäivitys ei ohita tarkistuksia: myös aiemmin avattu sulku
+   on hylättävä, jos hyväksynnälle löytyy este.
 
 <details>
 <summary>Komennot, joita agentti ajaa</summary>
@@ -94,8 +95,9 @@ aloittaa.
 
 Sulku odottaa hyväksyntää `ApproveClose`. `run start` ja `run show` palauttavat
 hyväksyttävän sisällön kentässä `open_gate.content` ja vastauskomennon kentässä
-`next_command`. Mahdolliset varoitukset ovat `content.warnings`-listassa
-(esikatselussa `content` on suoraan tulosteessa). Komennossa vastauksen paikalla on `'<approve|reject>'`, jonka
+`next_command`. Hyväksynnän esteet ovat `content.blocking_findings`-listassa
+(esikatselussa `content` on suoraan tulosteessa). Jos esteitä on, komento
+osoittaa hylkäykseen. Muuten vastauksen paikalla on `'<approve|reject>'`, jonka
 tilalle agentti vaihtaa päätöksesi mukaan `approve` tai `reject`. Paikkamerkki
 sellaisenaan hylätään virheenä. `--answer reject` palauttaa kuukauden tilaan
 `open`.

@@ -58,17 +58,19 @@ figures. A close cannot be undone, so do it only when the month is finished.
    content says so. In that case the check for opposite-side balances is
    skipped. The close does not wait for the year-end close.
 
-   The agent also shows warnings. If the VAT return cannot be computed, the
-   warning explains why. If a receivable or payable account has a balance on
-   the opposite side to normal, check the entries on that account. Warnings
-   do not prevent closing, but closing does not resolve them.
+   The agent also shows what prevents approval. A period cannot close if
+   its VAT return cannot be computed. If a receivable or payable account
+   has a balance on the opposite side to normal, check why. For example,
+   if you paid a supplier twice, move the overpayment from payables to
+   receivables. If the close has already started, reject it before booking
+   the correction.
 
    You approve exactly the content you were shown. If the books change after
    that, for example because a voucher recorded in an earlier open month
    changes the closing balances, the approval is refused with
    `CLOSE_CONTENT_CHANGED`. The close is then rejected and started again, and
-   you approve what the books say now. Also reject and restart the close if a
-   software update added warnings to an approval that was already open.
+   you approve what the books say now. The checks also apply to a close
+   opened before a software update: reject it if a finding prevents approval.
 
 <details>
 <summary>Commands the agent runs</summary>
@@ -97,11 +99,12 @@ can start.
 
 The close waits at the approval `ApproveClose`. `run start` and `run show`
 return the content to approve in `open_gate.content` and the command that
-answers it in `next_command`. Any warnings are in `content.warnings`
-(the preview puts `content` at the top level). That command has `'<approve|reject>'` in place
-of the answer, and the agent puts in `approve` or `reject` according to your
-decision. The placeholder as it stands is refused as an error. `--answer
-reject` returns the month to `open`.
+answers it in `next_command`. Findings that prevent approval are in
+`content.blocking_findings` (the preview puts `content` at the top level).
+If there are findings, the command points to rejection. Otherwise it has
+`'<approve|reject>'` in place of the answer, and the agent puts in `approve`
+or `reject` according to your decision. The placeholder as it stands is
+refused as an error. `--answer reject` returns the month to `open`.
 
 For a quarterly period, the period is given as `2026-Q1`.
 </details>

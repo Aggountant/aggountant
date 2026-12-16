@@ -37,10 +37,10 @@ use aggountant_domain::{
 use aggountant_ledger::{FiscalYearState, Ledger, PeriodState};
 use aggountant_model::{AccountId, Date, Money, PeriodId};
 
-use crate::close_warning::wrong_sign_warnings;
+use crate::close_finding::wrong_sign_findings;
 use crate::journal::{EventPayload, Journal};
 use crate::{
-    fold, CloseWarning, EffectStatus, Fold, ProcessEngine, ProcessError, RunStatus, RunView,
+    fold, CloseFinding, EffectStatus, Fold, ProcessEngine, ProcessError, RunStatus, RunView,
 };
 
 const EFFECT_COMPUTE_ADJ: &str = "compute-adjustments";
@@ -49,6 +49,8 @@ const EFFECT_COMPUTE_STMT: &str = "compute-statements";
 const EFFECT_SEAL_YEAR: &str = "seal-year";
 const GATE_APPROVE_ADJ: &str = "ApproveAdjustments";
 const GATE_APPROVE_TE: &str = "ApproveTaseErittelyt";
+const RESOLVE_BALANCE_FINDINGS: &str = "Reject this gate and start a new close-year run with \
+    the necessary reclassifications as year-end corrections. Already sealed entries stay in the books.";
 const GATE_APPROVE_LT: &str = "ApproveLiitetiedot";
 const GATE_APPROVE_STMT: &str = "ApproveStatements";
 const ACTOR: &str = "process:close-year";
@@ -203,10 +205,10 @@ pub struct CloseYearGateView {
     /// approves.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub corrections: Vec<CorrectionStatus>,
-    /// Advisories derived from the bound balance specifications, not part of
-    /// the financial-statement artifacts or their hashes.
+    /// Blocking findings derived from the bound balance specifications, not
+    /// part of the financial-statement artifacts or their hashes.
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub warnings: Vec<CloseWarning>,
+    pub blocking_findings: Vec<CloseFinding>,
 }
 
 /// One D7 correction and whether it is already sealed.
@@ -661,7 +663,10 @@ impl ProcessEngine {
                 // The approval is given on the shown content, so it is refused when
                 // that content no longer hashes to what the gate recorded.
                 GATE_APPROVE_TE | GATE_APPROVE_LT => {
-                    self.gate_view(run_id, &f, gate_id)?;
+                    let view = self.gate_view(run_id, &f, gate_id)?;
+                    if let Some(finding) = view.blocking_findings.first() {
+                        return Err(finding.approval_error(RESOLVE_BALANCE_FINDINGS));
+                    }
                 }
                 GATE_APPROVE_STMT => self.assert_statements_binding(run_id, &f, gate_id)?,
                 _ => {}
@@ -861,6 +866,17 @@ impl ProcessEngine {
             let reject = "Reject ends the run; what it has already sealed stays in the books.";
             return Ok(match reported_by {
                 CloseYearNextFor::Show => {
+                    if gate_id == GATE_APPROVE_TE
+                        && !self
+                            .gate_view(run_id, &f, gate_id)?
+                            .blocking_findings
+                            .is_empty()
+                    {
+                        return Ok(next(
+                            format!("Open gate: {gate_id}. Approval is blocked. {RESOLVE_BALANCE_FINDINGS}"),
+                            Some(answer_command(run_id, gate_id, "reject")),
+                        ));
+                    }
                     let (command, how) = match unsealed.first() {
                         Some(id) if gate_id == GATE_APPROVE_ADJ => (
                             format!(
@@ -1525,8 +1541,8 @@ impl ProcessEngine {
                 ))
             });
         }
-        let warnings = match &content {
-            GateContent::TaseErittelyt(te) => wrong_sign_warnings(te).collect(),
+        let blocking_findings = match &content {
+            GateContent::TaseErittelyt(te) => wrong_sign_findings(te).collect(),
             _ => Vec::new(),
         };
         Ok(CloseYearGateView {
@@ -1535,7 +1551,7 @@ impl ProcessEngine {
             snapshot_hash: gate.snapshot_hash.clone(),
             content,
             corrections,
-            warnings,
+            blocking_findings,
         })
     }
 
