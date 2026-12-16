@@ -558,6 +558,26 @@ mod tests {
     }
 
     #[test]
+    fn a_finding_free_content_bound_gate_from_an_older_build_still_closes() {
+        // `run preview` for this empty month before the close-finding change.
+        const LEGACY_CONTENT_HASH: &str =
+            "9832030a40bf243aff9b7c0c29c4c2bdf6438d87e910016478beeb95952a9974";
+        let home = tempfile::tempdir().unwrap();
+        let ledger = Ledger::init(home.path()).unwrap();
+        let engine = ProcessEngine::open(home.path());
+        let july = PeriodId::parse("2026-07").unwrap();
+        let run_id = open_legacy_gate(&engine, &ledger, &july, Some(LEGACY_CONTENT_HASH));
+        let view = engine
+            .close_period_view(engine.show(&run_id).unwrap())
+            .unwrap();
+        assert!(view.open_gate.unwrap().bound);
+        let done = engine
+            .answer(&run_id, GATE_APPROVE_CLOSE, "approve")
+            .unwrap();
+        assert_eq!(done.status, crate::RunStatus::Completed);
+    }
+
+    #[test]
     fn earlier_gates_cannot_approve_newly_detected_findings() {
         use aggountant_ledger::SealRequest;
         use aggountant_model::{AccountId, Currency, Money, Posting, Side, VoucherDraft};
