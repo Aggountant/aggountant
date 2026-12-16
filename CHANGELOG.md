@@ -309,6 +309,14 @@ While the version is 0.x, a minor version bump may contain breaking changes.
 
 ### Fixed
 
+- **Close approvals refuse uncomputable VAT and opposite-side balances.**
+  Period close refuses approval with `CLOSE_VAT_UNCOMPUTABLE` if it cannot
+  compute the VAT return. Period close and the year-end balance sheet
+  breakdowns refuse approval with `CLOSE_WRONG_SIGN_BALANCE` when a receivable
+  or payable account has the opposite sign, for example after a duplicate
+  supplier payment. The preview and gate still show the findings in text and
+  under `blocking_findings` in JSON. Filing and statement layout are unchanged.
+
 - **Breaking: VAT return fields are shown by the Tax Administration's codes.**
   The numbers aggountant showed for the VAT return fields from 310 upwards
   were not the Tax Administration's: it showed sales of goods to other EU
