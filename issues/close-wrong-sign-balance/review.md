@@ -1,4 +1,6 @@
-# Review: close warnings
+# Review: close findings
+
+## Initial advisory checks
 
 Astra reviewed the implementation diff for `close-wrong-sign-balance` and
 `close-period-vat-uncomputable`. The review checked the approval snapshots,
@@ -21,3 +23,16 @@ that filing uses. It did not run tests; the assessment records local checks.
 
 No change was identified to the VAT computation itself, filing output, or
 presentation of the financial statements.
+
+## Approval enforcement
+
+Astra reviewed the refusal paths. Both guards run before `GateAnswered`;
+rejecting an open gate is still possible. The monthly guard checks the current
+findings even for old lock-only gates, and the year-end guard reads findings
+from the balance specifications whose hash the gate bound. The review found no
+production defect. It identified a missing durable test for successful approval
+of a finding-free gate bound to the old content hash.
+
+An approval already journalled before an upgrade can still resume after a
+crash. The new rule applies to unanswered gates; it does not rescind a recorded
+approval.

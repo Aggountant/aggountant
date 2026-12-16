@@ -1,4 +1,4 @@
-# Period close warns when VAT cannot be computed
+# Period close refuses approval when VAT cannot be computed
 
 Period preview and `ApproveClose` use the local VAT projection used by filing,
 including the filing period of each sealed voucher. A computation refusal shows
@@ -7,13 +7,12 @@ including the filing period of each sealed voucher. A computation refusal shows
 those figures. This does not change `file-vat` or test whether a return can be
 sent to the authority.
 
-A warning is part of the approval content. If an already open gate gains a
-warning after upgrading, reject and reopen the close so the approval binds
-what is now shown. Warning-free content keeps its original hash.
+The finding is part of the approval content (`blocking_findings`). Even a
+close already open before an upgrade refuses approval while the finding is
+present. Reject the gate to reopen the period. Finding-free content keeps its
+original hash.
 
-## Decisions for later review
-
-Warn rather than block. The month can be sealed even when aggountant cannot
-compute the return, but the unresolved filing must remain visible to the person
-approving the close. The handling of negative totals belongs to
-`vat-negative-period-filing`.
+A correctly booked credit note can leave a period with a negative tax total.
+Such a period remains open if the VAT projection cannot handle it; do not
+alter valid books to get past the check. The handling of negative totals
+belongs to `vat-negative-period-filing`.

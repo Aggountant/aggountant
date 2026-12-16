@@ -1,4 +1,4 @@
-# Close reviews flag wrong-sign balances
+# Wrong-sign balances block close approval
 
 Period close and `ApproveTaseErittelyt` show `CLOSE_WRONG_SIGN_BALANCE` per
 account. The check uses the normal-positive balance already calculated for the
@@ -9,13 +9,12 @@ accumulated depreciation are excluded. If openings are unavailable, period
 close skips this check: movement-only balances could flag a normal payment of
 a prior-year invoice.
 
-## Decisions for later review
+The gate views list the affected accounts under `blocking_findings`. Approval
+is refused before the answer is recorded. An opposite-side balance may be
+genuine; the total alone cannot explain it. Reject the gate and reclassify
+with a new entry in the open period or with a correction in a new year-end run.
+The check does not move balances, alter postings or change the year-end
+artifacts.
 
-Warn rather than block. An opposite-side balance may be genuine, and the total
-alone cannot decide how it arose or which entry should be corrected. This check
-does not change balances, postings or the year-end artifacts.
-
-Follow-up: decide how genuine opposite-side balances should be presented in the
-financial statements. The warning identifies them but does not move them to
-the opposite side. Use explicit chart roles if further account distinctions are needed; see
-`contra-accounts-fiscal-periods`.
+If the chart needs to distinguish an account whose opposite sign is valid,
+see `contra-accounts-fiscal-periods`.

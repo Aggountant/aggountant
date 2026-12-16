@@ -29,9 +29,9 @@ normal side.
 
 ## Expected
 
-The close and the year-end gate warn when a receivable or payable account
-has the opposite of its normal sign, and the statements present such a
-balance on the side it belongs to.
+The close and the year-end gate show the affected accounts and refuse
+approval until the opposite-side balances are resolved. The operator can
+reclassify a genuine overpayment instead of changing the original voucher.
 
 ## Related
 
@@ -40,9 +40,9 @@ balance on the side it belongs to.
 
 ## Acceptance Criteria
 
-- [x] Month close and year-end gate warn on a wrong-sign balance on
-      receivable and payable accounts.
-- [x] A test covers a purchase invoice paid twice.
+- [x] Month close and the year-end balance-specification gate show wrong-sign
+      receivable and payable balances and refuse approval.
+- [x] Tests cover a purchase invoice paid twice and approval after reclassification.
 
 Found by running the product on invented company data (commit `37417f5`).
 
@@ -50,4 +50,4 @@ Found by running the product on invented company data (commit `37417f5`).
 
 ### 2026-12-15T12:12:19Z · @issuectl
 
-Period close and the year-end balance-specification gate warn without blocking approval. How to present genuine opposite-side balances in the financial statements is left for later, as recorded in result.md.
+Period close and `ApproveTaseErittelyt` show the affected accounts and refuse approval with `CLOSE_WRONG_SIGN_BALANCE`. Reclassify the balance with a new entry. The check itself does not move balances or change statement layout.

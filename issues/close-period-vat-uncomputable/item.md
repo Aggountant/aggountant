@@ -29,13 +29,14 @@ the return cannot be made only when filing.
 
 ## Expected
 
-The close either stops or states that the period's VAT return cannot be
-computed, naming `vat-negative-period-filing`.
+The close preview and gate state why the period's VAT return cannot be
+computed, naming `vat-negative-period-filing` for a negative total.
+Approval is refused while the return cannot be computed.
 
 ## Acceptance Criteria
 
-- [x] Closing a period whose VAT return cannot be computed stops or warns
-      with the reason.
+- [x] The preview and gate show the reason, and approval is refused if the
+      period's VAT return cannot be computed.
 - [x] A test covers a month with only a credit note.
 
 Found by running the product on invented company data (commit `37417f5`).
@@ -44,4 +45,4 @@ Found by running the product on invented company data (commit `37417f5`).
 
 ### 2026-12-15T12:12:19Z · @issuectl
 
-Period preview and ApproveClose give a non-blocking warning with the computation refusal. A negative total points to @vat-negative-period-filing; filing is unchanged.
+Period preview and `ApproveClose` show the computation refusal. Approval fails with `CLOSE_VAT_UNCOMPUTABLE` until the return can be computed. A negative total points to @vat-negative-period-filing; filing is unchanged.
