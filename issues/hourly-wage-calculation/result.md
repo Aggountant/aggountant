@@ -82,7 +82,7 @@ source recomputation and the review decisions are in [review.md](review.md) and
 - Missing accident rate means no cost total and no vouchers, not €0. An absent
   year's prior totals means the updated year's totals are explicitly unavailable;
   the tax-card counter is a separately required input for a valid card. The
-  presentation is not a designed employee payslip and the prototypes are unchanged.
+  presentation is not a designed employee payslip; that is separate work.
 - The parent chose to stop new approvals and further effects for persisted
   legacy payroll batches with unconfirmed rates. Read and reject remain
   available. Inspect and reconcile any earlier effects before replacing a run.
