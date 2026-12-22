@@ -1,14 +1,17 @@
 ---
 created: 2026-12-03
-updated: 2026-12-03
+updated: 2026-12-22
 type: feature
-status: untriaged
+status: open
 priority: normal
 provenance: other
 provenance_detail: design deliverable of camt-transfer-between-imported-accounts awaiting product-owner decision
 source_ref: taskfleet:01m8yn0zqnz509rzzc0t39b7mq/follow-up:bank-event-several-per-voucher
 originating_run: 01m8yn0zqnz509rzzc0t39b7mq
 originating_run_kind: spinoff
+preparation: pending
+scheduling: excluded
+scheduling_reason: Waits for the decision on how entries change before a lock, which also settles how a bank transaction is bound to vouchers
 ---
 
 # Bind several bank transactions to one voucher (which posting each stands for)

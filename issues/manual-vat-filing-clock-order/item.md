@@ -1,14 +1,18 @@
 ---
 created: 2026-12-01
-updated: 2026-12-01
+updated: 2026-12-22
 type: bug
-status: untriaged
+status: open
 priority: normal
 provenance: other
 provenance_detail: taskfleet worker residual from vat-unfiled-correction-tie
 source_ref: taskfleet:01m8sq7m1svqwbbmacedtpvct3/residual:manual-filing-clock
 originating_run: 01m8sq7m1svqwbbmacedtpvct3
 originating_run_kind: spinoff
+lane: vat-filing
+lane_seq: 50
+collision: [crates/process/tests/it/file_vat_replacement.rs]
+preparation: ready
 ---
 
 # Manual VAT filings still judge unfiled corrections by wall-clock order (residual flaky tests)
@@ -48,3 +52,9 @@ with the filing (an additive column on `period_transition`, so a store
 migration), after which status and the tests no longer depend on wall-clock
 order. Alternatively, accept the residual and make the two tests independent
 of seal-time order.
+
+## Decisions
+
+### 2026-12-22T10:37:05Z · @jarimustonen
+
+Accept the residual and make the two tests independent of seal-time order. No store migration: in a real home the two actions are far apart.
