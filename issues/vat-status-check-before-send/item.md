@@ -27,7 +27,7 @@ Immediately before the first dispatch, after approval and before the intent is w
 - [x] A first return and a replacement are both covered.
 - [x] A failed read leaves no dispatch attempt, and a retry works.
 - [x] One extra period status read per first dispatch, plus one return read for a replacement; no polling or waiting.
-- [x] The guide states the remaining limit: a filing sent moments ago may not yet be visible to the authority's status service.
+- [x] The guide states the remaining limit: a return may not be visible during the authority's processing delay, and how long the API status service lags has not been tested. Do not approve from a restored copy if the original may have filed.
 
 ## Resolution
 
