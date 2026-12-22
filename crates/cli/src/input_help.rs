@@ -1022,9 +1022,10 @@ pub(crate) const CLAIMANT_SNAPSHOT: &str = r#"INPUT (JSON on stdin)
   workplace and a registered special site are both destinations (split the
   trip). Refused: CLAIMANT_RELATIONSHIP_UNKNOWN, REGULAR_WORKPLACE_UNKNOWN,
   TRIP_TO_HOME (the home listed as a destination; list the places the trip
-  went to for work), PLACE_REPLACED, MUNICIPALITY_UNKNOWN (check the named
-  place), SECONDARY_WORKPLACE_INVALID, FOREIGN_WORKPLACES_NOT_COMPARED (a
-  program limit, not a tax judgement).
+  went to for work), PLACE_REPLACED (correct any fact still naming the old
+  place before retrying), MUNICIPALITY_UNKNOWN (check the named place),
+  SECONDARY_WORKPLACE_INVALID, FOREIGN_WORKPLACES_NOT_COMPARED (a program
+  limit, not a tax judgement).
 
 Example JSON (input-shape demonstration only):
 ```json
