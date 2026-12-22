@@ -132,8 +132,16 @@ ajon tilassa `not_filed` ja syyn koodin hylätyn `reconcile`-efektin kentässä
 eivät täsmää. Tilassa `not_filed` oleva ajo on päättynyt eikä estä uutta.
 Ohjelma ei yritä uudelleen. Kun syy on korjattu, agentti aloittaa uuden ajon.
 
-Ajo odottaa hyväksyntää `ApproveFiling`; hylkäys on `--answer reject`. Kun
-ilmoitus on annettu, ajo on tilassa `completed`. Kun veroa on maksettavaa,
+Ohjelma tarkistaa kauden tilan Verohallinnolta vielä kerran hyväksynnän
+jälkeen, ennen lähetystä. Korvaavaa ilmoitusta varten se tarkistaa myös, että
+voimassa on yhä esikatselussa näytetty ilmoitus. Jos tilan luku epäonnistuu,
+mitään ei lähetetä. Yritä `approve-filing`-komentoa uudelleen samalla
+ajotunnuksella ilman uutta esikatselua. Jos kausi on jo ilmoitettu tai
+korvaava ilmoitus korvaisi muun kuin esikatselussa näytetyn ilmoituksen,
+hylkää ajo valinnalla `--answer reject` ja tarkista tilanne OmaVerosta.
+Juuri lähetetty ilmoitus ei välttämättä vielä näy Verohallinnon tilapalvelussa.
+
+Kun ilmoitus on annettu, ajo on tilassa `completed`. Kun veroa on maksettavaa,
 `submit-payment`-efekti on `skipped` ja sen kentässä `payment` ovat `state`
 `left_to_user`, `amount`, `payee_iban`, `reference` ja `due_date`: käyttäjä maksaa veron,
 eikä mikään väitä sitä maksetuksi. Ajo, jonka aiempi versio jätti odottamaan

@@ -26,8 +26,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use aggountant_broker::{
-    project_file_vat_return, Broker, Envelope, FileVatReceipt, FileVatReturn, FiledVatReturn,
-    GetVatPeriodsResponse, RemoteOutcome, VatReplacementReason, VatValueDifference,
+    project_file_vat_return, Broker, BrokerError, Envelope, FileVatReceipt, FileVatReturn,
+    FiledVatReturn, GetVatPeriodsResponse, RemoteOutcome, VatReplacementReason, VatValueDifference,
     SVC_PANKKI_MAKSU, SVC_VERO_FILED_VAT_RETURN, SVC_VERO_FILE_VAT_RETURN, SVC_VERO_VAT_PERIODS,
 };
 use aggountant_domain::{compute_derived_vat_filing, PolicySet, VatFiling, VatReturnFields};
@@ -721,10 +721,15 @@ impl ProcessEngine {
             require_reconciled(&verified.reconciliation, acknowledgement)?;
 
             // ADR-9 preflight: read the authority's exact period before opening
-            // approval. A failed or refused read rejects the reconcile effect;
-            // nothing retries it automatically.
-            let vero_period = read_fileable_vero_period(input, broker, replacement.is_some())
-                .map_err(|failure| failure.into_reconcile(&run_id))?;
+            // approval. A failed or refused read rejects the reconcile effect.
+            let fetch = |env: &Envelope| broker.fetch(env);
+            let vero_period = read_fileable_vero_period(
+                &input.period,
+                input.business_id.as_str(),
+                fetch,
+                replacement.is_some(),
+            )
+            .map_err(|failure| failure.into_reconcile(&run_id))?;
 
             // The sole projection builds the final API request. Persist its exact
             // bytes; approval and dispatch both bind to this same string. A projection
@@ -755,7 +760,7 @@ impl ProcessEngine {
                 None => None,
                 Some((replaces_filings, reasons)) => {
                     let (prior_filed_return, changes) =
-                        read_replaced_return(&request, &input.period, broker)
+                        read_replaced_return(&request, &input.period, fetch)
                             .map_err(|failure| failure.into_reconcile(&run_id))?;
                     Some((
                         ReplacementState {
@@ -982,7 +987,12 @@ impl ProcessEngine {
         let gate = f.gate(gate_id).ok_or_else(|| {
             ProcessError::GateNotOpen(format!("no gate {gate_id} on run {run_id}"))
         })?;
-        if gate.answered.is_some() {
+        // A refused pre-dispatch read leaves an approved proposal, not an
+        // attempt. While still Planned, the user can retry or withdraw it.
+        let approved_pending = gate_id == GATE_APPROVE_FILING
+            && gate.answered.as_deref() == Some("approve")
+            && f.effect(EFFECT_SUBMIT_FILING).map(|e| e.status) == Some(EffectStatus::Planned);
+        if gate.answered.is_some() && !approved_pending {
             return Err(ProcessError::GateNotOpen(format!(
                 "gate {gate_id} already answered"
             )));
@@ -1042,10 +1052,12 @@ impl ProcessEngine {
             require_payment_route(broker, run_id)?;
         }
 
-        journal.append(EventPayload::GateAnswered {
-            gate_id: gate_id.to_string(),
-            answer: answer.to_string(),
-        })?;
+        if !approved_pending || answer == "reject" {
+            journal.append(EventPayload::GateAnswered {
+                gate_id: gate_id.to_string(),
+                answer: answer.to_string(),
+            })?;
+        }
 
         // Crash seam: the operator approved the gate but the process died before the
         // downstream submit ran (gate answered, effect still Planned). `resume_file_vat`
@@ -1138,8 +1150,9 @@ impl ProcessEngine {
     /// even the deliberate `retry` — which requires a *parked* `Rejected` effect —
     /// could not advance it).
     ///
-    /// Resume is safe to run repeatedly because a filing is dispatched only when it
-    /// was still Planned, or replayed locally after the outbox has a terminal receipt:
+    /// Resume is safe to run repeatedly:
+    /// - **filing approved but still Planned**: verify the approved bytes and current
+    ///   books, then check whether the authority still allows the first dispatch;
     /// - **fiscal committed, process lagging** (`vat_filed` set but no `EffectSucceeded`):
     ///   adopt fiscal (fiscal wins) *without* re-hitting the authority, then repair the
     ///   payment-phase postcondition (open `ApprovePayment` or record the no-payment
@@ -1149,12 +1162,9 @@ impl ProcessEngine {
     /// - **payment approve-then-crash** (filing done, `ApprovePayment` approved, submit
     ///   not run): re-drive the payment submit (idempotent on its outbox key).
     ///
-    /// A crash re-drive re-verifies the approved-bytes binding first (windows 2/3), so a
-    /// crash+tamper never lets resume send bytes the gate did not sign. It does **not**
-    /// re-drive a *parked* effect: an effect left `Rejected` by a genuine `Unknown` is
-    /// the deliberate-`retry` pathway's job, so resume only ever re-drives an effect
-    /// still `Planned`/`Executing` — that keeps the M3 "no blind retry" invariant intact.
-    /// Window 1 (adopt-fiscal) does **not** verify the fiscal filing's stored `sent_hash`
+    /// Any re-drive verifies the approved-bytes binding first. A filing parked
+    /// after an uncertain attempt is reconciled, never dispatched again.
+    /// The adopt-fiscal path does **not** verify the fiscal filing's stored `sent_hash`
     /// equals this run's approved bytes (`period_view` does not expose it, and the ledger
     /// is out of scope this round); it instead requires that this run *approved* its own
     /// `ApproveFiling` gate, so an unapproved/rejected run never claims a filing it did
@@ -1176,29 +1186,26 @@ impl ProcessEngine {
         let closed = f.effect(EFFECT_SUBMIT_FILING).map(|effect| effect.status)
             == Some(EffectStatus::Skipped);
         if !closed && !f.effect_succeeded(EFFECT_SUBMIT_FILING) {
-            if landed && f.gate_approved(GATE_APPROVE_FILING) {
-                // Fiscal COMMIT landed but the process never recorded the success. Adopt
-                // fiscal (fiscal wins) — no authority round-trip. Gate-approval is required
-                // so a run that never authorised *its* filing cannot claim the fiscal one
-                // (an unapproved/rejected run stays put). Single-user (v1): the only run
-                // filing this period is this one; a divergent-figures sequential-run case
-                // needs the filed sent_hash the ledger does not yet expose (follow-up).
+            let planned =
+                f.effect(EFFECT_SUBMIT_FILING).map(|e| e.status) == Some(EffectStatus::Planned);
+            if landed && !planned && f.gate_approved(GATE_APPROVE_FILING) {
+                // Catch the journal up to the fiscal COMMIT without an authority read.
+                // A still-Planned effect could not have filed: any filing in the books
+                // while it waited for dispatch is not its own.
                 journal.append(EventPayload::EffectReconciled {
                     effect_key: EFFECT_SUBMIT_FILING.to_string(),
                     note: format!(
                         "fiscal shows period {period} vat_filed — reconciled (fiscal wins)"
                     ),
                 })?;
-            } else if !landed
+            } else if (!landed || planned)
                 && f.gate_approved(GATE_APPROVE_FILING)
                 && filing_resume_safe(broker, &f, &state)?
             {
                 // A Planned effect has not dispatched; an Executing effect is resumed
                 // only when the outbox already has a terminal receipt and will replay
-                // locally. An unresolved in-flight attempt is never re-sent. Never fires
-                // on a parked `Rejected` — that is `retry`'s job). The shared
-                // dispatch guard re-checks both approved bytes and current fiscal
-                // source before this path can touch Broker.
+                // locally. Unresolved attempts and parked rejections are not re-sent.
+                // First dispatch rechecks authority status after the local guards.
                 self.run_submit_filing(&journal, run_id, &period, &state, broker, Seam::None)?;
             }
         }
@@ -1302,6 +1309,8 @@ impl ProcessEngine {
                      recorded \"not found\" answers as the remote status evidence)"
                 )));
             }
+            self.refuse_superseded_payment_details(run_id, state)?;
+            check_authority_before_filing(run_id, period, state, broker)?;
         }
         journal.append(EventPayload::EffectExecuting {
             effect_key: EFFECT_SUBMIT_FILING.to_string(),
@@ -2059,11 +2068,9 @@ fn is_zero_eur(amount: &str) -> bool {
     amount == "0.00"
 }
 
-/// Whether an effect may be re-driven on `resume` — i.e. it is mid-flight from a crash
-/// (`Planned` = approved-then-crashed before dispatch; `Executing` = crashed during the
-/// submit), not a *parked* terminal state. A `Rejected` effect (a genuine `Unknown` or a
-/// remote rejection) is deliberately excluded: re-driving it would be the blind retry the
-/// M3 invariant forbids — only the explicit `retry_file_vat_submit` may re-drive that.
+/// The dispatch path can run before the first attempt (`Planned`) or replay a
+/// terminal outbox success (`Executing`). A parked rejection or an attempt with
+/// uncertain outcome can only be reconciled, not re-driven.
 fn filing_resume_safe(
     broker: &Broker,
     f: &Fold,
@@ -2234,13 +2241,14 @@ struct PreparedFiling {
     replacement_preview: Option<ReplacementPreview>,
 }
 
-/// Read the authority's period list and return the exact period of `input`, only
+/// Read the authority's period list and return the exact period, only
 /// if the Tax Administration still treats it as fileable: `Unfiled`/`Missing`
 /// for a first return, and for a replacement any status but `Expired` (outside
 /// the adjustment period), since the return in force is read separately.
 fn read_fileable_vero_period(
-    input: &FileVatInput,
-    broker: &Broker,
+    period: &PeriodId,
+    business_id: &str,
+    fetch: impl FnOnce(&Envelope) -> Result<serde_json::Value, BrokerError>,
     replacement: bool,
 ) -> Result<serde_json::Value, PreflightFailure> {
     let local = |detail: String| PreflightFailure {
@@ -2248,17 +2256,17 @@ fn read_fileable_vero_period(
         detail,
     };
     let periods_request = serde_json::to_string(&json!({
-        "BusinessId": input.business_id.as_str(),
-        "FilingYear": input.period.year(),
+        "BusinessId": business_id,
+        "FilingYear": period.year(),
     }))
     .map_err(|e| local(e.to_string()))?;
     let periods_env = Envelope::new(
         SVC_VERO_VAT_PERIODS,
         "GetVATPeriods/v1",
-        format!("periods:{}", input.period),
+        format!("periods:{period}"),
         json!({ "request_bytes": periods_request }),
     );
-    let periods_body = broker.fetch(&periods_env).map_err(|e| PreflightFailure {
+    let periods_body = fetch(&periods_env).map_err(|e| PreflightFailure {
         code: e.error_code(),
         detail: format!("GetVATPeriods read failed: {e}"),
     })?;
@@ -2267,7 +2275,7 @@ fn read_fileable_vero_period(
             code: "VERO_VAT_PERIODS_MALFORMED",
             detail: format!("GetVATPeriods response malformed: {e}"),
         })?;
-    let (period_start, period_end) = period_dates(&input.period);
+    let (period_start, period_end) = period_dates(period);
     let vero_period = periods
         .vat_periods
         .into_iter()
@@ -2283,13 +2291,77 @@ fn read_fileable_vero_period(
     if !fileable {
         return Err(PreflightFailure {
             code: "VERO_VAT_PERIOD_NOT_FILEABLE",
-            detail: format!(
-                "period {} has remote status {}",
-                vero_period.period, vero_period.status
-            ),
+            detail: match vero_period.status.as_str() {
+                "Filed" | "Processed" | "Being Processed" if !replacement => format!(
+                    "the Tax Administration shows {period} as already filed (status {})",
+                    vero_period.status
+                ),
+                status => format!("period {period} has remote status {status}"),
+            },
         });
     }
     serde_json::to_value(vero_period).map_err(|e| local(e.to_string()))
+}
+
+/// Recheck the authority after local binding, before EffectExecuting or any
+/// outbox attempt. A failed read leaves the same approved proposal retryable.
+fn check_authority_before_filing(
+    run_id: &str,
+    period: &PeriodId,
+    state: &FileVatState,
+    broker: &Broker,
+) -> Result<(), ProcessError> {
+    let request = approved_filing_request(state)?;
+    let replacement = state.replacement.as_ref();
+    let refuse = |failure: PreflightFailure| {
+        let PreflightFailure { code, detail } = failure;
+        let approve = format!("aggountant file-vat approve-filing --run-id {run_id} --answer");
+        match code {
+            "VERO_VAT_PERIOD_MISSING"
+            | "VERO_VAT_PERIOD_NOT_FILEABLE"
+            | "VAT_REPLACEMENT_CHANGES_NOTHING"
+            | "VAT_REPLACEMENT_BASE_CHANGED" => {
+                let manual = if replacement.is_some() {
+                    "aggountant file-vat complete-manual --replacement"
+                } else {
+                    "aggountant file-vat complete-manual"
+                };
+                ProcessError::VatFilingNotFileable(format!(
+                    "{code}: {detail}; nothing was sent. Stop this Run (`{approve} reject`) \
+                     and check `aggountant file-vat status --period {period}`; if the return \
+                     was filed manually, confirm it in OmaVero and record it with `{manual}`"
+                ))
+            }
+            "VERO_VAT_RETURN_NOT_PROCESSED" => ProcessError::VatFilingNotFileable(format!(
+                "{code}: {detail}; nothing was sent. Retry with `{approve} approve` once \
+                 the return in force is processed, or stop this Run with `{approve} reject`"
+            )),
+            _ => ProcessError::VatStatusUnknown(format!(
+                "{code}: {detail}; nothing was sent. Retry the same approval (`{approve} approve`) \
+                 when the status read is available, or stop this Run with `{approve} reject`"
+            )),
+        }
+    };
+    let fetch_once = |env: &Envelope| broker.fetch_once(env);
+    read_fileable_vero_period(
+        period,
+        &request.business_id,
+        fetch_once,
+        replacement.is_some(),
+    )
+    .map_err(refuse)?;
+    if let Some(replacement) = replacement {
+        let (filed, _) = read_replaced_return(&request, period, fetch_once).map_err(refuse)?;
+        if filed != replacement.prior_filed_return {
+            return Err(refuse(PreflightFailure {
+                code: "VAT_REPLACEMENT_BASE_CHANGED",
+                detail: format!(
+                    "a different return is already filed for {period} than the one previewed"
+                ),
+            }));
+        }
+    }
+    Ok(())
 }
 
 /// Read the return the Tax Administration holds for the period a replacement is
@@ -2301,14 +2373,14 @@ fn read_fileable_vero_period(
 fn read_replaced_return(
     request: &FileVatReturn,
     period: &PeriodId,
-    broker: &Broker,
+    fetch: impl FnOnce(&Envelope) -> Result<serde_json::Value, BrokerError>,
 ) -> Result<(FiledVatReturn, Vec<VatValueDifference>), PreflightFailure> {
     let envelope = filed_vat_return_envelope(request, format!("replace-preflight:{period}"))
         .map_err(|e| PreflightFailure {
             code: "PROCESS_STORE",
             detail: e.to_string(),
         })?;
-    let body = broker.fetch(&envelope).map_err(|e| PreflightFailure {
+    let body = fetch(&envelope).map_err(|e| PreflightFailure {
         code: e.error_code(),
         detail: format!("GetFiledVATReturn read failed: {e}"),
     })?;

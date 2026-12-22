@@ -319,6 +319,10 @@ While the version is 0.x, a minor version bump may contain breaking changes.
   workplaces. No store migration, but an older build cannot read foreign
   places or new workplace entries with a named place (including
   `regular_other` and `tracked_site`). Do not downgrade after recording either.
+- Direct VAT filing checks the Tax Administration again after approval, before
+  sending. A restored or old approval cannot send a first return the authority
+  already shows, or replace a different return from the one previewed. If the
+  status read fails, nothing is sent and the same approval can be retried.
 - **Breaking: VAT return fields are shown by the Tax Administration's codes.**
   The numbers aggountant showed for the VAT return fields from 310 upwards
   were not the Tax Administration's: it showed sales of goods to other EU

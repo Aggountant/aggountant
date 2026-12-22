@@ -144,6 +144,20 @@ impl Broker {
     /// double-effect hazard reading state). Already-processed recovery, which is a
     /// write-only concern, does not apply to a read.
     pub fn fetch(&self, envelope: &Envelope) -> Result<serde_json::Value, BrokerError> {
+        self.fetch_with_max_attempts(envelope, self.retry.max_attempts)
+    }
+
+    /// A read with the same interpretation as `fetch`, but no retry. A caller
+    /// checking a precondition immediately before a send can stop on the first failure.
+    pub fn fetch_once(&self, envelope: &Envelope) -> Result<serde_json::Value, BrokerError> {
+        self.fetch_with_max_attempts(envelope, 1)
+    }
+
+    fn fetch_with_max_attempts(
+        &self,
+        envelope: &Envelope,
+        max_attempts: u32,
+    ) -> Result<serde_json::Value, BrokerError> {
         let adapter = self.resolve_kind(&envelope.service, AdapterKind::Pull)?;
         let cred = self.vault.handle(&envelope.service)?;
         let mut attempt = 1u32;
@@ -170,7 +184,7 @@ impl Broker {
                     | AdapterError::AmbiguousDelivery { .. }
                     | AdapterError::RetryableTransport(_)
                     | AdapterError::RateLimited { .. },
-                ) if attempt < self.retry.max_attempts => {
+                ) if attempt < max_attempts => {
                     attempt += 1;
                     continue;
                 }

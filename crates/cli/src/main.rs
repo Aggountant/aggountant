@@ -1161,6 +1161,7 @@ impl From<aggountant_process::ProcessError> for CliError {
             | GateNotOpen(_)
             | InvalidAnswer(_)
             | VatFiguresMismatch(_)
+            | VatFilingNotFileable(_)
             | VatFilingUnresolved(_)
             | VatPaymentRouteUnavailable(_)
             | VatAccountsUnreconciled(_)
@@ -2098,16 +2099,18 @@ fn run(cli: &Cli) -> Result<Value, CliError> {
                     Ok(serde_json::to_value(started).expect("file-vat replace serializes"))
                 }
                 FileVatCmd::ApproveFiling { run_id, answer } => {
-                    let operation = build_file_vat_broker(&home, broker_script.as_deref())?;
-                    if let Some(profile) = &operation.profile {
-                        engine.ensure_file_vat_profile_matches(run_id, profile)?;
-                    }
-                    let view = engine.answer_file_vat(
-                        run_id,
-                        "ApproveFiling",
-                        answer,
-                        &operation.broker,
-                    )?;
+                    let broker = if answer == "approve" {
+                        let operation = build_file_vat_broker(&home, broker_script.as_deref())?;
+                        if let Some(profile) = &operation.profile {
+                            engine.ensure_file_vat_profile_matches(run_id, profile)?;
+                        }
+                        operation.broker
+                    } else {
+                        // Withdrawing an unsubmitted proposal is local, even
+                        // when Vero is unavailable or no profile is ready.
+                        Broker::new(&home, Vault::new(), Registry::new())
+                    };
+                    let view = engine.answer_file_vat(run_id, "ApproveFiling", answer, &broker)?;
                     Ok(serde_json::to_value(view).expect("run view serializes"))
                 }
                 FileVatCmd::ApprovePayment { run_id, answer } => {

@@ -138,8 +138,16 @@ do not match the books or the VAT accounts do not reconcile. A `not_filed`
 run is finished and does not stop a new one. The program does not retry. Once
 the cause is fixed, the agent starts a new run.
 
-The run waits at the approval `ApproveFiling`; rejecting is
-`--answer reject`. Once the return is filed, the run is `completed`. When there
+After `ApproveFiling`, the program checks the Tax Administration's period
+status once more before sending, and for a replacement it also checks that the
+return in force is still the one shown in the preview. If the read fails,
+nothing is sent; try `approve-filing` again with the same run ID, without
+creating a new preview. If the authority shows the period is already filed or
+the replacement would overwrite a different return, stop the run with
+`--answer reject` and check OmaVero. A filing sent moments ago may not yet be
+visible in the Tax Administration's status service.
+
+Once the return is filed, the run is `completed`. When there
 is tax to pay, the `submit-payment` effect is `skipped` and its `payment` field
 has `state` `left_to_user`, `amount`, `payee_iban`, `reference` and
 `due_date`: the user
