@@ -25,8 +25,9 @@ use aggountant_broker::{
     tulorekisteri::{
         employer_envelope, ir_reference, parse_ir_reference, read_wage_profile, same_ir_reference,
         wage_profile_path, with_employer_report, write_wage_profile, EmployerReportProfile,
-        EmployerReportRequest, COMPARE_REPORT_ON_FILE, IR_REFERENCE_FORMS, REPORT_ALREADY_ON_FILE,
-        SVC_EMPLOYER, WAGE_DELIVERY_UNVERIFIED,
+        EmployerReportRequest, COMPARE_REPORT_ON_FILE, DELIVERY_REFERENCE_REUSED,
+        IR_REFERENCE_FORMS, REPORT_ALREADY_ON_FILE, SVC_EMPLOYER, SVC_WAGE,
+        WAGE_DELIVERY_UNVERIFIED,
     },
     tulorekisteri_xml::{payer_summary_record, record_hash},
     ytj::YtjLookup,
@@ -842,8 +843,8 @@ impl ProcessEngine {
             .outbox_entry(SVC_EMPLOYER, &delivery_id)
             .map_err(store)?
         {
-            if has_duplicate_feedback(&entry) {
-                record_report_on_file(&journal, EFFECT)?;
+            if let Some(code) = outbox_comparison_code(&entry) {
+                record_report_comparison(&journal, EFFECT, code)?;
                 return self.employer_report_status(month);
             }
             if let Some(success) = entry.terminal_success() {
@@ -886,7 +887,7 @@ impl ProcessEngine {
                 record_outcome(&journal, EFFECT, RemoteOutcome::Delivered { receipt }, true)?;
             }
             Err(BrokerError::Fetch { code, .. }) if code == REPORT_ALREADY_ON_FILE => {
-                record_report_on_file(&journal, EFFECT)?;
+                record_report_comparison(&journal, EFFECT, REPORT_ALREADY_ON_FILE)?;
             }
             Err(BrokerError::Fetch { code, message }) if code == "TULOREKISTERI_REJECTED" => {
                 record_outcome(
@@ -1132,18 +1133,29 @@ pub(crate) fn classify(
     outcome
 }
 
-/// Keep the attempted delivery fenced: a duplicate identifies a payer's
-/// reference, not the contents of the report on file or an accepted attempt.
-pub(crate) fn has_duplicate_feedback(entry: &aggountant_broker::OutboxEntry) -> bool {
-    entry.pending_attempt().is_some_and(|a| {
-        matches!(&a.outcome, AttemptOutcome::Unknown { code, .. } if code == REPORT_ALREADY_ON_FILE)
-    })
+/// Keep the attempt fenced. A reused reference does not prove the contents:
+/// even the original wage's creation timestamp can repeat after a restore.
+pub(crate) fn outbox_comparison_code(
+    entry: &aggountant_broker::OutboxEntry,
+) -> Option<&'static str> {
+    let AttemptOutcome::Unknown { code, .. } = &entry.pending_attempt()?.outcome else {
+        return None;
+    };
+    match code.as_str() {
+        REPORT_ALREADY_ON_FILE => Some(REPORT_ALREADY_ON_FILE),
+        DELIVERY_REFERENCE_REUSED if entry.service == SVC_WAGE => Some(WAGE_DELIVERY_UNVERIFIED),
+        _ => None,
+    }
 }
 
-pub(crate) fn record_report_on_file(journal: &Journal, effect: &str) -> Result<(), ProcessError> {
+pub(crate) fn record_report_comparison(
+    journal: &Journal,
+    effect: &str,
+    code: &str,
+) -> Result<(), ProcessError> {
     journal.append(EventPayload::EffectRejected {
         effect_key: effect.into(),
-        error_code: REPORT_ALREADY_ON_FILE.into(),
+        error_code: code.into(),
     })?;
     Ok(())
 }
@@ -1158,14 +1170,15 @@ pub(crate) fn record_new_report_send(
     service: &str,
     delivery_id: &str,
 ) -> Result<(), ProcessError> {
-    if matches!(outcome, RemoteOutcome::Unknown)
-        && broker
+    if matches!(outcome, RemoteOutcome::Unknown) {
+        if let Some(code) = broker
             .outbox_entry(service, delivery_id)
             .map_err(store)?
             .as_ref()
-            .is_some_and(has_duplicate_feedback)
-    {
-        return record_report_on_file(journal, effect);
+            .and_then(outbox_comparison_code)
+        {
+            return record_report_comparison(journal, effect, code);
+        }
     }
     record_outcome(journal, effect, outcome, false)
 }

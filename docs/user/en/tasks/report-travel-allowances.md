@@ -147,7 +147,8 @@ checksum of the preview you review into a private temporary file (made with
 `mktemp`, outside the home) and shows you the preview without it.
 
 `file-wage start` gets the same timestamp as the preview. Use a fresh timestamp
-for a new preview; do not reuse an earlier delivery's timestamp for changed content.
+when starting a new run. If a restored run already has a preview, check the
+Tulorekisteri e-service before approving it, especially if any data has changed.
 
 `file-wage approve` reads the checksum from the file (`--record-hash-file`),
 and the agent deletes the file afterwards. Once Tulorekisteri has accepted
