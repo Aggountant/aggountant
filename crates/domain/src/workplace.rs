@@ -957,8 +957,16 @@ fn validate_workplace(
         let place = place.expect("a primary or secondary entry has a place");
         let identity = municipality.as_ref().expect("resolved above");
         let other_place = find_workplace_place(places, other_place.as_deref())?;
-        let other_identity =
-            recorded_or_legacy(other_place, other.workplace_municipality.as_ref())?;
+        let other_identity = recorded_or_legacy(other_place, other.workplace_municipality.as_ref())
+            .map_err(|mut refusal| {
+                refusal.message.push_str(
+                    ". If both overlapping workplace entries need correction and neither can be \
+                     corrected first, confirm the corrected places, retract the unresolved \
+                     secondary entry, correct the primary, then record the secondary again \
+                     if it qualifies",
+                );
+                refusal
+            })?;
         if *role == WorkplaceRole::Secondary {
             check_secondary_location(place, identity, other_place, &other_identity)?;
         } else {
@@ -1253,10 +1261,32 @@ fn trip_place(
             )
         })?;
     replaced_check(places, place_id, Some(view.as_known_at))?;
-    let entry = view
-        .workplaces
-        .iter()
-        .find(|w| w.place.as_ref().is_some_and(|p| p.place_id == place_id));
+    let entry_at = |id: &str| {
+        view.workplaces
+            .iter()
+            .find(|w| w.place.as_ref().is_some_and(|p| p.place_id == id))
+    };
+    // Changing a place id does not change its role. Block the trip until the
+    // in-force assertion is corrected, rather than treating the new id as a
+    // special work site. A second correction of the place can extend the chain.
+    let mut predecessor = place.replaces.as_deref();
+    while let Some(old_id) = predecessor {
+        if let Some(old) = entry_at(old_id) {
+            return Err(refuse(
+                RefusalCode::PlaceReplaced,
+                format!(
+                    "workplace fact {} still names place {old_id:?}, which {place_id:?} replaces; \
+                     correct the fact to name {place_id:?} before computing this trip",
+                    old.fact_id,
+                ),
+            ));
+        }
+        predecessor = places
+            .iter()
+            .find(|p| p.place_id == old_id && p.recorded_at <= view.as_known_at)
+            .and_then(|p| p.replaces.as_deref());
+    }
+    let entry = entry_at(place_id);
     let role = entry.map(|w| w.role);
     let classification = match role {
         Some(WorkplaceRole::RegularPrimary | WorkplaceRole::RegularOther) => {
@@ -1377,7 +1407,13 @@ pub fn trip_snapshot(
                 ),
             )
         })?;
-        replaced_check(places, &primary_place.place_id, Some(view.as_known_at))?;
+        replaced_check(places, &primary_place.place_id, Some(view.as_known_at)).map_err(|mut refusal| {
+            refusal.message.push_str(&format!(
+                "; correct primary workplace fact {} to name the replacement before computing this trip",
+                primary.fact_id,
+            ));
+            refusal
+        })?;
         let primary_identity =
             recorded_or_legacy(primary_place, primary.workplace_municipality.as_ref())?;
         for secondary in secondaries {
@@ -1975,6 +2011,65 @@ mod tests {
     }
 
     #[test]
+    fn two_unresolved_legacy_workplaces_can_be_corrected_in_the_reported_order() {
+        let mut reg = Reg::new();
+        let primary = reg
+            .add(regular("office", BasisCode::WorksThereRegularly), t(1))
+            .unwrap();
+        let secondary_at = |id| {
+            entry(
+                workplace(
+                    Some(id),
+                    WorkplaceRole::Secondary,
+                    BasisCode::PremisesInAnotherMunicipality,
+                ),
+                "2024-01-01",
+                None,
+            )
+        };
+        reg.places.retain(|p| p.place_id != "branch");
+        reg.places
+            .push(place("branch", PlaceKind::CompanyPremises, "Espoo"));
+        let secondary = reg.add(secondary_at("branch"), t(2)).unwrap();
+        for (fact, id, old_name, new_id, new_name) in [
+            (primary, "office", "Tikkurila", "office-2", "Vantaa"),
+            (secondary, "branch", "Leppävaara", "branch-2", "Espoo"),
+        ] {
+            let row = reg.facts.iter_mut().find(|f| f.fact_id == fact).unwrap();
+            let FactChange::Assert(entry) = &mut row.change else {
+                unreachable!()
+            };
+            entry.workplace_municipality = None;
+            reg.places
+                .iter_mut()
+                .find(|p| p.place_id == id)
+                .unwrap()
+                .municipality = old_name.into();
+            let mut corrected = place(new_id, PlaceKind::CompanyPremises, new_name);
+            corrected.replaces = Some(id.into());
+            corrected.recorded_at = t(3);
+            reg.places.push(corrected);
+        }
+        let primary_correction =
+            || FactChange::Assert(regular("office-2", BasisCode::WorksThereRegularly));
+        for (change, target) in [
+            (primary_correction(), primary),
+            (FactChange::Assert(secondary_at("branch-2")), secondary),
+        ] {
+            let refusal = reg.record(change, Some(target), t(4)).unwrap_err();
+            assert_eq!(refusal.code, RefusalCode::MunicipalityUnknown);
+            assert!(refusal
+                .message
+                .contains("retract the unresolved secondary entry"));
+        }
+        reg.record(FactChange::Retract, Some(secondary), t(5))
+            .unwrap();
+        reg.record(primary_correction(), Some(primary), t(6))
+            .unwrap();
+        reg.add(secondary_at("branch-2"), t(7)).unwrap();
+    }
+
+    #[test]
     fn conflicting_entries_on_overlapping_dates_are_refused() {
         let mut reg = Reg::new();
         let office = reg
@@ -2293,6 +2388,18 @@ mod tests {
             before.destinations[0].classification,
             Workplace::RegularWorkplace
         );
+        // The replacement is not a special work site while the workplace
+        // assertion still names its previous id.
+        for (start, dests) in [("home", &["office-2"][..]), ("office-2", &["customer"][..])] {
+            let err = reg
+                .snapshot("2025-03-04", Some(start), dests, None)
+                .unwrap_err();
+            assert_eq!(err.error_code(), "PLACE_REPLACED");
+            assert!(err.message.contains(&format!("workplace fact {office}")));
+        }
+        assert!(reg
+            .snapshot("2025-03-04", Some("home"), &["customer"], None)
+            .is_ok());
         // A new entry cannot name the old place; the correction names the new one.
         let err = reg
             .add(
@@ -2319,6 +2426,10 @@ mod tests {
             .snapshot("2025-03-04", Some("home"), &["office-2"], None)
             .unwrap();
         assert_eq!(snap.workplace(), Some(Workplace::RegularWorkplace));
+        let before_fact_correction = reg
+            .snapshot("2025-03-04", Some("home"), &["office-2"], Some(t(21)))
+            .unwrap_err();
+        assert_eq!(before_fact_correction.code, RefusalCode::PlaceReplaced);
         // A place is replaced once, and only a recorded place can be replaced.
         let again = NewPlace {
             place_id: "office-3".into(),
