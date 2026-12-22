@@ -92,26 +92,58 @@ fn has_hetu(text: &str) -> bool {
 }
 
 fn has_hetu_with_space(text: &str) -> bool {
-    text.trim()
-        .split_once(char::is_whitespace)
-        .is_some_and(|(date, rest)| {
-            date.len() == 6
-                && date.bytes().all(|c| c.is_ascii_digit())
-                && has_hetu(&format!("{date}-{}", compact(rest, false)))
-        })
+    let words = text.split_whitespace();
+    words.clone().zip(words.skip(1)).any(|(date, serial)| {
+        date.len() == 6
+            && date.bytes().all(|c| c.is_ascii_digit())
+            && has_hetu(&format!("{date}-{}", compact(serial, false)))
+    })
 }
 
 fn has_iban(text: &str, candidate: &str) -> bool {
     // Finnish accounts can be recognised inside a value by their fixed
-    // length. For other countries check whole tokens, not arbitrary prefixes.
+    // length. Otherwise look at whole normalized tokens and at grouped
+    // accounts beginning at a word boundary (e.g. after a person's name).
     candidate
         .as_bytes()
         .windows(18)
         .any(|s| s.starts_with(b"FI") && std::str::from_utf8(s).is_ok_and(|s| Iban::new(s).is_ok()))
         || candidate
             .split(|c: char| !c.is_ascii_alphanumeric())
-            .chain(text.split(|c: char| !c.is_ascii_alphanumeric()))
-            .any(|s| (6..=34).contains(&s.len()) && Iban::new(s.to_ascii_uppercase()).is_ok())
+            .any(|s| (6..=34).contains(&s.len()) && Iban::new(s).is_ok())
+        || text.char_indices().any(|(start, c)| {
+            c.is_ascii_alphabetic()
+                && (start == 0 || !text.as_bytes()[start - 1].is_ascii_alphanumeric())
+                && has_iban_at_word(&text[start..])
+        })
+}
+
+fn has_iban_at_word(text: &str) -> bool {
+    let Some(header) = text.as_bytes().get(..4) else {
+        return false;
+    };
+    if !(header[..2].iter().all(u8::is_ascii_alphabetic)
+        && header[2..].iter().all(u8::is_ascii_digit))
+    {
+        return false;
+    }
+    let mut account = String::with_capacity(34);
+    for c in text.chars().chain(std::iter::once('\0')) {
+        if c.is_ascii_alphanumeric() {
+            if account.len() == 34 {
+                return false;
+            }
+            account.push(c.to_ascii_uppercase());
+        } else {
+            if account.len() >= 6 && Iban::new(account.as_str()).is_ok() {
+                return true;
+            }
+            if !(c.is_whitespace() || c == '.' || dash(c)) {
+                break;
+            }
+        }
+    }
+    false
 }
 
 // The legacy list cannot use the new-id heuristic: dates and ordinary ids
