@@ -56,6 +56,7 @@ fn legacy_run_refuses_to_compute_placeholder_rates_without_creating_a_run() {
         .as_str()
         .unwrap()
         .contains("payroll compute"));
+    assert_eq!(ok(run(home, &["run", "list"], "", true))["runs"], json!([]));
     assert_eq!(
         ok(run(home, &["voucher", "verify"], "", true))["voucher_count"],
         0
@@ -147,6 +148,41 @@ fn january_wage_and_both_vouchers_match_to_the_cent() {
     let human = String::from_utf8(human.stdout).unwrap();
     assert!(human.contains("Pay the employee €794.60 on 2027-01-08"));
     assert!(human.contains("Nothing was posted, paid or filed."));
+}
+
+#[test]
+fn vouchers_follow_the_company_fiscal_year_not_the_payment_tax_year() {
+    let dir = practice_home();
+    let home = dir.path();
+    for (start, end) in [("2026-07-01", "2027-06-30"), ("2027-07-01", "2028-06-30")] {
+        ok(run(
+            home,
+            &["fiscal-year", "define", "--start", start, "--end", end],
+            "",
+            true,
+        ));
+    }
+    let out = ok(run(home, &["payroll", "compute"], EXAMPLE, true));
+    assert_eq!(
+        out["calculation"]["voucher_proposals"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    let mut v: Value = serde_json::from_str(EXAMPLE).unwrap();
+    v["earnings_start"] = json!("2027-06-01");
+    v["earnings_end"] = json!("2027-06-30");
+    v["payment_date"] = json!("2027-07-08");
+    let out = ok(run(home, &["payroll", "compute"], &v.to_string(), true));
+    assert_eq!(
+        out["calculation"]["voucher_proposals"][0]["draft"]["posting_date"],
+        "2027-06-30"
+    );
+    assert_eq!(
+        out["calculation"]["voucher_proposals"][1]["draft"]["posting_date"],
+        "2027-07-08"
+    );
 }
 
 #[test]

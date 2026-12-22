@@ -88,8 +88,8 @@ fn offline_stdin_commands_accept_their_printed_example() {
     );
     assert_eq!(report["deadline"], "2026-11-05");
 
-    let payroll = call("run-payroll start", &[]);
-    assert!(payroll["run_id"].is_string());
+    let payroll = call("payroll compute", &[]);
+    assert_eq!(payroll["calculation"]["net"]["amount"], "794.60");
 }
 
 /// The consult example seals a voucher whose VAT the return counts: following
