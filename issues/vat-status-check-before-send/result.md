@@ -1,22 +1,16 @@
 # Result: check VAT status before dispatch
 
-Initial approval and crash resume share the first-dispatch guard. After approval and local checks, it reads `GetVATPeriods` once; a replacement also reads `GetFiledVATReturn` once and compares the answer to the return in the preview. Neither read retries under the broker's retry policy. The existing request timeout is unchanged. No filing execution marker or outbox intent is written unless the checks pass. An already-attempted run still uses reconciliation or replays its stored receipt locally.
+Initial approval and explicit re-approval share the first-dispatch guard. After approval and local checks, the guard reads `GetVATPeriods` once. For a replacement, the fresh period status must match the one in the preview before the guard reads `GetFiledVATReturn` once and compares the return in force to the preview. Neither read retries under the broker's retry policy. No filing execution marker or outbox intent is written unless the checks pass. Reject a changed replacement preview. Resolve any earlier filing before starting a fresh preview, and only start one if a replacement is still needed.
 
-The scripted CLI regression copies a sealed company home with its approval gate open, files from the original, then has the same scripted authority report `Filed` to the copy. The copy sends nothing, records no attempt, and can reject the run without Vero credentials. Another CLI test supplies a timeout followed by a healthy response: the first approval stops after the timeout, and an explicit second call with the same run ID succeeds. A replacement whose authority return has a different submission date is refused. Process coverage includes approved-but-not-dispatched crash resume and an mTLS mock assertion that the first filing makes exactly the preview status read, one pre-dispatch status read, and one submit, in that order. No live authority calls were made.
+For an approved but still `Planned` submission, `run show`, `run list` and `run resume` report `needs_attention` and give a `next_command` for re-approval or rejection. This works from the existing journal after a failed read or an interruption before dispatch. `run resume` itself does not send a VAT return: the CLI uses `resume_file_vat_before_filing`. The library's `resume_file_vat` dispatch path is covered by process tests and not called from the CLI. After an attempt, recovery still uses reconciliation instead of re-approval.
 
-`scripts/ci-local.sh` passed: formatting, clippy, cargo-deny, stable and Rust 1.89 workspace builds and tests, and the user-guide check. The focused review found no confirmed data-integrity defect; its CLI recovery guidance finding was addressed in both guide languages. See `review.md` and `assessment.md`.
+Scripted CLI tests cover restoration when the authority already reports `Filed`, first-return refusals for non-fileable and unreadable status answers, and a timeout followed by a healthy response. The timeout leaves no attempt and the CLI's read-only recovery hints agree; a second approval on the same run then succeeds. Replacement refusals cover a changed period status (even when the old return still reads `Processed`), expiry, a changed submission date with equal amounts, a return still being processed, amounts the authority already shows, and a timed-out `GetFiledVATReturn`. A recorded mock transport asserts replacement order: period read, return read, submit. Process coverage also exercises library crash recovery and the first-return order via a local mTLS mock. No live authority calls were made.
 
-## Back-up and restore guide handoff
+`scripts/ci-local.sh` passed (format, Clippy, cargo-deny, stable and Rust 1.89 builds and tests, and the guide check). The standalone `bash scripts/check-user-guide.sh` also passed. See `review.md` and `assessment.md` for the maintainer findings and the follow-up review.
 
-The back-up and restore pages are unchanged here. Add these sentences after the warning about `file-vat status` reading only the restored records. Keep the existing instruction to check the newer home, receipts and the authority before approving.
+## Restoring a backup
 
-**EN — `docs/user/en/tasks/back-up-and-restore.md`**
-
-> Before its first send, direct VAT filing checks the Tax Administration again and refuses to send if the first return is already visible or the return to be replaced no longer matches the preview. A filing sent moments ago may not yet be visible in the Tax Administration's status service.
-
-**FI — `docs/user/fi/tasks/back-up-and-restore.md`**
-
-> Ennen ensimmäistä lähetystä ohjelma tarkistaa tilanteen vielä Verohallinnolta eikä lähetä, jos ensimmäinen ilmoitus jo näkyy tai korvattava ilmoitus ei enää vastaa esikatselua. Juuri lähetetty ilmoitus ei välttämättä vielä näy Verohallinnon tilapalvelussa.
+Both direct-filing and back-up and restore guide pages now explain the check and its limit. An OmaVero return usually takes about half a day to show; the API status service's lag was not tested. If the original home may have filed, do not approve in a restored copy. Check OmaVero first, allow for the processing delay, and do not send while the outcome is uncertain.
 
 ## Employer and wage reports
 
@@ -27,6 +21,6 @@ Both have the same local stale-state gap: aggountant makes a submission request 
 
 ## Decisions for later review
 
-- Leave a failed pre-dispatch check at `Planned`. The original approval stays in the journal: retrying does not duplicate it, and withdrawing it is local and terminal. A normal rejection after a filing attempt is still handled through the existing reconciliation path.
-- Reuse the preview's period rule and the stored processed-return snapshot; do not infer replacement identity from amounts alone. A changed answer, including a changed submission date with equal amounts, needs a new review. Preserve existing preview retries, but disable retries for these pre-dispatch reads only.
-- The check is not an authority-side reservation. A filing sent just before it can still be invisible; after restoration, cross-check the original delivery records and OmaVero rather than treating a missing status as proof that no filing arrived.
+- Leave a failed pre-dispatch check at `Planned`; infer `needs_attention` and the existing `next_command` pattern from the journal, rather than storing a new state or reopening the gate. Retrying does not duplicate the original approval, and rejecting is local and terminal. The quoted answer placeholder requires a deliberate choice rather than supplying an approval by default.
+- Bind the fresh replacement check to the stored period status and processed-return snapshot. Compare only the period status, not incidental fields in the period row; compare the whole return snapshot so equal amounts do not hide a changed submission date. Preserve preview retries, but never retry either pre-dispatch read automatically. Leave the shared preview fileability rule unchanged without evidence for which statuses Vero reports while a replacement is pending; the refusal must not advise proceeding before an earlier filing is resolved.
+- The check is not an authority-side reservation. Do not treat status as proof that no filing arrived during processing or promise a bound on the API's visibility delay.
