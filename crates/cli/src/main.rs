@@ -31,7 +31,7 @@ use aggountant_domain::{build_draft, DraftInput, PayrollIntent, PolicySet};
 use aggountant_import::{
     parse_camt, project_voucher_with_role_table, Assignment, ExistingVoucher, ImportError,
 };
-use aggountant_ledger::{EmployeeState, Ledger, SealRequest, VoucherListQuery};
+use aggountant_ledger::{Ledger, SealRequest, VoucherListQuery};
 use aggountant_model::{
     BusinessId, Date, FilingContactName, FilingContactPhone, Hash, Money, PeriodId, VoucherDraft,
 };
@@ -54,6 +54,8 @@ mod claim;
 mod claim_draft;
 mod claimant;
 mod doctor;
+mod employee;
+use employee::EmployeeCmd;
 mod explain;
 mod export;
 mod home;
@@ -646,25 +648,6 @@ enum ObligationCmd {
 #[derive(Subcommand, Debug)]
 enum IntakeCmd {
     /// List the typed match candidates.
-    List,
-}
-
-#[derive(Subcommand, Debug)]
-enum EmployeeCmd {
-    /// Add (or replace) an employee from stdin JSON (`EmployeeState`: employee_id, name,
-    /// hetu, iban, tax_card). PII lands only in the separate PII store. YTD is derived
-    /// from the earnings ledger, not part of the record — re-adding never resets it.
-    #[command(after_help = input_help::EMPLOYEE_ADD)]
-    Add,
-    /// Show one employee's master data (`--employee <id>`). Pass `--tax-year <YYYY>`
-    /// to include that year's derived year-to-date gross (`ytd_gross`).
-    Show {
-        #[arg(long)]
-        employee: String,
-        #[arg(long)]
-        tax_year: Option<i32>,
-    },
-    /// List known employee ids (non-PII).
     List,
 }
 
@@ -2197,27 +2180,7 @@ fn run(cli: &Cli) -> Result<Value, CliError> {
                 }
             }
         }
-        Command::Employee { cmd } => {
-            let ledger = open_existing_ledger(cli)?;
-            match cmd {
-                EmployeeCmd::Add => {
-                    let state: EmployeeState = read_stdin_json()?;
-                    ledger.upsert_employee(&state)?;
-                    Ok(json!({ "employee_id": state.employee_id, "stored": true }))
-                }
-                EmployeeCmd::Show { employee, tax_year } => {
-                    let state = ledger.get_employee(employee)?;
-                    let mut value = serde_json::to_value(state).expect("employee serializes");
-                    if let Some(year) = tax_year {
-                        let ytd = ledger.ytd_gross(employee, *year)?;
-                        value["tax_year"] = json!(year);
-                        value["ytd_gross"] = serde_json::to_value(&ytd).expect("money serializes");
-                    }
-                    Ok(value)
-                }
-                EmployeeCmd::List => Ok(json!({ "employees": ledger.list_employees()? })),
-            }
-        }
+        Command::Employee { cmd } => employee::run(cmd, cli),
         Command::RunPayroll { cmd } => {
             let home = existing_home(cli)?;
             let engine = ProcessEngine::open(&home);
@@ -3378,11 +3341,7 @@ fn human_line(command: &Command, value: &Value) -> String {
                 value["run_id"], value["status"], value["net_vat"], value["bank_payment_required"]
             ),
         },
-        Command::Employee { cmd } => match cmd {
-            EmployeeCmd::List => format!("employees: {}", value["employees"]),
-            EmployeeCmd::Add => format!("stored employee {}", value["employee_id"]),
-            EmployeeCmd::Show { .. } => format!("employee {}", value["employee_id"]),
-        },
+        Command::Employee { cmd } => employee::human_line(cmd, value),
         Command::FileWage {
             cmd: wage::WageCmd::EmployerReport(wage::EmployerReportCmd::Configure { .. }),
         } => format!(
@@ -3415,10 +3374,24 @@ fn human_line(command: &Command, value: &Value) -> String {
                 None => line,
             }
         }
-        Command::RunPayroll { .. } => format!(
-            "run-payroll {} — {} [{}]",
-            value["run_id"], value["status"], value["period"]
-        ),
+        Command::RunPayroll { .. } => {
+            let mut line = format!(
+                "run-payroll {} — {} [{}]",
+                value["run_id"], value["status"], value["period"]
+            );
+            for effect in value["effects"].as_array().into_iter().flatten() {
+                if let Some(code) = effect["error_code"].as_str() {
+                    line.push_str(&format!(
+                        "\n{}: {code}",
+                        effect["key"].as_str().unwrap_or("effect")
+                    ));
+                    if let Some(hint) = explain::hint(code) {
+                        line.push_str(&format!(" — {hint}"));
+                    }
+                }
+            }
+            line
+        }
         Command::CaptureReceipt { cmd } => match cmd {
             CaptureReceiptCmd::Record { dry_run: true, .. } => {
                 let mut out = format!(
@@ -3740,6 +3713,9 @@ fn main() -> ExitCode {
                     if matches!(cli.command, Command::Doctor { .. }) && doctor::failed(&value) =>
                 {
                     failure_exit(ErrorClass::CallerActionable)
+                }
+                Ok(()) if matches!(cli.command, Command::Employee { .. }) => {
+                    ExitCode::from(value["exit_code"].as_u64().unwrap_or(0) as u8)
                 }
                 Ok(()) => ExitCode::SUCCESS,
                 Err(error) => {

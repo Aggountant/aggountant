@@ -61,10 +61,11 @@ fn home() -> tempfile::TempDir {
             employee_id: "emp-1".into(),
             name: "Fictional Employee".into(),
             hetu: HETU.into(),
-            iban: "FI2112345600000785".into(),
-            tax_card: TaxCard {
+            iban: Some("FI2112345600000785".into()),
+            tax_card: Some(TaxCard {
                 withholding_pct: "0".into(),
-            },
+            }),
+            payment: None,
         })
         .unwrap();
     h

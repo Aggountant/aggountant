@@ -41,6 +41,9 @@ kululaskussa, ja juuri niistä tarkastaja kysyy.
 
 ## Kun tietoa puuttuu
 
+- **Uusi korvauksen saaja.** Tee `aggountant employee draft` ja anna sen palauttama
+  komento käyttäjän ajettavaksi omassa päätteessään. Älä pyydä henkilötunnusta tai
+  tilinumeroa keskusteluun.
 - **Varsinainen työpaikka.** Jos matka saa kysymyksen `REGULAR_WORKPLACE_UNKNOWN` tai
   `CLAIMANT_RELATIONSHIP_UNKNOWN`, kirjaa tieto ensin `claimant`-komennoilla käyttäjän
   vahvistamana, kuten oppaan sivu "Kirjaa varsinainen työpaikka" kertoo. Kysy sitä vain

@@ -38,10 +38,12 @@ seurattua tiedostoa.
 
 ## Tulonsaaja
 
-Tulonsaaja lisätään työntekijärekisteriin komennolla `aggountant employee add`. Syöte
-sisältää henkilötunnuksen, joten käyttäjä laatii sen itse tiedostoon, antaa sinulle
-vain tiedoston nimen ja poistaa tiedoston lisäyksen jälkeen. `aggountant employee show`
-tulostaa henkilötunnuksen ja tilinumeron selväkielisinä; älä aja sitä tarpeettomasti.
+Tee tulonsaajalle `aggountant employee draft` vain tiedoista, jotka voit käsitellä.
+Anna palautettu `aggountant employee edit` -komento käyttäjälle ajettavaksi yrityksen
+kansiossa omassa päätteessään. Älä pyydä henkilötunnusta tai tilinumeroa keskusteluun
+tai tiedostoon. Jos henkilö saa vain matkakorvauksia, tilinumeroa ja verokorttia ei
+vaadita. Katso tarvittaessa `aggountant employee show`: se peittää tunnuksen ja tilin
+myös JSONissa.
 
 ## Erillisilmoituksen asetukset
 

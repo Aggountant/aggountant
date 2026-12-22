@@ -48,7 +48,7 @@ pub use bank_event::{
     UnbookedBankEvent, DATE_TOLERANCE_DAYS,
 };
 pub use claimant::ClaimantHistory;
-pub use employee::EmployeeState;
+pub use employee::{EmployeeState, MissingReason, PaymentDeclaration, PaymentKind};
 pub use error::LedgerError;
 pub use journal_export::{
     render_hledger, JournalAccount, JournalExport, JournalFormat, JournalOpening, JournalPosting,
