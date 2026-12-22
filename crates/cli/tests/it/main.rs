@@ -18,6 +18,7 @@ mod common;
 mod company_knowledge_cli;
 mod config_cli;
 mod doctor_cli;
+mod employee_pty;
 mod employer_report_history_cli;
 mod exit_codes;
 mod explain_cli;

@@ -2,7 +2,7 @@ use aggountant_broker::{
     tulorekisteri::{SVC_STATUS, SVC_WAGE},
     *,
 };
-use aggountant_domain::{TaxCard, WageReport};
+use aggountant_domain::WageReport;
 use aggountant_ledger::{EmployeeState, Ledger};
 use aggountant_model::Instant;
 use aggountant_process::{ProcessEngine, RunStatus};
@@ -22,10 +22,9 @@ fn employee(hetu: &str) -> EmployeeState {
         employee_id: "emp-1".into(),
         name: "Fictional Employee".into(),
         hetu: hetu.into(),
-        iban: "FI2112345600000785".into(),
-        tax_card: TaxCard {
-            withholding_pct: "0".into(),
-        },
+        iban: None,
+        tax_card: None,
+        payment: None,
     }
 }
 fn home() -> tempfile::TempDir {

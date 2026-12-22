@@ -46,17 +46,23 @@ report gives a health insurance contribution of €0.
    Otherwise it lists what is missing: the code of each missing requirement,
    whether it is yours (`human`) or the agent's (`agent`), and what to do.
 
-2. **Write the income earner's details to a file**, and the agent adds them
-   to the employee register. The details are an identifier, name, personal
-   identity code (henkilötunnus), bank account number and the withholding
-   percentage from their tax card. The withholding percentage is currently
-   required even for a person who is only reported travel allowances, although
-   it does not affect the travel allowance report.
+2. **Complete the payee's details in your own terminal.** The agent makes
+   a draft and gives you the `aggountant employee edit` command with the id.
+   Run it from your company folder. The id can be a name and may stay in
+   your shell history.
 
-   **Do not type the personal identity code into the conversation with the
-   agent.** Give the agent only the file name, and delete the file once the
-   income earner has been added. There is not yet a way of entering the
-   details that keeps them off the screen.
+   Enter the Finnish personal identity code (henkilötunnus) and, if needed,
+   the IBAN in the form, not in the agent conversation. Use the arrow keys to
+   move or change a choice, and Enter to go to the next missing field. Ctrl-O
+   briefly shows the value you just typed on the alternate screen. Do not
+   reveal it on a shared or recorded screen. `--lang fi` or `--lang en`
+   overrides the terminal locale.
+
+   Choose *travel expenses only* if the payee receives no wages. In that case
+   the IBAN and tax card can be blank. Check the details and the confirmer's
+   name before you save. The form records the first relationship and part-owner
+   facts; use `claimant` for later changes. Ctrl-C leaves the register alone
+   and does not keep the entered identity code or IBAN in the draft.
 
 <details>
 <summary>Commands the agent runs</summary>
@@ -64,7 +70,7 @@ report gives a health insurance contribution of €0.
 ```sh
 aggountant tulorekisteri configure < profile.json
 aggountant tulorekisteri status
-aggountant employee add < employee.json
+printf '%s\n' '{"name":"Maija Meikäläinen","paid":"travel_only"}' | aggountant employee draft maija --json
 aggountant employee list
 ```
 
@@ -74,12 +80,10 @@ aggountant employee list
 `tulorekisteri status` shows what the connection still lacks, later too and
 without a network connection.
 
-In the employee input the identifier is `employee_id` and the withholding
-percentage `tax_card.withholding_pct`.
-
-`aggountant employee show --employee <identifier>` shows the personal identity
-code and bank account number in plain text, so the agent does not run it
-needlessly.
+`aggountant employee show maija` masks the identity code and IBAN, including
+in JSON. `--reveal` works only in your own terminal, not through a pipe or in
+JSON mode. `employee add` still accepts JSON on stdin for automation. Payroll
+cannot proceed without an IBAN and tax card.
 </details>
 
 ## Make a report

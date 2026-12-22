@@ -47,15 +47,23 @@ sairausvakuutusmaksu 0 €.
    luettelee, mikä puuttuu: jokaisen puutteen koodin, sen, kuuluuko puute
    sinulle (`human`) vai agentille (`agent`), ja mitä tehdä.
 
-2. **Kirjoita tulonsaajan tiedot tiedostoon**, ja agentti lisää hänet
-   työntekijärekisteriin. Tiedot ovat tunniste, nimi, henkilötunnus,
-   tilinumero ja verokortin pidätysprosentti. Pidätysprosentti on tällä
-   hetkellä pakollinen myös henkilölle, jolle ilmoitetaan vain
-   matkakorvauksia, vaikka se ei vaikuta matkakorvausilmoitukseen.
+2. **Täydennä tulonsaajan tiedot itse päätteessä.** Agentti tekee
+   luonnoksen ja antaa sinulle `aggountant employee edit` -komennon
+   tunnisteineen. Aja se yrityksen kansiossa omassa päätteessäsi. Tunniste
+   voi olla nimi, ja se voi jäädä komentohistoriaan.
 
-   **Älä kirjoita henkilötunnusta keskusteluun agentin kanssa.** Anna
-   agentille vain tiedoston nimi ja poista tiedosto, kun tulonsaaja on
-   lisätty. Syöttötapaa, joka pitäisi tiedot poissa ruudulta, ei vielä ole.
+   Syötä henkilötunnus ja tarvittaessa tilinumero lomakkeelle, älä agentin
+   keskusteluun. Nuolilla vaihdat kenttää tai valintaa ja Enter vie
+   seuraavaan puuttuvaan kenttään. Ctrl-O näyttää juuri kirjoittamasi
+   arvon hetkeksi vaihtoruudulla. Älä näytä sitä jaetulla tai tallennettavalla
+   ruudulla. `--lang fi` tai `--lang en` ohittaa päätteen kieliasetuksen.
+
+   Valitse *vain matkakorvauksia*, jos tulonsaajalle ei makseta palkkaa.
+   Silloin tilinumero ja verokortti voivat jäädä tyhjiksi. Tarkista tiedot
+   ja vahvistajan nimi ennen kuin tallennat. Ensimmäiset suhde- ja
+   osakastiedot tallentuvat samalla; myöhemmät muutokset tehdään
+   `claimant`-komennoilla. Ctrl-C ei muuta rekisteriä, eikä syötetty
+   henkilötunnus tai tilinumero jää luonnokseen.
 
 <details>
 <summary>Komennot, joita agentti ajaa</summary>
@@ -63,7 +71,7 @@ sairausvakuutusmaksu 0 €.
 ```sh
 aggountant tulorekisteri configure < profiili.json
 aggountant tulorekisteri status
-aggountant employee add < tyontekija.json
+printf '%s\n' '{"name":"Maija Meikäläinen","paid":"travel_only"}' | aggountant employee draft maija --json
 aggountant employee list
 ```
 
@@ -73,11 +81,10 @@ aggountant employee list
 `tulorekisteri status` näyttää myöhemminkin ilman verkkoyhteyttä, mitä
 yhteydestä vielä puuttuu.
 
-Työntekijän syötteessä tunniste on `employee_id` ja pidätysprosentti
-`tax_card.withholding_pct`.
-
-`aggountant employee show --employee <tunniste>` näyttää henkilötunnuksen ja
-tilinumeron selväkielisinä, joten agentti ei aja sitä tarpeettomasti.
+`aggountant employee show maija` peittää henkilötunnuksen ja tilinumeron
+myös JSON-tulosteessa. `--reveal` toimii vain omassa päätteessä, ei putkessa
+eikä JSON-tilassa. `employee add` on edelleen käytettävissä automaation
+JSON-syötteelle. Palkanlaskenta ei etene ilman tilinumeroa ja verokorttia.
 </details>
 
 ## Näin teet ilmoituksen

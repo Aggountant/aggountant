@@ -191,10 +191,9 @@ mod tests {
                 employee_id: "maija".into(),
                 name: "Maija Meikäläinen".into(),
                 hetu: "131052-308T".into(),
-                iban: "FI2112345600000785".into(),
-                tax_card: aggountant_domain::TaxCard {
-                    withholding_pct: "0.00".into(),
-                },
+                iban: None,
+                tax_card: None,
+                payment: None,
             })
             .unwrap();
         let now = Instant::now();
