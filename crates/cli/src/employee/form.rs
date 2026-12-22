@@ -548,11 +548,12 @@ impl Form {
                 .then(|| self.value(f).trim().to_owned())
         };
         let tax = parse_tax(self.value(TaxCard));
+        let payment = r.and_then(|r| r.payment);
         let mut draft = Draft {
             name: value(Name).filter(|v| r.is_none_or(|r| r.name != *v)),
             paid: self
                 .code(Paid)
-                .filter(|k| r.and_then(|r| r.payment).is_none_or(|p| p.kind != *k)),
+                .filter(|k| payment.is_none_or(|p| p.kind != *k)),
             relationship: self.code(Relationship).filter(|_| self.need_relationship),
             valid_from: parse_date(self.value(ValidFrom)).filter(|_| self.first_facts()),
             part_owner: match self.value(PartOwner) {
@@ -561,12 +562,16 @@ impl Form {
                 _ => None,
             },
             tax_card: tax.filter(|t| r.and_then(|r| r.tax_card.as_ref()) != Some(t)),
-            why_iban: self
-                .code(WhyIban)
-                .filter(|_| self.wages() && self.kept(Iban).is_none()),
-            why_tax_card: self
-                .code(WhyTaxCard)
-                .filter(|_| self.wages() && !self.has(TaxCard)),
+            why_iban: self.code(WhyIban).filter(|reason| {
+                self.wages()
+                    && self.kept(Iban).is_none()
+                    && payment.and_then(|p| p.why_iban) != Some(*reason)
+            }),
+            why_tax_card: self.code(WhyTaxCard).filter(|reason| {
+                self.wages()
+                    && !self.has(TaxCard)
+                    && payment.and_then(|p| p.why_tax_card) != Some(*reason)
+            }),
             confirmed_by: value(ConfirmedBy).filter(|_| self.first_facts()),
             ask: old.map(|d| d.ask.clone()).unwrap_or_default(),
         };

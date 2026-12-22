@@ -192,8 +192,8 @@ Use a payroll service for other wages and [record the voucher manually](../tasks
   The only protection is that the file is kept out of git. Keep the home
   directory and its backups for your own use only.
 - The [payee entry form](../tasks/report-travel-allowances.md) needs a
-  terminal with an alternate screen. It does not protect revealed values
-  from screen sharing or session recording.
+  terminal at least 40 columns by 20 rows with the alternate screen enabled.
+  It does not protect revealed values from screen sharing or session recording.
 
 ## Year-end financial statements
 
