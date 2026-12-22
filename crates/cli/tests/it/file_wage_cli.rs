@@ -249,13 +249,15 @@ fn offline_preview_start_dryrun_approval_guard_and_manual_fallback() {
     assert!(preview["sensitive"]["record_hash"].is_string());
     assert!(!out.contains("010101A123N"));
     let hash = preview["record_hash"].as_str().unwrap();
-    let (code, _, err) = run(
+    let (code, out, err) = run(
         home.path(),
         &[&["file-wage", "correction", "preview", id], &replace[..]].concat(),
         &report,
     );
-    assert_eq!(code, 1);
-    assert!(err.contains("WAGE_CORRECTION_UNCHANGED"), "{err}");
+    // Manual references identify the existing report but do not prove that
+    // its content equals the local proposal. An unchanged proposal may fix it.
+    assert_eq!(code, 0, "{err}");
+    assert!(out.contains("previous_report is not verified"), "{out}");
     let (code, out, err) = run(
         home.path(),
         &[

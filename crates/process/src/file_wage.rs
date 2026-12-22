@@ -4,12 +4,13 @@
 //! is an ephemeral caller token, never part of git-native process state. Once dispatch is journalled,
 //! only status reconciliation or evidenced manual completion is possible.
 use crate::{
+    file_employer_report::{has_duplicate_feedback, record_new_report_send, record_report_on_file},
     fold,
     journal::{EventPayload, Journal},
     ProcessEngine, ProcessError, RunView,
 };
 use aggountant_broker::{
-    tulorekisteri::{wage_envelope, WageRequest, SVC_WAGE},
+    tulorekisteri::{wage_envelope, WageRequest, REPORT_ALREADY_ON_FILE, SVC_WAGE},
     tulorekisteri_xml::{record_hash, wage_record},
     Broker, RemoteOutcome,
 };
@@ -301,8 +302,9 @@ impl ProcessEngine {
         })?;
         let envelope =
             wage_envelope(&request, false).map_err(|_| invalid("invalid wage request"))?;
-        let outcome = broker.submit("process:file-wage", &state.report.delivery_id(), &envelope)?;
-        self.record_wage_outcome(run_id, outcome, false)?;
+        let delivery_id = state.report.delivery_id();
+        let outcome = broker.submit("process:file-wage", &delivery_id, &envelope)?;
+        record_new_report_send(&journal, EFFECT, outcome, broker, SVC_WAGE, &delivery_id)?;
         self.show(run_id)
     }
     fn record_wage_outcome(
@@ -341,12 +343,19 @@ impl ProcessEngine {
         }) {
             return self.show(run_id);
         }
+        if has_report_on_file(&events) {
+            return self.show(run_id);
+        }
         // If dispatch succeeded before a process crash, the existing terminal outbox
         // success is sufficient; otherwise only the signed status operation is used.
         if let Some(entry) = broker
             .outbox_entry(SVC_WAGE, &state.report.delivery_id())
             .map_err(|e| ProcessError::Store(e.to_string()))?
         {
+            if has_duplicate_feedback(&entry) {
+                record_report_on_file(&Journal::new(&self.run_dir(run_id)), EFFECT)?;
+                return self.show(run_id);
+            }
             if let Some(success) = entry.terminal_success() {
                 let receipt = match &success.outcome {
                     aggountant_broker::AttemptOutcome::Delivered { receipt }
@@ -368,8 +377,15 @@ impl ProcessEngine {
         };
         let envelope =
             wage_envelope(&request, true).map_err(|_| invalid("invalid wage status request"))?;
-        let body = match broker.fetch(&envelope) {
+        // Read once so a later transport failure cannot mask duplicate feedback.
+        let body = match broker.fetch_once(&envelope) {
             Ok(body) => body,
+            Err(aggountant_broker::BrokerError::Fetch { code, .. })
+                if code == REPORT_ALREADY_ON_FILE =>
+            {
+                record_report_on_file(&Journal::new(&self.run_dir(run_id)), EFFECT)?;
+                return self.show(run_id);
+            }
             Err(aggountant_broker::BrokerError::Fetch { code, message })
                 if code == "TULOREKISTERI_REJECTED" =>
             {
@@ -455,6 +471,12 @@ impl ProcessEngine {
         self.show(run_id)
     }
 }
+pub(crate) fn has_report_on_file(events: &[crate::JournalEvent]) -> bool {
+    events.iter().any(|e| {
+        matches!(&e.payload, EventPayload::EffectRejected { error_code, .. } if error_code == REPORT_ALREADY_ON_FILE)
+    })
+}
+
 fn store(e: std::io::Error) -> ProcessError {
     ProcessError::Store(e.to_string())
 }

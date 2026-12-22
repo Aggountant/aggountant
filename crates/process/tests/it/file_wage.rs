@@ -1,5 +1,5 @@
 use aggountant_broker::{
-    tulorekisteri::{SVC_STATUS, SVC_WAGE},
+    tulorekisteri::{COMPARE_REPORT_ON_FILE, REPORT_ALREADY_ON_FILE, SVC_STATUS, SVC_WAGE},
     *,
 };
 use aggountant_domain::{TaxCard, WageReport};
@@ -38,6 +38,7 @@ struct Mock {
     status: bool,
     unknown: bool,
     reject_status: bool,
+    duplicate_on_status: Option<bool>,
     calls: Arc<AtomicUsize>,
 }
 impl RequestResponse for Mock {
@@ -60,6 +61,12 @@ impl RequestResponse for Mock {
     }
     fn call(&self, _: &Envelope, _: &CredentialHandle) -> Result<AdapterResponse, AdapterError> {
         self.calls.fetch_add(1, Ordering::SeqCst);
+        if self.duplicate_on_status == Some(self.status) {
+            return Err(AdapterError::AmbiguousDelivery {
+                code: REPORT_ALREADY_ON_FILE.into(),
+                detail: COMPARE_REPORT_ON_FILE.into(),
+            });
+        }
         if self.status && self.reject_status {
             return Err(AdapterError::Rejected {
                 code: "TULOREKISTERI_REJECTED".into(),
@@ -83,6 +90,14 @@ fn broker_with_status(
     unknown: bool,
     reject_status: bool,
 ) -> (Broker, Arc<AtomicUsize>, Arc<AtomicUsize>) {
+    scripted_broker(h, unknown, reject_status, None)
+}
+fn scripted_broker(
+    h: &std::path::Path,
+    unknown: bool,
+    reject_status: bool,
+    duplicate_on_status: Option<bool>,
+) -> (Broker, Arc<AtomicUsize>, Arc<AtomicUsize>) {
     let mut v = Vault::new();
     let mut r = Registry::new();
     let send = Arc::new(AtomicUsize::new(0));
@@ -92,6 +107,7 @@ fn broker_with_status(
             status,
             unknown,
             reject_status,
+            duplicate_on_status,
             calls,
         };
         v.set(a.service(), "test");
@@ -99,6 +115,69 @@ fn broker_with_status(
     }
     (Broker::new(h, v, r), send, read)
 }
+#[test]
+fn restored_home_parks_duplicate_wage_report_until_manual_evidence() {
+    let report = report();
+    for duplicate_on_status in [false, true] {
+        let before = home();
+        let (original, first_sends, _) = broker(before.path(), false);
+        let e = ProcessEngine::open(before.path());
+        let p = e.preview_wage(&report, time()).unwrap();
+        let first = e.start_wage(&report, time()).unwrap();
+        assert_eq!(
+            e.approve_wage(&first.run_id, &p.record_hash, &original)
+                .unwrap()
+                .status,
+            RunStatus::Completed
+        );
+
+        // The restored home has the same source data, but neither filing nor outbox.
+        let restored = home();
+        let (b, sends, reads) =
+            scripted_broker(restored.path(), true, false, Some(duplicate_on_status));
+        let e = ProcessEngine::open(restored.path());
+        let run = e.start_wage(&report, time()).unwrap();
+        assert_eq!(run.run_id, first.run_id);
+        let sent = e.approve_wage(&run.run_id, &p.record_hash, &b).unwrap();
+        let held = if duplicate_on_status {
+            e.reconcile_wage(&run.run_id, &b, time()).unwrap()
+        } else {
+            sent
+        };
+        assert_eq!(held.status, RunStatus::NeedsAttention);
+        assert!(matches!(&held.effects[0].outcome,
+            Some(aggountant_process::AuthorityOutcome::OutcomeUnknown { next_command: None, message }) if message == COMPARE_REPORT_ON_FILE));
+        assert!(e.wage_report_status(&run.run_id).unwrap().current.is_none());
+        e.reconcile_wage(&run.run_id, &b, time()).unwrap();
+        e.approve_wage(&run.run_id, &p.record_hash, &b).unwrap();
+        assert_eq!(
+            reads.load(Ordering::SeqCst),
+            usize::from(duplicate_on_status)
+        );
+        assert!(b
+            .outbox_entry(SVC_WAGE, &report.delivery_id())
+            .unwrap()
+            .unwrap()
+            .pending_attempt()
+            .is_some());
+
+        let completed = e
+            .complete_wage_manual(
+                &run.run_id,
+                "11111111222233334444555555555555",
+                "22222222222233334444555555555555",
+            )
+            .unwrap();
+        assert_eq!(completed.status, RunStatus::Completed);
+        let status = e.wage_report_status(&run.run_id).unwrap();
+        assert_eq!(status.current.unwrap().source, "e_service");
+        assert!(!status.report_is_current);
+        e.approve_wage(&run.run_id, &p.record_hash, &b).unwrap();
+        assert_eq!(sends.load(Ordering::SeqCst), 1);
+        assert_eq!(first_sends.load(Ordering::SeqCst), 1);
+    }
+}
+
 #[test]
 fn offline_preview_start_and_approve_once_with_pii_isolation() {
     let h = home();
@@ -270,6 +349,12 @@ fn status_and_manual_completion_survive_pii_correction_and_erasure() {
             e.reconcile_wage(&run.run_id, &b, time()).unwrap()
         };
         assert_eq!(view.status, RunStatus::Completed);
+        // Manual evidence does not verify the proposed XML even when the
+        // journal never recorded why the send was uncertain.
+        assert_eq!(
+            e.wage_report_status(&run.run_id).unwrap().report_is_current,
+            !manual
+        );
         assert_eq!(send.load(Ordering::SeqCst), 1);
         assert!(!h.path().join("masterdata/pii.sqlite").exists());
     }

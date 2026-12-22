@@ -1,6 +1,9 @@
 //! The monthly employer's separate report against a scripted Incomes Register.
 use aggountant_broker::{
-    tulorekisteri::{SVC_EMPLOYER, SVC_EMPLOYER_STATUS, SVC_STATUS, SVC_WAGE},
+    tulorekisteri::{
+        COMPARE_REPORT_ON_FILE, REPORT_ALREADY_ON_FILE, SVC_EMPLOYER, SVC_EMPLOYER_STATUS,
+        SVC_STATUS, SVC_WAGE,
+    },
     *,
 };
 use aggountant_domain::{
@@ -30,6 +33,7 @@ enum Answer {
     Accept(u32),
     Reject,
     Unknown,
+    Duplicate,
 }
 
 #[derive(Clone)]
@@ -88,6 +92,10 @@ impl RequestResponse for Mock {
                 message: "scripted rejection".into(),
             }),
             Answer::Unknown => Err(AdapterError::Timeout("scripted timeout".into())),
+            Answer::Duplicate => Err(AdapterError::AmbiguousDelivery {
+                code: REPORT_ALREADY_ON_FILE.into(),
+                detail: COMPARE_REPORT_ON_FILE.into(),
+            }),
         }
     }
 }
@@ -156,6 +164,102 @@ fn t(s: &str) -> Instant {
 }
 fn code(e: ProcessError) -> &'static str {
     e.error_code()
+}
+
+#[test]
+fn restored_home_parks_duplicate_employer_report_until_manual_evidence() {
+    let month = month("2026-10");
+    let input = || input("2026-10", MonthPayments::None);
+    let first_at = t("2026-11-02T08:00:00Z");
+    let restored_at = t("2026-11-02T09:00:00Z");
+    for send_reply in [Answer::Duplicate, Answer::Unknown] {
+        let before = home(json!([]));
+        let e = ProcessEngine::open(before.path());
+        let (original, first_script) =
+            broker(before.path(), vec![Answer::Accept(1)], Answer::Accept(1));
+        let p = e.preview_employer_report(input(), first_at).unwrap();
+        assert_eq!(
+            e.submit_employer_report(input(), first_at, &p.record_hash, &original, first_at)
+                .unwrap()
+                .state,
+            EmployerMonthState::Accepted
+        );
+
+        let restored = home(json!([]));
+        let e = ProcessEngine::open(restored.path());
+        let (b, script) = broker(restored.path(), vec![send_reply], Answer::Duplicate);
+        let candidate = e.preview_employer_report(input(), restored_at).unwrap();
+        assert_eq!(candidate.report.report_id(), p.report.report_id());
+        assert_ne!(candidate.delivery_id, p.delivery_id);
+        let sent = e
+            .submit_employer_report(
+                input(),
+                restored_at,
+                &candidate.record_hash,
+                &b,
+                restored_at,
+            )
+            .unwrap();
+        let held = if send_reply == Answer::Unknown {
+            e.reconcile_employer_report(month, &b, restored_at).unwrap()
+        } else {
+            sent
+        };
+        assert_eq!(held.state, EmployerMonthState::OutcomeUnknown);
+        assert!(held.current.is_none());
+        assert!(matches!(
+            held.runs[0].outcome,
+            EmployerRunOutcome::ReportAlreadyOnFile {
+                error_code: REPORT_ALREADY_ON_FILE,
+                message: COMPARE_REPORT_ON_FILE
+            }
+        ));
+        e.reconcile_employer_report(month, &b, restored_at).unwrap();
+        assert_eq!(
+            code(
+                e.submit_employer_report(input(), first_at, &p.record_hash, &b, first_at)
+                    .unwrap_err()
+            ),
+            REPORT_ALREADY_ON_FILE
+        );
+        assert_eq!(
+            script.reads.load(Ordering::SeqCst),
+            usize::from(send_reply == Answer::Unknown)
+        );
+        assert!(b
+            .outbox_entry(SVC_EMPLOYER, &candidate.delivery_id)
+            .unwrap()
+            .unwrap()
+            .pending_attempt()
+            .is_some());
+
+        let completed = e
+            .complete_employer_report_manual(
+                month,
+                EmployerReportReceipt {
+                    ir_delivery_id: Some(IR_DELIVERY.into()),
+                    ir_report_id: IR_REPORT.into(),
+                    version: Some(1),
+                    source: "e_service".into(),
+                },
+                restored_at,
+            )
+            .unwrap();
+        assert_eq!(completed.state, EmployerMonthState::Accepted);
+        assert_eq!(completed.current.unwrap().source, "e_service");
+        let mut replace = input();
+        replace.replace = true;
+        assert_eq!(
+            code(e.preview_employer_report(replace, restored_at).unwrap_err()),
+            "EMPLOYER_REPORT_PREVIOUS_UNKNOWN"
+        );
+        assert_eq!(
+            code(e.preview_employer_report(input(), restored_at).unwrap_err()),
+            "EMPLOYER_REPORT_ALREADY_FILED"
+        );
+        assert_eq!(script.sends.load(Ordering::SeqCst), 1);
+        assert_eq!(first_script.sends.load(Ordering::SeqCst), 1);
+    }
 }
 
 #[test]
