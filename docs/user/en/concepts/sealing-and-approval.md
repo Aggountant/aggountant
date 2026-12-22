@@ -22,16 +22,22 @@ Sealing at posting is aggountant's choice. Each correction is added to the
 same chain as a new voucher, so you can verify what was originally posted
 and what was corrected later.
 
-The [Finnish Accounting Act (kirjanpitolaki), chapter 2, section 7(2)](https://www.finlex.fi/fi/lainsaadanto/1997/1336)
+The [Finnish Accounting Act (kirjanpitolaki), chapter 2, section 7(2)][act]
 prohibits changing or deleting the contents of the accounting records once
-the financial statements have been prepared (for example, by signing them),
-a VAT return or other report under chapter 2, section 6 based on the records
-has been filed, or an interim financial statement or similar document based
-on the records has been published or made available to an outside party.
-Before the prohibition takes effect, an entry can be corrected within the
-applicable deadlines
-without a correction entry or a separate correcting voucher
-([Finnish Accounting Board guidance, 20 April 2021, section 3.1](https://kirjanpitolautakunta.fi/-/kirjanpitolautakunnan-yleisohje-kirjanpidon-menetelmista-ja-aineistoista-20.4.2021)).
+the financial statements have been prepared, a return based on the records
+(such as a VAT return) has been filed under chapter 2, section 6, or an
+interim financial statement or similar document based on the records has
+been published or made available to an outside party. Under
+[section 4.4.2 of the Finnish Accounting Board's 20 April 2021 guidance][guidance],
+financial statements count as prepared for this purpose once they have been
+signed in accordance with chapter 3, section 7 of the Act.
+
+[Section 3.1 of the guidance][guidance] explains that before the prohibition
+takes effect, an entry can be corrected within the applicable deadlines
+without a correction entry or a separate correcting voucher.
+
+[act]: https://www.finlex.fi/fi/lainsaadanto/1997/1336
+[guidance]: https://kirjanpitolautakunta.fi/-/kirjanpitolautakunnan-yleisohje-kirjanpidon-menetelmista-ja-aineistoista-20.4.2021
 
 ## A mistake is corrected with a new voucher
 

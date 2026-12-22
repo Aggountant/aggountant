@@ -54,8 +54,11 @@ reopened.
 
 Aggountant locks the period before the VAT return is filed so its figures
 can later be reproduced from the same records. If you find a missing entry
-or a mistake in a closed period, [correct it in the next open period](../tasks/correct-voucher.md).
-Closing a period on its own does not trigger the [legal prohibition on changes](sealing-and-approval.md#what-sealing-is).
+or a mistake in a closed period,
+[correct it in the next open period](../tasks/correct-voucher.md).
+Closing a period on its own does not trigger the legal prohibition on changes.
+See [What sealing is](sealing-and-approval.md#what-sealing-is) for when the
+prohibition takes effect.
 
 ## Obligations
 

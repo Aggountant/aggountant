@@ -1,8 +1,9 @@
 # Correct a wrong voucher
 
 In aggountant you correct a mistake with a new voucher that refers to the
-original. Both stay in the books even when you make the correction in an open
-period. This is how [sealing at posting](../concepts/sealing-and-approval.md#what-sealing-is) works.
+original. Both stay in the books even if the original voucher's period is
+still open. See
+[What sealing is](../concepts/sealing-and-approval.md#what-sealing-is).
 
 ## Before you start
 

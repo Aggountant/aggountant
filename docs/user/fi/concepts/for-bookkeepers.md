@@ -5,20 +5,21 @@ saatavaa aineistoa tilinpäätökseen.
 
 ## Tositteet ja kirjausketju
 
-- Kirjauksen perusteena on päivätty ja yksilöity tosite
-  ([kirjanpitolaki 2 luvun 5 §](https://www.finlex.fi/fi/lainsaadanto/1997/1336)).
-  Aggountant numeroi tositteet aukottomasti yhteen juoksevaan sarjaan
-  sinetöintijärjestyksessä.
+- [Kirjanpitolain 2 luvun 5 §][kpl] edellyttää, että kirjaus perustuu
+  päivättyyn ja yksilöityyn tositteeseen. Aggountant numeroi tositteet
+  aukottomasti yhteen juoksevaan sarjaan sinetöintijärjestyksessä.
 - Sinetöidyn tositteen sisällöstä lasketaan tunniste, joka ketjutetaan
-  edelliseen.
-  [Ketjun tarkistus](sealing-and-approval.md#mitä-sinetöinti-on) paljastaa,
-  jos tositetta on muutettu tai se on poistettu jälkikäteen.
-- Aggountant [sinetöi tositteen kirjaushetkellä](sealing-and-approval.md#mitä-sinetöinti-on).
-  Virhe korjataan korjaustositteella, joka viittaa alkuperäiseen. Molemmat
-  jäävät kirjanpitoon.
+  edelliseen. Ketjun tarkistus paljastaa, jos tositetta on muutettu tai se
+  on poistettu jälkikäteen. Katso
+  [Mitä sinetöinti on](sealing-and-approval.md#mitä-sinetöinti-on).
+- Aggountant sinetöi tositteen kirjaushetkellä. Sinetöityä tositetta ei
+  muokata. Virhe korjataan korjaustositteella, joka viittaa alkuperäiseen.
+  Molemmat jäävät kirjanpitoon.
 - Tositteella on erikseen tositepäivä (kuitin tai laskun päivä) ja
   kirjauspäivä. Tiliotteelta kirjatun tapahtuman kirjauspäivä on pankin
   kirjauspäivä.
+
+[kpl]: https://www.finlex.fi/fi/lainsaadanto/1997/1336
 - [Kuukausi suljetaan](periods.md) hyväksynnällä, eikä suljettuun kuukauteen
   voi kirjata. Korjaukset menevät seuraavalle avoimelle kaudelle.
 

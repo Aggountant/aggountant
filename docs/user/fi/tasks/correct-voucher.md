@@ -1,8 +1,9 @@
 # Korjaa virheellinen tosite
 
 Aggountantissa virhe korjataan uudella tositteella, joka viittaa
-alkuperäiseen. Molemmat jäävät kirjanpitoon myös silloin, kun korjaat virheen
-avoimella kaudella. Näin toimii [sinetöinti kirjaushetkellä](../concepts/sealing-and-approval.md#mitä-sinetöinti-on).
+alkuperäiseen. Molemmat jäävät kirjanpitoon, vaikka alkuperäisen tositteen
+kausi olisi vielä auki. Katso
+[Mitä sinetöinti on](../concepts/sealing-and-approval.md#mitä-sinetöinti-on).
 
 ## Ennen kuin aloitat
 

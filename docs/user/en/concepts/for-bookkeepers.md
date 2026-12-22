@@ -5,19 +5,21 @@ records it produces to prepare the financial statements.
 
 ## Vouchers and the audit trail
 
-- Entries must be based on dated, individually identified vouchers
-  ([Finnish Accounting Act, chapter 2, section 5](https://www.finlex.fi/fi/lainsaadanto/1997/1336)).
-  Aggountant numbers vouchers without gaps in one running series, in the order
-  they are sealed.
+- The [Finnish Accounting Act, chapter 2, section 5][act] requires entries
+  to be based on dated, individually identified vouchers. Aggountant numbers
+  vouchers without gaps in one running series, in the order they are sealed.
 - A hash is calculated from a sealed voucher's content and chained to the
-  previous voucher.
-  [The chain check](sealing-and-approval.md#what-sealing-is) reveals if a
-  voucher has been changed or deleted afterwards.
-- Aggountant [seals vouchers at posting](sealing-and-approval.md#what-sealing-is).
-  A correcting voucher refers to the original. Both stay in the books.
+  previous voucher. The chain check reveals if a voucher has been changed or
+  deleted afterwards. See
+  [What sealing is](sealing-and-approval.md#what-sealing-is).
+- Aggountant seals vouchers at posting. A sealed voucher is not edited.
+  Correct a mistake with a new voucher that refers to the original. Both
+  stay in the books.
 - A voucher has a document date (the date of the receipt or invoice) and a
   separate posting date. For a transaction recorded from the bank statement,
   the posting date is the bank's booking date.
+
+[act]: https://www.finlex.fi/fi/lainsaadanto/1997/1336
 - [A month is closed](periods.md) with an approval, and nothing can be
   recorded in a closed month. Corrections go into the next open period.
 
