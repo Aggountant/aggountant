@@ -1,11 +1,15 @@
 ---
 created: 2026-12-03
-updated: 2026-12-03
+updated: 2026-12-22
 type: bug
-status: untriaged
+status: open
 priority: normal
 provenance: ai-review
 source_ref: ci-local:2026-12-03:tulorekisteri-mtls-timeout
+lane: wage-reporting
+lane_seq: 100
+collision: [crates/broker/src/tulorekisteri.rs]
+preparation: ready
 ---
 
 # Flaky broker test: Tulorekisteri rejected case can hit the 100 ms timeout under load

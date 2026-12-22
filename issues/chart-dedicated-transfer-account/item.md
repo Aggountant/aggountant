@@ -1,14 +1,18 @@
 ---
 created: 2026-12-03
-updated: 2026-12-03
+updated: 2026-12-22
 type: improvement
-status: untriaged
+status: open
 priority: normal
 provenance: other
 provenance_detail: follow-up decided by the conductor during camt-transfer-between-imported-accounts
 source_ref: taskfleet:01m8yn0zqnz509rzzc0t39b7mq/follow-up:dedicated-transfer-account
 originating_run: 01m8yn0zqnz509rzzc0t39b7mq
 originating_run_kind: spinoff
+lane: chart-decisions
+lane_seq: 40
+collision: [crates/ledger/data/fi-general-2026.json]
+preparation: ready
 ---
 
 # Dedicated transfer (clearing) account for own-account transfers in the bundled chart
@@ -42,3 +46,9 @@ already used 1730 keep their vouchers; nothing is rebooked.
 
 Synthetic example: Esimerkki Oy moves 500.00 from 1910 to 1920; today both
 legs meet on 1730.
+
+## Decisions
+
+### 2026-12-22T10:37:05Z · @jarimustonen
+
+Yes: add a dedicated transfer account, 1990 Siirtotili, in the next bundled chart edition. Existing vouchers on 1730 stay as they are.

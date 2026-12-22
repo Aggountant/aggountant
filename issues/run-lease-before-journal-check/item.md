@@ -1,6 +1,6 @@
 ---
 created: 2026-12-06
-updated: 2026-12-08
+updated: 2026-12-22
 type: bug
 status: open
 priority: normal
@@ -8,6 +8,10 @@ related: ['@intake-feature-aggountant-1630db2e4a06']
 commits:
 - hash: cd303e3ef1e62f1893babaea8d77d39c599660b0
   summary: 'issues: file run-lease-before-journal-check'
+lane: process-runs
+lane_seq: 10
+collision: [crates/process]
+preparation: ready
 ---
 
 # Workflow commands still create a run directory for a mistyped run id

@@ -1,14 +1,18 @@
 ---
 created: 2026-11-28
-updated: 2026-12-01
+updated: 2026-12-22
 type: feature
-status: untriaged
+status: open
 priority: normal
 provenance: other
 provenance_detail: technical-decision slice of ADR-12
 source_ref: taskfleet:01m8gcdm7et7akjt1egj1dcmdm/slice:expense-claim-payment-schedule
 originating_run: 01m8gcdm7et7akjt1egj1dcmdm
 originating_run_kind: technical-decision
+lane: open-items
+lane_seq: 40
+blocked_by: ['@open-items-model', '@expense-claim-approve-seal', '@expense-claim-status']
+preparation: pending
 ---
 
 # Record a scheduled payment of a payable open item (claims first) and derive the scheduled and not-seen states

@@ -1,12 +1,13 @@
 ---
 created: 2026-12-03
-updated: 2026-12-03
+updated: 2026-12-22
 type: chore
-status: open
+status: done
 priority: normal
 lane: test-layout
 lane_seq: 10
 collision: [crates/cli/tests, crates/ledger/tests, crates/process/tests, crates/broker/tests, crates/import/tests, crates/wire/tests, crates/domain/tests, crates/model/tests, crates/vero-vat-api-mock/tests]
+closed: 2026-12-22
 ---
 
 # Build each crate's integration tests as one test binary
@@ -38,3 +39,9 @@ Collision tokens re-mapped in the same change:
 `@vat-per-direction-check-test` now names `crates/process/tests/it/file_vat.rs`.
 A token naming a crate's tests directory (`crates/cli/tests` in
 `@skill-cli-contract-tests`) still covers the moved files.
+
+## Resolution
+
+### 2026-12-22T10:37:16Z · @issuectl
+
+Every crate's integration tests build as one binary on main (da97935 to 288ac60); layering.rs and golden.rs stay separate as planned.
