@@ -12,7 +12,7 @@
 use serde::Serialize;
 
 use aggountant_domain::workplace::{
-    register_view, resolve_as_known_at, trip_snapshot, validate_fact, validate_place, ClaimantFact,
+    prepare_fact, register_view, resolve_as_known_at, trip_snapshot, validate_place, ClaimantFact,
     NewFact, NewPlace, Place, RegisterView, SnapshotRequest, TripSnapshot,
 };
 use aggountant_model::{Date, Instant};
@@ -57,7 +57,7 @@ impl Ledger {
         now: Instant,
     ) -> Result<ClaimantFact, LedgerError> {
         self.pii.append_claimant_fact(new, now, &|rows| {
-            Ok(validate_fact(new, &rows.places, &rows.facts, now)?)
+            Ok(prepare_fact(new, &rows.places, &rows.facts, now)?)
         })
     }
 
@@ -216,6 +216,7 @@ mod tests {
                 valid_from: d("2024-01-01"),
                 valid_to: Some(d("2024-12-31")),
                 body: workplace("office", BasisCode::WorksThereRegularly),
+                workplace_municipality: None,
             }),
         }
         .into_new_fact()
@@ -265,6 +266,60 @@ mod tests {
         assert_eq!(
             snapshot.workplace(),
             Some(aggountant_domain::workplace::Workplace::RegularWorkplace)
+        );
+    }
+
+    #[test]
+    fn the_legacy_digest_keeps_its_original_bytes_after_reopen_and_correction() {
+        let (dir, ledger) = ledger();
+        add_place(&ledger, "office", PlaceKind::CompanyPremises, t(1));
+        let new = fact(
+            "2024-01-01",
+            None,
+            workplace("office", BasisCode::WorksThereRegularly),
+        );
+        // Bypass preparation to write the fixture as the old program did.
+        let row = ledger
+            .pii
+            .append_claimant_fact(&new, t(2), &|_| Ok(new.change.clone()))
+            .unwrap();
+        drop(ledger);
+        let ledger = Ledger::open(dir.path()).unwrap();
+        let history = ledger.claimant_history("maija").unwrap();
+        assert_eq!(history.facts.as_slice(), std::slice::from_ref(&row));
+        let date = d("2026-03-04");
+        let old_digest = ledger
+            .claimant_view("maija", date, Some(t(2)), t(10))
+            .unwrap()
+            .facts_digest;
+        // SHA-256 of the pre-feature canonical JSON for the synthetic fact and place.
+        assert_eq!(
+            old_digest.to_hex(),
+            "1ee144b11db0c60e13313bf44b065ded195b4e4cbdfb3ba0454961e44445296a"
+        );
+        let mut correction = new;
+        correction.supersedes = Some(aggountant_domain::workplace::Supersede {
+            fact_id: row.fact_id,
+            reason: "Confirmed again".into(),
+        });
+        let corrected = ledger.record_claimant_fact(&correction, t(3)).unwrap();
+        assert_eq!(
+            corrected.change.entry().unwrap().workplace_municipality,
+            Some(aggountant_domain::workplace::WorkplaceMunicipality::FinnishCode("837".into()))
+        );
+        drop(ledger);
+        let ledger = Ledger::open(dir.path()).unwrap();
+        let view_at = |as_known| {
+            ledger
+                .claimant_view("maija", date, Some(as_known), t(10))
+                .unwrap()
+        };
+        assert_eq!(view_at(t(2)).facts_digest, old_digest);
+        let current = view_at(t(3));
+        assert_ne!(current.facts_digest, old_digest);
+        assert_eq!(
+            current.workplaces[0].workplace_municipality,
+            corrected.change.entry().unwrap().workplace_municipality
         );
     }
 

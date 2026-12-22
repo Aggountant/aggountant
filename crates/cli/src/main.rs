@@ -78,7 +78,8 @@ const VERO_TRANSPORT_HELP: &str = vero_transport_help!();
 #[command(
     name = "aggountant",
     version,
-    about = "AI-first Finnish bookkeeping — S1 sealed-voucher light path"
+    about = "AI-first Finnish bookkeeping — S1 sealed-voucher light path",
+    after_long_help = aggountant_domain::workplace::MUNICIPALITY_NOTICE
 )]
 struct Cli {
     /// Data home (fiscal + masterdata + artifacts). Precedence: --home,

@@ -55,6 +55,14 @@ aggountant asks nothing.
    A board member who does not otherwise work in the company is recorded as
    having no regular workplace.
 
+Use the official Finnish or Swedish municipality name, such as Helsinki or
+Helsingfors, not a postal district. Case and surrounding spaces do not matter.
+If the program cannot resolve a name, check the municipality with the claimant
+and correct the place and any facts that name it before calculating the trip.
+For a place abroad, confirm the country and locality (for example `SE:Stockholm`).
+A Finnish and a foreign workplace pass the location check. The program does
+not compare two foreign workplaces; that is a program limit, not a tax decision.
+
 Once the facts are in the register, the agent sees for each trip destination
 whether it is a regular workplace (no tax-free allowances at all), a secondary
 workplace (travel and lodging costs only, no per diem and no journey between

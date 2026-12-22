@@ -228,6 +228,111 @@ fn a_single_trip_claim_is_built_shown_and_discarded() {
 }
 
 #[test]
+fn a_legacy_bilingual_secondary_cannot_earn_allowances_or_clear_draft_review() {
+    let dir = claimant_home();
+    let home = dir.path();
+    let mut branch = json!({"employee_id": "maija", "place_id": "branch", "kind": "company_premises",
+        "label": "Branch", "location": "Esimerkkikatu 2", "municipality": "Helsinkki", "confirmed_by": "tester"});
+    assert_eq!(
+        refused(home, &["claimant", "place", "add"], &branch),
+        "MUNICIPALITY_UNKNOWN"
+    );
+    branch["municipality"] = json!("Helsingfors");
+    ok(home, &["claimant", "place", "add"], &branch);
+    let secondary = json!({"kind": "workplace", "role": "secondary", "place_id": "branch",
+        "basis": "premises_in_another_municipality", "basis_explanation": null});
+    let new_fact = json!({"employee_id": "maija", "valid_from": "2020-01-01",
+        "fact": secondary, "confirmed_by": "tester"});
+    assert_eq!(
+        refused(home, &["claimant", "add"], &new_fact),
+        "SECONDARY_WORKPLACE_INVALID"
+    );
+
+    // Seed a fact the old build accepted, with the old JSON shape. The next CLI
+    // process reopens this home; no migration or rewriting of the entry occurs.
+    let legacy =
+        json!({"valid_from": "2020-01-01", "valid_to": null, "fact": secondary}).to_string();
+    let conn = rusqlite::Connection::open(home.join("masterdata/pii.sqlite")).unwrap();
+    let version = |conn: &rusqlite::Connection| {
+        conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
+            .unwrap()
+    };
+    let old_version = version(&conn);
+    conn.execute(
+        "INSERT INTO claimant_fact (employee_id, kind, action, entry, recorded_at, confirmed_by)
+         SELECT 'maija', 'workplace', 'assert', ?1, recorded_at, 'tester'
+           FROM claimant_place WHERE place_id = 'branch'",
+        [&legacy],
+    )
+    .unwrap();
+    let legacy_id = conn.last_insert_rowid();
+    drop(conn);
+
+    for places in [
+        json!({"start_place_id": "home", "destination_place_ids": ["branch"]}),
+        json!({"start_place_id": "branch", "destination_place_ids": ["customer"]}),
+    ] {
+        let mut request = places;
+        request["employee_id"] = json!("maija");
+        request["date"] = json!("2026-03-10");
+        assert_eq!(
+            refused(home, &["claimant", "snapshot"], &request),
+            "SECONDARY_WORKPLACE_INVALID"
+        );
+    }
+
+    let mut affected_trip = trip("2026-03-10");
+    affected_trip["trip"]["places"]["destination_place_ids"] = json!(["branch"]);
+    let added = ok(
+        home,
+        &["claim", "trip", "add", "--new-for", "maija"],
+        &affected_trip,
+    );
+    assert!(codes(&added["refusals"]).contains(&"SECONDARY_WORKPLACE_INVALID".to_string()));
+    assert_eq!(added["ready_for_approval"], false);
+    assert_eq!(added["allowances"]["totals"]["mileage"], "0.00");
+    assert_eq!(added["allowances"]["totals"]["daily_allowances"], "0.00");
+    let claim_id = added["claim_id"].as_str().unwrap();
+    let receipt = attach(home, "Synthetic receipt unrelated to the disputed trip");
+    let with_receipt = ok(
+        home,
+        &["claim", "line", "add", "--claim", claim_id],
+        &line(&receipt, "2026-03-10", "12.40", None),
+    );
+    assert_eq!(with_receipt["ready_for_approval"], false);
+    assert_eq!(with_receipt["totals"]["receipts"], "12.40");
+
+    let correction = ok(
+        home,
+        &["claimant", "correct"],
+        &json!({
+            "employee_id": "maija", "fact_id": legacy_id, "reason": "Same municipality",
+            "confirmed_by": "tester", "replacement": {"valid_from": "2020-01-01", "fact": {
+                "kind": "workplace", "role": "regular_other", "place_id": "branch", "basis": "works_there_regularly"}}
+        }),
+    );
+    assert_eq!(
+        correction["fact"]["change"]["assert"]["workplace_municipality"]["finnish_code"],
+        "091"
+    );
+    let shown = ok(home, &["claim", "show", "--claim", claim_id], &json!(null));
+    assert!(!codes(&shown["refusals"]).contains(&"SECONDARY_WORKPLACE_INVALID".to_string()));
+    assert_eq!(shown["trips"][0]["workplace"], "regular_workplace");
+    assert_eq!(shown["allowances"]["totals"]["mileage"], "0.00");
+
+    let conn = rusqlite::Connection::open(home.join("masterdata/pii.sqlite")).unwrap();
+    assert_eq!(version(&conn), old_version);
+    let stored: String = conn
+        .query_row(
+            "SELECT entry FROM claimant_fact WHERE fact_id = ?1",
+            [legacy_id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(stored, legacy);
+}
+
+#[test]
 fn a_monthly_claim_collects_trips_over_the_month_with_open_questions() {
     let dir = claimant_home();
     let home = dir.path();
