@@ -268,10 +268,7 @@ fn an_unfiled_period_needs_no_credentials() {
 #[cfg(unix)]
 #[test]
 fn unreadable_run_inventory_refuses_status_and_dispatch() {
-    use std::{
-        ffi::OsStr,
-        os::unix::{ffi::OsStrExt, fs::symlink},
-    };
+    use std::os::unix::fs::symlink;
 
     let home = tempfile::tempdir().unwrap();
     let home = home.path();
@@ -292,7 +289,6 @@ fn unreadable_run_inventory_refuses_status_and_dispatch() {
     let approve = ["file-vat", "approve-filing", "--run-id", run_id];
     let root = home.join("process/runs");
     let dangling = root.join("dangling");
-    let invalid_name = root.join(OsStr::from_bytes(b"not-utf8-\xff"));
 
     let check = |reason| {
         for args in [&["run", "list"][..], &STATUS, &approve] {
@@ -315,8 +311,13 @@ fn unreadable_run_inventory_refuses_status_and_dispatch() {
     symlink("missing", &dangling).unwrap();
     check("No such file");
     std::fs::remove_file(dangling).unwrap();
-    std::fs::create_dir(&invalid_name).unwrap();
-    check("not valid UTF-8");
+    // macOS file systems refuse to create a name that is not UTF-8.
+    #[cfg(target_os = "linux")]
+    {
+        use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+        std::fs::create_dir(root.join(OsStr::from_bytes(b"not-utf8-\xff"))).unwrap();
+        check("not valid UTF-8");
+    }
 }
 
 fn copy_home(from: &Path, to: &Path) {
