@@ -1,0 +1,1315 @@
+<!doctype html>
+<html lang="fi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>aggountant · kierros 2: henkilön muokkaus päätteessä</title>
+<style>
+  /* ---- Pääkirja: only the page around the terminal ---- */
+  :root {
+    color-scheme: light;
+    --paper: #f5f1e6; --card: #fffdf7; --edge: #d8d0bb; --ink: #1f2a33; --ink-soft: #55606a;
+    --rule: rgba(80,120,140,.13); --margin: #b4493c; --seal: #2f5d50; --code: #ece6d6;
+    --serif: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Charter, "Bitstream Charter", Georgia, serif;
+    --mono: ui-monospace, "SF Mono", "Cascadia Mono", "DejaVu Sans Mono", Menlo, Consolas, monospace;
+    --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --paper: #161c21; --card: #1c242a; --edge: #34404a; --ink: #e4ddcd; --ink-soft: #a4aaa9;
+    --rule: rgba(205,218,224,.07); --margin: #d0705f; --seal: #7fb5a3; --code: #232d34;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; color: var(--ink); font-family: var(--serif); font-size: 17px; line-height: 1.6;
+    background-color: var(--paper);
+    background-image: repeating-linear-gradient(180deg, transparent 0, transparent calc(1.8rem - 1px), var(--rule) calc(1.8rem - 1px), var(--rule) 1.8rem); }
+  button, select { font: inherit; color: inherit; }
+  :focus-visible { outline: 2px solid var(--seal); outline-offset: 2px; }
+  header.top { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 12px 24px; border-bottom: 2px solid var(--ink); font-family: var(--sans); font-size: 13px; color: var(--ink-soft); }
+  .mark { font-family: var(--mono); font-size: 19px; color: var(--ink); }
+  .layout { display: grid; grid-template-columns: minmax(0, 1fr) 316px; gap: 0 40px; max-width: 1240px; margin: 0 auto; padding: 24px 24px 120px; }
+  main { min-width: 0; border-left: 1px solid var(--margin); padding-left: 28px; }
+  h1 { font-weight: 400; font-size: 28px; line-height: 1.2; margin: 0 0 14px; }
+
+  .msg { margin: 0 0 16px; max-width: 46em; }
+  .msg p { margin: 0 0 8px; }
+  .who { font-family: var(--sans); font-size: 12px; font-weight: 600; letter-spacing: .06em; color: var(--margin); }
+  .msg.you { padding-left: 16px; border-left: 3px solid var(--edge); }
+  .cmd { display: flex; align-items: stretch; background: var(--card); border: 1px solid var(--edge); }
+  .cmd code { flex: 1; min-width: 0; padding: 9px 12px; font-family: var(--mono); font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+  .cmd button { border: 0; border-left: 1px solid var(--edge); background: transparent; padding: 0 14px; font-family: var(--sans); font-size: 13px; font-weight: 600; cursor: pointer; }
+  .cmd button:hover { background: var(--code); }
+  pre.out { margin: 0 0 10px; padding: 9px 12px; background: var(--card); border: 1px solid var(--edge); font-family: var(--mono); font-size: 12.5px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+  .waiting { color: var(--ink-soft); font-style: italic; }
+
+
+  details.how { margin: 0 0 12px; max-width: 46em; border-left: 3px solid var(--edge); padding-left: 13px; }
+  details.how summary { cursor: pointer; font-family: var(--sans); font-size: 13px; color: var(--ink-soft); padding: 3px 0; }
+  details.how pre { margin: 6px 0 4px !important; }
+  details.how p { margin: 4px 0; font-size: 15px; }
+
+  /* ---- The terminal ---- */
+  .term { --tbg: #15181b; --tfg: #d9dcd8; --a0: #24292d; --a1: #ff8a78; --a2: #86c993; --a3: #dfb965; --a4: #82aaff; --a5: #d2a0e0; --a6: #74c7cf; --a7: #d9dcd8; --bar: #24292d; --barfg: #a9afac; --keyline: #000;
+    margin: 0 0 20px; border-radius: 7px; overflow: hidden; background: var(--tbg); color: var(--tfg); border: 1px solid #000; box-shadow: 0 12px 30px -18px rgba(0,0,0,.6); }
+  .term[data-bg="light"] { --tbg: #fcfbf8; --tfg: #23292e; --a0: #23292e; --a1: #b3261e; --a2: #1f7042; --a3: #855400; --a4: #2f55c4; --a5: #7a3f96; --a6: #0f6b78; --a7: #55606a; --bar: #e9e6de; --barfg: #55606a; --keyline: #cfcbc0; border-color: #bdb8aa; }
+  :root[data-theme="dark"] .term[data-bg="dark"] { --tbg: #0e1113; border-color: #3a454d; }
+  .term .bar { padding: 5px 12px; font: 12px/1.6 var(--sans); color: var(--barfg); background: var(--bar); }
+  .term .view { position: relative; overflow-y: auto; overflow-x: hidden; padding: 10px 12px; font-family: var(--mono); font-size: 14px; line-height: 20px; cursor: text; }
+  .term.narrow .view { max-width: calc(40ch + 26px); border-right: 1px dashed #7f8785; }
+  .screen { position: relative; font-variant-ligatures: none; }
+  .row { height: 20px; white-space: pre; }
+  .row span { display: inline-block; height: 20px; vertical-align: top; }
+  .probe { position: absolute; visibility: hidden; white-space: pre; }
+  /* Box characters are drawn by the terminal, as current terminals do, so lines join whatever the font. */
+  .row .x { position: relative; width: 1ch; overflow: hidden; text-align: center; }
+  .row .bx { color: transparent !important; }
+  .row .bx::before { content: ""; position: absolute; inset: 0; border: 0 solid var(--c, var(--tfg)); }
+  .bx.h::before { top: 9.5px !important; border-top-width: 1px; }
+  .bx.v::before { left: calc(50% - .5px) !important; border-left-width: 1px; }
+  .bx.tl::before { left: calc(50% - .5px) !important; top: 9.5px !important; border-width: 1px 0 0 1px; border-top-left-radius: 5px; }
+  .bx.tr::before { right: calc(50% - .5px) !important; top: 9.5px !important; border-width: 1px 1px 0 0; border-top-right-radius: 5px; }
+  .bx.bl::before { left: calc(50% - .5px) !important; bottom: 9.5px !important; border-width: 0 0 1px 1px; border-bottom-left-radius: 5px; }
+  .bx.br::before { right: calc(50% - .5px) !important; bottom: 9.5px !important; border-width: 0 1px 1px 0; border-bottom-right-radius: 5px; }
+  .bx.sq::before { border-radius: 0; }
+  .bx.lt::before, .bx.rt::before { border-left-width: 1px; }
+  .bx.lt::before { left: calc(50% - .5px) !important; } .bx.rt::before { left: calc(50% - .5px) !important; }
+  .bx.lt::after, .bx.rt::after { content: ""; position: absolute; top: 9.5px; height: 1px; background: var(--c, var(--tfg)); }
+  .bx.lt::after { left: 50%; right: 0; } .bx.rt::after { left: 0; right: 50%; }
+  .bx.half::before { right: 50% !important; background: var(--c, var(--tfg)); }
+  .cur { outline: 1px solid var(--barfg); outline-offset: -1px; }
+  .focus .cur { background: var(--tfg) !important; color: var(--tbg) !important; opacity: 1 !important; outline: 0; animation: blink 1.1s steps(1) infinite; }
+  @keyframes blink { 50% { background: transparent; color: inherit; } }
+  @media (prefers-reduced-motion: reduce) { .focus .cur { animation: none; } }
+  .kbd { position: absolute; left: 0; bottom: 0; width: 2px; height: 20px; padding: 0; border: 0; margin: 0; resize: none; overflow: hidden; background: transparent; color: transparent; caret-color: transparent; outline: 0; font-size: 16px; opacity: .01; }
+  @media (pointer: coarse) { .kbd { inset: 0; width: 100%; height: 100%; } }
+  .keys { display: grid; grid-template-columns: repeat(10, 1fr); gap: 1px; background: var(--keyline); border-top: 1px solid var(--keyline); }
+  .keys button { min-width: 0; min-height: 34px; padding: 0 2px; border: 0; background: var(--bar); color: var(--tfg); font: 12.5px/1 var(--sans); cursor: pointer; }
+  .keys button:hover { background: var(--tbg); }
+  .keys button:focus-visible { outline: 2px solid var(--a2); outline-offset: -2px; }
+  .note { padding: 0 12px; font: 12.5px/1.5 var(--sans); color: var(--a3); }
+  .note:not(:empty) { padding: 6px 12px; }
+  /* ---- Harness controls, in the margin ---- */
+  aside { font-family: var(--sans); font-size: 13px; line-height: 1.45; color: var(--ink-soft); }
+  aside section { margin: 0 0 22px; }
+  aside h2 { margin: 0 0 7px; font: 600 12px/1.4 var(--sans); letter-spacing: .06em; color: var(--margin); }
+  aside p { margin: 0 0 6px; }
+  .scen { display: flex; flex-direction: column; border-top: 1px solid var(--edge); }
+  .scen button { text-align: left; border: 0; border-bottom: 1px dotted var(--edge); background: transparent; padding: 6px 8px; cursor: pointer; }
+  .scen button:hover { color: var(--ink); background: var(--card); }
+  .scen button[aria-pressed="true"] { color: var(--ink); font-weight: 600; box-shadow: inset 3px 0 0 var(--margin); background: var(--card); }
+  .val { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; column-gap: 4px; align-items: center; border-bottom: 1px dotted var(--edge); padding: 4px 0; }
+  .val span { grid-column: 1; }
+  .val code { grid-column: 1; font: 12px/1.4 var(--mono); color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+  .val button { grid-row: 1 / span 2; border: 1px solid var(--edge); background: var(--card); padding: 5px 9px; cursor: pointer; }
+  .val button:hover { border-color: var(--ink); color: var(--ink); }
+  .val button:nth-of-type(1) { grid-column: 2; } .val button:nth-of-type(2) { grid-column: 3; }
+  .opts label { display: flex; gap: 8px; align-items: center; margin-bottom: 6px; }
+  .opts select { flex: 1; min-width: 0; border: 1px solid var(--edge); background: var(--card); padding: 5px 6px; border-radius: 0; }
+
+  @media (max-width: 900px) {
+    header.top { padding: 10px 14px; }
+    .layout { display: flex; flex-direction: column; padding: 14px 12px 110px; }
+    main, aside { display: contents; }
+    h1 { order: 0; font-size: 23px; margin-bottom: 10px; }
+    .s-scen { order: 1; margin: 0 -12px 14px !important; }
+    .s-scen h2 { display: none; }
+    .scen { flex-direction: row; overflow-x: auto; border-bottom: 1px solid var(--edge); padding: 0 12px; }
+    .scen button { flex: none; border-bottom: 0; padding: 10px; }
+    .scen button[aria-pressed="true"] { box-shadow: inset 0 -3px 0 var(--margin); }
+    #before { order: 2; } .term { order: 3; margin-bottom: 14px; } .s-vals { order: 5; }
+    #after { order: 4; } .s-dir { order: 6; } .s-opts { order: 7; }
+    .term .view { font-size: 13px; padding: 8px 10px; }
+    .keys button { min-height: 44px; }
+    .val button { min-height: 40px; min-width: 62px; }
+    .term.narrow .view { max-width: none; border-right: 0; }
+    .o-narrow { display: none !important; }
+  }
+
+
+  @media (max-width: 900px) { .keys { grid-template-columns: repeat(5, 1fr); } }
+
+  /* ---- Picker (PICKER.md, verbatim) ---- */
+.proto-picker {
+  position: fixed;
+  bottom: 24px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 2147483647;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  border-radius: 999px;
+  background: rgba(10, 10, 10, 0.82);
+  -webkit-backdrop-filter: blur(12px) saturate(1.4);
+  backdrop-filter: blur(12px) saturate(1.4);
+  box-shadow:
+    0 0 0 1px rgba(255, 255, 255, 0.08) inset,
+    0 8px 24px rgba(0, 0, 0, 0.24),
+    0 2px 6px rgba(0, 0, 0, 0.12);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-size: 13px;
+  line-height: 1;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.proto-picker-highlight {
+  position: absolute;
+  top: 4px;
+  left: 0;
+  height: 28px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  will-change: transform;
+}
+
+/* The slide is enabled only after first paint (data-ready), so load doesn't animate. */
+.proto-picker[data-ready] .proto-picker-highlight {
+  transition:
+    transform 250ms cubic-bezier(0.23, 1, 0.32, 1),
+    width 250ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .proto-picker[data-ready] .proto-picker-highlight { transition: none; }
+}
+
+.proto-picker-item {
+  position: relative; /* sits above the highlight */
+  display: flex;
+  align-items: center;
+  height: 28px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.55);
+  font: inherit;
+  cursor: pointer;
+  transition: color 150ms ease-out;
+}
+
+.proto-picker-item:hover {
+  color: rgba(255, 255, 255, 0.85);
+}
+
+.proto-picker-item:active {
+  transform: scale(0.97);
+}
+
+.proto-picker-item:focus-visible {
+  outline: 2px solid rgba(255, 255, 255, 0.4);
+  outline-offset: 2px;
+}
+
+.proto-picker-item[data-active] {
+  color: #fff;
+}
+
+.proto-picker-divider {
+  width: 1px;
+  height: 16px;
+  margin: 0 4px;
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.proto-picker-replay {
+  padding: 0 10px;
+  font-size: 14px;
+}
+
+.proto-picker[data-position="top"] {
+  bottom: auto;
+  top: 24px;
+}
+</style>
+</head>
+<body>
+<header class="top"><span class="mark">aggountant</span><span>Esimerkki Oy</span></header>
+<div class="layout" id="stage">
+  <main>
+    <h1>Agentti aloittaa, sinä täydennät</h1>
+    <div id="before"></div>
+    <div class="term" id="term">
+      <div class="bar" id="bar"></div>
+      <div class="view" id="view">
+        <span class="probe" id="probe">MMMMMMMMMMMMMMMMMMMM</span>
+        <div class="screen" id="screen" role="log" aria-label="Pääte"></div>
+        <textarea class="kbd" id="kbd" aria-label="Päätteen näppäimistö" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" rows="1"></textarea>
+      </div>
+      <div class="note" id="note" role="status"></div>
+      <div class="keys" id="keys">
+        <button data-k="paste">Liitä</button><button data-k="reveal" aria-label="Näytä tai piilota arvo, Ctrl-O">Näytä</button><button data-k="up" aria-label="Ylös">↑</button><button data-k="down" aria-label="Alas">↓</button><button data-k="enter">Enter</button>
+        <button data-k="int">Ctrl-C</button><button data-k="kill">Ctrl-U</button><button data-k="esc">Esc</button><button data-k="left" aria-label="Vasemmalle">←</button><button data-k="right" aria-label="Oikealle">→</button>
+      </div>
+    </div>
+    <div id="after" aria-live="polite"></div>
+  </main>
+  <aside>
+    <section class="s-scen"><h2>Tilanne</h2><div class="scen" id="scen"></div></section>
+    <section class="s-vals"><h2>Keksityt arvot</h2><div id="vals"></div></section>
+    <section class="s-dir"><h2>Suunta</h2><div id="dir"></div></section>
+    <section class="s-opts opts"><h2>Pääte</h2>
+      <label><select id="cap" aria-label="Päätteen kyvyt"><option value="full">Täysi pääte</option><option value="dumb">Rivi kerrallaan (TERM=dumb)</option></select></label>
+      <label><select id="colour" aria-label="Värit"><option value="true">Täydet värit</option><option value="16">16 väriä</option><option value="none">Ei värejä (NO_COLOR)</option></select></label>
+      <label><select id="bg" aria-label="Päätteen tausta"><option value="dark">Tumma tausta</option><option value="light">Vaalea tausta</option></select></label>
+      <label class="o-narrow"><input type="checkbox" id="narrow"> Kapea, 40 merkkiä</label>
+      <p>Komennot <code>history</code>, <code>clear</code>, <code>employee list</code> ja <code>employee show</code> toimivat myös.</p>
+    </section>
+  </aside>
+</div>
+
+<nav class="proto-picker" aria-label="Prototype variants">
+  <span class="proto-picker-highlight" aria-hidden="true"></span>
+  <button class="proto-picker-item" data-active aria-current="true">Askeleet</button>
+  <button class="proto-picker-item">Lomake</button>
+  <button class="proto-picker-item">Työpöytä</button>
+</nav>
+
+<script>
+'use strict';
+const $ = (id) => document.getElementById(id);
+const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+/* ---- Theme: #ah-theme=light|dark, otherwise the device ---- */
+const darkMq = matchMedia('(prefers-color-scheme: dark)');
+function theme() {
+  const m = /ah-theme=(light|dark)/.exec(location.hash);
+  document.documentElement.dataset.theme = m ? m[1] : darkMq.matches ? 'dark' : 'light';
+}
+theme(); addEventListener('hashchange', theme); darkMq.addEventListener('change', theme);
+
+/* ==================================================================
+ * A small VT: grid, scrollback, alternate screen, the ANSI attributes
+ * and colours the variants use. With TERM=dumb an escape shows as "^[".
+ * ================================================================== */
+const INK = { dark: '#d9dcd8', light: '#23292e' }, BG = { dark: '#15181b', light: '#fcfbf8' };
+class VT {
+  constructor(cols, rows) { this.cols = cols; this.rows = rows; this.sgr = {}; this.css = ''; this.main = this.buf(); this.b = this.main; this.dumb = false; this.bracketed = false; this.hide = false; this.hold = false; }
+  buf() { return { l: [{ c: [], w: false }], x: 0, y: 0 }; }
+  get top() { return Math.max(0, this.b.l.length - this.rows); }
+  row(y) { while (this.b.l.length <= y) this.b.l.push({ c: [], w: false }); return this.b.l[y]; }
+  put(ch) {
+    const b = this.b;
+    if (b.x >= this.cols) { this.row(b.y).w = true; b.y++; b.x = 0; this.row(b.y); }
+    const r = this.row(b.y);
+    while (r.c.length < b.x) r.c.push([' ', '']);
+    r.c[b.x++] = [ch, this.css];
+  }
+  write(s) {
+    const re = /\x1b\[(\??)([\d;]*)([A-Za-z])|[\s\S]/gu; let m;
+    while ((m = re.exec(s))) {
+      const t = m[0], b = this.b;
+      if (t[0] === '\x1b') {
+        if (this.dumb || !m[3]) { for (const c of t.replace('\x1b', '^[')) this.put(c); continue; }
+        this.csi(m[1], m[2].split(';').map(Number), m[3]);
+      } else if (t === '\n') { b.y++; b.x = 0; this.row(b.y); }
+      else if (t === '\r') b.x = 0;
+      else if (t === '\b') b.x = Math.max(0, b.x - 1);
+      else this.put(t);
+    }
+  }
+  csi(q, p, f) {
+    const b = this.b, n = p[0] || 1;
+    if (q) {
+      const on = f === 'h';
+      if (p[0] === 1049 && on !== (this.b !== this.main)) this.b = on ? this.buf() : this.main;
+      if (p[0] === 2004) this.bracketed = on;
+      if (p[0] === 25) this.hide = !on;
+      if (p[0] === 2026) this.hold = on;
+      return;
+    }
+    if (f === 'A') { b.y = Math.max(this.top, b.y - n); b.x = Math.min(b.x, this.cols - 1); }
+    else if (f === 'C') b.x = Math.min(this.cols - 1, b.x + n);
+    else if (f === 'H') { b.y = this.top + (p[0] || 1) - 1; b.x = (p[1] || 1) - 1; this.row(b.y); }
+    else if (f === 'J') { const r = this.row(b.y); r.c.length = Math.min(r.c.length, b.x); r.w = false; b.l.length = b.y + 1; }
+    else if (f === 'm') this.attr(p);
+  }
+  attr(p) {
+    const s = this.sgr;
+    for (let i = 0; i < p.length; i++) {
+      const c = p[i];
+      if (c === 0) { for (const k in s) delete s[k]; }
+      else if (c === 1) s.b = 1; else if (c === 2) s.d = 1; else if (c === 4) s.u = 1; else if (c === 7) s.r = 1;
+      else if (c >= 30 && c <= 37) s.f = `var(--a${c - 30})`;
+      else if (c === 38 || c === 48) { s[c === 38 ? 'f' : 'g'] = `rgb(${p[i + 2]},${p[i + 3]},${p[i + 4]})`; i += 4; }
+    }
+    this.css = (s.r ? 'background:var(--tfg);color:var(--tbg);' : (s.f ? `color:${s.f};` : '') + (s.g ? `background:${s.g};` : '')) + (s.b ? 'font-weight:700;' : '') + (s.d ? 'opacity:.66;' : '') + (s.u ? 'text-decoration:underline;' : '');
+  }
+  /* Rewrap the main buffer the way current terminals do on resize. */
+  resize(cols, rows) {
+    this.rows = rows;
+    if (cols === this.cols) return;
+    const m = this.main, out = []; let cy = 0, cx = 0, i = 0;
+    while (i < m.l.length) {
+      let cells = [], cur = -1;
+      for (;;) {
+        const r = m.l[i];
+        if (i === m.y) cur = cells.length + m.x;
+        cells = cells.concat(r.c); i++;
+        if (!r.w || i >= m.l.length) break;
+      }
+      const at = out.length, n = Math.max(1, Math.ceil(cells.length / cols));
+      for (let k = 0; k < n; k++) out.push({ c: cells.slice(k * cols, (k + 1) * cols), w: k < n - 1 });
+      if (cur >= 0) { let k = Math.floor(cur / cols); cx = cur % cols; if (k > n - 1) { k = n - 1; cx = cols; } cy = at + k; }
+    }
+    m.l = out; m.y = cy; m.x = cx; this.cols = cols;
+  }
+  startOfLine() { const b = this.b; while (b.y > 0 && b.l[b.y - 1].w) b.y--; b.x = 0; b.l.length = b.y + 1; b.l[b.y] = { c: [], w: false }; }
+}
+
+/* ==================================================================
+ * The tty a program sees.
+ * Colour roles: true colour when the terminal says so and answers what its
+ * background is, otherwise the 16 colours of the user's own theme,
+ * otherwise bold and dim only.
+ * ================================================================== */
+const TRUE = {
+  dark: { acc: '38;2;143;179;255', ok: '38;2;134;207;160', err: '38;2;255;143;125', warn: '38;2;232;194;106', dim: '38;2;150;158;163', line: '38;2;82;93;101', sel: '48;2;36;46;64' },
+  light: { acc: '38;2;47;85;196', ok: '38;2;31;112;66', err: '38;2;179;38;30', warn: '38;2;133;84;0', dim: '38;2;98;106;112', line: '38;2;180;187;191', sel: '48;2;228;235;250' },
+};
+const ANSI = { acc: '36', ok: '32', err: '31', warn: '33', dim: '2', line: '2', sel: '' };
+const NONE = { dim: '2', line: '2' };
+class Interrupt extends Error {}
+class Tty {
+  constructor(vt, cap, colour, bg) { this.vt = vt; this.full = cap !== 'dumb'; this.pal = colour === 'true' ? TRUE[bg] : colour === '16' ? ANSI : NONE; vt.dumb = !this.full; this.q = []; this.wait = null; this.onresize = null; this.dead = false; }
+  get cols() { return this.vt.cols; } get rows() { return this.vt.rows; }
+  /* what CSI 6n answers: the cursor's row in the window */
+  get cursorRow() { return this.vt.b.y - this.vt.top; }
+  w(s) { if (!this.dead) { this.vt.write(s); if (!this.vt.hold) paint(); } }
+  s(roles, text) {
+    if (!this.full || !text) return text;
+    const codes = roles.split(' ').map((r) => r === 'b' ? '1' : this.pal[r]).filter(Boolean);
+    return codes.length ? `\x1b[${codes.join(';')}m${text}\x1b[0m` : text;
+  }
+  push(ev) { if (this.wait) { const f = this.wait; this.wait = null; f(ev); } else this.q.push(ev); }
+  flush() { this.q = []; }
+  feed(text) {
+    if (this.vt.bracketed) { this.push({ t: 'paste', s: text.replace(/[\r\n]+/g, ' ').trim() }); return; }
+    for (const c of text.replace(/\r\n?/g, '\n')) this.push(c === '\n' ? { t: 'enter' } : { t: 'char', c });
+  }
+  async raw(ms) {
+    if (this.q.length) return this.q.shift();
+    return new Promise((ok) => {
+      let timer; this.wait = (e) => { clearTimeout(timer); ok(e); };
+      if (ms) timer = setTimeout(() => { this.wait = null; ok({ t: 'tick' }); }, ms);
+    });
+  }
+  async key(ms) { const e = await this.raw(ms); if (e.t === 'int' || e.t === 'eof') throw new Interrupt(); return e; }
+  async line(echo) {
+    let s = '';
+    for (;;) {
+      const e = await this.key();
+      const add = e.t === 'char' ? e.c : e.t === 'paste' ? e.s : '';
+      if (add) { s += add; if (echo) this.w(add); }
+      else if (e.t === 'bs' && s) { s = s.slice(0, -1); if (echo) this.w('\b \b'); }
+      else if (e.t === 'kill') { if (echo) this.w('\b \b'.repeat(s.length)); s = ''; }
+      else if (e.t === 'enter') { if (echo) this.w('\n'); return s; }
+    }
+  }
+}
+const SGR = /\x1b\[[\d;]*m/g;
+const plain = (s) => s.replace(SGR, '').replace('\0', '');
+const len = (s) => plain(s).length;
+function clip(s, w) {
+  if (len(s) <= w) return s;
+  let n = 0, out = s[0] === '\0' ? '\0' : '';
+  for (const m of s.replace('\0', '').matchAll(/\x1b\[[\d;]*m|[\s\S]/gu)) { if (m[0][0] === '\x1b') { out += m[0]; continue; } if (n < w - 1) out += m[0]; else if (n === w - 1) out += '…'; n++; }
+  return out;
+}
+const pad = (s, w) => { const c = clip(s, w); return c + ' '.repeat(Math.max(0, w - len(c))); };
+/* wraps words; a styled word keeps its style because roles are applied after */
+function wrap(text, width) {
+  const out = []; let l = '';
+  for (const word of text.split(' ')) { if (l && (l + ' ' + word).length > width) { out.push(l); l = word; } else l = l ? l + ' ' + word : word; }
+  return out.concat(l);
+}
+const para = (t, text) => t.w(wrap(text, t.cols - 1).join('\n') + '\n');
+
+/* ==================================================================
+ * Drawing. An inline block redraws itself on the main screen. A value
+ * the person has made visible is only ever drawn on the alternate
+ * screen, at the same height, so it cannot reach scrollback.
+ * A line starting with \0 is dropped first when the window is short.
+ * ================================================================== */
+class Painter {
+  constructor(t, full) { this.t = t; this.full = full; this.alt = false; this.prev = null; t.w('\x1b[?2004h'); }
+  fit(lines, cur) {
+    const max = this.t.rows; lines = lines.map((s) => clip(s, this.t.cols - 1));
+    for (let i = lines.length - 1; i >= 0 && lines.length > max; i--) if (lines[i][0] === '\0') { lines.splice(i, 1); if (i < cur[0]) cur[0]--; }
+    lines = lines.map((s) => s.replace('\0', ''));
+    while (lines.length > max) { const top = cur[0] > 1 ? 1 : lines.length - 1; lines.splice(top, 1); if (top < cur[0]) cur[0]--; }
+    return lines;
+  }
+  /* Rows from the block's first line to the cursor, after the terminal has rewrapped it. */
+  offset() {
+    const { lens, cur } = this.prev, c = this.t.cols;
+    return lens.slice(0, cur[0]).reduce((n, l) => n + Math.max(1, Math.ceil(l / c)), 0) + Math.floor(cur[1] / c);
+  }
+  draw(lines, cur, secret, noCursor) {
+    const t = this.t, hide = !cur; cur = cur ? [...cur] : [0, 0];
+    if (!this.full) { lines = ['\0', ...lines]; cur[0]++; } /* air under the command line */
+    lines = this.fit(lines, cur); if (hide) cur = [lines.length - 1, 0];
+    let out = '\x1b[?2026h';
+    if (this.full || secret) {
+      let top = 1;
+      if (!this.full) top = Math.max(1, Math.min(t.rows - lines.length + 1, this.at === undefined ? t.cursorRow - (this.prev ? this.offset() : 0) + 1 : this.at));
+      if (!this.alt) { out += '\x1b[?1049h'; this.alt = true; this.at = top; }
+      out += '\x1b[H\x1b[J' + lines.map((l, i) => `\x1b[${top + i};1H${l}`).join('') + `\x1b[${top + cur[0]};${cur[1] + 1}H`;
+    } else {
+      if (this.alt) { out += '\x1b[?1049l'; this.alt = false; this.at = undefined; }
+      if (this.prev) { const up = this.offset(); out += (up ? `\x1b[${up}A` : ''); }
+      const down = lines.length - 1 - cur[0];
+      out += '\r\x1b[J' + lines.join('\n') + (down ? `\x1b[${down}A` : '') + '\r' + (cur[1] ? `\x1b[${cur[1]}C` : '');
+      this.prev = { lens: lines.map(len), cur };
+    }
+    t.w(out + (hide || noCursor ? '\x1b[?25l' : '\x1b[?25h') + '\x1b[?2026l');
+  }
+  /* Take the block away and give the terminal back. */
+  end() {
+    let out = '';
+    if (this.alt) { out += '\x1b[?1049l'; this.alt = false; }
+    if (this.prev) { const up = this.offset(); out += (up ? `\x1b[${up}A` : '') + '\r\x1b[J'; this.prev = null; }
+    this.t.onresize = null; this.t.w(out + '\x1b[?25h\x1b[?2004l');
+  }
+}
+
+/* ==================================================================
+ * Validation. Real: mod 31 check character, calendar date, century
+ * signs including the newer ones, IBAN mod 97. No message repeats what
+ * was typed or what was expected.
+ * ================================================================== */
+const CHECK = '0123456789ABCDEFHJKLMNPRSTUVWXY';
+const CENTURY = { '+': 1800, '-': 1900, Y: 1900, X: 1900, W: 1900, V: 1900, U: 1900, A: 2000, B: 2000, C: 2000, D: 2000, E: 2000, F: 2000 };
+const norm = (s) => s.replace(/[\s ​]/g, '').replace(/[‐-―−]/g, '-').toUpperCase();
+const realDate = (y, m, d) => { const x = new Date(Date.UTC(y, m - 1, d)); return x.getUTCFullYear() === y && x.getUTCMonth() === m - 1 && x.getUTCDate() === d; };
+const IBAN_LEN = { FI: 18, EE: 20, SE: 24, NO: 15, DK: 18, DE: 22, LV: 21, LT: 20 };
+const slotOk = {
+  hetu: (c, i) => i === 6 ? c in CENTURY : i === 10 ? CHECK.includes(c) : i < 10 && /\d/.test(c),
+  iban: (c, i) => i < 2 ? /[A-Z]/.test(c) : i < 4 ? /\d/.test(c) : /[A-Z0-9]/.test(c),
+};
+const wantLen = (k, v) => k === 'hetu' ? 11 : IBAN_LEN[v.slice(0, 2)] || (v.length < 2 ? 18 : Math.max(v.length, 6));
+/* '' when valid; short enough for one row of a 40-column window */
+function checkSecret(k, v) {
+  const bad = [...v].findIndex((c, i) => i < wantLen(k, v) && !slotOk[k](c, i));
+  if (bad >= 0) return `Merkki ${bad + 1} ei käy tähän.`;
+  if (v.length > wantLen(k, v) || v.length > 34) return 'Liikaa merkkejä.';
+  if (v.length < wantLen(k, v)) return 'Kesken.';
+  if (k === 'hetu') {
+    if (!realDate(CENTURY[v[6]] + +v.slice(4, 6), +v.slice(2, 4), +v.slice(0, 2))) return 'Alun päivää ei ole kalenterissa.';
+    return CHECK[+(v.slice(0, 6) + v.slice(7, 10)) % 31] === v[10] ? '' : 'Tarkistusmerkki ei täsmää.';
+  }
+  let r = 0;
+  for (const c of v.slice(4) + v.slice(0, 4)) { const n = parseInt(c, 36); r = (n > 9 ? r * 100 + n : r * 10 + n) % 97; }
+  return r === 1 ? '' : 'Tarkistusnumerot eivät täsmää.';
+}
+function parseDate(s) {
+  s = s.replace(/\s/g, '');
+  const f = /^(\d{1,2})\.(\d{1,2})\.(\d{4})$/.exec(s), i = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
+  const [y, m, d] = f ? [+f[3], +f[2], +f[1]] : i ? [+i[1], +i[2], +i[3]] : [];
+  return y && realDate(y, m, d) ? `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}` : null;
+}
+const fiDate = (s) => { const [y, m, d] = s.split('-'); return `${+d}.${+m}.${y}`; };
+const parsePct = (s) => { const m = /^(\d{1,3})([.,]\d{1,2})?%?$/.exec(s.replace(/\s/g, '')); if (!m) return null; const n = Number(m[1] + (m[2] || '').replace(',', '.')); return n <= 100 ? n.toFixed(2) : null; };
+const maskHetu = (h) => '•'.repeat(10) + h.slice(-1);
+const maskIban = (s) => s.slice(0, 4) + '…' + s.slice(-2);
+const group = (s) => s.replace(/(.{4})(?=.)/g, '$1 ');
+
+/* ==================================================================
+ * The person being edited: register row, the agent's draft on top of
+ * it, and what has been typed now.
+ * ================================================================== */
+const F = {
+  name: { label: 'Nimi', type: 'text', why: 'Nimestä tunnistat, kenen tietoja muokkaat.' },
+  pay: { label: 'Maksetaan', type: 'choice', opts: [['wage', 'palkkaa'], ['travel', 'vain matkakorvauksia']], why: 'Tämä ratkaisee, tarvitaanko tilinumero ja verokortti.' },
+  rel: { label: 'Suhde yhtiöön', type: 'choice', opts: [['employee', 'työntekijä'], ['managing_director', 'toimitusjohtaja'], ['board_member', 'hallituksen jäsen'], ['unpaid_owner', 'palkaton osakas'], ['other_fee_recipient', 'muu palkkion saaja']], why: 'Ilman suhdetta yhtiöön ei lasketa verovapaita matkakorvauksia.' },
+  from: { label: 'Suhde alkaen', type: 'date', why: 'Matkakorvauksia lasketaan vain päiville, joina suhde on voimassa.' },
+  owner: { label: 'Pääomaosakas', type: 'choice', opts: [['no', 'ei'], ['yes', 'kyllä']], why: 'Tulorekisteri kysyy tätä nimellä "Osakasasemassa maksajaan".' },
+  hetu: { label: 'Henkilötunnus', type: 'secret', why: 'Tulorekisteri yksilöi tulonsaajan henkilötunnuksella.' },
+  iban: { label: 'Tilinumero', type: 'secret', why: 'Palkka maksetaan tälle tilille. Matkakorvauksiin sitä ei tarvita.' },
+  why_iban: { label: 'Tili puuttuu', type: 'choice', opts: [['later', 'saan sen myöhemmin'], ['not_yet', 'palkkaa ei makseta vielä']], why: 'Palkkaa ei voi maksaa ilman tilinumeroa. Agentti näkee syyn.' },
+  tax: { label: 'Ennakonpidätys', type: 'pct', why: 'Verokortin prosentti. Matkakorvauksiin sitä ei tarvita.' },
+  why_tax: { label: 'Kortti puuttuu', type: 'choice', opts: [['later', 'saan sen myöhemmin'], ['not_yet', 'palkkaa ei makseta vielä']], why: 'Palkkaa ei voi laskea ilman verokorttia. Agentti näkee syyn.' },
+};
+const VISIBLE = ['name', 'pay', 'rel', 'from', 'owner', 'why_iban', 'tax', 'why_tax'];
+class Rec {
+  constructor(id, reg, draft) {
+    this.id = id; this.reg = reg || {}; this.known = !!reg; this.draft = draft; this.ask = (draft && draft.ask) || [];
+    this.v = {}; this.bad = {}; this.skipped = new Set(); this.done = new Set();
+    for (const k of VISIBLE) this.v[k] = (draft && draft[k]) || this.reg[k] || '';
+    this.start = { ...this.v };
+    for (const k of ['iban', 'tax']) if (this.v['why_' + k]) this.skipped.add(k);
+  }
+  fields() { return Object.keys(F).filter((k) => k !== 'why_iban' && k !== 'why_tax' || (this.v.pay === 'wage' && this.skipped.has(k.slice(4)) && !this.has(k.slice(4)))); }
+  has(k) { return !!this.v[k] || (F[k].type === 'secret' && !!this.reg[k]); }
+  kept(k) { return F[k].type === 'secret' && !this.v[k] && !!this.reg[k]; }
+  needed(k) { return !(k === 'iban' || k === 'tax') || this.v.pay === 'wage'; }
+  missing() { return this.fields().filter((k) => this.bad[k] !== undefined || (!this.has(k) && this.needed(k) && !this.skipped.has(k))); }
+  /* where the dialogue opens and goes next */
+  todo() { const a = this.ask.filter((k) => !this.done.has(k)); return a.length ? a : this.missing(); }
+  changed(k) { return F[k].type === 'secret' ? !!this.v[k] : this.v[k] !== this.start[k]; }
+  text(k) {
+    if (this.bad[k] !== undefined) return 'ei kelpaa';
+    const v = this.v[k];
+    if (F[k].type === 'secret') { const x = v || this.reg[k]; return x ? (k === 'hetu' ? maskHetu(x) : maskIban(x)) : this.empty(k); }
+    if (!v) return this.empty(k);
+    return F[k].type === 'choice' ? F[k].opts.find((o) => o[0] === v)[1] : F[k].type === 'date' ? fiDate(v) : F[k].type === 'pct' ? v.replace('.', ',') + ' %' : v;
+  }
+  empty(k) { return this.needed(k) ? 'puuttuu' : this.v.pay ? 'ei tarvita' : '–'; }
+  title() { return this.v.name || this.id; }
+  status() {
+    const n = this.missing().length, base = this.known ? 'rekisterissä' : this.draft ? 'luonnos' : 'uusi';
+    return n ? `${base}, puuttuu ${n}` : this.fields().some((k) => this.changed(k)) ? `${base}, muutettu` : base;
+  }
+  /* what stays when the person stops: never a hidden value */
+  toDraft() {
+    const visible = VISIBLE.filter((k) => this.v[k] && this.v[k] !== (this.reg[k] || ''));
+    if (!visible.length && !this.draft) return null;
+    return { ...Object.fromEntries(visible.map((k) => [k, this.v[k]])), ...(this.ask.length ? { ask: this.ask } : {}) };
+  }
+  toReg() {
+    const out = {}; for (const k of VISIBLE) if (this.v[k] && this.fields().includes(k)) out[k] = this.v[k];
+    for (const k of ['hetu', 'iban']) { const x = this.v[k] || this.reg[k]; if (x) out[k] = x; }
+    return out;
+  }
+}
+
+/* ==================================================================
+ * One field being edited. The same in every direction: the shape of a
+ * hidden value fills in as dots, and what is wrong shows before Enter.
+ * ================================================================== */
+const HIDE_AFTER = 20000;
+class Editor {
+  constructor(rec, k) {
+    this.rec = rec; this.k = k; this.f = F[k]; this.shown = false; this.asked = false;
+    const v = rec.bad[k] !== undefined ? rec.bad[k] : rec.v[k];
+    this.buf = !v ? '' : rec.bad[k] !== undefined || this.f.type === 'text' || this.secret ? v : this.f.type === 'choice' ? '' : rec.text(k).replace(' %', '');
+    this.pos = this.buf.length; this.sel = this.f.type === 'choice' ? this.f.opts.findIndex((o) => o[0] === v) : -1;
+  }
+  get secret() { return this.f.type === 'secret'; }
+  get choice() { return this.f.type === 'choice'; }
+  insert(s) { this.buf = (this.buf.slice(0, this.pos) + s + this.buf.slice(this.pos)).slice(0, 60); this.pos = Math.min(this.buf.length, this.pos + s.length); }
+  /* returns true when the key was for the field */
+  key(e) {
+    this.asked = false;
+    if (e.t === 'tick') { this.shown = false; return true; }
+    if (e.t === 'reveal') { if (this.secret && this.buf) this.shown = !this.shown; return true; }
+    if (this.choice) {
+      const n = this.f.opts.length;
+      if (e.t === 'char' && +e.c >= 1 && +e.c <= n) { this.sel = +e.c - 1; return true; }
+      if (e.t === 'right' || (e.t === 'char' && e.c === ' ')) { this.sel = (this.sel + 1) % n; return true; }
+      if (e.t === 'left') { this.sel = this.sel < 0 ? n - 1 : (this.sel - 1 + n) % n; return true; }
+      return false;
+    }
+    const clean = (s) => this.secret ? norm(s) : s;
+    if (e.t === 'char') this.insert(clean(e.c));
+    else if (e.t === 'paste') { if (this.secret) { this.buf = ''; this.pos = 0; } this.insert(clean(e.s)); }
+    else if (e.t === 'bs') { if (this.pos) { this.buf = this.buf.slice(0, this.pos - 1) + this.buf.slice(this.pos); this.pos--; } }
+    else if (e.t === 'kill') { this.buf = ''; this.pos = 0; }
+    else if (e.t === 'left') this.pos = Math.max(0, this.pos - 1);
+    else if (e.t === 'right') this.pos = Math.min(this.buf.length, this.pos + 1);
+    else return false;
+    if (!this.buf) this.shown = false;
+    return true;
+  }
+  error() {
+    const b = this.buf;
+    if (this.f.type === 'text') return b.trim() ? '' : 'Nimi tarvitaan.';
+    if (this.secret) return checkSecret(this.k, b);
+    if (this.f.type === 'date') return parseDate(b) ? '' : 'Anna päivä muodossa 1.1.2026.';
+    if (this.f.type === 'pct') return parsePct(b) === null ? 'Anna luku väliltä 0–100, kuten 20,5.' : '';
+    return '';
+  }
+  /* what is said under the field: [role, text] */
+  note() {
+    const { rec, k, buf } = this, need = rec.needed(k);
+    if (this.choice) return this.asked ? ['err', 'Valitse jokin.'] : ['dim', ''];
+    if (!buf) {
+      if (rec.kept(k)) return ['dim', 'Tyhjä pitää nykyisen arvon.'];
+      if (this.asked) return ['err', this.f.type === 'text' ? 'Nimi tarvitaan.' : 'Tämä tarvitaan.'];
+      if (!need) return ['dim', 'Matkakorvauksiin ei tarvita. Tyhjä käy.'];
+      if (k === 'iban' || k === 'tax') return ['dim', 'Jos tätä ei ole vielä, jätä tyhjäksi.'];
+      return ['dim', this.secret ? 'Kirjoita tai liitä.' : this.f.type === 'date' ? 'Esimerkiksi 1.1.2026.' : ''];
+    }
+    const err = this.error();
+    if (this.secret) {
+      const c = `${buf.length}/${wantLen(k, buf)}`;
+      if (err === 'Kesken.') return [this.asked ? 'err' : 'dim', this.asked ? `Kesken, ${c}` : c];
+      return err ? ['err', err] : ['ok', 'Kelpaa.'];
+    }
+    if (!err) return this.f.type === 'text' ? ['dim', ''] : ['ok', 'Kelpaa.'];
+    return this.asked || (this.f.type === 'pct' && !/^\d{1,3}([.,]\d{0,2})?$/.test(buf.trim())) || (this.f.type === 'date' && /[^\d.\s-]/.test(buf)) ? ['err', err] : ['dim', this.f.type === 'date' ? 'Esimerkiksi 1.1.2026.' : ''];
+  }
+  /* Store the value. False keeps the person in the field. */
+  commit() { const ok = this.store(); if (ok) this.rec.done.add(this.k); return ok; }
+  store() {
+    const { rec, k } = this;
+    if (this.choice) { if (this.sel < 0) { this.asked = true; return false; } rec.v[k] = this.f.opts[this.sel][0]; return true; }
+    if (!this.buf.trim()) {
+      if (F[k].type === 'text' || (rec.needed(k) && !rec.kept(k) && k !== 'iban' && k !== 'tax')) { this.asked = true; return false; }
+      delete rec.bad[k]; rec.v[k] = '';
+      if (rec.needed(k) && !rec.kept(k)) rec.skipped.add(k);
+      return true;
+    }
+    if (this.error()) { this.asked = true; return false; }
+    delete rec.bad[k]; rec.skipped.delete(k);
+    rec.v[k] = this.f.type === 'date' ? parseDate(this.buf) : this.f.type === 'pct' ? parsePct(this.buf) : this.buf.trim();
+    if (k === 'iban' || k === 'tax') rec.v['why_' + k] = '';
+    return true;
+  }
+  /* Leave without Enter: a wrong value is kept, marked, and blocks saving. */
+  leave() {
+    const { rec, k } = this;
+    if (this.choice) { if (this.sel >= 0) this.commit(); return; }
+    if (this.buf.trim() && this.error()) { rec.bad[k] = this.buf; return; }
+    if (this.buf.trim()) this.commit(); else { delete rec.bad[k]; if (this.f.type !== 'text' || !rec.v[k]) rec.v[k] = ''; }
+  }
+  /* The value as drawn, and the cursor's column in it. */
+  view(t, width) {
+    if (!this.secret) { const from = Math.max(0, this.pos - width + 2), s = this.buf.slice(from, from + width - 1); return { s, x: this.pos - from }; }
+    const { k, buf } = this, want = wantLen(k, buf), n = Math.max(want, buf.length);
+    if (!buf && this.rec.kept(k)) return { s: t.s('dim', this.rec.text(k)), x: 0 };
+    const breaks = k === 'hetu' ? [6, 7] : [4, 8, 12, 16, 20, 24, 28, 32], grouped = n + breaks.filter((b) => b < n).length < width;
+    let out = '', at = 0, x = 0;
+    for (let i = 0; i < n && at < width - 1; i++) {
+      if (grouped && breaks.includes(i)) { out += ' '; at++; }
+      if (i === this.pos) x = at;
+      const c = buf[i], bad = c && (i >= want || !slotOk[k](c, i));
+      out += !c ? t.s('dim', '_') : this.shown ? t.s(bad ? 'err b' : 'warn b', c) : bad ? t.s('err b', '!') : k === 'iban' && i < 2 ? c : '•';
+      at++;
+    }
+    if (this.pos >= n) x = at;
+    return { s: out, x };
+  }
+  /* key hints that matter for this field, in order of use */
+  hint() { return this.secret && this.buf ? [['Ctrl-O', this.shown ? 'piilota' : 'näytä']] : []; }
+}
+const next = (t, ed) => t.key(ed && ed.shown ? HIDE_AFTER : 0);
+
+const mark = (t, rec, k) => rec.bad[k] !== undefined ? t.s('err b', '✗') : rec.missing().includes(k) ? t.s('warn b', '○') : rec.changed(k) ? t.s('acc b', '●') : rec.has(k) ? t.s('ok', '✓') : t.s('dim', '·');
+const valueRole = (rec, k) => rec.bad[k] !== undefined ? 'err' : rec.missing().includes(k) ? 'warn' : rec.has(k) ? '' : 'dim';
+const styled = (t, role, s) => role ? t.s(role, s) : s;
+/* the key line: as many rows as it takes, never cut */
+function hintLines(t, pairs, w) {
+  const out = []; let l = '';
+  for (const [k, d] of pairs) { const s = t.s('b', k) + ' ' + t.s('dim', d); if (l && len(l) + 3 + len(s) > w) { out.push(l); l = s; } else l = l ? l + '   ' + s : s; }
+  return l ? out.concat(l) : out;
+}
+/* a highlighted row keeps its background through nested styles */
+const rowBg = (t, s) => { const c = t.pal.sel; return c ? `\x1b[${c}m` + s.replace(/\x1b\[0m/g, `\x1b[0m\x1b[${c}m`) + '\x1b[0m' : s; };
+const options = (t, opts, sel, active) => opts.map((o, i) => (i === sel ? t.s('acc b', '● ') + (active ? t.s('b', o) : o) : t.s('dim', '○ ') + o));
+
+/* ==================================================================
+ * 1 Askeleet: one question at a time on the main screen. Each answer
+ * folds into one finished line, and the rail stays as the record.
+ * ================================================================== */
+const stepFrame = (t, { title, right, rightRole, body, hints }) => {
+  const w = Math.min(t.cols - 1, 76), bar = t.s('line', '│'), head = t.s('b', title);
+  const r = right ? t.s(rightRole || 'dim', right) : '';
+  return { ox: 3, oy: 1, lines: [t.s('line', '┌') + '  ' + head + ' '.repeat(Math.max(2, w - 3 - len(head) - len(r))) + r,
+    ...body.map((l) => l[0] === '\0' ? '\0' + bar + '  ' + l.slice(1) : bar + (l ? '  ' + l : '')),
+    ...hintLines(t, hints, w - 3).map((h, i, a) => (i === a.length - 1 ? t.s('line', '└') : bar) + '  ' + h)] };
+};
+const steps = {
+  frame: stepFrame,
+  async run(t, rec) {
+    const p = new Painter(t, false), w = () => Math.min(t.cols - 1, 76), bar = () => t.s('line', '│');
+    const trail = []; let k = rec.todo()[0] || 'end', ed = null, sel = 0;
+    const open = (x) => { k = x; sel = 0; ed = F[x] ? new Editor(rec, x) : null; };
+    const head = () => {
+      const known = rec.fields().filter((f) => rec.has(f) && f !== 'name' && f !== k && !trail.includes(f)).map((f) => f === 'from' ? 'alkaen ' + rec.text(f) : f === 'owner' ? (rec.v.owner === 'yes' ? 'pääomaosakas' : 'ei pääomaosakas') : f === 'tax' ? 'ennakonpidätys ' + rec.text(f) : f === 'hetu' ? 'tunnus ' + rec.text(f) : f === 'iban' ? 'tili ' + rec.text(f) : rec.text(f));
+      const name = rec.v.name && k !== 'name' ? rec.v.name : rec.id, st = t.s('dim', rec.known ? 'rekisterissä' : rec.draft ? 'luonnos' : 'uusi');
+      return [t.s('line', '┌') + '  ' + t.s('b', name) + ' '.repeat(Math.max(2, w() - 3 - name.length - len(st))) + st,
+        ...(known.length ? wrap(known.map((x) => x.replace(/ /g, '\0')).join(' · '), w() - 3).map((l) => bar() + '  ' + t.s('dim', l.replace(/\0/g, ' '))) : []),
+        '\0' + bar(),
+        ...trail.map((f) => t.s('ok', '◇') + '  ' + pad(F[f].label, 16) + styled(t, valueRole(rec, f), rec.text(f)))];
+    };
+    const draw = () => {
+      const l = head(); let cur = null, hints;
+      if (trail.length) l.push('\0' + bar());
+      const act = (s, r) => t.s('acc b', '◆') + '  ' + t.s('b', s) + (r ? ' '.repeat(Math.max(2, w() - 3 - s.length - len(r))) + r : '');
+      const rail = t.s('acc', '│') + '  ';
+      if (ed) {
+        const left = rec.todo().filter((f) => f !== k).length;
+        l.push(act(ed.f.label, ed.shown ? t.s('warn', 'näkyvissä 20 s') : t.s('dim', left ? `tämän jälkeen ${left}` : 'viimeinen')));
+        if (ed.choice) { cur = [l.length + Math.max(0, ed.sel), 3]; options(t, ed.f.opts.map((o) => o[1]), ed.sel, true).forEach((o) => l.push(rail + o)); if (ed.asked) l.push(rail + t.s('err', ed.note()[1])); }
+        else { const v = ed.view(t, w() - 3); cur = [l.length, 3 + v.x]; l.push(rail + v.s); const [r, s] = ed.note(); l.push(rail + t.s(r, s)); }
+        hints = [['Enter', 'seuraava'], ...ed.hint(), ...(ed.choice ? [['↑↓', 'valitse']] : []), ['Esc', 'takaisin']];
+      } else if (k === 'end') {
+        l.push(act('Tallennetaanko rekisteriin?')); cur = [l.length + sel, 3];
+        options(t, ['Tallenna', 'Korjaa jotain'], sel, true).forEach((o) => l.push(rail + o));
+        hints = [['Enter', 'valitse'], ['↑↓', 'siirry'], ['Ctrl-C', 'lopeta']];
+      } else {
+        const fs = rec.fields(); l.push(act('Mitä korjataan?')); cur = [l.length + sel, 3];
+        options(t, fs.map((f) => pad(F[f].label, 16) + rec.text(f)), sel, true).forEach((o) => l.push(rail + o));
+        hints = [['Enter', 'avaa'], ['↑↓', 'siirry'], ['Esc', 'takaisin']];
+      }
+      l.push('\0' + bar(), ...hintLines(t, hints, w() - 3).map((h, i, a) => (i === a.length - 1 ? t.s('line', '└') : bar()) + '  ' + h));
+      p.draw(l, cur, ed && ed.shown, !ed || ed.choice);
+    };
+    const back = () => { const f = trail.pop(); open(f || (k === 'fix' ? 'end' : 'fix')); };
+    if (k !== 'end') open(k);
+    t.onresize = draw;
+    try {
+      for (;;) {
+        draw();
+        const e = await next(t, ed), n = ed ? (ed.choice ? ed.f.opts.length : 0) : k === 'end' ? 2 : rec.fields().length;
+        if (n && (e.t === 'up' || e.t === 'down')) { const d = e.t === 'up' ? n - 1 : 1; if (ed) ed.key({ t: e.t === 'up' ? 'left' : 'right' }); else sel = (sel + d) % n; continue; }
+        if (e.t === 'esc' || e.t === 'backtab') { if (ed) ed.leave(); back(); continue; }
+        if (ed) {
+          if (e.t === 'enter' || e.t === 'tab') { if (!ed.commit()) continue; ed.shown = false; if (!trail.includes(k)) trail.push(k); open(rec.todo()[0] || 'end'); } else ed.key(e);
+        } else if (e.t === 'enter' && k === 'end') { if (sel) open('fix'); else break; }
+        else if (e.t === 'enter') { const f = rec.fields()[sel]; const i = trail.indexOf(f); if (i >= 0) trail.splice(i, 1); open(f); }
+      }
+      k = 'saved'; const done = head(); p.end();
+      t.w(done.map((l) => l.replace('\0', '')).join('\n') + '\n');
+    } finally { p.end(); }
+  },
+  after(t, rec, lines) { t.w(t.s('line', '│') + '\n' + lines.flatMap((l) => wrap(l, t.cols - 4)).map((l, i, a) => (i === a.length - 1 ? t.s('line', '└') : i ? t.s('line', '│') : t.s('ok b', '◆')) + '  ' + l).join('\n') + '\n'); },
+};
+
+/* ==================================================================
+ * 2 Lomake: the whole record as one card. Every field is always open:
+ * arrows move, typing edits, Enter jumps to the next one missing.
+ * ================================================================== */
+const cardFrame = (t, { title, right, rightRole, body, hints }) => {
+  const w = Math.min(t.cols - 1, 72), L = (s) => t.s('line', s);
+  const r = right ? ' ' + t.s(rightRole || 'dim', clip(right, w - 14)) + ' ' : '', h = ' ' + t.s('b', clip(title, w - 7 - len(r))) + ' ';
+  const top = L('╭─') + h + L('─'.repeat(Math.max(0, w - 4 - len(h) - len(r)))) + r + L('─╮');
+  return { ox: 1, oy: 1, lines: [top,
+    ...body.map((l) => l === '---' ? L('├' + '─'.repeat(w - 2) + '┤') : l[0] === '\0' ? '\0' + L('│') + pad(l.slice(1), w - 2) + L('│') : L('│') + pad(l, w - 2) + L('│')),
+    L('╰' + '─'.repeat(w - 2) + '╯'), ...hintLines(t, hints, w - 2).map((x) => ' ' + x)] };
+};
+const card = {
+  frame: cardFrame,
+  async run(t, rec) {
+    const p = new Painter(t, false);
+    let k = rec.todo()[0] || (rec.known ? 'name' : 'save'), ed = k === 'save' ? null : new Editor(rec, k), said = '';
+    const draw = () => {
+      const w = Math.min(t.cols - 1, 72) - 2, lw = 16, body = ['\0']; let cur = null;
+      for (const f of rec.fields()) {
+        const on = f === k; let v;
+        if (on && ed.choice) v = t.s('acc b', '‹ ') + (ed.sel < 0 ? t.s('warn', 'valitse') : t.s('b', ed.f.opts[ed.sel][1])) + t.s('acc b', ' ›');
+        else if (on) { const x = ed.view(t, w - lw - 4); v = x.s; cur = [body.length, 5 + lw + x.x]; }
+        else v = styled(t, valueRole(rec, f), rec.text(f));
+        if (on && ed.choice) cur = [body.length, 5 + lw];
+        const row = (on ? t.s('acc b', '▌') : ' ') + mark(t, rec, f) + ' ' + (on ? t.s('b', pad(F[f].label, lw)) : pad(F[f].label, lw)) + ' ' + v;
+        body.push(on ? rowBg(t, pad(row, w)) : row);
+      }
+      body.push('\0');
+      const save = k === 'save'; if (save) cur = [body.length, 4];
+      body.push(save ? rowBg(t, pad(t.s('acc b', '▌  ') + t.s('b', 'Tallenna rekisteriin'), w)) : '   Tallenna rekisteriin');
+      body.push('---');
+      const [r, s] = save ? (said ? ['err', said] : rec.missing().length ? ['warn', `Puuttuu vielä ${rec.missing().length}.`] : ['ok', 'Kaikki tarvittava on annettu.']) : ed.note();
+      const first = save ? '' : F[k].why, choice = ed && ed.choice && !ed.asked;
+      if (!choice) body.push(' ' + t.s(r, s));
+      if (first) wrap(first, w - 2).forEach((x, i) => body.push((i || !choice ? '\0 ' : ' ') + t.s('dim', x)));
+      const f = cardFrame(t, { title: rec.title(), right: ed && ed.shown ? 'näkyvissä 20 s' : rec.status(), rightRole: ed && ed.shown ? 'warn' : rec.missing().length ? 'warn' : 'dim', body,
+        hints: [...(ed && ed.choice ? [['←→', 'vaihda']] : ed ? ed.hint() : []), ['Enter', save ? 'tallenna' : 'seuraava'], ['↑↓', 'kenttä'], ['Ctrl-C', 'lopeta']] });
+      p.draw(f.lines, cur && [cur[0] + 1, cur[1]], ed && ed.shown, !ed || ed.choice);
+    };
+    const go = (x) => { k = x; said = ''; ed = x === 'save' ? null : new Editor(rec, x); };
+    const move = (d) => { if (ed) ed.leave(); const all = [...rec.fields(), 'save'], i = all.indexOf(k); go(all[(i + d + all.length) % all.length]); };
+    t.onresize = draw;
+    try {
+      for (;;) {
+        draw();
+        const e = await next(t, ed);
+        if (e.t === 'up' || e.t === 'backtab') move(-1);
+        else if (e.t === 'down' || e.t === 'tab') move(1);
+        else if (e.t === 'enter' && !ed) { const m = rec.missing(); if (!m.length) break; go(m[0]); ed.asked = true; }
+        else if (e.t === 'enter') { if (ed.commit()) go(rec.todo()[0] || 'save'); }
+        else if (ed) ed.key(e);
+      }
+    } finally { p.end(); }
+  },
+};
+
+/* ==================================================================
+ * 3 Työpöytä: a full screen with the record on the left and the field
+ * being looked at on the right. Enter opens a field, Esc cancels it.
+ * In a narrow window the two become two pages.
+ * ================================================================== */
+const pane = (t, w, h, title, right, body, on, rightRole) => {
+  const L = (s) => t.s(on ? 'acc' : 'line', s), r = right ? ' ' + t.s(rightRole || 'dim', right) + ' ' : '', ti = ' ' + t.s(on ? 'b' : 'dim', clip(title, w - 6 - len(r))) + ' ';
+  let rows = [...body]; for (let i = rows.length - 1; i >= 0 && rows.length > h - 2; i--) if (rows[i][0] === '\0') rows.splice(i, 1);
+  rows = rows.slice(0, h - 2).map((x) => x.replace('\0', '')); while (rows.length < h - 2) rows.push('');
+  return [L('╭─') + ti + L('─'.repeat(Math.max(0, w - 4 - len(ti) - len(r)))) + r + L('─╮'), ...rows.map((x) => L('│') + pad(x, w - 2) + L('│')), L('╰' + '─'.repeat(w - 2) + '╯')];
+};
+const desk = {
+  frame: (t, o) => { const w = Math.min(t.cols - 1, 88), h = o.body.length + 2; return { ox: 1, oy: 1, lines: [...pane(t, w, h, o.title, o.right, o.body, true, o.rightRole), ...hintLines(t, o.hints, w - 2).map((x) => ' ' + x)] }; },
+  full: true,
+  async run(t, rec) {
+    const p = new Painter(t, true);
+    let k = rec.todo()[0] || (rec.known ? 'name' : 'save'), ed = null, said = '';
+    const open = (x) => { k = x; ed = new Editor(rec, x); };
+    const draw = () => {
+      const W = Math.min(t.cols - 1, 100), split = W >= 72, lw = split ? 40 : W; let cur = null;
+      const hints = ed ? [['Enter', 'hyväksy'], ...(ed.choice ? [['↑↓', 'valitse']] : ed.hint()), ['Esc', 'peru']] : [['↑↓', 'valitse'], ['Enter', k === 'save' ? 'tallenna' : 'muokkaa'], ...(k === 'save' ? [] : [['t', 'tallenna']]), ['Ctrl-C', 'lopeta']];
+      const hl = hintLines(t, hints, W - 2), h = Math.min(t.rows - hl.length, split ? 18 : 17);
+      const list = [];
+      const rowOf = {};
+      const put = (f, text) => { rowOf[f] = list.length; const on = f === k; list.push(on ? rowBg(t, pad(t.s('acc b', '▌') + text, lw - 2)) : ' ' + text); };
+      const groups = [['Henkilö', ['name', 'hetu']], ['Yhtiö', ['rel', 'from', 'owner']], ['Maksaminen', ['pay', 'iban', 'why_iban', 'tax', 'why_tax']]], fs = rec.fields();
+      for (const [g, ks] of groups) { list.push('\0 ' + t.s('dim', g)); for (const f of ks) if (fs.includes(f)) put(f, mark(t, rec, f) + ' ' + (f === k ? t.s('b', pad(F[f].label, 15)) : pad(F[f].label, 15)) + ' ' + styled(t, valueRole(rec, f), clip(rec.text(f), lw - 21))); list.push('\0'); }
+      put('save', '  ' + (k === 'save' ? t.s('b', 'Tallenna rekisteriin') : 'Tallenna rekisteriin'));
+      const dw = split ? W - lw : W, inner = dw - 4, d = ['\0'];
+      if (k === 'save') {
+        const m = rec.missing();
+        if (said) d.push(' ' + t.s('err', said), '');
+        if (m.length) { d.push(' ' + t.s('warn', 'Puuttuu vielä:')); m.forEach((f) => d.push('   ' + F[f].label)); }
+        else {
+          const ch = rec.fields().filter((f) => rec.changed(f));
+          d.push(' ' + (ch.length ? 'Tallennetaan:' : rec.known ? 'Mitään ei ole muutettu.' : 'Valmis tallennettavaksi.')); ch.forEach((f) => d.push('   ' + pad(F[f].label, 16) + rec.text(f)));
+        }
+      } else {
+        if (ed && ed.choice) { cur = [d.length + Math.max(0, ed.sel), 1]; options(t, ed.f.opts.map((o) => o[1]), ed.sel, true).forEach((o) => d.push(' ' + o)); if (ed.asked) d.push(' ' + t.s('err', ed.note()[1])); }
+        else if (ed) { const v = ed.view(t, inner); cur = [d.length, 1 + v.x]; d.push(' ' + v.s, ' ' + t.s('line', '─'.repeat(Math.min(inner, 28)))); const [r, s] = ed.note(); d.push(' ' + t.s(r, s)); }
+        else { d.push(' ' + styled(t, valueRole(rec, k) || 'b', rec.text(k))); if (rec.bad[k] !== undefined) d.push(' ' + t.s('err', 'Avaa kenttä ja korjaa arvo.')); }
+        d.push('', ...wrap(F[k].why, inner).map((x) => ' ' + t.s('dim', x)));
+        if (F[k].type === 'secret') d.push('\0', ...wrap('Tallentuu tähän koneeseen. Ei mene keskusteluun eikä gitiin. Tiedostoa ei ole salattu.', inner).map((x) => '\0 ' + t.s('dim', x)));
+        else if (rec.draft && rec.draft[k] && rec.v[k] === rec.start[k]) d.push('\0', '\0 ' + t.s('dim', 'Arvo on agentin luonnoksesta.'));
+      }
+      const left = pane(t, lw, h, rec.title(), split ? '' : rec.status(), list, !ed), right = pane(t, dw, h, k === 'save' ? 'Tallennus' : F[k].label, ed && ed.shown ? 'näkyvissä 20 s' : split ? rec.status() : ed ? clip(rec.title(), 18) : rec.status(), d, !!ed, ed && ed.shown ? 'warn' : '');
+      let lines;
+      if (split) lines = left.map((x, i) => x + right[i]); else lines = ed ? right : said && k === 'save' ? right : left;
+      if (cur) cur = [cur[0] + 1 - (d.length > h - 2 ? 1 : 0), cur[1] + 1 + (split ? lw : 0)];
+      p.draw([...lines, ...hl.map((x) => ' ' + x)], cur, false, !ed || ed.choice);
+    };
+    const move = (d) => { const all = ['name', 'hetu', 'rel', 'from', 'owner', 'pay', 'iban', 'why_iban', 'tax', 'why_tax'].filter((f) => rec.fields().includes(f)).concat('save'), i = all.indexOf(k); k = all[(i + d + all.length) % all.length]; said = ''; };
+    const save = () => { const m = rec.missing(); if (!m.length) return true; open(m[0]); ed.asked = true; return false; };
+    if (k !== 'save' && rec.todo().length) open(k);
+    t.onresize = draw;
+    try {
+      for (;;) {
+        draw();
+        const e = await next(t, ed);
+        if (ed) {
+          if (e.t === 'esc') ed = null;
+          else if (e.t === 'enter' || e.t === 'tab') { if (ed.commit()) { const n = rec.todo()[0]; if (n) open(n); else { ed = null; k = 'save'; } } }
+          else if (ed.choice && (e.t === 'up' || e.t === 'down')) ed.key({ t: e.t === 'up' ? 'left' : 'right' });
+          else ed.key(e);
+        } else if (e.t === 'up' || e.t === 'backtab') move(-1);
+        else if (e.t === 'down' || e.t === 'tab') move(1);
+        else if (e.t === 'enter' && k !== 'save') open(k);
+        else if (e.t === 'enter' || (e.t === 'char' && e.c.toLowerCase() === 't')) { if (save()) break; }
+      }
+    } finally { p.end(); }
+  },
+};
+const plainAfter = (t, rec, lines) => lines.forEach((l, i) => wrap(l, t.cols - 3).forEach((x, j) => t.w((i || j ? '  ' : t.s('ok b', '✓ ')) + x + '\n')));
+card.after = desk.after = plainAfter;
+
+/* ==================================================================
+ * Shared by the directions: a list to choose from, the line-by-line
+ * version, and showing a finished record.
+ * ================================================================== */
+async function choose(t, dir, title, text, opts) {
+  const p = new Painter(t, !!dir.full); let sel = 0;
+  const draw = () => {
+    const w = Math.min(t.cols - 1, 72) - 6, body = [...text.flatMap((x) => wrap(x, w)).map((x) => dir === steps ? x : ' ' + x), ''], at = body.length;
+    options(t, opts, sel, true).forEach((o) => body.push(dir === steps ? o : ' ' + o));
+    const f = dir.frame(t, { title, body, hints: [['Enter', 'valitse'], ['↑↓', 'siirry'], ['Ctrl-C', 'lopeta']] });
+    p.draw(f.lines, [at + sel + f.oy, f.ox + (dir === steps ? 0 : 1)], false, true);
+  };
+  t.onresize = draw;
+  try { for (;;) { draw(); const e = await t.key(); if (e.t === 'enter') return sel; if (e.t === 'up') sel = (sel + opts.length - 1) % opts.length; if (e.t === 'down') sel = (sel + 1) % opts.length; if (e.t === 'char' && +e.c >= 1 && +e.c <= opts.length) sel = +e.c - 1; } } finally { p.end(); }
+}
+async function chooseLine(t, title, text, opts) {
+  para(t, [title + (title.endsWith('?') ? '' : '.'), ...text].join(' ')); opts.forEach((o, i) => t.w(`${i + 1} ${o}\n`));
+  for (;;) { t.w('Valinta: '); const n = +(await t.line(true)).trim(); if (n >= 1 && n <= opts.length) return n - 1; t.w('Anna jokin numeroista.\n'); }
+}
+/* TERM=dumb, or --plain for a screen reader: no redraw, no reveal */
+async function lineEdit(t, rec) {
+  para(t, `${rec.title()}: ${rec.status()}.`);
+  const ask = async (k) => {
+    for (;;) {
+      const ed = new Editor(rec, k); ed.buf = ''; ed.pos = 0; ed.sel = -1;
+      if (ed.choice) { t.w(ed.f.label + '\n'); ed.f.opts.forEach((o, i) => t.w(`${i + 1} ${o[1]}\n`)); t.w('Numero: '); const s = (await t.line(true)).trim(); if (!s && rec.v[k]) return; ed.sel = +s >= 1 && +s <= ed.f.opts.length ? +s - 1 : -1; if (ed.commit()) return; t.w('Anna jokin numeroista.\n'); continue; }
+      const [, hint] = ed.note(); if (ed.secret) para(t, `${ed.f.label}, kirjoitus ei näy. ${/Tyhjä|tyhjä/.test(hint) ? hint : ''}`.trim()); else if (hint) para(t, hint);
+      t.w(ed.f.label + ': ');
+      const s = await t.line(!ed.secret); if (!s.trim() && !ed.secret && rec.v[k]) { t.w('Ennallaan.\n'); return; }
+      ed.insert(ed.secret ? norm(s) : s.trim());
+      const ok = ed.commit(); if (ed.secret) t.w(ok ? (ed.buf ? 'kelpaa\n' : 'tyhjä\n') : 'ei kelpaa\n');
+      if (ok) return; para(t, ed.note()[1]);
+    }
+  };
+  for (;;) {
+    while (rec.todo().length) await ask(rec.todo()[0]);
+    t.w('\n'); const fs = rec.fields(); fs.forEach((k, i) => t.w(`${i + 1} ${F[k].label}: ${F[k].type === 'secret' && rec.has(k) ? 'annettu' : rec.text(k)}\n`));
+    para(t, 'Tyhjä tallentaa, numero korjaa.'); t.w('Valinta: ');
+    const s = (await t.line(true)).trim(); if (!s) return; if (fs[+s - 1]) await ask(fs[+s - 1]);
+  }
+}
+const rowsOf = (t, rec, clear) => rec.fields().map((k) => pad(F[k].label, 16) + (clear && F[k].type === 'secret' && rec.reg[k] ? t.s('warn b', k === 'iban' ? (group(rec.reg[k]).length + 22 > t.cols ? rec.reg[k] : group(rec.reg[k])) : rec.reg[k]) : styled(t, valueRole(rec, k), rec.text(k))));
+function show(t, dir, rec) {
+  if (!t.full) { t.w(rec.title() + '\n' + rec.fields().map((k) => `${F[k].label}: ${F[k].type !== 'secret' || !rec.has(k) ? rec.text(k) : k === 'hetu' ? 'piilotettu, päättyy ' + rec.reg.hetu.slice(-1) : rec.text(k)}`).join('\n') + '\n'); return; }
+  const rows = rowsOf(t, rec, false), f = dir.frame(t, { title: rec.title(), right: rec.status(), body: dir === steps ? rows : rows.map((r) => ' ' + r), hints: [['--reveal', 'näyttää arvot sinulle']] });
+  t.w(f.lines.join('\n') + '\n');
+}
+/* Always a page of its own that disappears. */
+async function reveal(t, dir, rec) {
+  const p = new Painter(t, true);
+  const draw = () => { const rows = rowsOf(t, rec, true), f = dir.frame(t, { title: rec.title(), right: 'näkyvissä 20 s', rightRole: 'warn', body: ['', ...(dir === steps ? rows : rows.map((r) => ' ' + r)), ''], hints: [['Enter', 'piilota']] }); p.draw(f.lines, null, false); };
+  t.onresize = draw; draw();
+  try { for (;;) { const e = await t.key(HIDE_AFTER); if (['enter', 'esc', 'reveal', 'tick'].includes(e.t)) break; } } finally { p.end(); }
+  para(t, `${rec.title()}: arvot näytettiin ja piilotettiin.`);
+}
+
+const DIRS = [
+  { impl: steps, text: ['Yksi kysymys kerrallaan. Vastaus tiivistyy yhdeksi riviksi, ja rivit jäävät päätteeseen.', 'Piirtää tavalliselle ruudulle. Näkyviin otettu arvo piirretään vain vaihtoruudulle.'] },
+  { impl: card, text: ['Kaikki kentät samassa kortissa. Nuolilla liikutaan, kirjoitus muokkaa heti, ja Enter hyppää seuraavaan puuttuvaan.', 'Piirtää tavalliselle ruudulle ja poistaa kortin lopuksi.'] },
+  { impl: desk, text: ['Koko ruutu: tiedot vasemmalla, valittu kenttä ja sen peruste oikealla. Esc peruu yhden kentän muutoksen.', 'Käyttää vaihtoruutua koko ajan. Kapeassa ikkunassa puolet ovat omia sivujaan.'] },
+];
+
+/* ==================================================================
+ * The command line around the directions, and the two stores
+ * ================================================================== */
+const REG = {
+  'maija-meikalainen': { name: 'Maija Meikäläinen', pay: 'wage', rel: 'employee', from: '2024-01-01', owner: 'no', tax: '20.00', hetu: '070379-934E', iban: 'FI8399999900054320' },
+};
+const DRAFT = {
+  maija: { name: 'Maija Meikäläinen', pay: 'wage', rel: 'employee', from: '2026-01-01', owner: 'no', tax: '20.00' },
+  olli: { name: 'Olli Esimerkki' },
+  vaihto: { ask: ['iban'] },
+};
+let reg = new Map(), drafts = new Map(), session = null, vt = null;
+const J = (o) => JSON.stringify(o);
+const jsonError = (error_code, message, hint) => J({ error_code, error_kind: 'user', message, hint });
+const NO_TTY = jsonError('EDIT_NEEDS_TERMINAL', 'employee edit reads personal data from a person at a terminal, and standard input is not a terminal. Nothing was changed.',
+  'Tallenna tietämäsi komennolla employee draft ja anna tämä komento käyttäjälle. Älä pyydä henkilötunnusta tai tilinumeroa keskusteluun.');
+/* what the agent reads: hidden values are masked in the register and never in a draft */
+const outward = (v) => ({ ...(v.name && { name: v.name }), ...(v.pay && { paid: v.pay === 'wage' ? 'wage' : 'travel_only' }), ...(v.rel && { relationship: v.rel }), ...(v.from && { valid_from: v.from }), ...(v.owner && { part_owner: v.owner === 'yes' }), ...(v.tax && { tax_card: { withholding_pct: v.tax } }) });
+const outMissing = (rec) => rec.missing().map((k) => ({ rel: 'relationship', from: 'valid_from', owner: 'part_owner', pay: 'paid', tax: 'tax_card' }[k] || k));
+function status(id) {
+  const r = reg.get(id), d = drafts.get(id);
+  if (!r && !d) return { employees: [...reg.keys()], drafts: [...drafts.keys()] };
+  const rec = new Rec(id, r, d), out = { employee_id: id, registered: !!r };
+  if (r) {
+    const why = Object.fromEntries(['iban', 'tax'].filter((k) => r['why_' + k]).map((k) => [k === 'tax' ? 'tax_card' : k, r['why_' + k]]));
+    Object.assign(out, outward(r), { hetu: maskHetu(r.hetu), iban: r.iban ? maskIban(r.iban) : null, tax_card: r.tax ? { withholding_pct: r.tax } : null, ...(Object.keys(why).length && { not_given: why }), masked: true });
+  }
+  if (d) out.draft = { ...outward(d), ...(d.ask && { ask: d.ask }), missing: outMissing(rec), next_command: editCmd(id) };
+  return out;
+}
+const editCmd = (id) => `aggountant employee edit${id ? ' ' + id : ''}`;
+const showCmd = (id, x) => `aggountant employee show ${id}${x || ''}`;
+function distance(a, b) { let p = [...b].map((_, i) => i + 1); p.unshift(0); for (let i = 1; i <= a.length; i++) { const q = [i]; for (let j = 1; j <= b.length; j++) q[j] = Math.min(p[j] + 1, q[j - 1] + 1, p[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); p = q; } return p[b.length]; }
+const goodId = (s) => /^[a-z0-9]+(-[a-z0-9]+)*$/.test(s);
+const known = () => [...new Set([...drafts.keys(), ...reg.keys()])];
+
+async function askId(t) {
+  for (;;) {
+    t.w('Uuden henkilön tunniste: '); const s = (await t.line(true)).trim();
+    if (!goodId(s)) { para(t, 'Käytä pieniä kirjaimia a–z, numeroita ja väliviivoja.'); continue; }
+    if (known().includes(s)) { para(t, 'Tunniste on jo käytössä, avataan se.'); }
+    return s;
+  }
+}
+async function pickId(t, dir, id) {
+  const ch = (...a) => t.full ? choose(t, dir, ...a) : chooseLine(t, ...a);
+  if (id && known().includes(id)) return id;
+  if (!id) {
+    const ids = known(), label = (x) => { const r = new Rec(x, reg.get(x), drafts.get(x)); return `${r.title()}, ${r.status()}`; };
+    const i = await ch('Kenen tietoja muokataan?', [], [...ids.map(label), 'Uusi henkilö']);
+    return i < ids.length ? ids[i] : askId(t);
+  }
+  const near = known().map((x) => [distance(id, x), x]).sort((a, b) => a[0] - b[0])[0], hit = near && near[0] <= 3 ? near[1] : null;
+  const valid = goodId(id), o = [...(hit ? [`Avaa ${hit}`] : []), ...(valid ? ['Aloita uusi henkilö'] : []), 'Lopeta'];
+  const i = await ch('Tunnistetta ei löydy', [`${id} ei ole rekisterissä eikä luonnoksissa.`], o);
+  if (o[i] === 'Lopeta') throw new Interrupt();
+  return hit && i === 0 ? hit : id;
+}
+
+async function edit(t, id, report) {
+  const dir = DIRS[current].impl; let rec = null;
+  try {
+    id = await pickId(t, dir, id);
+    rec = new Rec(id, reg.get(id), drafts.get(id));
+    if (t.full) await dir.run(t, rec); else await lineEdit(t, rec);
+    t.flush();
+    const was = rec.known, same = was && !rec.fields().some((k) => rec.changed(k)) && !rec.draft;
+    reg.set(id, rec.toReg()); drafts.delete(id);
+    const gone = ['iban', 'tax'].filter((k) => rec.v['why_' + k] && !rec.has(k)).map((k) => k === 'iban' ? 'tilinumero' : 'verokortti');
+    const lines = [same ? `${rec.title()}: mitään ei muutettu.` : `${rec.title()} on ${was ? 'päivitetty rekisteriin' : 'rekisterissä'}.`, ...(gone.length ? [`Palkanmaksua varten puuttuu vielä ${gone.join(' ja ')}.`] : []), 'Kerro agentille, että olet valmis.'];
+    if (t.full) dir.after(t, rec, lines); else lines.forEach((l) => para(t, l));
+    report('saved', id, was);
+  } catch (e) {
+    if (!(e instanceof Interrupt)) throw e;
+    t.flush(); if (vt.b.x) t.w('\n');
+    const d = rec && rec.toDraft(); if (d) drafts.set(id, d);
+    para(t, 'Keskeytetty. Rekisteriin ei tallennettu mitään.');
+    if (d) para(t, 'Luonnos säilyi. Henkilötunnus ja tilinumero eivät jää luonnokseen.');
+    report('stopped', rec ? id : null);
+  }
+}
+async function runTool(t, line, report) {
+  const piped = /[|<]/.test(line), a = (line.split('|').pop().match(/"[^"]*"|[^\s"]+/g) || []).map((x) => x.replace(/^"|"$/g, ''));
+  const has = (n) => a.includes(n), i = a.indexOf('employee'), sub = i < 0 ? '' : a[i + 1], id = a.slice(i + 2).find((x) => !x.startsWith('-')), dir = DIRS[current].impl;
+  if (sub === 'edit') { if (piped || has('--json')) { t.w(NO_TTY + '\n'); report('refused'); } else await edit(t, id, report); return; }
+  if (sub === 'list') { t.w((has('--json') ? J({ employees: [...reg.keys()], drafts: [...drafts.keys()] }) : known().map((x) => `${x}  ${new Rec(x, reg.get(x), drafts.get(x)).status()}`).join('\n') || 'Rekisteri on tyhjä.') + '\n'); return; }
+  if (sub === 'show') {
+    if (!known().includes(id)) { t.w(jsonError('EMPLOYEE_NOT_FOUND', `no employee ${id || ''}`, 'Tarkista tunniste: aggountant employee list.') + '\n'); return; }
+    if (has('--reveal') && (piped || has('--json') || !t.full)) { t.w(jsonError('REVEAL_NEEDS_TERMINAL', '--reveal shows personal data only on a terminal that can erase it again', 'Käyttäjä ajaa komennon itse tavallisessa päätteessä.') + '\n'); report('refused-reveal', id); return; }
+    if (has('--json')) t.w(J(status(id)) + '\n');
+    else {
+      const rec = new Rec(id, reg.get(id), drafts.get(id));
+      if (has('--reveal')) { try { await reveal(t, dir, rec); } catch (e) { if (!(e instanceof Interrupt)) throw e; if (vt.b.x) t.w('\n'); } t.flush(); report('revealed', id); return; }
+      show(t, dir, rec);
+    }
+    report('shown', id); return;
+  }
+  t.w(jsonError('PROTOTYPE_ONLY', 'this prototype has only employee edit, show and list', 'Kopioi komento agentin viestistä.') + '\n');
+}
+
+async function shell(t, first, report) {
+  const hist = [];
+  let line = first || '';
+  const draw = () => { vt.startOfLine(); vt.write('$ ' + line); paint(); };
+  for (;;) {
+    vt.bracketed = t.full; draw();
+    let run = !!first; first = '';
+    while (!run) {
+      const e = await t.raw(); if (t.dead) return;
+      if (e.t === 'char') line += e.c;
+      else if (e.t === 'paste') line += e.s;
+      else if (e.t === 'bs') line = line.slice(0, -1);
+      else if (e.t === 'kill') line = '';
+      else if (e.t === 'up' && hist.length) line = hist[hist.length - 1];
+      else if (e.t === 'int') { t.w('^C\n'); line = ''; }
+      else if (e.t === 'enter') run = true;
+      if (!run) draw();
+    }
+    vt.bracketed = false; t.w('\n');
+    const cmd = line.trim(); line = '';
+    if (cmd) hist.push(cmd);
+    if (cmd === 'history') t.w(hist.map((h, i) => `${String(i + 1).padStart(3)}  ${h}`).join('\n') + '\n');
+    else if (cmd === 'clear') { vt.main = vt.buf(); vt.b = vt.main; }
+    else if (/(^|\|\s*)aggountant\b/.test(cmd)) await runTool(t, cmd, report);
+    else if (cmd) t.w(`${cmd.split(/\s/)[0]}: komentoa ei löydy\n`);
+    if (t.dead) return;
+  }
+}
+
+/* ---- Painting and measuring ---- */
+const BOX = { '─': 'h', '│': 'v', '╭': 'tl', '╮': 'tr', '╰': 'bl', '╯': 'br', '┌': 'tl sq', '└': 'bl sq', '├': 'lt', '┤': 'rt', '▌': 'half' };
+const ROWS = () => innerWidth <= 900 ? 18 : 21;
+let painted = [];
+function size() {
+  const cw = $('probe').getBoundingClientRect().width / 20, v = $('view'), cs = getComputedStyle(v);
+  const cols = Math.floor((v.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) + .5) / cw);
+  return [Math.max(20, $('narrow').checked && innerWidth > 900 ? Math.min(40, cols) : cols), ROWS()];
+}
+function paint() {
+  const b = vt.b, rows = Math.max(vt.rows, b.l.length), el = $('screen');
+  while (el.children.length > rows) el.lastChild.remove();
+  while (el.children.length < rows) { const d = document.createElement('div'); d.className = 'row'; el.append(d); }
+  painted.length = rows;
+  for (let y = 0; y < rows; y++) {
+    const cells = b.l[y] ? b.l[y].c.slice() : []; let html = '', run = '', css = null;
+    const flush = () => { if (run) html += css ? `<span style="${css}">${esc(run)}</span>` : esc(run); run = ''; };
+    const cx = y === b.y && !vt.hide ? Math.min(b.x, vt.cols - 1) : -1;
+    while (cells.length <= cx) cells.push([' ', '']);
+    cells.forEach(([c, k], x) => {
+      const special = c > '℀';
+      if (x === cx || special) {
+        flush(); const box = BOX[c], col = /(?:^|;)color:([^;]+)/.exec(k);
+        html += `<span class="x${box ? ' bx ' + box : ''}${x === cx ? ' cur' : ''}" style="${k}${box && col ? `--c:${col[1]}` : ''}">${esc(c)}</span>`; css = null; return;
+      }
+      if (k !== css) { flush(); css = k; } run += c;
+    });
+    flush();
+    if (painted[y] !== html) { el.children[y].innerHTML = html; painted[y] = html; }
+  }
+  $('view').scrollTop = 1e6;
+}
+
+/* ---- Keyboard: hardware keys, a touch keyboard's input events, paste ---- */
+const kbd = $('kbd'), SENT = '  ';
+let prev = SENT;
+const resetKbd = () => { kbd.value = prev = SENT; kbd.setSelectionRange(2, 2); };
+const live = () => session && !session.readonly;
+const send = (ev) => { $('note').textContent = ''; if (live()) session.t.push(ev); };
+const pasteText = (s) => { $('note').textContent = ''; if (live() && s) session.t.feed(s); };
+kbd.addEventListener('keydown', (e) => {
+  if (e.isComposing) return;
+  const ctrl = e.ctrlKey && !e.metaKey && !e.altKey, k = e.key.toLowerCase();
+  if (ctrl && !e.shiftKey && k === 'c') { if (String(getSelection())) return; e.preventDefault(); send({ t: 'int' }); return; }
+  const ck = { u: 'kill', d: 'eof', o: 'reveal' }[k];
+  if (ctrl && !e.shiftKey && ck) { e.preventDefault(); send({ t: ck }); return; }
+  /* Tab belongs to a running program; at the shell prompt it leaves the terminal */
+  if (e.key === 'Tab') { if (vt.b !== vt.main || session && session.t.onresize) { e.preventDefault(); send({ t: e.shiftKey ? 'backtab' : 'tab' }); } return; }
+  const map = { Enter: 'enter', Backspace: 'bs', Escape: 'esc', ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right' };
+  if (map[e.key] && !e.metaKey && !e.altKey) { e.preventDefault(); send({ t: map[e.key] }); resetKbd(); }
+});
+kbd.addEventListener('input', (e) => {
+  const v = kbd.value; let i = 0;
+  while (i < v.length && i < prev.length && v[i] === prev[i]) i++;
+  for (let n = prev.length - i; n > 0; n--) send({ t: 'bs' });
+  for (const c of v.slice(i)) send(c === '\n' ? { t: 'enter' } : { t: 'char', c });
+  prev = v; if (!e.isComposing) resetKbd();
+});
+kbd.addEventListener('compositionend', () => setTimeout(resetKbd));
+kbd.addEventListener('paste', (e) => { e.preventDefault(); pasteText(e.clipboardData.getData('text')); });
+const fine = matchMedia('(pointer: fine)');
+kbd.addEventListener('focus', () => {
+  $('term').classList.add('focus'); resetKbd();
+  if (!fine.matches) $('term').scrollIntoView({ block: 'start' }); /* leave room for the touch keyboard */
+  requestAnimationFrame(() => { $('view').scrollTop = 1e6; });
+});
+kbd.addEventListener('blur', () => $('term').classList.remove('focus'));
+const focusTerm = () => { if (fine.matches && live()) kbd.focus({ preventScroll: true }); };
+$('view').addEventListener('mouseup', () => { if (!String(getSelection())) focusTerm(); });
+$('keys').addEventListener('mousedown', (e) => e.preventDefault()); /* keep the keyboard open */
+$('keys').addEventListener('click', async (e) => {
+  const k = e.target.dataset.k; if (!k) return;
+  if (k !== 'paste') { send({ t: k }); return; }
+  try { pasteText(await navigator.clipboard.readText()); }
+  catch { $('note').textContent = 'Selain ei anna lukea leikepöytää. Paina päätettä pitkään ja valitse Liitä, tai paina Ctrl-V.'; }
+});
+async function copy(text, btn) {
+  let ok = true;
+  try { await navigator.clipboard.writeText(text); }
+  catch { const a = document.createElement('textarea'); a.value = text; document.body.append(a); a.select(); ok = document.execCommand('copy'); a.remove(); }
+  const was = btn.dataset.l || (btn.dataset.l = btn.textContent); btn.textContent = ok ? 'Kopioitu' : 'Ei onnistu'; setTimeout(() => { btn.textContent = was; }, 1200);
+}
+
+/* ---- Scenes ---- */
+const msg = (who, html) => `<div class="msg${who === 'Sinä' ? ' you' : ''}"><div class="who">${who}</div>${html}</div>`;
+const cmdBox = (c) => `<div class="cmd"><code>${esc(c)}</code><button data-copy="${esc(c)}">Kopioi</button></div>`;
+const out = (cmd, o) => `<pre class="out">$ ${esc(cmd)}\n${esc(o)}</pre>`;
+/* how the agent made the draft: JSON on stdin, so nothing personal is on its command line either */
+const made = (id) => { const d = drafts.get(id); return `<details class="how"><summary>Näin agentti teki luonnoksen</summary>${out(`aggountant --json employee draft ${id} <<'EOF'\n${J({ ...outward(d), ...(d.ask && { ask: d.ask }) })}\nEOF`, J(status(id).draft))}<p>Jos agentti yrittää antaa henkilötunnuksen tai tilinumeron, ohjelma hylkää luonnoksen.</p></details>`; };
+const RUN = 'Avaa pääte kirjanpidon kansiossa, liitä komento ja kerro, kun olet valmis.';
+const M = 'maija-meikalainen', O = 'olli-esimerkki';
+const SCENES = {
+  kaksi: { label: 'Kaksi puuttuu', cmd: editCmd(M), set: () => drafts.set(M, DRAFT.maija),
+    before: () => msg('Agentti', `<p>Tein Maija Meikäläisestä luonnoksen. Siitä puuttuvat henkilötunnus ja tilinumero, jotka kirjoitat itse. ${RUN}</p>${cmdBox(editCmd(M))}`) + made(M) },
+  tyhja: { label: 'Melkein tyhjä luonnos', cmd: editCmd(O), set: () => drafts.set(O, DRAFT.olli),
+    before: () => msg('Agentti', `<p>Olli Esimerkistä tiedän vasta nimen. Loput kysytään päätteessä. ${RUN}</p>${cmdBox(editCmd(O))}`) + made(O) },
+  vaihto: { label: 'Tili vaihtuu', cmd: editCmd(M), set: () => { reg.set(M, REG[M]); drafts.set(M, DRAFT.vaihto); },
+    before: () => msg('Agentti', `<p>Vaihdetaan Maijan tilinumero. Muut tiedot ovat jo rekisterissä. ${RUN}</p>${cmdBox(editCmd(M))}`) + made(M) },
+  vaarin: { label: 'Tuntematon tunniste', cmd: editCmd('maija-meikalinen'), set: () => drafts.set(M, DRAFT.maija),
+    before: () => msg('Sinä', `<p>Kirjoitin komennon käsin.</p>${cmdBox(editCmd('maija-meikalinen'))}`) },
+  ilman: { label: 'Ilman tunnistetta', cmd: editCmd(), set: () => { reg.set(M, REG[M]); drafts.set(O, DRAFT.olli); },
+    before: () => msg('Sinä', `<p>Muokkaan rekisteriä itse, ilman agenttia.</p>${cmdBox(editCmd())}`) },
+  agentti: { label: 'Agentti ajaa itse', readonly: true, bar: 'Agentin komentoajo, ei päätettä', set: () => drafts.set(M, DRAFT.maija),
+    before: () => msg('Sinä', '<p>Lisää Maija Meikäläinen työntekijärekisteriin.</p>') },
+  nayta: { label: 'Näytä peitettynä', cmd: showCmd(M), keep: true,
+    before: () => msg('Agentti', `<p>Voit tarkistaa Maijan tiedot peitettyinä.</p>${cmdBox(showCmd(M))}`) },
+  paljasta: { label: 'Näytä selväkielisenä', cmd: showCmd(M, ' --reveal'), keep: true,
+    before: () => msg('Agentti', `<p>Jos haluat nähdä arvot kokonaan, aja tämä itse. Minulle ohjelma ei näytä niitä.</p>${cmdBox(showCmd(M, ' --reveal'))}`) },
+};
+function after(kind, id, was) {
+  const box = $('after');
+  if (!kind) { box.innerHTML = '<p class="msg waiting">Agentti ei näe päätettä. Se jatkaa, kun kerrot olevasi valmis.</p>'; return; }
+  const js = `aggountant --json employee ${id ? 'show ' + id : 'list'}`, read = () => out(js, J(status(id))), r = id && reg.get(id);
+  box.innerHTML = {
+    saved: () => msg('Sinä', '<p>Valmis.</p>') + msg('Agentti', read() + `<p>${esc(r.name)} on rekisterissä. ${was ? `Tilinumeron loppu on nyt ${r.iban ? r.iban.slice(-2) : 'tyhjä'}.` : r.pay === 'travel' ? 'Matkakorvaukset voi nyt ilmoittaa.' : r.why_iban || r.why_tax ? 'Palkkaa ei voi vielä maksaa, muistutan puuttuvista tiedoista.' : 'Kaikki palkanmaksuun tarvittava on annettu.'}</p>`),
+    stopped: () => msg('Sinä', '<p>Keskeytin.</p>') + msg('Agentti', read() + `<p>${r ? 'Rekisterin tiedot ovat ennallaan.' : 'Rekisteriin ei mennyt mitään.'}${id && drafts.has(id) ? ' Luonnos on tallessa, joten sama komento jatkaa siitä.' : ''}</p>`),
+    refused: () => msg('Agentti', `<p>Tämän komennon ajat sinä, koska siinä kysytään henkilötunnus ja tilinumero. Muut tiedot ovat jo luonnoksessa. ${RUN}</p>${cmdBox(editCmd(M))}`),
+    shown: () => msg('Agentti', read() + '<p>Näen samat peitetyt tiedot kuin sinä.</p>'),
+    revealed: () => msg('Agentti', '<p>En näe, mitä päätteessäsi näkyi. Ovatko tiedot oikein?</p>'),
+    'refused-reveal': () => msg('Agentti', '<p>Arvoja ei näytetty, koska tämä pääte ei voi pyyhkiä niitä jälkikäteen.</p>'),
+  }[kind]();
+}
+
+const wanted = new URLSearchParams(location.search).get('s');
+let scene = SCENES[wanted] ? wanted : 'kaksi';
+function mount(i) {
+  const s = SCENES[scene];
+  if (session) session.t.dead = true;
+  if (!s.keep) { reg = new Map(); drafts = new Map(); s.set(); } else if (!reg.has(M)) { reg.set(M, REG[M]); drafts.delete(M); }
+  document.querySelectorAll('#scen button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.s === scene)));
+  const on = $('scen').querySelector('[aria-pressed=true]'); $('scen').scrollLeft = on.offsetLeft - 12;
+  $('dir').innerHTML = DIRS[i].text.map((x) => `<p>${x}</p>`).join('');
+  $('before').innerHTML = s.before();
+  $('bar').textContent = s.bar || 'Oma pääte';
+  $('term').classList.toggle('narrow', $('narrow').checked);
+  $('term').dataset.bg = $('bg').value;
+  $('keys').style.display = s.readonly ? 'none' : '';
+  $('note').textContent = ''; painted = [];
+  const [c, r] = size(); vt = new VT(c, r);
+  $('view').style.height = `${r * 20 + 20}px`;
+  const t = new Tty(vt, $('cap').value, $('colour').value, $('bg').value), me = session = { t, readonly: !!s.readonly };
+  const report = (...a) => { if (session === me) after(...a); };
+  after();
+  if (s.readonly) { t.w('$ ' + editCmd(M) + '\n' + NO_TTY + '\n[exit 1]\n'); after('refused'); }
+  else shell(t, s.cmd, report);
+}
+let lastWidth = innerWidth;
+addEventListener('resize', () => {
+  if (!vt || innerWidth === lastWidth) return; /* a touch keyboard changes only the height */
+  lastWidth = innerWidth; const [c, r] = size(); vt.resize(c, r); $('view').style.height = `${r * 20 + 20}px`; painted = [];
+  if (session.t.onresize) session.t.onresize(); paint();
+});
+
+$('scen').innerHTML = Object.entries(SCENES).map(([k, s]) => `<button data-s="${k}">${s.label}</button>`).join('');
+$('scen').addEventListener('click', (e) => {
+  const k = e.target.dataset.s; if (!k) return; scene = k;
+  const u = new URL(location); u.searchParams.set('s', k); history.replaceState(null, '', u);
+  mount(current); focusTerm();
+});
+const VALUES = [
+  ['Tunnus, oikea', '140285-9120'], ['Tunnus, välejä ja pieniä kirjaimia', ' 230501a 947n '], ['Tunnus, uusi välimerkki', '010594Y9032'], ['Tunnus, väärä tarkistusmerkki', '140285-9121'],
+  ['Tili, oikea', 'FI6099999900012345'], ['Tili, välejä ja pieniä kirjaimia', 'fi60 9999 9900 0123 45'], ['Tili, ulkomainen', 'EE74 9999 9900 1234 5689'], ['Tili, väärä tarkistusnumero', 'FI6199999900012345'],
+];
+$('vals').innerHTML = VALUES.map(([l, v]) => `<div class="val"><span>${l}</span><code>${v}</code><button data-paste="${v}" aria-label="Liitä päätteeseen: ${l}">Liitä</button><button data-copy="${v}" aria-label="Kopioi: ${l}">Kopioi</button></div>`).join('');
+document.addEventListener('click', (e) => {
+  const d = e.target.dataset || {};
+  if (d.copy !== undefined) copy(d.copy, e.target);
+  if (d.paste !== undefined) { pasteText(d.paste); focusTerm(); }
+});
+for (const id of ['cap', 'colour', 'bg', 'narrow']) $(id).addEventListener('change', () => mount(current));
+
+/* ---- Picker (PICKER.md) ---- */
+const variants = DIRS;
+const picker = document.querySelector('.proto-picker');
+const highlight = picker.querySelector('.proto-picker-highlight');
+const items = [...picker.querySelectorAll('.proto-picker-item:not(.proto-picker-replay)')];
+const replay = picker.querySelector('.proto-picker-replay');
+let current = 0;
+
+function moveHighlight() {
+  const el = items[current];
+  highlight.style.width = el.offsetWidth + 'px';
+  highlight.style.transform = `translateX(${el.offsetLeft}px)`;
+}
+
+function setActive(i) {
+  if (i < 0 || i >= variants.length) return;
+  current = i;
+  items.forEach((el, j) => {
+    el.toggleAttribute('data-active', j === i);
+    if (j === i) el.setAttribute('aria-current', 'true');
+    else el.removeAttribute('aria-current');
+  });
+  moveHighlight();
+  const url = new URL(location);
+  url.searchParams.set('v', i + 1);
+  history.replaceState(null, '', url);
+  mount(i);
+}
+
+items.forEach((el, i) => el.addEventListener('click', () => setActive(i)));
+replay?.addEventListener('click', () => mount(current));
+window.addEventListener('resize', moveHighlight);
+
+document.addEventListener('keydown', (e) => {
+  if (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || e.target.isContentEditable) return;
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  const num = parseInt(e.key, 10);
+  if (num >= 1 && num <= variants.length) setActive(num - 1);
+  else if (e.key === 'ArrowRight') setActive((current + 1) % variants.length);
+  else if (e.key === 'ArrowLeft') setActive((current - 1 + variants.length) % variants.length);
+  else if (e.key === 'r' || e.key === 'R') mount(current);
+});
+
+setActive((parseInt(new URLSearchParams(location.search).get('v'), 10) || 1) - 1);
+// Enable the slide only after first paint, so load doesn't animate.
+requestAnimationFrame(() => requestAnimationFrame(() => picker.setAttribute('data-ready', '')));
+</script>
+</body>
+</html>
