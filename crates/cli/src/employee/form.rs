@@ -520,6 +520,7 @@ impl Form {
             employee_id: self.id.clone(),
             confirmed_by: self.value(ConfirmedBy).trim().into(),
             change: FactChange::Assert(FactEntry {
+                workplace_municipality: None,
                 valid_from,
                 valid_to: None,
                 body,
