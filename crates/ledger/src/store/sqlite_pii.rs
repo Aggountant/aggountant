@@ -145,8 +145,11 @@ impl SqlitePiiStore {
             std::fs::create_dir_all(parent).map_err(|e| LedgerError::Store(e.to_string()))?;
         }
         #[cfg(unix)]
-        restrict_permissions(path)
-            .map_err(|e| LedgerError::Store(format!("PII database permissions: {e}")))?;
+        restrict_permissions(path).map_err(|e| {
+            LedgerError::Store(format!(
+                "could not set owner-only permissions (0600) on the employee register: {e}; use a local filesystem that supports Unix modes and check file ownership"
+            ))
+        })?;
         let mut conn = Connection::open(path)?;
         // Install the busy handler FIRST, before any lock-contending pragma (WAL
         // setup can contend), so concurrent opens wait rather than fail with an
@@ -245,11 +248,17 @@ fn restrict_permissions(path: &Path) -> std::io::Result<()> {
         Err(e) => return Err(e),
     }
     let private = |p: &Path| {
-        if fs::metadata(p)?.permissions().mode() & 0o777 == 0o600 {
-            Ok(())
-        } else {
-            fs::set_permissions(p, fs::Permissions::from_mode(0o600))
+        let is_private = || fs::metadata(p).map(|m| m.permissions().mode() & 0o777 == 0o600);
+        if !is_private()? {
+            fs::set_permissions(p, fs::Permissions::from_mode(0o600))?;
+            if !is_private()? {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "file mode did not change",
+                ));
+            }
         }
+        Ok(())
     };
     private(path)?;
     for suffix in ["-wal", "-shm", "-journal"] {

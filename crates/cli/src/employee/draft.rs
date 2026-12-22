@@ -77,9 +77,13 @@ fn dash(c: char) -> bool {
     matches!(c, '-' | '\u{2010}'..='\u{2015}' | '\u{2212}')
 }
 
+fn grouping_separator(c: char) -> bool {
+    c.is_whitespace() || matches!(c, '.' | '_')
+}
+
 fn compact(text: &str, iban: bool) -> String {
     text.chars()
-        .filter(|c| !c.is_whitespace() && *c != '.' && !(iban && dash(*c)))
+        .filter(|c| !grouping_separator(*c) && !(iban && dash(*c)))
         .map(|c| if dash(c) { '-' } else { c.to_ascii_uppercase() })
         .collect()
 }
@@ -92,7 +96,9 @@ fn has_hetu(text: &str) -> bool {
 }
 
 fn has_hetu_with_space(text: &str) -> bool {
-    let words = text.split_whitespace();
+    let words = text
+        .split(|c: char| c.is_whitespace() || c == '_')
+        .filter(|word| !word.is_empty());
     words.clone().zip(words.skip(1)).any(|(date, serial)| {
         date.len() == 6
             && date.bytes().all(|c| c.is_ascii_digit())
@@ -138,7 +144,7 @@ fn has_iban_at_word(text: &str) -> bool {
             if account.len() >= 6 && Iban::new(account.as_str()).is_ok() {
                 return true;
             }
-            if !(c.is_whitespace() || c == '.' || dash(c)) {
+            if !(grouping_separator(c) || dash(c)) {
                 break;
             }
         }

@@ -89,12 +89,13 @@ kulkevat päätteen kautta, eikä hyväksy `--json`-valitsinta. Sama tarkistus
 agentin keskusteluun tai sen keräämään tulosteeseen. Se ei suojaa sinun
 käyttäjätunnuksellasi ajettavalta ohjelmalta, eikä rekisteriä ole salattu.
 
-`employee list` peittää vanhan tunnisteen, jos siinä on kelvollinen
-henkilötunnus tai IBAN. Löydät tiedot ajamalla `employee edit` ilman
-tunnistetta päätteessä, jota ei jaeta tai tallenneta: valitsin näyttää
-vanhan tunnisteen. Älä kopioi sitä agentin keskusteluun. `employee add`
-on edelleen käytettävissä automaation JSON-syötteelle. Palkanlaskenta
-ei etene ilman tilinumeroa ja verokorttia.
+`employee list` peittää vanhoissa tunnisteissa tunnistamansa henkilötunnukset
+ja IBANit. Löydät tiedot ajamalla `employee edit` ilman tunnistetta päätteessä,
+jota ei jaeta tai tallenneta: valitsin näyttää vanhan tunnisteen. Palkanlaskenta
+käyttää ajoissa ja tositteissa edelleen alkuperäistä tunnistetta. Älä kopioi
+arkaluonteista tunnistetta tai sitä sisältäviä tietoja agentin keskusteluun.
+`employee add` on edelleen käytettävissä automaation JSON-syötteelle.
+Palkanlaskenta ei etene ilman tilinumeroa ja verokorttia.
 </details>
 
 ## Näin teet ilmoituksen

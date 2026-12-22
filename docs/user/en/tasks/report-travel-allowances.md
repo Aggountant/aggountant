@@ -83,15 +83,17 @@ without a network connection.
 
 `aggountant employee show maija` masks the identity code and IBAN, including
 in JSON. `--reveal` needs terminal input and output and does not accept
-`--json`. The same check on `employee edit` helps keep the values out of the
-agent's conversation and captured output by accident. It does not protect
-against a program running as you, and the register is not encrypted.
+`--json`. Both commands check for a terminal to reduce accidental exposure
+in agent conversations or captured output. This does not block programs
+running as you, and the register is not encrypted.
 
-`employee list` masks an old id if it contains a valid identity code or IBAN.
+`employee list` masks recognised identity codes and IBANs in old ids.
 To find that record yourself, run `employee edit` without an id on an
-unshared, unrecorded terminal; the picker displays the old id. Do not copy it
-into the agent conversation. `employee add` still accepts JSON on stdin for
-automation. Payroll cannot proceed without an IBAN and tax card.
+unshared, unrecorded terminal; the picker displays the old id. Payroll still
+uses the original id in its run and voucher records. Do not copy a sensitive
+id or those unmasked records into the agent conversation.
+`employee add` still accepts JSON on stdin for automation. Payroll cannot
+proceed without an IBAN and tax card.
 </details>
 
 ## Make a report
