@@ -1546,19 +1546,15 @@ mod workflow_guard_tests {
             ("run-payroll", engine.resolve_errors(id, "e1").unwrap_err()),
             (
                 "run-payroll",
-                engine
-                    .answer_run_payroll(id, "approve", &broker)
-                    .unwrap_err(),
+                engine.answer_run_payroll(id, "approve", None).unwrap_err(),
             ),
             (
                 "run-payroll",
-                engine
-                    .handle_payment_failure(id, "e1", &broker)
-                    .unwrap_err(),
+                engine.handle_payment_failure(id, "e1", None).unwrap_err(),
             ),
             (
                 "run-payroll",
-                engine.resume_run_payroll(id, &broker).unwrap_err(),
+                engine.resume_run_payroll(id, None).unwrap_err(),
             ),
         ];
         for (workflow, err) in refusals {

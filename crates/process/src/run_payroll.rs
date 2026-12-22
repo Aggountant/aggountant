@@ -44,8 +44,8 @@ use sha2::{Digest, Sha256};
 
 use aggountant_broker::{Broker, Envelope, RemoteOutcome, SVC_PANKKI_MAKSU, SVC_TULOREKISTERI};
 use aggountant_domain::{
-    build_payroll_voucher, compute_payslip, erillisilmoitus, palkkatietoilmoitus, validate_hetu,
-    EmployeeIntent, PayrollIntent, Payslip, PolicySet, TulorekisteriReport,
+    build_payroll_voucher, compute_payslip, erillisilmoitus, palkkatietoilmoitus, resolve_rates,
+    validate_hetu, EmployeeIntent, PayrollIntent, Payslip, PolicySet, TulorekisteriReport,
 };
 use aggountant_ledger::{EmployeeState, Ledger, SealRequest};
 use aggountant_model::{Date, Money, PeriodId};
@@ -57,13 +57,14 @@ const GATE_APPROVE_RUN: &str = "ApproveRun";
 const EFFECT_ERILLISILMOITUS: &str = "erillisilmoitus";
 const ACTOR: &str = "process:run-payroll";
 
-/// Per-employee effect-key prefixes.
-#[cfg(not(test))]
-use aggountant_domain::resolve_rates;
-#[cfg(test)]
-use tests::resolve_rates;
 #[cfg(test)]
 mod tests;
+
+fn dispatch_disabled() -> ProcessError {
+    ProcessError::PayrollRates(aggountant_domain::DomainError::PayrollRates(
+        "legacy payroll dispatch is disabled; inspect `run show` and reconcile any attempted effects before recording, paying or filing outside this run".into(),
+    ))
+}
 
 fn k_compute(id: &str) -> String {
     format!("compute:{id}")
@@ -104,7 +105,7 @@ impl PayrollState {
             .ok()
             .filter(|rates| rates.rates_version == self.rates_version);
         rates.ok_or_else(|| ProcessError::PayrollRates(aggountant_domain::DomainError::PayrollRates(format!(
-            "legacy payroll rate version {} is not confirmed for {date}; inspect the run and reconcile any attempted effects before replacing it",
+            "legacy payroll rate version {} is not confirmed for {date}; this run cannot drive further effects. Inspect `run show` and reconcile any attempted postings, payments or filings before replacing it",
             self.rates_version
         ))))
     }
@@ -454,7 +455,7 @@ impl ProcessEngine {
         &self,
         run_id: &str,
         answer: &str,
-        broker: &Broker,
+        broker: Option<&Broker>,
     ) -> Result<RunView, ProcessError> {
         let _lease = self.acquire_lease(run_id)?;
         let journal = self.open_journal(run_id)?;
@@ -464,10 +465,10 @@ impl ProcessEngine {
         let gate = f.gate(GATE_APPROVE_RUN).ok_or_else(|| {
             ProcessError::GateNotOpen(format!("ApproveRun is not open on run {run_id}"))
         })?;
-        if gate.answered.is_some() {
-            return Err(ProcessError::GateNotOpen(
-                "ApproveRun already answered".into(),
-            ));
+        if let Some(answer) = &gate.answered {
+            return Err(ProcessError::GateNotOpen(format!(
+                "ApproveRun already answered ({answer}); this does not undo earlier effects. Inspect `run show` and reconcile any attempted postings, payments or filings"
+            )));
         }
         if answer != "approve" && answer != "reject" {
             return Err(ProcessError::InvalidAnswer(format!(
@@ -475,9 +476,10 @@ impl ProcessEngine {
             )));
         }
 
-        let mut state = self.read_payroll_state(run_id)?;
-        if answer == "approve" {
+        let approved = if answer == "approve" {
+            let state = self.read_payroll_state(run_id)?;
             state.confirmed_rates()?;
+            let broker = broker.ok_or_else(dispatch_disabled)?;
             let recomputed = batch_hash(&state);
             if recomputed != gate.snapshot_hash {
                 return Err(ProcessError::JournalCorrupt(format!(
@@ -485,14 +487,16 @@ impl ProcessEngine {
                     gate.snapshot_hash
                 )));
             }
-        }
-
+            Some((state, broker))
+        } else {
+            None
+        };
         journal.append(EventPayload::GateAnswered {
             gate_id: GATE_APPROVE_RUN.to_string(),
             answer: answer.to_string(),
         })?;
 
-        if answer == "approve" {
+        if let Some((mut state, broker)) = approved {
             // Drive every employee's chain. A parked (Unknown) effect leaves that
             // employee NeedsAttention but never blocks the next employee.
             let ids: Vec<String> = state
@@ -517,7 +521,7 @@ impl ProcessEngine {
         &self,
         run_id: &str,
         employee_id: &str,
-        broker: &Broker,
+        broker: Option<&Broker>,
     ) -> Result<RunView, ProcessError> {
         let _lease = self.acquire_lease(run_id)?;
         let journal = self.open_journal(run_id)?;
@@ -548,6 +552,7 @@ impl ProcessEngine {
 
         let mut state = self.read_payroll_state(run_id)?;
         state.confirmed_rates()?;
+        let broker = broker.ok_or_else(dispatch_disabled)?;
         self.drive_employee(&journal, run_id, employee_id, &mut state, broker)?;
         self.maybe_run_erillisilmoitus(&journal, run_id, &state, broker)?;
 
@@ -563,7 +568,7 @@ impl ProcessEngine {
     pub fn resume_run_payroll(
         &self,
         run_id: &str,
-        broker: &Broker,
+        broker: Option<&Broker>,
     ) -> Result<RunView, ProcessError> {
         let _lease = self.acquire_lease(run_id)?;
         let journal = self.open_journal(run_id)?;
@@ -586,6 +591,7 @@ impl ProcessEngine {
                     return Ok(f.to_view());
                 }
                 state.confirmed_rates()?;
+                let broker = broker.ok_or_else(dispatch_disabled)?;
                 let ids: Vec<String> = state
                     .employees
                     .iter()

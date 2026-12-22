@@ -2202,8 +2202,8 @@ fn run(cli: &Cli) -> Result<Value, CliError> {
                     Ok(serde_json::to_value(view).expect("run view serializes"))
                 }
                 RunPayrollCmd::ApproveRun { run_id, answer } => {
-                    let broker = build_broker(&home)?;
-                    let view = engine.answer_run_payroll(run_id, answer, &broker)?;
+                    // A legacy rejection is local; retired approvals cannot dispatch.
+                    let view = engine.answer_run_payroll(run_id, answer, None)?;
                     Ok(serde_json::to_value(view).expect("run view serializes"))
                 }
                 RunPayrollCmd::ResolveErrors { run_id, employee } => {
@@ -2211,13 +2211,11 @@ fn run(cli: &Cli) -> Result<Value, CliError> {
                     Ok(serde_json::to_value(view).expect("run view serializes"))
                 }
                 RunPayrollCmd::HandlePaymentFailure { run_id, employee } => {
-                    let broker = build_broker(&home)?;
-                    let view = engine.handle_payment_failure(run_id, employee, &broker)?;
+                    let view = engine.handle_payment_failure(run_id, employee, None)?;
                     Ok(serde_json::to_value(view).expect("run view serializes"))
                 }
                 RunPayrollCmd::Resume { run_id } => {
-                    let broker = build_broker(&home)?;
-                    let view = engine.resume_run_payroll(run_id, &broker)?;
+                    let view = engine.resume_run_payroll(run_id, None)?;
                     Ok(serde_json::to_value(view).expect("run view serializes"))
                 }
             }

@@ -1,465 +1,175 @@
-//! RF4 `run-payroll` Run tests — the **M4 gate**: partial-failure ergonomics at
-//! scale. Many employees run through one Run; one employee's payment times out while
-//! the rest succeed, the Run parks `NeedsAttention` on exactly that employee, and a
-//! deliberate `handle_payment_failure` recovers it (no double payment). Also covers
-//! the HETU-preflight → `resolve_errors` path and the PII-isolation invariant (no
-//! HETU/IBAN in the process store).
+//! Exercise persisted legacy runs without substituting a resolver unavailable in production.
 
-use serde_json::{json, Value};
-
-use aggountant_broker::{
-    Broker, PankkiMaksuAdapter, RawResponse, Registry, ScriptedTransport, Transport,
-    TransportError, TulorekisteriAdapter, Vault, SVC_PANKKI_MAKSU, SVC_TULOREKISTERI,
-};
-use aggountant_domain::{DomainError, PayrollIntent, PolicySet, ResolvedRates, TaxCard};
-use aggountant_ledger::{EmployeeState, Ledger};
-use aggountant_model::Date;
+use aggountant_domain::{compute_payslip, EmployeeIntent, ResolvedRates, TaxCard};
 use rust_decimal::Decimal;
+use serde_json::json;
 
-use crate::{EffectStatus, ProcessEngine, RunStatus};
+use super::*;
+use crate::RunStatus;
 
-// Synthetic rates only for exercising the legacy persisted-run lifecycle. None enter production.
-pub(super) fn resolve_rates(date: Date) -> Result<ResolvedRates, DomainError> {
-    assert_eq!(date.year(), 2026);
-    Ok(ResolvedRates {
-        rates_version: "test-only".into(),
-        tyel_employee_pct: Decimal::new(715, 2),
-        tyel_employer_pct: Decimal::new(1738, 2),
-        sava_employer_pct: Decimal::new(153, 2),
-        unemployment_employee_pct: Decimal::new(59, 2),
-        unemployment_employer_pct: Decimal::new(20, 2),
-    })
-}
-
-type Steps = Vec<Result<RawResponse, TransportError>>;
-
-fn ok(status: u16, body: Value) -> Result<RawResponse, TransportError> {
-    Ok(RawResponse::new(status, body))
-}
-
-/// A valid test HETU (mod-31 checksum ok).
-const HETU_OK: &str = "131052-308T";
-
-fn employee(id: &str) -> EmployeeState {
-    EmployeeState {
-        employee_id: id.into(),
-        name: format!("Test {id}"),
-        hetu: HETU_OK.into(),
-        iban: "FI2112345600000785".into(),
-        tax_card: TaxCard {
-            withholding_pct: "20.00".into(),
-        },
-    }
-}
-
-/// Init a home with `n` employees (emp-1..emp-n), all with valid master data.
-fn home_with_employees(n: usize) -> tempfile::TempDir {
-    let home = tempfile::tempdir().unwrap();
-    let ledger = Ledger::init(home.path()).unwrap();
-    for i in 1..=n {
-        ledger
-            .upsert_employee(&employee(&format!("emp-{i}")))
+fn legacy_batch(engine: &ProcessEngine) -> String {
+    let run_id = new_run_id_with("rp");
+    let run_dir = engine.run_dir(&run_id);
+    fs::create_dir_all(&run_dir).unwrap();
+    let journal = Journal::new(&run_dir);
+    let policy_set = PolicySet::default().id;
+    journal
+        .append(EventPayload::RunStarted {
+            workflow: "run-payroll".into(),
+            workflow_version: crate::payroll_workflow_version(),
+            git_commit: crate::git_commit(),
+            policy_set: policy_set.clone(),
+            period: "2026-Q1".into(),
+        })
+        .unwrap();
+    let line: EmployeeIntent = serde_json::from_value(json!({
+        "employee_id":"e-1", "gross":{"amount":"3000.00","currency":"EUR"}, "tulolaji":"201"
+    }))
+    .unwrap();
+    let rates = ResolvedRates {
+        rates_version: "retired-test-edition".into(),
+        tyel_employee_pct: Decimal::new(700, 2),
+        tyel_employer_pct: Decimal::new(1700, 2),
+        sava_employer_pct: Decimal::ONE,
+        unemployment_employee_pct: Decimal::ONE,
+        unemployment_employer_pct: Decimal::ONE,
+    };
+    let state = PayrollState {
+        payment_date: "2026-02-27".into(),
+        posting_date: "2026-02-27".into(),
+        period: "2026-Q1".into(),
+        policy_set,
+        rates_version: rates.rates_version.clone(),
+        employees: vec![EmployeePlan {
+            employee_id: "e-1".into(),
+            tulolaji: "201".into(),
+            payslip: compute_payslip(
+                &line,
+                &TaxCard {
+                    withholding_pct: "20".into(),
+                },
+                &rates,
+            )
+            .unwrap(),
+            pay_sent_hash: "synthetic-pay".into(),
+            report_sent_hash: "synthetic-report".into(),
+            report_deadline: "2026-03-04".into(),
+        }],
+        erillisilmoitus: Some(Erillisilmoitus {
+            month: "2026-02".into(),
+            total_employer_tyel: "510.00".into(),
+            total_employer_sava: "30.00".into(),
+            total_employer_unemployment: "30.00".into(),
+            total_withholding: "600.00".into(),
+            sent_hash: "synthetic-monthly-report".into(),
+        }),
+    };
+    engine.write_payroll_state(&run_id, &state).unwrap();
+    for (effect_key, effect_type) in [
+        (k_compute("e-1"), "Compute"),
+        (k_record("e-1"), "RecordVoucher"),
+        (k_pay("e-1"), "ExchangeAdapter(pankki-maksu)"),
+        (
+            k_report("e-1"),
+            "ExchangeAdapter(tulorekisteri:palkkatietoilmoitus)",
+        ),
+        (
+            EFFECT_ERILLISILMOITUS.into(),
+            "ExchangeAdapter(tulorekisteri:erillisilmoitus)",
+        ),
+    ] {
+        journal
+            .append(EventPayload::EffectPlanned {
+                effect_key,
+                effect_type: effect_type.into(),
+            })
             .unwrap();
     }
-    home
-}
-
-fn broker_with(home: &std::path::Path, pankki: Steps, tulorekisteri: Steps) -> Broker {
-    let mut vault = Vault::new();
-    for s in [SVC_PANKKI_MAKSU, SVC_TULOREKISTERI] {
-        vault.set(s, "secret");
-    }
-    let mut reg = Registry::new();
-    reg.register(Box::new(PankkiMaksuAdapter::new(
-        Box::new(ScriptedTransport::new(pankki)) as Box<dyn Transport>,
-    )));
-    reg.register(Box::new(TulorekisteriAdapter::new(
-        Box::new(ScriptedTransport::new(tulorekisteri)) as Box<dyn Transport>,
-    )));
-    Broker::new(home, vault, reg)
-}
-
-fn intent(ids: &[&str]) -> PayrollIntent {
-    intent_dated(ids, "2026-02-27")
-}
-
-fn intent_dated(ids: &[&str], payment_date: &str) -> PayrollIntent {
-    let employees: Vec<Value> = ids
-        .iter()
-        .map(|id| json!({"employee_id": id, "gross": {"amount": "3000.00", "currency": "EUR"}, "tulolaji": "201"}))
-        .collect();
-    serde_json::from_value(json!({
-        "payment_date": payment_date,
-        "employees": employees,
-    }))
-    .unwrap()
-}
-
-fn effect(run: &crate::RunView, key: &str) -> EffectStatus {
-    run.effects
-        .iter()
-        .find(|e| e.key == key)
-        .unwrap_or_else(|| panic!("no effect {key}"))
-        .status
+    journal
+        .append(EventPayload::EffectSucceeded {
+            effect_key: k_compute("e-1"),
+            note: "legacy computation".into(),
+        })
+        .unwrap();
+    journal
+        .append(EventPayload::GateOpened {
+            gate_id: GATE_APPROVE_RUN.into(),
+            gate_kind: GATE_APPROVE_RUN.into(),
+            snapshot_hash: batch_hash(&state),
+        })
+        .unwrap();
+    run_id
 }
 
 #[test]
-fn a_bound_legacy_batch_cannot_approve_or_resume_with_retired_rates() {
-    use super::{batch_hash, EventPayload, GATE_APPROVE_RUN};
-
-    let home = home_with_employees(0);
+fn a_bound_legacy_batch_can_only_be_rejected() {
+    let home = tempfile::tempdir().unwrap();
     let engine = ProcessEngine::open(home.path());
-    let intent = intent(&["emp-1"]);
-    let run_id = engine
-        .start_run_payroll(&intent, &PolicySet::default())
-        .unwrap()
-        .run_id;
-    let ledger = Ledger::open(home.path()).unwrap();
-    ledger.upsert_employee(&employee("emp-1")).unwrap();
+    let run_id = legacy_batch(&engine);
     let journal = engine.open_journal(&run_id).unwrap();
-    let mut state = engine.read_payroll_state(&run_id).unwrap();
-    let mut retired = resolve_rates(intent.payment_date).unwrap();
-    retired.rates_version = "retired-test-edition".into();
-    state.rates_version = retired.rates_version.clone();
-    engine
-        .run_compute(
-            &journal,
-            "emp-1",
-            &intent.employees[0],
-            &retired,
-            &ledger,
-            &mut state,
-        )
-        .unwrap();
-    engine.write_payroll_state(&run_id, &state).unwrap();
-    engine
-        .finalize_batch_if_ready(&journal, &run_id, &mut state)
-        .unwrap();
-    let broker = broker_with(home.path(), vec![], vec![]);
-
-    let events = journal.read_all().unwrap();
-    let folded = super::fold(&run_id, &events).unwrap();
+    let count = journal.read_all().unwrap().len();
     assert_eq!(
-        folded.gate(GATE_APPROVE_RUN).unwrap().snapshot_hash,
-        batch_hash(&state)
+        engine.show(&run_id).unwrap().status,
+        RunStatus::AwaitingGate
     );
     assert_eq!(
         engine
-            .answer_run_payroll(&run_id, "approve", &broker)
+            .answer_run_payroll(&run_id, "approve", None)
             .unwrap_err()
             .error_code(),
         "PAYROLL_RATES"
     );
-    assert_eq!(journal.read_all().unwrap().len(), events.len());
+    assert_eq!(journal.read_all().unwrap().len(), count);
+    assert_eq!(
+        engine
+            .answer_run_payroll(&run_id, "reject", None)
+            .unwrap()
+            .status,
+        RunStatus::Rejected
+    );
+    assert_eq!(journal.read_all().unwrap().len(), count + 1);
+    assert!(!home.path().join("fiscal.sqlite").exists());
+}
 
-    // Simulate that the earlier build already recorded approval before it stopped.
+#[test]
+fn an_approved_legacy_batch_is_not_replayed_or_mislabeled_as_rejected() {
+    let home = tempfile::tempdir().unwrap();
+    let engine = ProcessEngine::open(home.path());
+    let run_id = legacy_batch(&engine);
+    let journal = engine.open_journal(&run_id).unwrap();
     journal
         .append(EventPayload::GateAnswered {
             gate_id: GATE_APPROVE_RUN.into(),
             answer: "approve".into(),
         })
         .unwrap();
+    journal
+        .append(EventPayload::EffectRejected {
+            effect_key: k_pay("e-1"),
+            error_code: "OUTCOME_UNKNOWN".into(),
+        })
+        .unwrap();
     let count = journal.read_all().unwrap().len();
-    assert_eq!(
+    for error in [
+        engine.resume_run_payroll(&run_id, None).unwrap_err(),
         engine
-            .resume_run_payroll(&run_id, &broker)
-            .unwrap_err()
-            .error_code(),
-        "PAYROLL_RATES"
-    );
+            .handle_payment_failure(&run_id, "e-1", None)
+            .unwrap_err(),
+    ] {
+        assert_eq!(error.error_code(), "PAYROLL_RATES");
+        assert!(error
+            .to_string()
+            .contains("reconcile any attempted postings, payments or filings"));
+    }
+    let error = engine
+        .answer_run_payroll(&run_id, "reject", None)
+        .unwrap_err();
+    assert_eq!(error.error_code(), "GATE_NOT_OPEN");
+    assert!(error.to_string().contains("already answered (approve)"));
     assert_eq!(
-        engine
-            .handle_payment_failure(&run_id, "emp-1", &broker)
-            .unwrap_err()
-            .error_code(),
-        "PAYROLL_RATES"
+        engine.show(&run_id).unwrap().status,
+        RunStatus::NeedsAttention
     );
     assert_eq!(journal.read_all().unwrap().len(), count);
-    assert_eq!(ledger.verify().unwrap().voucher_count, 0);
-}
-
-// --- Happy path at scale ----------------------------------------------------
-
-#[test]
-fn happy_path_pays_reports_and_files_the_monthly_report() {
-    let home = home_with_employees(3);
-    let engine = ProcessEngine::open(home.path());
-    // 3 payments + 3 palkkatieto + 1 erillisilmoitus, all 200.
-    let broker = broker_with(
-        home.path(),
-        vec![
-            ok(200, json!({"receipt": "P1"})),
-            ok(200, json!({"receipt": "P2"})),
-            ok(200, json!({"receipt": "P3"})),
-        ],
-        vec![
-            ok(200, json!({"receipt": "R1"})),
-            ok(200, json!({"receipt": "R2"})),
-            ok(200, json!({"receipt": "R3"})),
-            ok(200, json!({"receipt": "ERIL"})),
-        ],
-    );
-
-    let start = engine
-        .start_run_payroll(&intent(&["emp-1", "emp-2", "emp-3"]), &PolicySet::default())
-        .unwrap();
-    assert_eq!(start.status, RunStatus::AwaitingGate);
-    assert_eq!(start.gates[0].gate_id, "ApproveRun");
-    let run_id = start.run_id.clone();
-
-    let done = engine
-        .answer_run_payroll(&run_id, "approve", &broker)
-        .unwrap();
-    assert_eq!(done.status, RunStatus::Completed);
-    assert_eq!(effect(&done, "erillisilmoitus"), EffectStatus::Succeeded);
-
-    // Three payroll vouchers sealed, the chain verifies, YTD accumulated.
-    let ledger = Ledger::open(home.path()).unwrap();
-    assert_eq!(ledger.verify().unwrap().voucher_count, 3);
-    // YTD is year-scoped to the payment date's tax year (2026 here).
-    assert_eq!(
-        ledger.ytd_gross("emp-1", 2026).unwrap().amount_str(),
-        "3000.00"
-    );
-}
-
-// --- Year boundary: YTD lands in the payment date's tax year ----------------
-
-#[test]
-fn ytd_is_attributed_to_the_payment_dates_tax_year() {
-    // A run paid on the last day of 2026 must accumulate into tax year 2026 — not
-    // 2027 (the following year) and not any prior year. This locks in the process-layer
-    // `PeriodId::containing(payment_date).year()` derivation across a year boundary.
-    let home = home_with_employees(1);
-    let engine = ProcessEngine::open(home.path());
-    let broker = broker_with(
-        home.path(),
-        vec![ok(200, json!({"receipt": "P1"}))],
-        vec![
-            ok(200, json!({"receipt": "R1"})),
-            ok(200, json!({"receipt": "ERIL"})),
-        ],
-    );
-    let run_id = engine
-        .start_run_payroll(
-            &intent_dated(&["emp-1"], "2026-12-31"),
-            &PolicySet::default(),
-        )
-        .unwrap()
-        .run_id;
-    let done = engine
-        .answer_run_payroll(&run_id, "approve", &broker)
-        .unwrap();
-    assert_eq!(done.status, RunStatus::Completed);
-
-    let ledger = Ledger::open(home.path()).unwrap();
-    assert_eq!(
-        ledger.ytd_gross("emp-1", 2026).unwrap().amount_str(),
-        "3000.00"
-    );
-    assert_eq!(
-        ledger.ytd_gross("emp-1", 2027).unwrap().amount_str(),
-        "0.00"
-    );
-    assert_eq!(
-        ledger.ytd_gross("emp-1", 2025).unwrap().amount_str(),
-        "0.00"
-    );
-}
-
-// --- M4: one employee's payment times out; the rest succeed -----------------
-
-#[test]
-fn partial_payment_failure_at_scale_parks_one_and_recovers() {
-    let home = home_with_employees(3);
-    let engine = ProcessEngine::open(home.path());
-    // emp-2's payment times out (Unknown); emp-1/emp-3 pay + report fine. On the
-    // deliberate retry, emp-2's payment meets a 409 the adapter recovers (no double
-    // payment), then its report + the monthly report complete.
-    let broker = broker_with(
-        home.path(),
-        vec![
-            ok(200, json!({"receipt": "P1"})), // emp-1 pay
-            Err(TransportError::Timeout),      // emp-2 pay → Unknown
-            ok(200, json!({"receipt": "P3"})), // emp-3 pay
-            ok(
-                409,
-                json!({"receipt": "P2-DUP", "idempotency_key": "pay:emp-2:2026-02-27"}),
-            ), // emp-2 retry → recovered
-        ],
-        vec![
-            ok(200, json!({"receipt": "R1"})),   // emp-1 report
-            ok(200, json!({"receipt": "R3"})),   // emp-3 report
-            ok(200, json!({"receipt": "R2"})),   // emp-2 report (after retry)
-            ok(200, json!({"receipt": "ERIL"})), // erillisilmoitus
-        ],
-    );
-
-    let run_id = engine
-        .start_run_payroll(&intent(&["emp-1", "emp-2", "emp-3"]), &PolicySet::default())
-        .unwrap()
-        .run_id;
-
-    let after = engine
-        .answer_run_payroll(&run_id, "approve", &broker)
-        .unwrap();
-    // The Run parks NeedsAttention on emp-2 only; emp-1 and emp-3 are fully done.
-    assert_eq!(after.status, RunStatus::NeedsAttention);
-    assert_eq!(effect(&after, "pay:emp-2"), EffectStatus::Rejected);
-    assert_eq!(effect(&after, "pay:emp-1"), EffectStatus::Succeeded);
-    assert_eq!(effect(&after, "report:emp-1"), EffectStatus::Succeeded);
-    assert_eq!(effect(&after, "pay:emp-3"), EffectStatus::Succeeded);
-    assert_eq!(effect(&after, "report:emp-3"), EffectStatus::Succeeded);
-    // emp-2's report never fired (its payment never landed).
-    assert_eq!(effect(&after, "report:emp-2"), EffectStatus::Planned);
-    // The monthly report waits for the whole batch.
-    assert_eq!(effect(&after, "erillisilmoitus"), EffectStatus::Planned);
-
-    // Deliberate, per-employee recovery.
-    let recovered = engine
-        .handle_payment_failure(&run_id, "emp-2", &broker)
-        .unwrap();
-    assert_eq!(recovered.status, RunStatus::Completed);
-    assert_eq!(effect(&recovered, "pay:emp-2"), EffectStatus::Succeeded);
-    assert_eq!(
-        effect(&recovered, "erillisilmoitus"),
-        EffectStatus::Succeeded
-    );
-
-    // Exactly three vouchers — emp-2 was not double-sealed by the retry.
-    let ledger = Ledger::open(home.path()).unwrap();
-    assert_eq!(ledger.verify().unwrap().voucher_count, 3);
-    // YTD counted once per employee despite the retry.
-    assert_eq!(
-        ledger.ytd_gross("emp-2", 2026).unwrap().amount_str(),
-        "3000.00"
-    );
-}
-
-// --- Recovery: resume re-drives a parked employee + monthly report ----------
-
-#[test]
-fn resume_redrives_a_parked_employee_and_completes() {
-    let home = home_with_employees(2);
-    let engine = ProcessEngine::open(home.path());
-    let approve_broker = broker_with(
-        home.path(),
-        vec![
-            ok(200, json!({"receipt": "P1"})),
-            Err(TransportError::Timeout), // emp-2 pay → parked
-        ],
-        vec![ok(200, json!({"receipt": "R1"}))],
-    );
-    let run_id = engine
-        .start_run_payroll(&intent(&["emp-1", "emp-2"]), &PolicySet::default())
-        .unwrap()
-        .run_id;
-    let after = engine
-        .answer_run_payroll(&run_id, "approve", &approve_broker)
-        .unwrap();
-    assert_eq!(after.status, RunStatus::NeedsAttention);
-
-    // A fresh broker (as after a restart) with the recovery responses; `resume`
-    // reconciles the whole run without the operator naming the employee.
-    let resume_broker = broker_with(
-        home.path(),
-        vec![ok(
-            409,
-            json!({"receipt": "P2-DUP", "idempotency_key": "pay:emp-2:2026-02-27"}),
-        )],
-        vec![
-            ok(200, json!({"receipt": "R2"})),
-            ok(200, json!({"receipt": "ERIL"})),
-        ],
-    );
-    let resumed = engine.resume_run_payroll(&run_id, &resume_broker).unwrap();
-    assert_eq!(resumed.status, RunStatus::Completed);
-    assert_eq!(effect(&resumed, "pay:emp-2"), EffectStatus::Succeeded);
-    assert_eq!(effect(&resumed, "erillisilmoitus"), EffectStatus::Succeeded);
-}
-
-#[test]
-fn duplicate_employee_id_is_rejected() {
-    let home = home_with_employees(1);
-    let engine = ProcessEngine::open(home.path());
-    let err = engine
-        .start_run_payroll(&intent(&["emp-1", "emp-1"]), &PolicySet::default())
-        .unwrap_err();
-    assert_eq!(err.error_code(), "INVALID_ANSWER");
-}
-
-// --- M4: HETU-preflight failure parks before the gate; resolve_errors fixes --
-
-#[test]
-fn bad_hetu_parks_before_the_gate_then_resolves() {
-    let home = home_with_employees(2);
-    let ledger = Ledger::open(home.path()).unwrap();
-    // Corrupt emp-2's HETU so the preflight rejects it.
-    let mut bad = employee("emp-2");
-    bad.hetu = "131052-308U".into(); // wrong checksum
-    ledger.upsert_employee(&bad).unwrap();
-
-    let engine = ProcessEngine::open(home.path());
-    let start = engine
-        .start_run_payroll(&intent(&["emp-1", "emp-2"]), &PolicySet::default())
-        .unwrap();
-    // emp-2's compute is parked; no gate opens while a compute is unresolved.
-    assert_eq!(start.status, RunStatus::NeedsAttention);
-    assert_eq!(effect(&start, "compute:emp-2"), EffectStatus::Rejected);
-    assert!(start.gates.is_empty(), "no gate while a compute is parked");
-    let run_id = start.run_id.clone();
-
-    // Fix the master data, then resolve.
-    ledger.upsert_employee(&employee("emp-2")).unwrap();
-    let resolved = engine.resolve_errors(&run_id, "emp-2").unwrap();
-    assert_eq!(effect(&resolved, "compute:emp-2"), EffectStatus::Succeeded);
-    assert_eq!(resolved.status, RunStatus::AwaitingGate);
-    assert_eq!(resolved.gates[0].gate_id, "ApproveRun");
-}
-
-// --- PII isolation: no HETU/IBAN in the process store -----------------------
-
-#[test]
-fn process_store_holds_no_pii() {
-    let home = home_with_employees(2);
-    let engine = ProcessEngine::open(home.path());
-    let run_id = engine
-        .start_run_payroll(&intent(&["emp-1", "emp-2"]), &PolicySet::default())
-        .unwrap()
-        .run_id;
-
-    // Walk every file under the run directory; none may contain the HETU or IBAN.
-    let run_dir = home.path().join("process").join("runs").join(&run_id);
-    let mut checked = 0;
-    for entry in walk(&run_dir) {
-        let bytes = std::fs::read(&entry).unwrap();
-        let text = String::from_utf8_lossy(&bytes);
-        assert!(
-            !text.contains(HETU_OK),
-            "HETU leaked into the process store at {}",
-            entry.display()
-        );
-        assert!(
-            !text.contains("FI2112345600000785"),
-            "IBAN leaked into the process store at {}",
-            entry.display()
-        );
-        checked += 1;
-    }
-    assert!(checked > 0, "expected some run files to inspect");
-}
-
-fn walk(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
-    let mut out = Vec::new();
-    if let Ok(rd) = std::fs::read_dir(dir) {
-        for e in rd.flatten() {
-            let p = e.path();
-            if p.is_dir() {
-                out.extend(walk(&p));
-            } else {
-                out.push(p);
-            }
-        }
-    }
-    out
+    assert!(!home.path().join("fiscal.sqlite").exists());
 }
