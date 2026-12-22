@@ -250,12 +250,14 @@ fn restored_home_cannot_adopt_an_earlier_wage_delivery() {
         RunStatus::Completed
     );
 
-    for (same_content, same_timestamp, duplicate_reply, crash) in [
-        (false, false, true, false),
-        (false, false, true, true),
-        (false, false, false, false),
-        (true, false, true, false),
-        (true, true, true, false),
+    for (same_content, same_timestamp, duplicate_reply, crash, identity_changed) in [
+        (false, false, true, false, false),
+        (false, false, true, true, false),
+        (false, false, false, false, false),
+        (true, false, false, false, false),
+        (true, true, true, false, false),
+        (true, true, true, true, true),
+        (true, true, false, false, false),
     ] {
         let restored = home();
         let e = ProcessEngine::open(restored.path());
@@ -271,14 +273,22 @@ fn restored_home_cannot_adopt_an_earlier_wage_delivery() {
         } else {
             "2026-10-25T13:00:00Z".parse().unwrap()
         };
+        let run = e.start_wage(&candidate, at).unwrap();
+        // A restored pending proposal can keep its timestamp and non-PII
+        // hash even after an employee identity correction.
+        if identity_changed {
+            Ledger::open(restored.path())
+                .unwrap()
+                .upsert_employee(&employee("131052-308T"))
+                .unwrap();
+        }
         let preview = e.preview_wage(&candidate, at).unwrap();
         assert_eq!(preview.delivery_id, p.delivery_id);
         assert_eq!(preview.report_id, p.report_id);
         assert_eq!(
             preview.record_hash == p.record_hash,
-            same_content && same_timestamp
+            same_content && same_timestamp && !identity_changed
         );
-        let run = e.start_wage(&candidate, at).unwrap();
         let (b, sends, reads) = wage_broker(
             restored.path(),
             true,
@@ -291,6 +301,10 @@ fn restored_home_cannot_adopt_an_earlier_wage_delivery() {
             .approve_wage(&run.run_id, &preview.record_hash, &b)
             .unwrap();
         assert_eq!(sent.status, RunStatus::NeedsAttention);
+        if duplicate_reply {
+            assert!(matches!(&sent.effects[0].outcome,
+                Some(aggountant_process::AuthorityOutcome::OutcomeUnknown { next_command: None, message }) if message == COMPARE_WAGE_DELIVERY));
+        }
         let entry = b.outbox_entry(SVC_WAGE, &p.delivery_id).unwrap().unwrap();
         let expected_code = if duplicate_reply {
             DELIVERY_REFERENCE_REUSED
@@ -304,8 +318,9 @@ fn restored_home_cannot_adopt_an_earlier_wage_delivery() {
         }
         // The mock status answer names the original accepted delivery and report.
         let held = e.reconcile_wage(&run.run_id, &b, at).unwrap();
-        assert_eq!(reads.load(Ordering::SeqCst), 1);
-        if same_timestamp {
+        let expected_reads = usize::from(!duplicate_reply);
+        assert_eq!(reads.load(Ordering::SeqCst), expected_reads);
+        if same_timestamp && !duplicate_reply {
             assert_eq!(held.status, RunStatus::Completed);
             let current = e.wage_report_status(&run.run_id).unwrap();
             assert!(current.report_is_current);
@@ -321,7 +336,7 @@ fn restored_home_cannot_adopt_an_earlier_wage_delivery() {
         assert!(matches!(&held.effects[0].outcome,
             Some(aggountant_process::AuthorityOutcome::OutcomeUnknown { next_command: None, message }) if message == COMPARE_WAGE_DELIVERY));
         e.reconcile_wage(&run.run_id, &b, at).unwrap();
-        assert_eq!(reads.load(Ordering::SeqCst), 1);
+        assert_eq!(reads.load(Ordering::SeqCst), expected_reads);
         let status = e.wage_report_status(&run.run_id).unwrap();
         assert_eq!(
             status.state,
@@ -376,6 +391,25 @@ fn retained_outbox_refuses_changed_wage_bytes_before_recording_a_dispatch() {
         .contains("retained delivery attempt used different bytes"));
     assert_eq!(e.show(&run.run_id).unwrap().status, RunStatus::AwaitingGate);
     assert!(e.reconcile_wage(&run.run_id, &b, time()).is_err());
+    assert!(e.wage_report_status(&run.run_id).unwrap().current.is_none());
+    assert_eq!(sends.load(Ordering::SeqCst), 1);
+    assert_eq!(reads.load(Ordering::SeqCst), 0);
+
+    // Also model an older build that wrote EffectExecuting and then hit the
+    // retained outbox's hash mismatch. Keep the new dispatch marker but put
+    // the already accepted outbox attempt from BEFORE it back in place.
+    let outbox = h.path().join("integration/outbox");
+    let saved = h.path().join("saved-outbox");
+    std::fs::rename(&outbox, &saved).unwrap();
+    let (timeout, _, _) = broker(h.path(), true);
+    e.approve_wage(&run.run_id, &p.record_hash, &timeout)
+        .unwrap();
+    remove_tail_event(h.path(), &run.run_id);
+    std::fs::remove_dir_all(&outbox).unwrap();
+    std::fs::rename(&saved, &outbox).unwrap();
+    let held = e.reconcile_wage(&run.run_id, &b, time()).unwrap();
+    assert!(matches!(&held.effects[0].outcome,
+        Some(aggountant_process::AuthorityOutcome::OutcomeUnknown { next_command: None, message }) if message == COMPARE_WAGE_DELIVERY));
     assert!(e.wage_report_status(&run.run_id).unwrap().current.is_none());
     assert_eq!(sends.load(Ordering::SeqCst), 1);
     assert_eq!(reads.load(Ordering::SeqCst), 0);
@@ -441,8 +475,11 @@ fn unknown_is_reconcile_only_across_restart_and_reapproval() {
     let e = ProcessEngine::open(h.path());
     e.approve_wage(&run.run_id, &p.record_hash, &b).unwrap();
     assert_eq!(send.load(Ordering::SeqCst), 1);
+    let queried_at = "2026-10-26T08:00:00Z".parse().unwrap();
     assert_eq!(
-        e.reconcile_wage(&run.run_id, &b, time()).unwrap().status,
+        e.reconcile_wage(&run.run_id, &b, queried_at)
+            .unwrap()
+            .status,
         RunStatus::Completed
     );
     assert_eq!(send.load(Ordering::SeqCst), 1);

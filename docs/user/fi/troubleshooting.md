@@ -254,10 +254,11 @@ niiden kuittaukset.
 **Jos saat koodin `RDV0031` tai tiedon, että ilmoitus on jo rekisterissä,**
 Tulorekisteriin on jo lähetetty ilmoitus samalla maksajan ilmoitusviitteellä.
 Koodi ei kerro, vastaako rekisterissä oleva ilmoitus hyväksyttyä esikatselua.
-Palkkatietoilmoituksen tilakysely ei myöskään yksilöi hyväksyttyä aineistoa,
-jos rekisterin palauttama muodostamisaika on eri tai sitä ei voi käyttää.
-Kummassakaan tapauksessa älä lähetä uudelleen, tee uutta ilmoitusta
-asiointipalvelussa tai vaihda ilmoituksen tunnistetta (`source_reference`).
+Palkkatietoilmoitus on tarkistettava asiointipalvelussa myös silloin, kun
+aineistoviite on jo käytössä (`DDVS0280`) tai rekisterin palauttama
+aineiston muodostamisaika poikkeaa hyväksytystä tai sitä ei voi käyttää.
+Älä lähetä uudelleen, tee uutta ilmoitusta asiointipalvelussa tai vaihda
+ilmoituksen tunnistetta (`source_reference`).
 
 Avaa ilmoitus asiointipalvelussa ja vertaa sen sisältöä esikatseluun. Jos
 voimassa oleva ilmoitus vastaa sitä, anna agentille asiointipalvelun viitteet

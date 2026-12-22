@@ -4,7 +4,9 @@
 //! is an ephemeral caller token, never part of git-native process state. Once dispatch is journalled,
 //! only status reconciliation or evidenced manual completion is possible.
 use crate::{
-    file_employer_report::{has_duplicate_feedback, record_new_report_send, record_report_on_file},
+    file_employer_report::{
+        outbox_comparison_code, record_new_report_send, record_report_comparison,
+    },
     fold,
     journal::{EventPayload, Journal},
     ProcessEngine, ProcessError, RunView,
@@ -297,7 +299,7 @@ impl ProcessEngine {
             .and_then(|entry| entry.attempts.into_iter().next())
         {
             if first.sent_hash != envelope.sent_hash()? {
-                return Err(invalid("a retained delivery attempt used different bytes; check the Incomes Register e-service before taking further action"));
+                return Err(invalid("a retained delivery attempt used different bytes; check the Incomes Register e-service and record verified references with complete-manual, not a new send"));
             }
         }
         let journal = Journal::new(&self.run_dir(run_id));
@@ -339,12 +341,12 @@ impl ProcessEngine {
         self.read_wage(run_id)?;
         let _lease = self.acquire_lease(run_id)?;
         let (state, events) = self.bound_wage(run_id)?;
-        if !events
+        let Some(dispatch) = events
             .iter()
-            .any(|e| matches!(e.payload, EventPayload::EffectExecuting { .. }))
-        {
+            .find(|e| matches!(e.payload, EventPayload::EffectExecuting { .. }))
+        else {
             return Err(invalid("no wage dispatch to reconcile"));
-        }
+        };
         if events.iter().any(|e| {
             matches!(
                 e.payload,
@@ -359,15 +361,37 @@ impl ProcessEngine {
         }) {
             return self.show(run_id);
         }
+        let journal = Journal::new(&self.run_dir(run_id));
         // If dispatch succeeded before a process crash, the existing terminal outbox
         // success is sufficient; otherwise only the signed status operation is used.
         if let Some(entry) = broker
             .outbox_entry(SVC_WAGE, &state.report.delivery_id())
             .map_err(|e| ProcessError::Store(e.to_string()))?
         {
-            if has_duplicate_feedback(&entry) {
-                record_report_on_file(&Journal::new(&self.run_dir(run_id)), EFFECT)?;
+            if let Some(code) = outbox_comparison_code(&entry) {
+                record_report_comparison(&journal, EFFECT, code)?;
                 return self.show(run_id);
+            }
+            if let Some(attempt) = entry.terminal_success().or_else(|| entry.pending_attempt()) {
+                // Older builds journalled EffectExecuting before rejecting a
+                // hash mismatch. An outbox attempt that predates the marker
+                // could belong to that earlier proposal, so bind its bytes
+                // before using it. This does not reopen PII for a normal crash.
+                let from_dispatch = matches!(
+                    (attempt.provenance.ts.parse::<Instant>(), dispatch.ts.parse::<Instant>()),
+                    (Ok(attempt_at), Ok(dispatch_at)) if attempt_at >= dispatch_at
+                );
+                if !from_dispatch {
+                    let rebuilt_hash = self
+                        .wage_request(&state.report, state.timestamp)
+                        .ok()
+                        .and_then(|request| wage_envelope(&request).ok())
+                        .and_then(|envelope| envelope.sent_hash().ok());
+                    if rebuilt_hash.as_deref() != Some(&attempt.sent_hash) {
+                        record_report_comparison(&journal, EFFECT, WAGE_DELIVERY_UNVERIFIED)?;
+                        return self.show(run_id);
+                    }
+                }
             }
             if let Some(success) = entry.terminal_success() {
                 let receipt = match &success.outcome {
@@ -391,7 +415,7 @@ impl ProcessEngine {
             Err(aggountant_broker::BrokerError::Fetch { code, .. })
                 if code == REPORT_ALREADY_ON_FILE =>
             {
-                record_report_on_file(&Journal::new(&self.run_dir(run_id)), EFFECT)?;
+                record_report_comparison(&journal, EFFECT, REPORT_ALREADY_ON_FILE)?;
                 return self.show(run_id);
             }
             Err(aggountant_broker::BrokerError::Fetch { code, .. })
@@ -400,10 +424,7 @@ impl ProcessEngine {
                     WAGE_DELIVERY_UNVERIFIED | DELIVERY_REFERENCE_REUSED
                 ) =>
             {
-                Journal::new(&self.run_dir(run_id)).append(EventPayload::EffectRejected {
-                    effect_key: EFFECT.into(),
-                    error_code: WAGE_DELIVERY_UNVERIFIED.into(),
-                })?;
+                record_report_comparison(&journal, EFFECT, WAGE_DELIVERY_UNVERIFIED)?;
                 return self.show(run_id);
             }
             Err(aggountant_broker::BrokerError::Fetch { code, message })

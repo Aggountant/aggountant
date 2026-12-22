@@ -140,9 +140,9 @@ tarkiste jäisi komentohistoriaan ja keskusteluun. Siksi agentti ottaa
 näkemäsi esikatselun tarkisteen talteen yksityiseen väliaikaistiedostoon
 (`mktemp`, kodin ulkopuolella) ja näyttää esikatselun ilman sitä.
 
-`file-wage start` saa saman aikaleiman kuin esikatselu. Käytä uudessa
-esikatselussa uutta aikaleimaa; älä käytä aiemman aineiston aikaleimaa
-muuttuneelle sisällölle.
+`file-wage start` saa saman aikaleiman kuin esikatselu. Käytä uudelle ajolle
+uutta aikaleimaa. Jos palautetulla ajolla on jo esikatselu, tarkista tilanne
+Tulorekisterin asiointipalvelusta ennen hyväksyntää, etenkin jos tiedot ovat muuttuneet.
 
 `file-wage approve` lukee tarkisteen tiedostosta (`--record-hash-file`), ja
 agentti poistaa tiedoston sen jälkeen. Kun Tulorekisteri on hyväksynyt
