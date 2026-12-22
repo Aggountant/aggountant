@@ -102,7 +102,11 @@ enum Command {
     ///
     /// Shows each check and what to do about problems. Exits 1 for any failed
     /// check and 0 if there are no failures. Run while no other command is using the home.
-    Doctor,
+    Doctor {
+        /// Check skills in DIR instead of the default `skill install` target.
+        #[arg(long, value_name = "DIR")]
+        skill_target: Option<PathBuf>,
+    },
     /// Tulorekisteri: tax-free travel earnings report (offline preview/start, explicit approval, reconcile-only recovery), its corrections (`file-wage correction`: replacement or cancellation) and the monthly employer's separate report (`file-wage employer-report`).
     FileWage {
         #[command(subcommand)]
@@ -1656,7 +1660,7 @@ fn draft_to_json(draft: &VoucherDraft) -> Value {
 
 fn run(cli: &Cli) -> Result<Value, CliError> {
     match &cli.command {
-        Command::Doctor => Ok(doctor::run(cli)),
+        Command::Doctor { skill_target } => doctor::run(cli, skill_target.as_deref()),
         Command::FileWage { cmd } => wage::execute(cmd, &existing_home(cli)?),
         Command::Claim { cmd } => claim::run(cmd, &existing_home(cli)?),
         Command::Tulorekisteri { cmd } => tulorekisteri::execute(cmd, &existing_home(cli)?),
@@ -3135,7 +3139,7 @@ open obligation {}: {}",
 /// A short human line for non-`--json` mode (best-effort; JSON is the contract).
 fn human_line(command: &Command, value: &Value) -> String {
     match command {
-        Command::Doctor => doctor::human(value),
+        Command::Doctor { .. } => doctor::human(value),
         Command::Claim { cmd } => claim::human_line(cmd, value),
         Command::Config { cmd } => match cmd {
             ConfigCmd::Path => value["config_path"].as_str().unwrap_or("?").to_string(),
@@ -3707,7 +3711,9 @@ fn main() -> ExitCode {
                 write_stdout_line(&output)
             };
             match write_result {
-                Ok(()) if matches!(cli.command, Command::Doctor) && doctor::failed(&value) => {
+                Ok(())
+                    if matches!(cli.command, Command::Doctor { .. }) && doctor::failed(&value) =>
+                {
                     failure_exit(ErrorClass::CallerActionable)
                 }
                 Ok(()) => ExitCode::SUCCESS,

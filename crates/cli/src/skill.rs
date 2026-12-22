@@ -290,16 +290,18 @@ pub(super) fn default_targets() -> Result<Vec<PathBuf>, CliError> {
     Ok(vec![home.join(".claude").join("skills")])
 }
 
-/// Compare the default installation with the same bytes and dependencies the
-/// installer uses. Explicit install targets are not persistent configuration.
-pub(super) fn installed_drift() -> Result<Vec<&'static str>, CliError> {
+/// Compare the selected installation with the same bytes and dependencies the
+/// installer uses. `None` means no bundled skills were found in these roots.
+pub(super) fn installed_drift(targets: &[PathBuf]) -> Result<Option<Vec<&'static str>>, CliError> {
+    let mut found = false;
     let mut drift = std::collections::BTreeSet::new();
-    for target in default_targets()? {
+    for target in targets {
         for skill in SKILLS {
             match std::fs::symlink_metadata(target.join(skill.name)) {
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
                 _ => {}
             }
+            found = true;
             for required in with_requirements(skill.name)? {
                 if required.files.iter().any(|(file, content)| {
                     !matches!(std::fs::read(target.join(required.name).join(file)),
@@ -312,14 +314,21 @@ pub(super) fn installed_drift() -> Result<Vec<&'static str>, CliError> {
         for (old, new) in RENAMED {
             match std::fs::read(target.join(old).join("SKILL.md")) {
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                Ok(bytes) if bytes == renamed_pointer(old, new).as_bytes() => {}
+                Ok(bytes) if bytes == renamed_pointer(old, new).as_bytes() => {
+                    found = true;
+                    // A pointer alone is not a working install of the renamed skill.
+                    if !target.join(new).exists() {
+                        drift.insert(new);
+                    }
+                }
                 _ => {
+                    found = true;
                     drift.insert(new);
                 }
             }
         }
     }
-    Ok(drift.into_iter().collect())
+    Ok(found.then(|| drift.into_iter().collect()))
 }
 
 /// Install into a list of roots even though the current CLI exposes one target.
@@ -331,7 +340,7 @@ pub(super) fn install(name: Option<&str>, target_roots: &[PathBuf]) -> Result<Va
     };
 
     for target in target_roots {
-        validate_target(target)?;
+        validate_target(target, "--target")?;
     }
 
     let mut installed = Vec::new();
@@ -444,17 +453,17 @@ fn install_file(destination: &Path, content: &str) -> Result<&'static str, CliEr
     Ok(action)
 }
 
-fn validate_target(target: &Path) -> Result<(), CliError> {
+pub(super) fn validate_target(target: &Path, flag: &str) -> Result<(), CliError> {
     if target.as_os_str().to_string_lossy().trim().is_empty() {
         return Err(CliError::user(
             "INVALID_SKILL_TARGET",
-            "--target must be a non-empty directory path",
+            format!("{flag} must be a non-empty directory path"),
         ));
     }
     if target.exists() && !target.is_dir() {
         return Err(CliError::user(
             "INVALID_SKILL_TARGET",
-            format!("--target must be a directory, got {}", target.display()),
+            format!("{flag} must be a directory, got {}", target.display()),
         ));
     }
     Ok(())

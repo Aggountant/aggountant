@@ -30,7 +30,7 @@ clap = { version = "4", features = ["derive"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 rusqlite = { version = "0.44", features = ["bundled", "fallible_uint"] }
+tempfile = "3"
 
 [dev-dependencies]
-tempfile = "3"
 aggountant-vero-vat-api-mock = { path = "../vero-vat-api-mock" }

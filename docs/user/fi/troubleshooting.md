@@ -11,17 +11,23 @@ kirjanpidon ennalleen.
 
 Pyydä agenttia ajamaan `aggountant doctor`. Se kertoo, mikä kirjanpitokoti
 valittiin ja miksi. Se tarkistaa tietokannat ja niiden versiot, tositeketjun,
-tilikartan ja ALV-roolit sekä oletuskohteeseen asennetut skillit. Se ilmoittaa
-keskeneräisistä ajoista ja ajojen lokeissa näkyvistä epävarmoista ilmoituksista.
+tilikartan ja ALV-roolit sekä oletuskohteeseen asennetut skillit. Jos siellä ei
+ole aggountant-skillejä, tarkistus antaa varoituksen. Jos asensit skillit muualle
+komennolla `skill install --target`, anna sama hakemisto komennolle
+`aggountant doctor --skill-target <DIR>`. Muita hakemistoja ei etsitä.
+Tarkistus kertoo myös keskeneräisistä ajoista ja ajojen lokeissa näkyvistä
+epävarmoista ilmoituksista.
 Jos suora viranomaisilmoittaminen on käytössä, se tarkistaa myös asetukset ja
 varmenteet paikallisesti. Paperilla tai verkkopalvelussa ilmoittavan yrityksen ei
 tarvitse ottaa suoraa ilmoittamista käyttöön tätä tarkistusta varten.
 
-Aja tarkistus, kun mikään muu komento ei käytä kotia. Jos SQLite-tietokannan
-lokitiedostoja (esimerkiksi `-wal`) jää näkyviin, älä poista niitä. Odota, että
-muut komennot päättyvät, ja yritä uudelleen. Jos ongelma jatkuu, säilytä tiedostot ja selvitä
-palautus varmuuskopion ja tietokantaan sopivan ohjelmaversion avulla.
-`doctor` ei kirjoita, päivitä tietokantoja eikä ota yhteyttä viranomaisiin.
+Aja tarkistus, kun mikään muu komento ei käytä kirjanpitokotia. Tyhjä SQLite-tietokannan
+`-wal`-tiedosto tai jäljelle jäänyt `-shm`-tiedosto ei ole ongelma. Jos `-wal`
+ei ole tyhjä tai tietokannalla on `-journal`-tiedosto, `doctor` tarkistaa
+tietokannan yksityisestä tilapäiskopiosta kirjanpitokodin ulkopuolella. Jos turvallinen
+tarkistus ei onnistu, komento kertoo siitä. Älä poista alkuperäisiä lokitiedostoja.
+`doctor` ei muuta kirjanpitokotia eikä asennettuja skillejä, päivitä tietokantoja
+tai ota yhteyttä viranomaisiin.
 
 Tuloste näyttää ongelmat ensin ja kertoo, mitä tehdä seuraavaksi. Agentille
 `aggountant doctor --json` antaa jokaisen tarkistuksen tilan ja yhteenvedon:
