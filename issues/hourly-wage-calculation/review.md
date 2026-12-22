@@ -1,0 +1,82 @@
+# Focused review: hourly wage calculation
+
+Base `02ab0a1`; finder reviewed `a966b0f`. The independent verifier first
+recomputed the examples from official sources, then inspected the implementation
+and test assertions. Wrong results here could be a wrong wage, voucher or
+manual authority report; independent calculation was required. Neither reviewer
+ran builds or touched a company home.
+
+| Role | Model | Call ID |
+| --- | --- | --- |
+| Finder | `gpt-6-astra` | `fab4fcde745e4228a05e650bacecbf80` |
+| Independent verifier | `claude-fable-5-2` | `cec271b485de4d8fa8ceeb2e48890bc6` |
+
+## F1 — Must fix: a saved legacy batch bypasses the start refusal
+
+`crates/process/src/run_payroll.rs`, `answer_run_payroll`, `resume_run_payroll`,
+`handle_payment_failure`. The finding survived inspection: an old batch has a
+valid gate hash over placeholder amounts. Without a confirmed-edition check,
+that hash authenticates the wrong amounts and the next step can seal a voucher.
+The parent chose to stop new approvals and further legacy effects; inspection
+and rejection remain available. No persisted state is rewritten. The regression
+constructs a correctly bound batch using a synthetic retired edition and
+checks that approval, resume and re-drive return `PAYROLL_RATES` without
+appending an event or sealing a voucher.
+
+## F2 — Should fix: test the amounts on the individual voucher legs
+
+`crates/cli/tests/it/run_payroll_cli.rs`, `january_wage_and_both_vouchers_match_to_the_cent`
+and `vouchers_follow_the_company_fiscal_year_not_the_payment_tax_year`. The
+initial test proved balance and the accrual total but would not catch a swap of
+liabilities. It now pins all account/side/amount triples and the four estimate
+figures, and uses an earnings end different from the accrual posting date in the
+non-calendar fiscal year test. The income-ceiling test also pins net €659.60.
+
+## F3 — Should fix: flag a non-bank-day payment date
+
+`crates/domain/src/hourly_pay.rs`, `compute`. Entering a nominal payday at
+New Year can silently select the wrong rates and tax-card year if the wage
+actually becomes available on the prior working day. The command now warns
+without changing the supplied date. [Employment Contracts Act chapter 2 §15](https://www.finlex.fi/fi/lainsaadanto/2001/55)
+separates the due-date rule from the actual payment date, which is the basis for
+the [Incomes Register deadlines](https://www.vero.fi/tulorekisteri/yritykset-ja-organisaatiot/ilmoittamisen-maaraajat/).
+The test verifies that the warning does not change the rate selection or dates.
+
+## F4 — Should fix: make the accrual's holiday-pay exclusion visible
+
+`docs/user/en/tasks/compute-hourly-pay.md` and the Finnish parallel page. The
+year-end proposal does not include holiday-pay liability. The guide now says
+so beside the accrual instructions; no holiday pay or holiday compensation
+calculation was added.
+
+## Independent calculation and residuals
+
+The verifier read the Finlex texts 1054/2026, 1044/2026, 1232/2026, 1020/2025,
+1026/2025, 1111/2025 and 673/2024, the Employment Fund payment guidance and
+relevant Tax Administration/Incomes Register guidance. It independently got
+€794.60 net in the main case, €397.30 without the premium, €260.00 withholding
+and €659.60 net when €400 remains, and €318.10 net on December 31, 2026 with
+no card or applicable prior-year percentage. The main accrual and release are
+€1,205.30, with €267.00 credit for the insurers. It got January 13, February 5
+and February 12, 2027 for the three obligations, matching the implementation.
+No primary-source conflict with the synthetic example was found.
+
+- The question whether 221 contains the premium is settled by the
+  [Incomes Register mapping guidance](https://www.vero.fi/tulorekisteri/yritykset-ja-organisaatiot/suorituksen-maksajat/palkkatiedot/palkkojen-tulolajit/palkkalajien-kohdistaminen/):
+  it separates Sunday/public-holiday increments (221) from base pay.
+- The concern that Christmas or Midsummer Eve shifting could make a report
+  late is contradicted by [Act 150/1930 §5](https://www.finlex.fi/fi/lainsaadanto/1930/150),
+  which includes both eves in the deadline rule.
+- No inference about the employer's group life insurance is attempted: a
+  declared case refuses and the employer must establish its coverage facts.
+  The €1,600 billing threshold is sourced to the [Employment Fund](https://www.tyollisyysrahasto.fi/tyottomyysvakuusmaksut/tyottomyysvakuutusmaksun-maksaminen/),
+  not misattributed to the rate statute.
+
+## Simplicity and coverage
+
+The calculator reuses the established decimal rounding and statutory calendar,
+chart selection, fiscal calendar and no-VAT voucher encoding. The legacy stop
+checks the persisted rate edition at the effect entry points; it adds no
+migration, recovery command or alternate calculation path. There is no new
+payment/reporting machinery, payroll storage, designed payslip, or general
+case handler. All external obligations are manual; no real records were used.
