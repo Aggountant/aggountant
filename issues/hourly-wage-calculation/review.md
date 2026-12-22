@@ -80,3 +80,56 @@ checks the persisted rate edition at the effect entry points; it adds no
 migration, recovery command or alternate calculation path. There is no new
 payment/reporting machinery, payroll storage, designed payslip, or general
 case handler. All external obligations are manual; no real records were used.
+
+## PR #41 follow-up review
+
+The finder reviewed `0285568..a0e4be1` and returned no candidates. The
+independent verifier reviewed `0285568..4f56fa5` because a false match could
+book a wage expense twice or leave a liability uncleared. Neither ran tests
+or modified the branch. The local worker checked the new candidates with the
+code, a disposable home and regressions; see [assessment.md](assessment.md).
+
+| Role | Model | Call ID |
+| --- | --- | --- |
+| Finder | `gpt-6-astra` | `07c3c8027cd54950b809e26924c6730e` |
+| Independent verifier | `claude-fable-5-2` | `eece22cc18a548c1bdaa040f3648e7db` |
+
+### PR41-F1 — Must fix: a moved payday can duplicate an already booked expense
+
+`crates/cli/src/payroll.rs`, `check_proposals`. After sealing the accrual for
+January 8, 2027, recalculating the same reference for December 31, 2026
+initially proposed a debit to each expense account, with no blocker. With
+no cross-year dependency on that proposal the preview had not looked up the
+accrual key. The corrected preview finds the sealed accrual even in the
+same-year case and withholds the proposal without hiding the wage figures.
+
+### PR41-F2 — Should fix: an out-of-order seal hides the still-missing accrual on recompute
+
+`crates/cli/src/payroll.rs`, `check_proposals`. With both periods open, a
+payment sealed through generic `voucher seal` without its accrual is an
+exact replay on the next preview. The initial result said only that the
+payment was already booked. The preview now also identifies the missing
+accrual and asks the bookkeeper to reconcile both entries; it does not
+suggest that sealing one of them again will resolve it.
+
+### PR41-F3 — Limitation: separately correcting an accrual does not change its sealed request
+
+`crates/ledger/src/lib.rs`, `VoucherProposalContext::check_seal`. Exact request
+matching checks the identified voucher, not a balance after unrelated
+postings. A compensating entry does not change that request. The guide and
+skill now tell the bookkeeper to review any separate correction or reversal
+before approving the payment. Do not infer this from account balances or add
+a second correction model in payroll.
+
+### PR41-F4 — Refuted as a regression: the preview does not require the writer's schema version
+
+`crates/ledger/src/store/sqlite_fiscal.rs`, `open_read_only`. This is the
+prior calendar reader's policy, not a new bypass. The new queries do not
+need tables added after v7. A preview of a v7 home under a writer transaction
+succeeds without migrating; the actual seal still runs the normal write checks.
+
+The verifier found no path around the shared seal gate, past the exact-key
+check for an accrual, or into legacy payroll dispatch. The dependency remains
+advisory for generic `voucher seal` by design. The review did not recheck the
+statutory rates or attempt a live payment or filing. Both call assessments
+were logged under `2026-12-22-llm-review-hourly-wage-pr41-follow-up`.
