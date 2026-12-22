@@ -62,8 +62,9 @@ sairausvakuutusmaksu 0 €.
    Silloin tilinumero ja verokortti voivat jäädä tyhjiksi. Tarkista tiedot
    ja vahvistajan nimi ennen kuin tallennat. Ensimmäiset suhde- ja
    osakastiedot tallentuvat samalla; myöhemmät muutokset tehdään
-   `claimant`-komennoilla. Ctrl-C ei muuta rekisteriä, eikä syötetty
-   henkilötunnus tai tilinumero jää luonnokseen.
+   `claimant`-komennoilla. Esc tai Ctrl-C jättää rekisterin ennalleen ja
+   säilyttää luonnoskenttien kelvolliset muutokset. Syötetty henkilötunnus
+   ja tilinumero eivät tallennu.
 
 <details>
 <summary>Komennot, joita agentti ajaa</summary>
@@ -82,9 +83,18 @@ aggountant employee list
 yhteydestä vielä puuttuu.
 
 `aggountant employee show maija` peittää henkilötunnuksen ja tilinumeron
-myös JSON-tulosteessa. `--reveal` toimii vain omassa päätteessä, ei putkessa
-eikä JSON-tilassa. `employee add` on edelleen käytettävissä automaation
-JSON-syötteelle. Palkanlaskenta ei etene ilman tilinumeroa ja verokorttia.
+myös JSON-tulosteessa. `--reveal` vaatii, että sekä syöte että tuloste
+kulkevat päätteen kautta, eikä hyväksy `--json`-valitsinta. Sama tarkistus
+`employee edit` -komennossa auttaa estämään arvojen päätymisen vahingossa
+agentin keskusteluun tai sen keräämään tulosteeseen. Se ei suojaa sinun
+käyttäjätunnuksellasi ajettavalta ohjelmalta, eikä rekisteriä ole salattu.
+
+`employee list` peittää vanhan tunnisteen, jos siinä on kelvollinen
+henkilötunnus tai IBAN. Löydät tiedot ajamalla `employee edit` ilman
+tunnistetta päätteessä, jota ei jaeta tai tallenneta: valitsin näyttää
+vanhan tunnisteen. Älä kopioi sitä agentin keskusteluun. `employee add`
+on edelleen käytettävissä automaation JSON-syötteelle. Palkanlaskenta
+ei etene ilman tilinumeroa ja verokorttia.
 </details>
 
 ## Näin teet ilmoituksen

@@ -6,8 +6,9 @@ use std::{
 
 use aggountant_domain::{workplace::Relationship, TaxCard};
 use aggountant_ledger::{MissingReason, PaymentKind};
-use aggountant_model::{Date, Iban};
+use aggountant_model::{Date, FinnishPersonId, Hash, Iban};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 use super::{form::Field, io_error, CliError, Path};
 
@@ -68,39 +69,84 @@ pub(super) fn name_ok(text: &str) -> bool {
     !text.trim().is_empty() && text.chars().count() <= 60 && !sensitive_text(text)
 }
 
-pub(super) fn sensitive_text(text: &str) -> bool {
-    if text
-        .chars()
-        .any(|c| c.is_control() || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'))
-    {
-        return true;
-    }
-    let candidate = text
-        .chars()
-        .filter(|c| !c.is_whitespace())
-        .collect::<String>()
-        .to_ascii_uppercase();
-    let b = candidate.as_bytes();
-    // Reject identifier-shaped input even when its checksum is wrong. The
-    // account shape also covers ungrouped BBANs with letters via the checksum.
-    // A code without its final check character is already identifying.
-    b.windows(10).any(|s| {
+pub(super) fn unsafe_display_char(c: char) -> bool {
+    c.is_control() || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+}
+
+fn dash(c: char) -> bool {
+    matches!(c, '-' | '\u{2010}'..='\u{2015}' | '\u{2212}')
+}
+
+fn compact(text: &str, iban: bool) -> String {
+    text.chars()
+        .filter(|c| !c.is_whitespace() && *c != '.' && !(iban && dash(*c)))
+        .map(|c| if dash(c) { '-' } else { c.to_ascii_uppercase() })
+        .collect()
+}
+
+fn has_hetu(text: &str) -> bool {
+    text.as_bytes().windows(11).any(|s| {
         s[..6].iter().all(u8::is_ascii_digit)
-            && b"-+ABCDEFYXWVU".contains(&s[6])
-            && s[7..10].iter().all(u8::is_ascii_digit)
-    }) || (0..b.len().saturating_sub(5)).any(|i| {
-        let s = &b[i..];
-        if !s[..2].iter().all(u8::is_ascii_uppercase) || !s[2..4].iter().all(u8::is_ascii_digit) {
-            return false;
-        }
-        let n = s
-            .iter()
-            .take(34)
-            .take_while(|c| c.is_ascii_alphanumeric())
-            .count();
-        s[2..n].iter().filter(|c| c.is_ascii_digit()).count() >= 8
-            || (6..=n).any(|end| std::str::from_utf8(&s[..end]).is_ok_and(|s| Iban::new(s).is_ok()))
+            && std::str::from_utf8(s).is_ok_and(|s| FinnishPersonId::new(s).is_ok())
     })
+}
+
+fn has_hetu_with_space(text: &str) -> bool {
+    text.trim()
+        .split_once(char::is_whitespace)
+        .is_some_and(|(date, rest)| {
+            date.len() == 6
+                && date.bytes().all(|c| c.is_ascii_digit())
+                && has_hetu(&format!("{date}-{}", compact(rest, false)))
+        })
+}
+
+fn has_iban(text: &str, candidate: &str) -> bool {
+    // Finnish accounts can be recognised inside a value by their fixed
+    // length. For other countries check whole tokens, not arbitrary prefixes.
+    candidate
+        .as_bytes()
+        .windows(18)
+        .any(|s| s.starts_with(b"FI") && std::str::from_utf8(s).is_ok_and(|s| Iban::new(s).is_ok()))
+        || candidate
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .chain(text.split(|c: char| !c.is_ascii_alphanumeric()))
+            .any(|s| (6..=34).contains(&s.len()) && Iban::new(s.to_ascii_uppercase()).is_ok())
+}
+
+// The legacy list cannot use the new-id heuristic: dates and ordinary ids
+// would disappear. Only redact a checksum-valid identifier (or unsafe text).
+pub(super) fn redact_id(id: &str) -> bool {
+    id.chars().any(unsafe_display_char)
+        || has_hetu(&compact(id, false))
+        || has_hetu_with_space(id)
+        || has_iban(id, &compact(id, true))
+}
+
+pub(super) fn sensitive_text(text: &str) -> bool {
+    let person = compact(text, false);
+    let account = compact(text, true);
+    // Reject likely secrets in new ids/free text even with a wrong checksum
+    // or an omitted check character. This is not a general-purpose detector.
+    text.chars().any(unsafe_display_char)
+        || person.as_bytes().windows(10).any(|s| {
+            s[..6].iter().all(u8::is_ascii_digit)
+                && b"-+ABCDEFYXWVU".contains(&s[6])
+                && s[7..10].iter().all(u8::is_ascii_digit)
+        })
+        || has_hetu_with_space(text)
+        || has_iban(text, &account)
+        || account.as_bytes().windows(12).enumerate().any(|(i, s)| {
+            s[..2].iter().all(u8::is_ascii_uppercase)
+                && s[2..4].iter().all(u8::is_ascii_digit)
+                && account.as_bytes()[i + 2..]
+                    .iter()
+                    .take(32)
+                    .take_while(|c| c.is_ascii_alphanumeric())
+                    .filter(|c| c.is_ascii_digit())
+                    .count()
+                    >= 8
+        })
 }
 
 pub(super) fn validate_id(id: &str) -> Result<(), CliError> {
@@ -128,6 +174,12 @@ impl Drafts {
     fn path(&self, id: &str) -> PathBuf {
         // Reversible and case-preserving on case-insensitive filesystems. It
         // also keeps raw names, shell characters and separators out of paths.
+        // A pre-form id may exceed the filesystem's filename limit. The
+        // registered id already lives in SQLite, so don't duplicate it here.
+        if id.len() > 100 {
+            let key = Hash::from_bytes(Sha256::digest(id).into());
+            return self.0.join(format!("long-{key}.json"));
+        }
         use std::fmt::Write as _;
         let mut name = String::new();
         for b in id.bytes() {
@@ -136,7 +188,7 @@ impl Drafts {
         self.0.join(format!("{name}.json"))
     }
 
-    pub fn ids(&self) -> Result<Vec<String>, CliError> {
+    pub fn ids(&self, registered: &[String]) -> Result<Vec<String>, CliError> {
         let entries = match fs::read_dir(&self.0) {
             Ok(entries) => entries,
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -157,9 +209,16 @@ impl Drafts {
                 .map(|i| u8::from_str_radix(&name[i..i + 2], 16).expect("hex filename"))
                 .collect();
             if let Ok(id) = String::from_utf8(bytes) {
-                if validate_id(&id).is_ok() && self.path(&id) == entry.path() {
+                if (validate_id(&id).is_ok() || registered.contains(&id))
+                    && self.path(&id) == entry.path()
+                {
                     ids.push(id);
                 }
+            }
+        }
+        for id in registered.iter().filter(|id| id.len() > 100) {
+            if self.path(id).try_exists().map_err(io_error)? {
+                ids.push(id.clone());
             }
         }
         ids.sort();
@@ -167,9 +226,6 @@ impl Drafts {
     }
 
     pub fn read(&self, id: &str) -> Result<Option<Draft>, CliError> {
-        if validate_id(id).is_err() {
-            return Ok(None);
-        } // a legacy automation id
         match fs::read(self.path(id)) {
             Ok(bytes) => {
                 let draft: Draft = serde_json::from_slice(&bytes).map_err(|_| {
@@ -187,7 +243,6 @@ impl Drafts {
     }
 
     pub fn discard(&self, id: &str) -> Result<bool, CliError> {
-        validate_id(id)?;
         match fs::remove_file(self.path(id)) {
             Ok(()) => Ok(true),
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
@@ -196,7 +251,6 @@ impl Drafts {
     }
 
     pub fn write(&self, id: &str, draft: &Draft) -> Result<(), CliError> {
-        validate_id(id)?;
         draft.validate()?;
         let mut dirs = fs::DirBuilder::new();
         dirs.recursive(true);

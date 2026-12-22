@@ -16,6 +16,10 @@ kesken.
   vanhempaan versioon. Projektin
   [muutosloki](https://github.com/aggountant/aggountant/blob/main/CHANGELOG.md)
   kertoo versio kerrallaan, tapahtuuko näin ja mitkä komennot muuttuivat.
+- Kun olet tallentanut tulonsaajan `employee edit` -lomakkeella, älä palaa
+  versioon, jossa lomaketta ei ole. Sellainen versio ei pysty lukemaan
+  lomakkeella tallennettuja tietoja, vaikka tilinumero ja verokortti on
+  annettu, koska lomake tallentaa myös tiedon siitä, mitä tulonsaajalle maksetaan.
 
 ## Näin teet sen
 

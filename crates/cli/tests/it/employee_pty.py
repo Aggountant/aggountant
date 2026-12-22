@@ -8,6 +8,7 @@ import pty
 import re
 import select
 import signal
+import sqlite3
 import struct
 import subprocess
 import sys
@@ -89,13 +90,13 @@ class Screen:
 
 
 class Terminal:
-    def __init__(self, home, cols, *args):
+    def __init__(self, home, cols, *args, term="xterm-256color"):
         self.master, self.slave = pty.openpty()
         self.original = termios.tcgetattr(self.slave)
         self.screen = Screen()
         self.raw = b""
         self.set_size(cols)
-        env = dict(os.environ, TERM="xterm-256color", LC_ALL="C", LANG="C")
+        env = dict(os.environ, TERM=term, LC_ALL="C", LANG="C")
         self.proc = subprocess.Popen([BIN, "--home", str(home), *args], stdin=self.slave,
                                      stdout=self.slave, stderr=self.slave, env=env, close_fds=True)
 
@@ -127,8 +128,8 @@ class Terminal:
         os.write(self.master, keys)
         self.until(condition)
 
-    def done(self, code, message):
-        self.until(lambda s: message in s.main and s.main.endswith("\n"))
+    def done(self, code, message, timeout=5):
+        self.until(lambda s: message in s.main and s.main.endswith("\n"), timeout)
         assert self.proc.wait(timeout=5) == code, self.screen.main
         assert self.screen.enters == self.screen.leaves == 1
         assert len(self.screen.main.splitlines()) == 1, self.screen.main
@@ -197,7 +198,8 @@ def navigate(home, lang, cols):
         choice(RIGHT, "available later", "saan sen myöhemmin")
         choice(RIGHT, "no wages yet", "palkkaa ei makseta vielä")
         step(UP, 7)
-        choice(paste("FI12 3456"), "Check the IBAN", "Tarkista tilinumero")
+        # The checksum is valid but a Finnish IBAN may not have 17 characters.
+        choice(paste("FI049999990005432"), "has 18 characters", "on 18 merkkiä")
         step(paste("FI83 9999 9900 0543 20"), 7, "••••••••••••••••••", 7)
         secret_cycle(IBAN, 7)
         step(DOWN, 8, "Account provided" if lang == "en" else "Tili annettu", 8)
@@ -240,7 +242,8 @@ def boundaries(home):
     for key in ("hetu", "iban"):
         r = call(home, "employee", "draft", "travel", "--json", data={"name": "Aino Esimerkki", key: HETU}, expected=1)
         assert HETU not in str(r), r
-    for text in (HETU, HETU[:-1], "FI83 9999 9900 0543 20"):
+    for text in (HETU, HETU[:-1], HETU.replace("-", " "), HETU.replace("-", "–"),
+                 "FI83 9999 9900 0543 20", "FI83.9999.9900.0543.20"):
         assert call(home, "employee", "draft", "travel", "--json", data={"name": text}, expected=1)["error_code"] == "INVALID_EMPLOYEE_DRAFT"
     initial = {"name": "Aino Esimerkki", "paid": "travel_only", "relationship": "board_member",
                "valid_from": "2026-01-01", "part_owner": False, "confirmed_by": "Sini Esimerkki"}
@@ -255,12 +258,21 @@ def boundaries(home):
     assert r["error_code"] == "EDIT_NEEDS_TERMINAL", r
     r = call(home / "not-even-a-home", "employee", "show", "travel", "--reveal", "--json", expected=1)
     assert r["error_code"] == "REVEAL_NEEDS_TERMINAL", r
+    for args in [("employee", "edit", "travel"), ("employee", "show", "travel", "--reveal")]:
+        with Terminal(home / "not-even-a-home", 80, *args, term="dumb") as t:
+            t.until(lambda s: "EMPLOYEE_TERMINAL_UNSUPPORTED" in s.main and s.main.endswith("\n"))
+            assert t.proc.wait(timeout=5) == 1
+            assert t.screen.enters == 0 and termios.tcgetattr(t.slave) == t.original
     with Terminal(home, 80, "employee", "edit", "trave") as t:
-        t.until(lambda s: "Open travel" in s.row(2) and s.focus(4))
-        t.send(UP + UP + ENTER, lambda s: s.focus(6))
-        t.send(paste(HETU) + SHOW, lambda s: HETU in s.row(6))
-        t.proc.send_signal(signal.SIGTERM)
-        t.done(143, "Not saved")
+        t.until(lambda s: "Unknown id" in s.row(0) and s.focus(3))
+        os.write(t.master, ENTER)
+        t.done(0, "Not saved")
+    for sig in (signal.SIGTERM, signal.SIGUSR1, signal.SIGALRM, signal.SIGABRT):
+        with Terminal(home, 80, "employee", "edit", "travel") as t:
+            t.until(lambda s: s.focus(6))
+            t.send(paste(HETU) + SHOW, lambda s: HETU in s.row(6))
+            t.proc.send_signal(sig)
+            t.done(128 + sig, "Not saved")
     assert files[0].read_bytes() == before
     with Terminal(home, 80, "employee", "edit", "travel") as t:
         t.until(lambda s: s.focus(6))
@@ -292,6 +304,12 @@ def boundaries(home):
         t.until(lambda s: HETU in s.row(3))
         os.write(t.master, ENTER)
         t.done(0, "Values are hidden")
+    with Terminal(home, 80, "employee", "show", "travel", "--reveal") as t:
+        t.until(lambda s: HETU in s.row(3))
+        started = time.monotonic()
+        t.done(0, "Values are hidden", timeout=25)
+        assert time.monotonic() - started >= 19
+        assert HETU not in t.screen.row(3)
     change = call(home, "employee", "draft", "travel", "--json", data={"relationship": "employee"}, expected=1)
     assert change["error_code"] == "EMPLOYEE_CLAIMANT_ALREADY_RECORDED"
     assert "draft" not in call(home, "employee", "show", "travel", "--json")
@@ -315,7 +333,55 @@ def boundaries(home):
     assert IBAN not in str(legacy) and HETU not in str(legacy), legacy
 
 
+def legacy_ids(home):
+    call(home, "init", "--json")
+    visible = ("emp-20260101-001", "person@example:1", "emp-" + "x" * 140)
+    hidden = (HETU, IBAN)
+    missing = "emp-20260101-002"
+    record = {"name": "Aino Esimerkki", "hetu": HETU, "iban": IBAN,
+              "tax_card": {"withholding_pct": "20.00"}}
+    assert call(home, "employee", "add", "--json", expected=1,
+                data=dict(record, employee_id=missing))["error_code"] == "INVALID_EMPLOYEE_ID"
+    # Seed old-format rows, bypassing the current new-id guard but still
+    # exercising the real CLI and ledger for every subsequent operation.
+    with sqlite3.connect(home / "masterdata/pii.sqlite") as db:
+        db.executemany("INSERT INTO employee(employee_id, sealed) VALUES(?, ?)",
+                       [(id, json.dumps(dict(record, employee_id=id)).encode()) for id in visible + hidden])
+    db.close()
+    listed = call(home, "employee", "list", "--json")
+    assert sorted(listed["employees"]) == sorted(visible + ("[redacted]",) * len(hidden)), listed
+    for id in visible + hidden:
+        shown_id = id if id in visible else "[redacted]"
+        assert call(home, "employee", "add", "--json", data=dict(record, employee_id=id))["employee_id"] == shown_id
+        staged = call(home, "employee", "draft", id, "--json", data={
+            "name": "Olli Esimerkki", "paid": "wage", "relationship": "employee",
+            "valid_from": "2026-01-01", "part_owner": False, "confirmed_by": "Sini Esimerkki"})
+        assert staged["employee_id"] == shown_id and not staged["draft"]["missing"], staged
+        if id in hidden:
+            assert staged["draft"]["next_command"] == "aggountant employee edit", staged
+        listed = call(home, "employee", "list", "--json")
+        assert listed["drafts"] == [shown_id], listed
+        with Terminal(home, 80, "employee", "edit", "--", id) as t:
+            t.until(lambda s: s.focus(1) and "Olli Esimerkki" in s.row(1))
+            t.send(ENTER, lambda s: s.focus(12))
+            os.write(t.master, ENTER)
+            t.done(0, "Saved")
+        updated = call(home, "employee", "show", "--json", "--", id)
+        assert updated["employee_id"] == shown_id and updated["name"] == "Olli Esimerkki", updated
+        assert HETU not in str(updated) and IBAN not in str(updated) and "draft" not in updated
+    with Terminal(home, 80, "employee", "edit") as t:
+        t.until(lambda s: HETU in s.row(2) and IBAN in s.row(3))
+        t.send(ENTER, lambda s: s.focus(1) and "Olli Esimerkki" in s.row(1))
+        os.write(t.master, CANCEL)
+        t.done(130, "Not saved")
+    intent = {"payment_date": "2026-02-27", "employees": [
+        {"employee_id": id, "gross": {"amount": "3000.00", "currency": "EUR"}, "tulolaji": "201"}
+        for id in visible + hidden]}
+    assert call(home, "run-payroll", "start", "--json", data=intent)["status"] == "awaiting_gate"
+
+
 for lang in ("fi", "en"):
     for cols in (80, 40):
         navigate(pathlib.Path(ROOT) / f"{lang}-{cols}", lang, cols)
 boundaries(pathlib.Path(ROOT) / "boundaries")
+legacy_ids(pathlib.Path(ROOT) / "legacy-ids")

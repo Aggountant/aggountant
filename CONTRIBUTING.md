@@ -35,6 +35,9 @@ rustup toolchain install stable 1.89.0 --profile minimal --component clippy,rust
 cargo build --workspace --locked
 ```
 
+On Linux and macOS, `cargo test` also needs `python3` on `PATH` for the
+payee form's pseudoterminal test. It uses only Python's standard library.
+
 ## The green gate
 
 Every pull request must pass the same gate the maintainers run locally:
