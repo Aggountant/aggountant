@@ -1,6 +1,6 @@
 # Assessment: hourly wage calculation
 
-Reviewed snapshot `a966b0f`. The finder inspected the approval and calculation
+Reviewed snapshot `10cf88e`. The finder inspected the approval and calculation
 paths. The verifier independently calculated the examples and compared them
 with code and tests. The worker checked the claims and applied the fixes.
 
