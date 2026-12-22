@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "source_review": "issues/cli-doctor-command/review.md",
+  "head_sha": "58b27cb4bbe8c4be7706b6ecddebe76cc78b81eb",
+  "generated_at": "2026-12-22T07:04:22Z",
+  "findings": [
+    {
+      "id": "F1",
+      "cluster_key": "sha1:1875da10992cb0323f97c4eb636399aa492cb998",
+      "title": "The chart-failure hint omitted the required preview flag",
+      "kind": "CODE",
+      "sources": [{"file": "issues/cli-doctor-command/review.md", "line": 10, "section": "F1: The chart-failure hint omitted the required preview flag", "model": "gpt-6-astra"}],
+      "target_file": "crates/cli/src/doctor.rs",
+      "target_symbol": "chart",
+      "claim": "The original chart-failure hint suggested home upgrade without a required mode.",
+      "suggested_fix": "Name aggountant home upgrade --dry-run and pin the command in a CLI test.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "OCCASIONAL",
+      "readability": "IMPROVES",
+      "architecture": "NONE",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "clean",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "HomeCmd::Upgrade requires --dry-run or --apply. The hint and the passing missing_vat_roles_suggest_the_read_only_upgrade_plan test in 58b27cb verify the repair against the binary."
+    }
+  ]
+}
