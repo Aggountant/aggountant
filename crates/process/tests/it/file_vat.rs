@@ -1334,6 +1334,52 @@ fn two_not_found_answers_a_bank_day_apart_close_run_1_and_run_2_files_once() {
 }
 
 #[test]
+fn a_legacy_not_filed_run_can_refresh_its_checks_and_authorize_one_retry() {
+    let home = sealed_home();
+    let engine = ProcessEngine::open(home.path());
+    let run1 = run_with_unknown_outcome(&engine, home.path());
+    reconcile_at(&engine, home.path(), &run1, "2026-11-20 10:00", not_found()).unwrap();
+    reconcile_at(&engine, home.path(), &run1, "2026-11-23 10:00", not_found()).unwrap();
+    // Simulate the old on-disk schema: the Run closed, but the outbox had no
+    // durable way to bind the closure to a specific attempt.
+    rusqlite::Connection::open(home.path().join("integration/outbox/outbox.db"))
+        .unwrap()
+        .execute_batch("DROP TABLE outbox_resolutions")
+        .unwrap();
+    let reported = status_with(&engine, home.path(), vec![]).unwrap();
+    assert_eq!(reported.status, FileVatFilingStatus::OutcomeUnknown);
+    assert_eq!(
+        reported.next_command,
+        Some(format!("aggountant file-vat reconcile --run-id {run1}"))
+    );
+    let broker = broker_that_would_file(home.path());
+    let denied = engine
+        .start_file_vat(&input(), &broker, &PolicySet::default())
+        .unwrap_err();
+    assert!(denied
+        .to_string()
+        .contains(&format!("file-vat reconcile --run-id {run1}")));
+    let first = reconcile_at(&engine, home.path(), &run1, "2026-11-24 10:00", not_found()).unwrap();
+    assert_eq!(first.outcome, FileVatReconcileOutcome::NotFound);
+    assert!(engine
+        .start_file_vat(&input(), &broker, &PolicySet::default())
+        .is_err());
+    let second =
+        reconcile_at(&engine, home.path(), &run1, "2026-11-25 10:00", not_found()).unwrap();
+    assert_eq!(second.outcome, FileVatReconcileOutcome::ClosedNotFiled);
+    let run2 = engine
+        .start_file_vat(&input(), &broker, &PolicySet::default())
+        .unwrap()
+        .run
+        .run_id;
+    engine
+        .answer_file_vat(&run2, "ApproveFiling", "approve", &broker)
+        .unwrap();
+    assert!(q1_filed(home.path()));
+    assert_eq!(filing_attempts(home.path()), 2);
+}
+
+#[test]
 fn a_found_return_is_adopted_and_nothing_is_sent() {
     let home = sealed_home();
     let engine = ProcessEngine::open(home.path());
@@ -3249,7 +3295,12 @@ fn user_pays_is_refused_once_a_bank_payment_was_sent() {
         .leave_file_vat_payment_to_user(&run_id, &offline)
         .unwrap_err();
     assert_eq!(error.error_code(), "INVALID_ANSWER");
-    assert!(error.to_string().contains("file-vat retry"), "{error}");
+    assert!(
+        error
+            .to_string()
+            .contains("check the payment with the bank"),
+        "{error}"
+    );
     assert_eq!(journal_len(&engine, &run_id), before);
 }
 
