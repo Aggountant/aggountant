@@ -1,6 +1,6 @@
 # Focused review: hourly wage calculation
 
-Base `02ab0a1`; finder reviewed `a966b0f`. The independent verifier first
+Base `c6df0d6`; finder reviewed `10cf88e`. The independent verifier first
 recomputed the examples from official sources, then inspected the implementation
 and test assertions. Wrong results here could be a wrong wage, voucher or
 manual authority report; independent calculation was required. Neither reviewer
