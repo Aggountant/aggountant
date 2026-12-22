@@ -1,13 +1,14 @@
 ---
 created: 2026-12-15
-updated: 2026-12-15
+updated: 2026-12-22
 type: bug
-status: untriaged
+status: fixed
 priority: normal
 provenance: chat
 source_ref: taskfleet:01m9wpdch11y6wadp7s8hhwmkn/user-guide-sealing-not-law
 originating_run: 01m9wpdch11y6wadp7s8hhwmkn
 originating_run_kind: spinoff
+closed: 2026-12-22
 ---
 
 # User guide treats sealing at posting as a requirement of the Finnish Accounting Act
@@ -23,3 +24,9 @@ In both languages, `concepts/sealing-and-approval.md`, `tasks/correct-voucher.md
 - `docs/site/adr-5-seal-timing.md` distinguishes the product's design from the legal requirement. aggountant seals at posting so the hash chain preserves a single, verifiable record of the original voucher and any subsequent correcting vouchers.
 
 Correct the Finnish and English guides and the style example. Have the shared agent role explain the restrictions as product rules. Keep the existing posting, correction and period-closing workflows unchanged; do not promise editable posted entries.
+
+## Resolution
+
+### 2026-12-22T06:22:29Z · @issuectl
+
+The Finnish and English guides and shared agent guidance now distinguish aggountant’s sealing and closing rules from the Accounting Act’s prohibition after reporting or preparation of the financial statements. Sealed vouchers still cannot be edited; corrections use a new voucher. See assessment.md and result.md.
