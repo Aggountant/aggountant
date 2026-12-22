@@ -1,6 +1,6 @@
 # Focused review: claimant municipality codes
 
-- Scope: `266db5b..24bfe14` implementation, the SQLite claimant register,
+- Scope: `6faa602..a4152ac` implementation, the SQLite claimant register,
   trip classification and allowance calculation, and draft readiness. The
   financial boundary is whether an invalid workplace pair can produce
   tax-free costs or an approvable draft. The independent pass specifically
@@ -18,7 +18,7 @@
   The existing correction flow made this reachable; refusing unresolvable
   legacy names makes that flow more likely. The focused `office-2` regression
   reproduced `SpecialWorkPlace` before the fix.
-- Fix in `ea59838`: refuse affected endpoints while a fact in force names a
+- Fix in `01713ea`: refuse affected endpoints while a fact in force names a
   predecessor. Use the existing recorded replacements and the requested
   as-known-at view. A corrected fact restores classification; unrelated
   endpoints are not refused. Both start and destination and the historical
@@ -31,7 +31,7 @@
   districts, correcting either assertion to a valid place hit the other
   assertion's unresolved municipality. It blocked calculation correctly but
   the refusal only suggested a correction, not how to make it possible.
-- Fix in `ea59838`: the refusal gives the existing retraction/correction
+- Fix in `01713ea`: the refusal gives the existing retraction/correction
   sequence. The test verifies both blocked directions, then successfully
   retracts the secondary, corrects the primary and records the eligible
   secondary again. No incomplete pair is accepted by weakening validation.
@@ -48,5 +48,29 @@
 - No production register, authority filing, approval or sealing was exercised.
   Draft approval and sealing are not implemented in this slice. No residual
   findings or drops.
+
+## Focused review of the maintainer follow-up
+
+- Scope: `fdcb725..e731a04`. The risk was an invalid secondary-workplace
+  classification allowing tax-free travel or lodging costs. The independent
+  check probed old assertions, corrections, and both endpoints.
+- Finder `gpt-6-astra`, call `842dea28001649d7a5ecbee57ec8c0c6`, inspected
+  the fixed source but needed the exact diff. Continuation
+  `03cb1a90395d42309800b89f53c632a1` reviewed the diff and resolved that gap.
+  Verifier `claude-fable-5-2`, call `d1967eaa040f4ee2989af6596b5b4541`,
+  independently returned. All three are logged under
+  `2026-12-22-llm-review-claimant-municipality-review-fixes`.
+- No new findings. Both reads traced the common write/snapshot comparison,
+  explicit foreign readback, and refusal of old inferred countries. Locally,
+  the original PR binary falsely accepted all four synthetic pairs; the fixed
+  binary refused their snapshots on those same stores. The CLI regressions
+  also verify text and JSON echoes, explicit foreign round-trips, confirmation
+  of matching names, and role-less legacy endpoints. The full local gate passed.
+- Three observations were not findings: foreign input asserts the actual
+  country, and the name collision check deliberately uses the same lookup as
+  domestic input (not historical names or alternative spellings); a historical
+  pin may still be displayed on a non-compared endpoint but is not used to
+  classify it; a future table with merged codes would need a separate design.
+  The tax premise and the current catalog's accuracy were outside this pass.
 
 [tax]: https://www.vero.fi/syventavat-vero-ohjeet/ohje-hakusivu/48013/tyomatkakustannusten-korvaukset-verotuksessa7/
