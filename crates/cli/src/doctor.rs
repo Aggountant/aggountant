@@ -284,7 +284,7 @@ fn chart(ctx: &mut Context<'_>) -> Check {
     match Ledger::check_masterdata(home) {
         Ok(()) => Check::ok(ID, "Active chart and VAT roles validated."),
         Err(error) => Check::problem(ID, Status::Fail, format!("Active chart or VAT roles could not be loaded ({}).", error.error_code()),
-            "Run `aggountant home upgrade` without --apply to check for bundled additions; otherwise inspect the chart against a verified backup."),
+            "Run `aggountant home upgrade --dry-run` to check for bundled additions; otherwise inspect the chart against a verified backup."),
     }
 }
 
@@ -508,12 +508,12 @@ impl DatabaseProblem {
             Self::Unreadable => ("SQLite database is unreadable or failed its integrity check.".into(),
                 "Check local file access and inspect a verified backup before continuing."),
             Self::SideFiles => ("SQLite journal or WAL side files are present; no offline snapshot was opened.".into(),
-                "Close other commands using this home and rerun doctor. If side files remain, keep them and investigate SQLite recovery with a matching binary and a backup."),
+                "Wait for commands using this home to finish, then rerun doctor. If side files remain, keep them and investigate SQLite recovery with a matching binary and a backup."),
             Self::Schema(actual) => (format!("SQLite schema version {actual} does not match this binary (expects {expected})."),
                 if (1..expected).contains(&actual) {
                     "Back up the home before opening it with a normal command (for example `aggountant voucher verify`) to apply supported migrations."
                 } else {
-                    "Use the binary that supports this schema or consult a supported migration path. Do not edit the database version." 
+                    "Use the binary that supports this schema or consult a supported migration path. Do not edit the database version."
                 }),
         };
         Check::problem(id, Status::Fail, message, fix)
@@ -564,6 +564,9 @@ fn database(path: &Path, expected: i32) -> Result<Option<Connection>, DatabasePr
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI,
     )
     .map_err(|_| DatabaseProblem::Unreadable)?;
+    // A diagnostic query may sort; keep SQLite's temporary state off disk too.
+    conn.pragma_update(None, "temp_store", "MEMORY")
+        .map_err(|_| DatabaseProblem::Unreadable)?;
     let actual: i32 = conn
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .map_err(|_| DatabaseProblem::Unreadable)?;

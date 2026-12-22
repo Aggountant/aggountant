@@ -232,6 +232,28 @@ fn genuine_chain_failure_is_not_a_schema_failure() {
 }
 
 #[test]
+fn missing_vat_roles_suggest_the_read_only_upgrade_plan() {
+    let (root, home) = setup();
+    fs::remove_file(home.join("masterdata/reference/vat-account-roles.json")).unwrap();
+    let before = snapshot(root.path());
+    let value = report(&run(root.path(), &home, &["doctor", "--json"]), 1);
+    check(&value, "ledger.voucher_chain", "ok");
+    assert!(
+        check(&value, "ledger.chart_vat_roles", "fail")["fix_suggestion"]
+            .as_str()
+            .unwrap()
+            .contains("aggountant home upgrade --dry-run")
+    );
+    let plan = run(root.path(), &home, &["home", "upgrade", "--dry-run"]);
+    assert!(
+        plan.status.success(),
+        "{}",
+        String::from_utf8_lossy(&plan.stderr)
+    );
+    assert_eq!(snapshot(root.path()), before);
+}
+
+#[test]
 fn drift_and_open_run_warn_and_problems_appear_first_in_text() {
     let (root, home) = setup();
     let skill_dir = root.path().join(".claude/skills/aggountant-init");
