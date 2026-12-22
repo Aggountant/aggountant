@@ -55,6 +55,9 @@ ei koko vuoden tuloja.
    maksu ei voi purkaa sitä. Kirjanpitäjä ratkaisee, miten kulu kirjataan.
    Jos sinetöity jaksotus poikkeaa laskelmasta, selvitä ero kirjanpitäjän
    kanssa ennen maksun kirjaamista. Älä muuta tai kahdenna sinetöityä tositetta.
+   Sama koskee tilannetta, jossa maksupäivä siirtyy jaksotuksen tilikaudelle.
+   Jos jaksotusta on korjattu tai se on purettu erillisellä tositteella,
+   tarkista myös nämä kirjaukset ennen maksutositteen hyväksymistä.
    Jos maksukausi on suljettu, selvitä, miten maksu kirjataan. Nämä ovat
    kirjauksen esteitä, eivät syitä lykätä palkanmaksua. Jos tapaturmavakuutuksen
    prosenttia ei tiedetä, laskelma ei myöskään näytä työnantajan kokonaiskulua.

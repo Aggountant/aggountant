@@ -426,6 +426,14 @@ pub struct VoucherProposalContext {
 }
 
 impl VoucherProposalContext {
+    /// Read the voucher number sealed under this key, if any.
+    pub fn sealed_number(&self, natural_key: &str) -> Result<Option<u64>, LedgerError> {
+        Ok(self
+            .fiscal
+            .read_voucher_by_natural_key(natural_key)?
+            .map(|v| v.number))
+    }
+
     /// Check the same key and posting gate as a bare seal. `Some` is the
     /// existing voucher number on exact replay; `None` means it needs sealing.
     pub fn check_seal(

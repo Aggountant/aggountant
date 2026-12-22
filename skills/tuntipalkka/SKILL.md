@@ -29,6 +29,7 @@ Jos saat sekä tilikauden jaksotuksen että maksutositteen, pyydä hyväksyntä 
 sinetöi jaksotus ensin. Älä sinetöi maksutositetta, jos jaksotus hylätään:
 maksutosite purkaisi kirjaamattoman velan. Jos jaksotuskausi on suljettu eikä
 jaksotusta ole, kirjanpitäjä ratkaisee, miten kulu kirjataan. Jos sinetöity
-jaksotus poikkeaa laskelmasta tai maksukausi on suljettu, selvitä kirjaus
-kirjanpitäjän kanssa. Älä muuta sinetöityä tositetta. Kirjauksen este ei siirrä
+jaksotus poikkeaa laskelmasta, sitä on korjattu tai purettu erillisellä
+tositteella, tai maksukausi on suljettu, selvitä kirjaus kirjanpitäjän kanssa.
+Tarkista myös jaksotus, jos maksupäivä muuttuu. Älä muuta sinetöityä tositetta. Kirjauksen este ei siirrä
 palkanmaksua. Käyttäjä hoitaa maksun ja rahapalkan ilmoitukset erikseen.

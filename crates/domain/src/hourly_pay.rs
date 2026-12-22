@@ -844,6 +844,10 @@ fn validate_accounts(
     Ok(selected)
 }
 
+pub fn accrual_natural_key(pay_reference: &str) -> String {
+    format!("hourly-pay:{pay_reference}:accrual")
+}
+
 fn vouchers(
     input: &Input,
     accrual_date: Option<Date>,
@@ -879,7 +883,7 @@ fn vouchers(
     let mut drafts = Vec::new();
     let mut requires_accrual_natural_key = None;
     if let Some(accrual_date) = accrual_date {
-        let natural_key = format!("hourly-pay:{}:accrual", input.pay_reference);
+        let natural_key = accrual_natural_key(&input.pay_reference);
         requires_accrual_natural_key = Some(natural_key.clone());
         let total = debits.into_iter().sum();
         expense.push(posting(&a.accrual, total, Side::Credit));
