@@ -12,8 +12,8 @@ mitään.
 
 ## Ennen kuin aloitat
 
-- Henkilö on työntekijärekisterissä (`employee add`). Rekisteri on sama myös
-  hallituksen jäsenelle ja palkatta työskentelevälle osakkaalle.
+- Henkilö on [työntekijärekisterissä](report-travel-allowances.md). Rekisteri
+  on sama myös hallituksen jäsenelle ja palkatta työskentelevälle osakkaalle.
 - Tiedät, mistä päivästä alkaen tieto pitää paikkansa, esimerkiksi päivän,
   jona yhtiön toimitila siirtyi kotiisi.
 
@@ -25,8 +25,9 @@ mitään.
    > 1.1.2024 alkaen. Olen toimitusjohtaja ja omistan osan yhtiöstä.
 
 2. **Agentti ehdottaa kirjaukset.** Se tallentaa paikan (osoite ja kunta) ja
-   ehdottaa kolme päivättyä tietoa: suhteen yhtiöön (esimerkiksi
-   toimitusjohtaja), pääomaosakkuuden ja varsinaisen työpaikan perusteineen.
+   ehdottaa varsinaisen työpaikan perusteineen. Jos suhdetta yhtiöön tai
+   pääomaosakkuutta ei vielä kirjattu tulonsaajan lomakkeella, agentti
+   ehdottaa myös niiden kirjaamista alkamispäivineen.
    Peruste on suljetusta luettelosta, ja jokainen peruste viittaa
    Verohallinnon ohjeen kohtaan, esimerkiksi *yhtiön toimitila on
    kotona* (ohje 3.4) tai *käyt työnantajan toimitilassa viikoittain*

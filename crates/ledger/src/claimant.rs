@@ -135,10 +135,11 @@ mod tests {
                 employee_id: "maija".into(),
                 name: "Maija Meikäläinen".into(),
                 hetu: "131052-308T".into(),
-                iban: "FI2112345600000785".into(),
-                tax_card: TaxCard {
+                iban: Some("FI2112345600000785".into()),
+                tax_card: Some(TaxCard {
                     withholding_pct: "20.00".into(),
-                },
+                }),
+                payment: None,
             })
             .unwrap();
         (dir, ledger)

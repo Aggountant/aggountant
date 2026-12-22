@@ -11,6 +11,11 @@ While the version is 0.x, a minor version bump may contain breaking changes.
 
 ### Added
 
+- **Complete a payee in your own terminal.** `employee draft` holds only
+  non-secret details; `employee edit` collects the identity code and IBAN
+  in a fixed Finnish or English form and records the initial claimant facts.
+  `employee show` masks both values, including in JSON. Travel-only payees
+  can leave the IBAN and tax card blank; payroll refuses missing details.
 - **A bank import can rule out an account marked by a mistaken import.**
   An account counts as an imported bank account once the import has sealed
   a voucher with its bank leg on it, and that mark never clears, so a

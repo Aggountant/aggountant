@@ -186,13 +186,9 @@ asiointipalvelussa ja kirjaa palkkatosite aggountantiin:
   selväkielisinä. Sama koskee varsinaisen työpaikan rekisteriä, jossa voi olla
   kotiosoite. Suojana on vain se, että tiedosto pidetään erillään
   gitistä. Pidä kotihakemisto ja sen varmuuskopiot vain omassa käytössäsi.
-- Henkilötiedoille ei ole turvallista syöttötapaa. `employee show` näyttää
-  henkilötunnuksen ja tilinumeron selväkielisinä, eikä tietoja voi syöttää
-  näyttämättä niitä. Laadi syöte itse tiedostoon, älä kirjoita
-  henkilötunnusta keskusteluun, ja poista tiedosto lisäyksen jälkeen
-  (`employee-pii-entry`).
-- Verokortin pidätysprosentti on pakollinen myös henkilölle, jolle
-  ilmoitetaan vain matkakorvauksia. Se ei vaikuta matkakorvausilmoitukseen.
+- [Tulonsaajan syöttölomake](../tasks/report-travel-allowances.md) tarvitsee
+  päätteen, jossa on vaihtoruutu. Se ei suojaa tietoja näytönjaolta tai istunnon
+  tallennukselta, jos otat arvot näkyviin.
 
 ## Tilinpäätös
 

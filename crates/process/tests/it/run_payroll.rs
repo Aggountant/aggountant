@@ -29,10 +29,11 @@ fn employee(id: &str) -> EmployeeState {
         employee_id: id.into(),
         name: format!("Test {id}"),
         hetu: HETU_OK.into(),
-        iban: "FI2112345600000785".into(),
-        tax_card: TaxCard {
+        iban: Some("FI2112345600000785".into()),
+        tax_card: Some(TaxCard {
             withholding_pct: "20.00".into(),
-        },
+        }),
+        payment: None,
     }
 }
 
@@ -324,6 +325,52 @@ fn bad_hetu_parks_before_the_gate_then_resolves() {
     assert_eq!(effect(&resolved, "compute:emp-2"), EffectStatus::Succeeded);
     assert_eq!(resolved.status, RunStatus::AwaitingGate);
     assert_eq!(resolved.gates[0].gate_id, "ApproveRun");
+}
+
+#[test]
+fn payroll_parks_before_approval_if_tax_card_or_iban_is_missing() {
+    for (iban_missing, code) in [
+        (true, "EMPLOYEE_IBAN_MISSING"),
+        (false, "EMPLOYEE_TAX_CARD_MISSING"),
+    ] {
+        let home = home_with_employees(1);
+        let ledger = Ledger::open(home.path()).unwrap();
+        let mut incomplete = employee("emp-1");
+        if iban_missing {
+            incomplete.iban = None;
+        } else {
+            incomplete.tax_card = None;
+        }
+        ledger.upsert_employee(&incomplete).unwrap();
+        let engine = ProcessEngine::open(home.path());
+        let view = engine
+            .start_run_payroll(&intent(&["emp-1"]), &PolicySet::default())
+            .unwrap();
+        assert_eq!(view.status, RunStatus::NeedsAttention);
+        assert!(view.gates.is_empty());
+        assert_eq!(effect(&view, "compute:emp-1"), EffectStatus::Rejected);
+        assert!(view
+            .effects
+            .iter()
+            .any(|e| e.error_code.as_deref() == Some(code)));
+
+        ledger.upsert_employee(&employee("emp-1")).unwrap();
+        let preview = engine
+            .start_run_payroll(&intent(&["emp-1"]), &PolicySet::default())
+            .unwrap();
+        assert_eq!(preview.status, RunStatus::AwaitingGate);
+        ledger.upsert_employee(&incomplete).unwrap();
+        let broker = broker_with(home.path(), vec![], vec![]);
+        let stopped = engine
+            .answer_run_payroll(&preview.run_id, "approve", &broker)
+            .unwrap();
+        assert_eq!(effect(&stopped, "record:emp-1"), EffectStatus::Rejected);
+        assert!(stopped
+            .effects
+            .iter()
+            .any(|e| e.error_code.as_deref() == Some(code)));
+        assert_eq!(ledger.verify().unwrap().voucher_count, 0);
+    }
 }
 
 // --- PII isolation: no HETU/IBAN in the process store -----------------------
