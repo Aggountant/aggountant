@@ -172,7 +172,6 @@ struct Edition {
 struct DatedRate {
     valid_from: Date,
     valid_to: Date,
-    #[serde(flatten)]
     rate: Rate,
 }
 
