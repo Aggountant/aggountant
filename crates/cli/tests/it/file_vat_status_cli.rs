@@ -273,8 +273,7 @@ fn restoring_an_unknown_filing_still_refuses_a_new_run_and_allows_reconciliation
     let fixture = tempfile::tempdir().unwrap();
     let home = &fixture.path().join("company");
     sealed_q1(home);
-    let older_backup = &fixture.path().join("before-filing");
-    copy_home(home, older_backup);
+    let older_backup = &fixture.path().join("before-approval");
     let script = fixture.path().join("unknown-script.json");
     let periods = json!([{"status": 200, "body": {"FilingPeriod": [{
         "Period": "2026-03-31", "Frequency": "VATQTR",
@@ -293,6 +292,8 @@ fn restoring_an_unknown_filing_still_refuses_a_new_run_and_allows_reconciliation
     let (code, started, err) = run(home, Some(&script), &["file-vat", "start"], INPUT);
     assert_eq!(code, 0, "{err}");
     let run_id = started["run_id"].as_str().unwrap().to_string();
+    assert_eq!(started["status"], "awaiting_gate");
+    copy_home(home, older_backup);
     let approve = ["file-vat", "approve-filing", "--run-id", &run_id];
     let (code, parked, err) = run(home, Some(&script), &approve, "");
     assert_eq!(code, 0, "{err}");
@@ -311,7 +312,12 @@ fn restoring_an_unknown_filing_still_refuses_a_new_run_and_allows_reconciliation
         AttemptOutcome::Unknown { .. }
     ));
 
-    // A pre-filing copy cannot tell whether a later dispatch reached Vero.
+    // A pre-send copy still shows the old gate and cannot tell whether a
+    // later dispatch reached Vero. Do not approve the restored gate.
+    let show = ["run", "show", "--run-id", &run_id];
+    let (code, stale_run, err) = run(older_backup, None, &show, "");
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(stale_run["status"], "awaiting_gate");
     let (code, status, err) = run(older_backup, Some(&script), &STATUS, "");
     assert_eq!(code, 0, "{err}");
     assert_eq!(status["status"], "not_filed");

@@ -226,8 +226,8 @@ tilikauden. Sinetöintiä ei voi perua. Vaiheet ovat sivulla
 
 - Varmuuskopiokomentoa ei ole. Varmuuskopio on tavallinen hakemiston kopio
   (`export journal` on luettava näkymä muille ohjelmille, ei varmuuskopio).
-  Vanha kopio ei palauta siitä puuttuvia ilmoituksia, ja paikallinen
-  tarkistus voi näyttää `not_filed` kysymättä asiaa viranomaiselta.
+  Vanha kopio ei palauta siitä puuttuvia ilmoituksia, ja `file-vat status`
+  voi näyttää `not_filed` kysymättä asiaa viranomaiselta.
   Selvitä kopion jälkeiset lähetykset tuoreemmista tiedoista ja viranomaisen
   palvelusta ennen kuin lähetät palautetusta kodista:
   [Varmuuskopioi ja palauta kirjanpito](../tasks/back-up-and-restore.md#palauta-varmuuskopio)

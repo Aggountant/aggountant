@@ -7,9 +7,9 @@ whole company home. aggountant has
 
 ## Before you start
 
-- Make sure no aggountant command or other program writes to the home during
-  the copy. Wait for running commands to finish and ask the agent not to
-  start any until the copy is complete. Otherwise you can end up with files
+- Before copying or moving the home, wait for running aggountant commands to
+  finish. Make sure the agent and any other programs leave the home alone
+  until the copy or move is complete. Otherwise you can end up with files
   from different points in the same operation.
 - Keep the copy somewhere other than where the home is, for example on an
   external disk or in encrypted cloud storage that only you can access.
@@ -28,8 +28,8 @@ and [before every upgrade](upgrade.md).
    - `fiscal.sqlite`, `masterdata/pii.sqlite` and
      `integration/outbox/outbox.db`. For each database, also copy any
      `-wal` and `-shm` files and other SQLite sidecar files next to it.
-     `integration/outbox/` records what was sent and what answer came back,
-     if any.
+     `integration/outbox/` records what aggountant tried to send and any
+     answers it received.
    - `artifacts/` (archived receipts, invoices and bank statements),
      `intake/` (proposed matches and expense claim drafts), and `archive/`
      (closed-year archive).
@@ -48,7 +48,8 @@ and [before every upgrade](upgrade.md).
    files they point to. Do not bring raw email or raw service responses into
    the home just to back them up. Voucher attachments archived in the home
    do belong in the copy; back up any material you need that is kept outside
-   it separately, such as the [old system's archive](../start/move-from-another-program.md).
+   it separately, such as filing receipts and the
+   [old system's archive](../start/move-from-another-program.md).
 
 3. **Keep the copies** for the Accounting Act's
    [retention period](../start/move-from-another-program.md#what-to-collect):
@@ -68,20 +69,27 @@ and [before every upgrade](upgrade.md).
    the last voucher number and the period states with what you expect. If
    needed, record missing transactions again from the
    [receipts](record-receipts.md) and [bank statements](import-bank-statement.md).
-4. **Check filing outcomes before sending anything.** If the restored home
-   has a pending send, resolve that attempt rather than starting a new filing
-   for it (see the instructions for [VAT](file-vat-direct.md#if-something-goes-wrong)
-   and the [Incomes Register](report-travel-allowances.md#make-a-report)).
-   If any filings might have been sent after the copy was taken,
-   check the affected periods and reports against the newer home, receipts
-   and the authority's service (such as OmaVero or Tulorekisteri).
-   `not_filed` in an old copy can mean only that the send was not recorded
-   there. Do not submit to check, or assume a filing did not arrive just
-   because it is not visible yet. If it was received or the outcome is still
-   uncertain, do not resend. Use the newest intact backup that contains the
-   delivery records if you have one. Otherwise, settle any uncertainty with
-   the authority and work with your bookkeeper to bring the records up to
-   date before resuming filing.
+4. **Check filing outcomes before approving, resuming or starting any
+   filing.** Ask the agent to list open runs. If the restored home records
+   an interrupted send or a send with no known outcome,
+   [check that attempt with the authority](../troubleshooting.md#the-outcome-of-a-filing-is-uncertain)
+   rather than starting it again.
+
+   If a filing might have been sent after the copy was taken, check the
+   affected periods and reports against the newer home, receipts and the
+   authority's service (such as OmaVero or Tulorekisteri). This applies even
+   if the restored run still shows an approval request. Do not approve it
+   just because the copy is still waiting for approval. `file-vat status`
+   can report `not_filed` from an old copy without asking the authority.
+   Do not submit to check, or assume a filing did not arrive just because it
+   is not visible yet. If it was received or the outcome is still uncertain,
+   do not resend.
+
+   Use the newest intact backup with the delivery records if you have one.
+   If no copy has those records, aggountant cannot recreate them from the
+   older copy. Keep filing paused for the affected reports until you have
+   settled any uncertainty with the authority and brought the records up to
+   date with your bookkeeper.
 
 <details>
 <summary>Commands the agent runs</summary>
@@ -90,6 +98,8 @@ and [before every upgrade](upgrade.md).
 aggountant config show
 aggountant voucher verify
 aggountant period show --period 2026-03
+aggountant run list --open
+aggountant file-vat status --period 2026-03
 ```
 </details>
 
