@@ -9,9 +9,17 @@ use std::process::{Command, Stdio};
 use serde_json::{json, Value};
 
 fn run(home: &Path, args: &[&str], stdin: &str) -> (i32, String, String) {
+    run_with_format(home, args, stdin, true)
+}
+
+fn run_with_format(home: &Path, args: &[&str], stdin: &str, json: bool) -> (i32, String, String) {
     let mut command = Command::new(env!("CARGO_BIN_EXE_aggountant"));
-    command.arg("--home").arg(home).arg("--json").args(args);
+    command.arg("--home").arg(home);
+    if json {
+        command.arg("--json");
+    }
     command
+        .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -82,6 +90,250 @@ fn trip(date: &str, start: &str, destinations: &[&str]) -> Value {
         "start_place_id": start,
         "destination_place_ids": destinations
     })
+}
+
+fn record_relationship(home: &Path) {
+    ok(
+        home,
+        &["claimant", "add"],
+        &fact(
+            "2024-01-01",
+            None,
+            json!({"kind": "relationship", "relationship": "employee"}),
+        ),
+    );
+}
+
+fn workplace(place_id: &str, role: &str, basis: &str) -> Value {
+    fact(
+        "2024-01-01",
+        None,
+        json!({"kind": "workplace", "place_id": place_id, "role": role, "basis": basis}),
+    )
+}
+
+#[test]
+fn swedish_colon_names_resolve_but_near_misses_cannot_become_secondary_workplaces() {
+    for (sv, fi, code, typo) in [
+        ("S:t Michel", "Mikkeli", "491", "St:Michel"),
+        ("S:t Karins", "Kaarina", "202", "St:Karins"),
+        ("S:t Mårtens", "Marttila", "480", "St:Mårtens"),
+    ] {
+        let home = common::initialized_home();
+        let home = home.path();
+        add_employee(home);
+        record_relationship(home);
+        let add_place = &["claimant", "place", "add"];
+        let add_fact = &["claimant", "add"];
+        ok(
+            home,
+            add_place,
+            &place("home", "home", "Esimerkkikatu 1", "Vantaa"),
+        );
+        let added = ok(
+            home,
+            add_place,
+            &place("office", "company_premises", "Esimerkkikatu 2", sv),
+        );
+        assert_eq!(
+            added["municipality_identity"],
+            json!({"finnish_code": code, "name_fi": fi, "name_sv": sv})
+        );
+        ok(
+            home,
+            add_fact,
+            &workplace("office", "regular_primary", "employer_premises_weekly"),
+        );
+        let secondary = workplace("branch", "secondary", "premises_in_another_municipality");
+        let to_branch = trip("2026-03-04", "home", &["branch"]);
+        assert_eq!(
+            refused(
+                home,
+                add_place,
+                &place("branch", "company_premises", "Esimerkkikatu 3", typo)
+            ),
+            "MUNICIPALITY_UNKNOWN"
+        );
+        assert_eq!(refused(home, add_fact, &secondary), "PLACE_NOT_FOUND");
+        assert_eq!(
+            refused(home, &["claimant", "snapshot"], &to_branch),
+            "PLACE_NOT_FOUND"
+        );
+        ok(
+            home,
+            add_place,
+            &place("branch", "company_premises", "Esimerkkikatu 3", fi),
+        );
+        assert_eq!(
+            refused(home, add_fact, &secondary),
+            "SECONDARY_WORKPLACE_INVALID"
+        );
+        assert_eq!(
+            ok(
+                home,
+                &["claimant", "snapshot"],
+                &trip("2026-03-04", "home", &["office"])
+            )["workplace"],
+            "regular_workplace"
+        );
+    }
+}
+
+#[test]
+fn foreign_places_are_explicit_and_matching_finnish_names_require_confirmation() {
+    let home = common::initialized_home();
+    let home = home.path();
+    add_employee(home);
+    record_relationship(home);
+    let add_place = &["claimant", "place", "add"];
+    ok(
+        home,
+        add_place,
+        &place("home", "home", "Esimerkkikatu 1", "Helsinki"),
+    );
+    let office = place(
+        "office",
+        "company_premises",
+        "Esimerkkikatu 2",
+        "Helsingfors",
+    );
+    let (exit, out, err) = run_with_format(home, add_place, &office.to_string(), false);
+    assert_eq!(exit, 0, "{err}");
+    assert!(
+        out.contains("municipality 091: \"Helsinki\" / \"Helsingfors\""),
+        "{out}"
+    );
+    ok(
+        home,
+        &["claimant", "add"],
+        &workplace("office", "regular_primary", "employer_premises_weekly"),
+    );
+
+    let mut branch = place(
+        "branch",
+        "company_premises",
+        "Exempelgatan 1",
+        "SE:Helsinki",
+    );
+    assert_eq!(refused(home, add_place, &branch), "MUNICIPALITY_UNKNOWN");
+    branch.as_object_mut().unwrap().remove("municipality");
+    for locality in ["Helsinki", "  HELSINGFORS  "] {
+        branch["foreign"] = json!({"country": "SE", "locality": locality});
+        assert_eq!(refused(home, add_place, &branch), "MUNICIPALITY_UNKNOWN");
+    }
+    let mut both = branch.clone();
+    both["municipality"] = json!("Helsinki");
+    both["foreign"]["locality"] = json!("Stockholm");
+    assert_eq!(refused(home, add_place, &both), "MUNICIPALITY_UNKNOWN");
+
+    branch["foreign"]["locality"] = json!("Stockholm");
+    let added = ok(home, add_place, &branch);
+    assert_eq!(
+        added["municipality_identity"],
+        json!({"country": "SE", "locality": "Stockholm"})
+    );
+    assert_eq!(pii_version(home), 2);
+    let stored_foreign = ok(
+        home,
+        &["claimant", "history", "--employee", "maija"],
+        &Value::Null,
+    );
+    assert_eq!(
+        stored_foreign["places"][2]["foreign"]["locality"],
+        "Stockholm"
+    );
+    ok(
+        home,
+        &["claimant", "add"],
+        &workplace("branch", "secondary", "premises_in_another_municipality"),
+    );
+    let snapshot = ok(
+        home,
+        &["claimant", "snapshot"],
+        &trip("2026-03-04", "home", &["branch"]),
+    );
+    assert_eq!(snapshot["workplace"], "secondary_workplace");
+    assert_eq!(
+        snapshot["snapshot"]["destinations"][0]["workplace_municipality"],
+        json!({"foreign_country": "SE"})
+    );
+
+    branch["place_id"] = json!("confirmed");
+    branch["foreign"] =
+        json!({"country": "SE", "locality": "Helsingfors", "confirm_finnish_name": true});
+    let (exit, out, err) = run_with_format(home, add_place, &branch.to_string(), false);
+    assert_eq!(exit, 0, "{err}");
+    assert!(
+        out.contains("foreign locality \"Helsingfors\" in \"SE\""),
+        "{out}"
+    );
+    ok(
+        home,
+        &["claimant", "add"],
+        &workplace("confirmed", "secondary", "premises_in_another_municipality"),
+    );
+    assert_eq!(
+        ok(
+            home,
+            &["claimant", "snapshot"],
+            &trip("2026-03-04", "home", &["confirmed"])
+        )["workplace"],
+        "secondary_workplace"
+    );
+}
+
+#[test]
+fn unresolved_legacy_names_only_block_trips_that_need_the_comparison() {
+    let home = common::initialized_home();
+    let home = home.path();
+    add_employee(home);
+    record_relationship(home);
+    let add_place = &["claimant", "place", "add"];
+    ok(
+        home,
+        add_place,
+        &place("home", "home", "Esimerkkikatu 1", "Vantaa"),
+    );
+    ok(
+        home,
+        add_place,
+        &place(
+            "office",
+            "company_premises",
+            "Esimerkkikatu 2",
+            "S:t Michel",
+        ),
+    );
+    ok(
+        home,
+        &["claimant", "add"],
+        &workplace("office", "regular_primary", "employer_premises_weekly"),
+    );
+    // Seed a role-less legacy postal district and an assertion from the old PR
+    // build, which inferred the foreign country of this typo from free text.
+    let conn = rusqlite::Connection::open(home.join("masterdata/pii.sqlite")).unwrap();
+    conn.execute_batch(r#"
+        INSERT INTO claimant_place (employee_id, place_id, kind, label, location, municipality, recorded_at, confirmed_by)
+        VALUES ('maija', 'customer', 'customer_site', 'customer', 'Esimerkkikatu 3', 'Tikkurila', '2026-01-02T00:00:00Z', 'Maija'),
+               ('maija', 'branch', 'company_premises', 'branch', 'Esimerkkikatu 4', 'St:Michel', '2026-01-02T00:00:00Z', 'Maija');
+        INSERT INTO claimant_fact (employee_id, kind, action, entry, recorded_at, confirmed_by)
+        VALUES ('maija', 'workplace', 'assert',
+                '{"valid_from":"2024-01-01","fact":{"kind":"workplace","place_id":"branch","role":"secondary","basis":"premises_in_another_municipality"},"workplace_municipality":{"foreign_country":"ST"}}',
+                '2026-01-02T00:00:00Z', 'Maija');
+    "#).unwrap();
+    let snap = &["claimant", "snapshot"];
+    assert_eq!(
+        ok(home, snap, &trip("2026-03-04", "home", &["customer"]))["workplace"],
+        "special_work_place"
+    );
+    assert_eq!(
+        refused(home, snap, &trip("2026-03-04", "home", &["branch"])),
+        "MUNICIPALITY_UNKNOWN"
+    );
+    assert_eq!(
+        refused(home, snap, &trip("2026-03-04", "branch", &["customer"])),
+        "MUNICIPALITY_UNKNOWN"
+    );
 }
 
 #[test]

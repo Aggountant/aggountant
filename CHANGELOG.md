@@ -311,12 +311,14 @@ While the version is 0.x, a minor version bump may contain breaking changes.
 
 - Primary and secondary workplaces now use official Finnish municipality
   codes: Helsinki and Helsingfors no longer count as different places. If an
-  older workplace name cannot be resolved, confirm and correct it before
-  calculating a trip that uses it. A Finnish and a foreign workplace pass
-  the location check; aggountant does not compare two foreign workplaces.
-  No store migration, but a build before this one cannot read a workplace
-  entry recorded with this one, so do not go back to an older build after
-  recording a primary or secondary workplace.
+  trip needs an older workplace's municipality for comparison and the name
+  cannot be resolved, confirm and correct it before calculating the trip.
+  Record places abroad with a separate country and locality and confirm any
+  locality that shares a Finnish municipality name. A Finnish and a foreign
+  workplace pass the location check; aggountant does not compare two foreign
+  workplaces. No store migration, but an older build cannot read foreign
+  places or new workplace entries with a named place (including
+  `regular_other` and `tracked_site`). Do not downgrade after recording either.
 - **Breaking: VAT return fields are shown by the Tax Administration's codes.**
   The numbers aggountant showed for the VAT return fields from 310 upwards
   were not the Tax Administration's: it showed sales of goods to other EU

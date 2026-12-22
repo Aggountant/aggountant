@@ -33,6 +33,7 @@ use aggountant_model::{Currency, Money};
 
 use aggountant_domain::workplace::{ClaimantFact, FactChange, FactEntry, NewFact, Place};
 use aggountant_model::{Hash, Instant};
+use rusqlite::types::Value as SqlValue;
 
 use crate::employee::EmployeeState;
 use crate::error::LedgerError;
@@ -333,6 +334,12 @@ fn corrupt(what: &str, detail: impl std::fmt::Display) -> LedgerError {
     LedgerError::Store(format!("claimant register row corrupt ({what}): {detail}"))
 }
 
+fn unreadable(what: &str, detail: impl std::fmt::Display) -> LedgerError {
+    LedgerError::Store(format!(
+        "cannot read claimant register row ({what}): {detail}; a newer aggountant may have written it"
+    ))
+}
+
 /// Read one person's register rows. Every stored code and date is parsed back
 /// through the Domain's strict types, so a hand-edited or damaged row fails
 /// loudly instead of being read as something else.
@@ -355,7 +362,7 @@ fn read_claimant_rows(conn: &Connection, employee_id: &str) -> Result<ClaimantRo
                 r.get::<_, String>(1)?,
                 r.get::<_, String>(2)?,
                 r.get::<_, String>(3)?,
-                r.get::<_, String>(4)?,
+                r.get::<_, SqlValue>(4)?,
                 r.get::<_, Option<String>>(5)?,
                 r.get::<_, String>(6)?,
                 r.get::<_, String>(7)?,
@@ -372,6 +379,19 @@ fn read_claimant_rows(conn: &Connection, employee_id: &str) -> Result<ClaimantRo
                 recorded_at,
                 confirmed_by,
             ) = row?;
+            // Legacy municipality names are SQLite TEXT. Use BLOB for the explicit
+            // foreign fields so no legacy free text can acquire a foreign meaning.
+            let (municipality, foreign) = match municipality {
+                SqlValue::Text(name) => (Some(name), None),
+                SqlValue::Blob(bytes) => (
+                    None,
+                    Some(
+                        serde_json::from_slice(&bytes)
+                            .map_err(|e| unreadable("foreign locality", e))?,
+                    ),
+                ),
+                _ => return Err(unreadable("municipality", "unexpected SQLite value type")),
+            };
             Ok(Place {
                 employee_id: employee_id.to_string(),
                 kind: serde_json::from_value(serde_json::Value::String(kind))
@@ -380,6 +400,7 @@ fn read_claimant_rows(conn: &Connection, employee_id: &str) -> Result<ClaimantRo
                 label,
                 location,
                 municipality,
+                foreign,
                 replaces,
                 recorded_at: Instant::parse(&recorded_at).map_err(|e| corrupt("recorded_at", e))?,
                 confirmed_by,
@@ -410,7 +431,7 @@ fn read_claimant_rows(conn: &Connection, employee_id: &str) -> Result<ClaimantRo
                 row?;
             let change = match (action.as_str(), entry) {
                 ("assert", Some(json)) => FactChange::Assert(
-                    serde_json::from_str::<FactEntry>(&json).map_err(|e| corrupt("entry", e))?,
+                    serde_json::from_str::<FactEntry>(&json).map_err(|e| unreadable("entry", e))?,
                 ),
                 ("retract", None) => FactChange::Retract,
                 (other, _) => return Err(corrupt("action", other)),
@@ -448,6 +469,18 @@ impl ClaimantStore for SqlitePiiStore {
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         validate(&read_claimant_rows(&tx, &place.employee_id)?)?;
         let kind = serde_json::to_value(place.kind).map_err(|e| corrupt("place kind", e))?;
+        let municipality = match (&place.municipality, &place.foreign) {
+            (Some(name), None) => SqlValue::Text(name.clone()),
+            (None, Some(foreign)) => SqlValue::Blob(
+                serde_json::to_vec(foreign).map_err(|e| corrupt("foreign locality", e))?,
+            ),
+            _ => {
+                return Err(corrupt(
+                    "municipality",
+                    "expected either a Finnish name or a foreign locality",
+                ))
+            }
+        };
         tx.execute(
             "INSERT INTO claimant_place
                  (employee_id, place_id, kind, label, location, municipality, replaces,
@@ -459,7 +492,7 @@ impl ClaimantStore for SqlitePiiStore {
                 kind.as_str(),
                 place.label,
                 place.location,
-                place.municipality,
+                municipality,
                 place.replaces,
                 place.recorded_at.to_string(),
                 place.confirmed_by
@@ -921,7 +954,8 @@ mod tests {
             kind: aggountant_domain::workplace::PlaceKind::Home,
             label: "Koti".into(),
             location: "Esimerkkikatu 1, Tampere".into(),
-            municipality: "Tampere".into(),
+            municipality: Some("Tampere".into()),
+            foreign: None,
             replaces: None,
             recorded_at: Instant::from_unix(1_800_000_000, 0).unwrap(),
             confirmed_by: "Maija Meikäläinen".into(),

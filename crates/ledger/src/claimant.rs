@@ -13,7 +13,7 @@ use serde::Serialize;
 
 use aggountant_domain::workplace::{
     prepare_fact, register_view, resolve_as_known_at, trip_snapshot, validate_place, ClaimantFact,
-    NewFact, NewPlace, Place, RegisterView, SnapshotRequest, TripSnapshot,
+    NewFact, NewPlace, Place, RegisterView, ResolvedMunicipality, SnapshotRequest, TripSnapshot,
 };
 use aggountant_model::{Date, Instant};
 
@@ -31,7 +31,11 @@ pub struct ClaimantHistory {
 
 impl Ledger {
     /// Record a place for a person. Places are never edited.
-    pub fn add_claimant_place(&self, new: &NewPlace, now: Instant) -> Result<Place, LedgerError> {
+    pub fn add_claimant_place(
+        &self,
+        new: &NewPlace,
+        now: Instant,
+    ) -> Result<(Place, ResolvedMunicipality), LedgerError> {
         let place = Place {
             employee_id: new.employee_id.clone(),
             place_id: new.place_id.clone(),
@@ -39,14 +43,16 @@ impl Ledger {
             label: new.label.clone(),
             location: new.location.clone(),
             municipality: new.municipality.clone(),
+            foreign: new.foreign.clone(),
             replaces: new.replaces.clone(),
             recorded_at: now,
             confirmed_by: new.confirmed_by.clone(),
         };
+        let identity = place.resolve_municipality()?;
         self.pii.append_claimant_place(&place, &|rows| {
-            Ok(validate_place(new, &rows.places, &rows.facts, now)?)
+            Ok(validate_place(&place, &rows.places, &rows.facts)?)
         })?;
-        Ok(place)
+        Ok((place, identity))
     }
 
     /// Record a fact or a correction, validated against the person's register
@@ -147,7 +153,8 @@ mod tests {
                     kind,
                     label: id.into(),
                     location: "Esimerkkikatu 1, Tampere".into(),
-                    municipality: "Tampere".into(),
+                    municipality: Some("Tampere".into()),
+                    foreign: None,
                     replaces: None,
                     confirmed_by: "Maija Meikäläinen".into(),
                 },

@@ -54,8 +54,11 @@ mitään.
 Käytä kunnan virallista suomen- tai ruotsinkielistä nimeä, esimerkiksi Helsinki
 tai Helsingfors, älä postitoimipaikkaa. Kirjainkoolla tai nimen ympärillä olevilla
 välilyönneillä ei ole väliä. Jos ohjelma ei tunnista nimeä, tarkista kunta
-kululaskun tekijältä ja korjaa paikka sekä siihen viittaavat tiedot ennen
-laskentaa. Vahvista ulkomaisen paikan maa ja paikkakunta (esim. `SE:Stockholm`).
+kululaskun tekijältä. Jos työpaikkojen vertailu tarvitsee kunnan, korjaa paikka
+ja siihen viittaavat tiedot ennen laskentaa. Ulkomaisesta paikasta vahvista maa
+ja paikkakunta erikseen. Jos paikkakunnan nimi on sama kuin suomalaisen kunnan,
+vahvista erikseen, että paikka todella on ilmoitetussa maassa. Tarkista agentin
+näyttämä kuntakoodi ja viralliset nimet tai ulkomaisen paikan maa ja paikkakunta.
 Suomalainen ja ulkomainen työpaikka läpäisevät sijaintitarkistuksen. Ohjelma ei vertaa
 kahta ulkomaista työpaikkaa. Kyse on ohjelman rajasta, ei verotuspäätöksestä.
 
