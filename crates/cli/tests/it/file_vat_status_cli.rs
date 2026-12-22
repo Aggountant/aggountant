@@ -130,7 +130,7 @@ const INPUT: &str = r#"{
 }"#;
 
 /// File Q1 through the scripted seam; returns the approved request JSON.
-fn filed_q1(home: &Path) -> Value {
+pub(super) fn filed_q1(home: &Path) -> Value {
     sealed_q1(home);
     let script = home.join("file-script.json");
     std::fs::write(
