@@ -13,3 +13,23 @@
   ruled out for tax. The read-only diagnostic reports unresolved non-superseded
   assertions and unasserted trip places; the doctor command is not part of this
   slice.
+- A replacement place does not receive a different role while an in-force fact
+  still names its predecessor. Correct the linked fact before using it on a trip.
+  If two legacy entries are unresolved, use the existing retraction and
+  correction path rather than accepting an unverified comparison.
+
+## Verification
+
+- `scripts/ci-local.sh` passed: formatting, clippy, dependency audit, stable
+  and Rust 1.89 workspace builds and tests, and both user guides.
+- The 308 bundled code/name pairs match Statistics Finland's Finnish and
+  Swedish source lists. The notice is present in `aggountant --help` and
+  alongside the list in the domain package.
+- Synthetic pre-feature register tests show the old digest is unchanged and
+  that a bilingual secondary pair cannot clear draft review, earn scheduled
+  allowances or qualify for a linked lodging reimbursement. An unrelated
+  receipt can still be recorded. No production data was used; draft approval
+  and sealing were not exercised because they are not implemented here.
+- The [review](review.md) and [assessment](assessment.md) record two confirmed
+  fixes. Both model calls have the verified receipt
+  `2026-12-22-llm-review-claimant-municipality-codes`.
