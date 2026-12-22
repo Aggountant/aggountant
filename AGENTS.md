@@ -168,14 +168,10 @@ onto the current `main` before opening or updating the pull request. A branch
 may collect several issues, or several agents' work, when they make sense to
 read and merge as one piece.
 
-A maintainer merges; agents push branches and open pull requests, and never
-merge into `main` or turn on auto-merge. The merge is the maintainer's
-approval of what enters a bookkeeping tool, and GitHub cannot enforce the
-rule because agents work with their maintainer's credentials. The merger reads
-the diff and the review and assessment files the pull request carries, and
-asks the other maintainer for a second reading when a change could alter a
-sealed voucher, a VAT computation or what is sent to an authority and one
-reader is not enough.
+Whoever merges reads the diff and the review and assessment files the pull
+request carries, and asks the other maintainer for a second reading when a
+change could alter a sealed voucher, a VAT computation or what is sent to an
+authority and one reader is not enough.
 
 Maintainers' pull requests are merged by rebase, so the small commits and
 their `Refs-Issue` trailers survive on `main`; squash is for an outside pull
