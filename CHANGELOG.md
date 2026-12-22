@@ -248,8 +248,8 @@ While the version is 0.x, a minor version bump may contain breaking changes.
 
 ### Changed
 
-- **Run discovery skips directories with no journal.** `run list` no longer
-  includes empty directories left by refused commands. `run list`,
+- **Run discovery skips empty directories left by refused commands.** A
+  directory with Run state but no journal is still reported as unreadable. `run list`,
   `file-vat status` and the VAT dispatch guard now report run inventory errors
   (such as a dangling link or a non-UTF-8 run directory name) instead of
   silently ignoring those entries. A Run with a readable directory entry but

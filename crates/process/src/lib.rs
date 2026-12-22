@@ -999,7 +999,7 @@ impl ProcessEngine {
                     ProcessError::Store("Run directory name is not valid UTF-8".into())
                 })?;
                 match self.open_journal(&run_id) {
-                    Ok(_) => ids.push(run_id),
+                    Ok(_) | Err(ProcessError::JournalCorrupt(_)) => ids.push(run_id),
                     // A directory left by a refused lease is not a Run.
                     Err(ProcessError::RunNotFound(_)) => {}
                     Err(error) => return Err(error),
@@ -1307,10 +1307,26 @@ impl ProcessEngine {
     fn open_journal(&self, run_id: &str) -> Result<journal::Journal, ProcessError> {
         let dir = self.run_dir(run_id);
         let journal = journal::Journal::new(&dir);
-        if !journal.exists()? {
-            return Err(ProcessError::RunNotFound(run_id.to_string()));
+        if journal.exists()? {
+            return Ok(journal);
         }
-        Ok(journal)
+        // A refused lease can leave an empty directory. Other files are
+        // evidence of Run state, not permission to assume no dispatch happened.
+        match fs::read_dir(dir) {
+            Ok(entries) => {
+                for entry in entries {
+                    let entry = entry.map_err(|e| ProcessError::Store(e.to_string()))?;
+                    if entry.file_name() != "lease" {
+                        return Err(ProcessError::JournalCorrupt(format!(
+                            "Run {run_id} has state files but no journal"
+                        )));
+                    }
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(ProcessError::Store(e.to_string())),
+        }
+        Err(ProcessError::RunNotFound(run_id.to_string()))
     }
 
     /// Acquire the run's exclusive lease (`candidate.md §4`, `RUN_LEASED`). A lease
