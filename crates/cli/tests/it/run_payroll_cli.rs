@@ -294,6 +294,51 @@ fn unsuitable_periods_and_changed_accruals_do_not_hide_the_wage() {
 }
 
 #[test]
+fn moving_the_payday_into_the_earnings_year_does_not_duplicate_a_sealed_accrual() {
+    let dir = practice_home();
+    let home = dir.path();
+    let before = ok(run(home, &["payroll", "compute"], EXAMPLE, true));
+    let accrual = &before["calculation"]["voucher_proposals"][0];
+    ok(run(home, &["voucher", "seal"], &seal_input(accrual), true));
+
+    let mut input: Value = serde_json::from_str(EXAMPLE).unwrap();
+    input["payment_date"] = json!("2026-12-31");
+    input["tax_card"] = json!({"status":"no_card","prior_year_rate_applies":false});
+    input["year_totals_before"] = Value::Null;
+    let computed = ok(run(home, &["payroll", "compute"], &input.to_string(), true));
+    let calculation = &computed["calculation"];
+    assert_eq!(calculation["net"]["amount"], "318.10");
+    assert_eq!(calculation["voucher_proposals"], json!([]));
+    let blocker = &calculation["voucher_blocker"];
+    assert_eq!(blocker["code"], "PAYROLL_ACCRUAL_ALREADY_SEALED");
+    assert_eq!(blocker["natural_key"], accrual["natural_key"]);
+    assert_explained(home, "PAYROLL_ACCRUAL_ALREADY_SEALED");
+}
+
+#[test]
+fn a_payment_sealed_out_of_order_is_reported_with_its_missing_accrual() {
+    let dir = practice_home();
+    let home = dir.path();
+    let before = ok(run(home, &["payroll", "compute"], EXAMPLE, true));
+    let proposals = &before["calculation"]["voucher_proposals"];
+    ok(run(
+        home,
+        &["voucher", "seal"],
+        &seal_input(&proposals[1]),
+        true,
+    ));
+    let computed = ok(run(home, &["payroll", "compute"], EXAMPLE, true));
+    let calculation = &computed["calculation"];
+    assert_eq!(calculation["voucher_proposals"], json!([]));
+    let blocker = &calculation["voucher_blocker"];
+    assert_eq!(blocker["code"], "NATURAL_KEY_ALREADY_SEALED");
+    assert!(blocker["message"].as_str().unwrap().contains(&format!(
+        "required accrual {} is not sealed",
+        proposals[0]["natural_key"].as_str().unwrap()
+    )));
+}
+
+#[test]
 fn payroll_preview_reads_with_a_writer_and_without_a_migration() {
     let dir = practice_home();
     let home = dir.path();

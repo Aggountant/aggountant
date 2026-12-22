@@ -53,8 +53,11 @@ counted under that card, not the whole year's total.
    no voucher proposals. If the accrual period is closed without the accrual,
    the payment cannot clear it; the bookkeeper decides how to record the
    expense. If the sealed accrual differs, reconcile it with the bookkeeper
-   before recording payment; do not edit or duplicate the sealed voucher. If
-   the payment period itself is closed, ask how to record the payment. These
+   before recording payment; do not edit or duplicate the sealed voucher. This
+   also applies if the payment date moves back into the accrual's fiscal year.
+   If the accrual was separately corrected or reversed, review those entries
+   before relying on a matching proposal. If the payment period itself is
+   closed, ask how to record the payment. These
    are booking problems, not reasons to delay wages. An unknown accident rate
    also leaves the total employer cost unavailable.
 

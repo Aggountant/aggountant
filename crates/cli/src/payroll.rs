@@ -39,9 +39,18 @@ fn check_proposals(
     context: &VoucherProposalContext,
 ) -> Result<(), LedgerError> {
     let proposals = std::mem::take(&mut calculation.voucher_proposals);
-    let accrual_key = proposals
-        .last()
-        .and_then(|proposal| proposal.requires_accrual_natural_key.clone());
+    let Some(payment) = proposals.last() else {
+        return Ok(());
+    };
+    let accrual_key = payment.requires_accrual_natural_key.clone();
+    if accrual_key.is_none() {
+        let key = hourly_pay::accrual_natural_key(calculation.pay_reference);
+        if let Some(number) = context.sealed_number(&key)? {
+            let message = format!("Accrual voucher #{number} is already in the books under {key}. The same-year payment proposal would book the expense again. Reconcile the accrual with the bookkeeper before recording payment.");
+            block_proposals(calculation, "PAYROLL_ACCRUAL_ALREADY_SEALED", key, message);
+            return Ok(());
+        }
+    }
     let mut usable = Vec::new();
     for proposal in proposals {
         let key = &proposal.natural_key;
@@ -52,16 +61,26 @@ fn check_proposals(
                 continue;
             }
             Ok(Some(_)) if accrual => continue,
-            Ok(Some(number)) => ("NATURAL_KEY_ALREADY_SEALED", format!(
-                "Payment voucher #{number} is already in the books under {key}. No new proposals; reconcile the wage against the existing voucher."
-            )),
+            Ok(Some(number)) => {
+                let mut message = format!("Payment voucher #{number} is already in the books under {key}. No new proposals; reconcile the wage against the existing voucher.");
+                if let Some(missing) = usable.first() {
+                    let _ = write!(message, " Its required accrual {} is not sealed; reconcile both entries with the bookkeeper.", missing.natural_key);
+                }
+                ("NATURAL_KEY_ALREADY_SEALED", message)
+            }
             Err(err @ (LedgerError::PeriodSealed(_) | LedgerError::PeriodClosing(_))) => {
                 let action = if accrual {
                     "The accrual is not in the books and cannot be sealed there. Do not book the payment as a clearing of that accrual; ask the bookkeeper how to record the expense."
                 } else {
                     "The payment voucher cannot be sealed in this period. Ask the bookkeeper how to record the payment."
                 };
-                (err.error_code(), format!("No voucher proposals for {key} dated {}: {action}", proposal.draft.posting_date()))
+                (
+                    err.error_code(),
+                    format!(
+                        "No voucher proposals for {key} dated {}: {action}",
+                        proposal.draft.posting_date()
+                    ),
+                )
             }
             Err(err @ LedgerError::IdempotencyKeyReuse(_)) => {
                 let action = if accrual {
@@ -69,20 +88,32 @@ fn check_proposals(
                 } else {
                     "The payment key already refers to a different seal. Reconcile with the bookkeeper; do not seal the payment again under another key."
                 };
-                (err.error_code(), format!("No voucher proposals for {key}. {action}"))
+                (
+                    err.error_code(),
+                    format!("No voucher proposals for {key}. {action}"),
+                )
             }
             Err(err) => return Err(err),
         };
-        calculation.warnings.push(message.clone());
-        calculation.voucher_blocker = Some(hourly_pay::VoucherBlocker {
-            code,
-            natural_key: Some(proposal.natural_key),
-            message,
-        });
+        block_proposals(calculation, code, proposal.natural_key, message);
         return Ok(());
     }
     calculation.voucher_proposals = usable;
     Ok(())
+}
+
+fn block_proposals(
+    calculation: &mut hourly_pay::Output<'_>,
+    code: &'static str,
+    key: String,
+    message: String,
+) {
+    calculation.warnings.push(message.clone());
+    calculation.voucher_blocker = Some(hourly_pay::VoucherBlocker {
+        code,
+        natural_key: Some(key),
+        message,
+    });
 }
 
 pub(crate) fn human_line(value: &Value) -> String {
