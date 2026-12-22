@@ -85,7 +85,7 @@ fn check<'a>(value: &'a Value, id: &str, status: &str) -> &'a Value {
 
 // Include directory mtimes to catch transient files that may be gone by exit.
 // Compare bytes and mtimes, not access times (a read may advance atime).
-fn snapshot(root: &Path) -> BTreeMap<PathBuf, (SystemTime, Option<Vec<u8>>)> {
+pub(super) fn snapshot(root: &Path) -> BTreeMap<PathBuf, (SystemTime, Option<Vec<u8>>)> {
     fn walk(path: &Path, entries: &mut BTreeMap<PathBuf, (SystemTime, Option<Vec<u8>>)>) {
         let meta = fs::metadata(path).unwrap();
         entries.insert(
