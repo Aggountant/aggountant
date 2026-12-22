@@ -156,7 +156,11 @@ käännetään lähdekoodista Rust-työkaluilla. Windowsia ei ole testattu. Ohje
 
 [Laske tuntipalkka](../tasks/compute-hourly-pay.md) näyttää yhden tuetun
 rahapalkan laskelman ja ehdottaa tositteita. Aggountant ei maksa eikä ilmoita
-rahapalkkoja. Vanha `run-payroll` ei laske uusia palkkoja. Laske muut palkat
+rahapalkkoja. Vanha `run-payroll` ei laske uusia palkkoja eikä jatka
+hyväksyttyä ajoa. Hyväksyntää odottavan ajon voi hylätä ilman ilmoitusyhteyttä.
+Jos ajo on jo hyväksytty, tarkista se komennolla `run show` ja selvitä
+aiemmat kirjaus-, maksu- ja ilmoitusyritykset ennen ajon korvaamista.
+Laske muut palkat
 palkanlaskentapalvelussa ja [kirjaa tosite käsin](../tasks/record-other-entries.md).
 
 ## Tulorekisteri ja työntekijät
@@ -174,8 +178,10 @@ palkanlaskentapalvelussa ja [kirjaa tosite käsin](../tasks/record-other-entries
   (`EMPLOYER_REPORT_WAGES_UNSUPPORTED`). Anna sen kuukauden ilmoitus
   asiointipalvelussa ja anna viite agentille. Myös eläkevakuutustietojen
   korjaus ja ilmoituksen mitätöinti tehdään asiointipalvelussa.
-- Erillisilmoituksen määräpäivänä näytetään aina kuukauden 5. päivä, vaikka
-  lauantaina tai pyhänä ilmoituksen saa antaa seuraavana pankkipäivänä.
+- [Erillisilmoituksen määräpäivä on seuraavan kuukauden 5. päivä](https://www.vero.fi/yritykset-ja-yhteisot/verot-ja-maksut/yritys_tyonantajana/nain-ilmoitat-palkat-ja-tyonantajasuoritukset/),
+  tai seuraava arkipäivä, jos 5. päivä on lauantai, sunnuntai tai muu pyhäpäivä.
+  `payroll compute` näyttää siirretyn määräpäivän; `file-wage employer-report`
+  näyttää ilmoitusajossa aina 5. päivän.
 - Työntekijärekisteriä ei ole salattu, vaan tiedot tallentuvat
   selväkielisinä. Sama koskee varsinaisen työpaikan rekisteriä, jossa voi olla
   kotiosoite. Suojana on vain se, että tiedosto pidetään erillään

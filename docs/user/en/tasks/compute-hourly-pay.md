@@ -26,7 +26,9 @@ aggountant --json payroll compute < hourly-pay.json
 ```
 
 Use the help's JSON example as a starting point, not as insurance or account
-advice. Select the expense and liability accounts from your active chart. Use
+advice. Confirm this is the employer's only wage payment in the month before
+setting `only_payment_in_month`. Select the expense and liability accounts
+from your active chart and check the returned account IDs and names. Use
 an opaque employee label and a unique, non-personal payment reference. Do not
 include a personal identity code or bank account. Keep the input and output
 in protected payroll records, out of git and shared logs.
@@ -40,14 +42,25 @@ counted under that card, not the whole year's total.
 
 1. Check the calculation, pay the net amount by the payday and give the
    employee a payslip. Recalculate if the actual payment date changes.
-2. Review each JSON `calculation.voucher_proposals` item. Pass each proposal
-   unchanged to `voucher validate`, then, after approval, to `voucher seal`.
-   When the fiscal year changes between earning and payment, first record the
-   accrual at the fiscal year end, then its reversal and the payroll liabilities
-   on the payment date. The accrual does not include holiday-pay liability;
-   assess it separately. Reconcile the bank payment against the net-pay liability;
-   don't post the salary expense again. If the accident rate is unknown, the
-   command gives no voucher proposals or total employer cost.
+2. Review each JSON `calculation.voucher_proposals` item. Pass only
+   `{draft, natural_key}` to `voucher validate`, then, after approval, to
+   `voucher seal`. A cross-year payment names its accrual in
+   `requires_accrual_natural_key`. When both are proposed, seal the accrual
+   first. If it is refused, do not seal the payment voucher. If the matching
+   accrual is already sealed, only the payment is proposed.
+
+   If `calculation.voucher_blocker` is set, you still have the wage figures but
+   no voucher proposals. If the accrual period is closed without the accrual,
+   the payment cannot clear it; the bookkeeper decides how to record the
+   expense. If the sealed accrual differs, reconcile it with the bookkeeper
+   before recording payment; do not edit or duplicate the sealed voucher. If
+   the payment period itself is closed, ask how to record the payment. These
+   are booking problems, not reasons to delay wages. An unknown accident rate
+   also leaves the total employer cost unavailable.
+
+   The accrual does not include holiday-pay liability; assess it separately.
+   Reconcile the bank payment against the net-pay liability; don't post the
+   salary expense again.
 3. File the earnings payment report in the Incomes Register within five calendar
    days of payment. File the employer's separate report by the fifth of the
    following month. The calculation shows the dates and income type codes,

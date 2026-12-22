@@ -15,8 +15,12 @@ While the version is 0.x, a minor version bump may contain breaking changes.
   employee's hourly cash wage for 2026 and 2027 from confirmed rates: the
   deductions, the net pay, the employer's contributions, the report lines with
   their due dates, and the vouchers to seal, also when the work and the payment
-  fall in different fiscal years. It refuses the cases it does not know and
-  posts, pays and files nothing.
+  fall in different fiscal years. Review the selected account names and IDs;
+  a cross-year payment proposal names the accrual it requires. If the accrual
+  cannot be sealed, differs from the one already booked, or the payment period
+  cannot take the proposal, the wage figures still come out with a structured
+  booking blocker. The bundled `tuntipalkka` skill guides the review. The
+  calculation posts, pays and files nothing.
 - **A bank import can rule out an account marked by a mistaken import.**
   An account counts as an imported bank account once the import has sealed
   a voucher with its bank leg on it, and that mark never clears, so a
@@ -246,8 +250,10 @@ While the version is 0.x, a minor version bump may contain breaking changes.
 ### Changed
 
 - **`run-payroll` no longer computes wages.** Its contribution rates were
-  placeholders. Starting, approving and continuing a run are refused with
-  `PAYROLL_RATES`; `run show` and rejecting a run still work.
+  placeholders. Starting, approving and driving more effects are refused with
+  `PAYROLL_RATES`. Use `run show` to inspect existing runs. A run still awaiting
+  approval can be rejected without a broker; reconcile prior effects separately
+  if a run was already approved.
 - **`report statements --json` nests the report as an object.** Without
   `--output`, the `--json` summary now carries a native-json report as a
   nested object in `report` instead of an escaped string in `content`, so a

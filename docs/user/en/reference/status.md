@@ -158,7 +158,10 @@ instructions are in
 
 [Calculate an hourly wage](../tasks/compute-hourly-pay.md) previews one
 supported cash wage and its voucher proposals. aggountant does not pay or
-report cash wages. The legacy `run-payroll` command refuses new calculations.
+report cash wages. The legacy `run-payroll` command refuses new calculations
+and cannot continue an approved run. You can reject a run awaiting approval
+without a filing connection. For an already approved run, inspect `run show`
+and reconcile any attempted postings, payments or filings before replacing it.
 Use a payroll service for other wages and [record the voucher manually](../tasks/record-other-entries.md).
 
 ## Tulorekisteri and employees
@@ -175,9 +178,10 @@ Use a payroll service for other wages and [record the voucher manually](../tasks
   €0. That filing command refuses a month with wages (`EMPLOYER_REPORT_WAGES_UNSUPPORTED`). File that month in
   the e-service and give the reference to the agent. Correcting pension
   insurance details and cancelling a report are also done in the e-service.
-- The deadline shown for the separate report is always the 5th of the month,
-  although a report due on a Saturday or a holiday may be filed on the next
-  banking day.
+- The [separate report is due on the 5th of the following month](https://www.vero.fi/en/businesses-and-corporations/taxes-and-charges/being-an-employer/how-to-report-wages-and-employers-contributions/),
+  or the next business day if the 5th is a Saturday, Sunday or other holiday.
+  `payroll compute` shows the adjusted date; the `file-wage employer-report`
+  filing workflow shows the unadjusted 5th.
 - The employee register is not encrypted; the data is stored in plain text.
   The same goes for the regular-workplace register, which may hold a home
   address.

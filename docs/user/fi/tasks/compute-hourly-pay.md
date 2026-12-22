@@ -26,7 +26,9 @@ aggountant --json payroll compute < hourly-pay.json
 ```
 
 Käytä ohjeen JSON-esimerkkiä syötteen mallina, älä vakuutus- tai tiliohjeena.
-Valitse kulu- ja velkatilit käytössä olevasta tilikartasta. Käytä työntekijästä
+Varmista ennen `only_payment_in_month`-valintaa, että tämä on työnantajan ainoa
+palkanmaksu kuussa. Valitse kulu- ja velkatilit käytössä olevasta tilikartasta
+ja tarkista tuloksen tilinumerot ja -nimet. Käytä työntekijästä
 peitenimeä ja erästä yksilöllistä tunnistetta, joka ei sisällä henkilötietoja.
 Älä lisää henkilötunnusta tai tilinumeroa. Säilytä syöte ja tuloste suojatussa
 palkka-aineistossa, ei gitissä eikä jaetuissa lokeissa.
@@ -41,14 +43,24 @@ ei koko vuoden tuloja.
 1. Tarkista laskelma, maksa nettopalkka palkkapäivään mennessä ja anna työntekijälle
    palkkalaskelma. Jos toteutunut maksupäivä muuttuu, laske uudelleen.
 2. Tarkista jokainen JSON-tuloksen `calculation.voucher_proposals`-kohta.
-   Syötä kukin ehdotus sellaisenaan komennolle `voucher validate` ja
-   hyväksymisen jälkeen komennolle `voucher seal`. Kun tilikausi vaihtuu
-   ansainnan ja maksun välillä, kirjaa ensin jaksotus tilikauden päätteeksi,
-   sitten sen purku ja palkkavelat maksupäivälle. Jaksotus ei sisällä lomavelkaa;
-   selvitä se erikseen. Täsmäytä pankkimaksu
-   nettopalkkavelkaan. Älä kirjaa palkkakulua uudelleen. Jos tapaturmavakuutuksen
-   prosenttia ei tiedetä, komento ei ehdota tositteita eikä laske työnantajan
-   kokonaiskulua.
+   Syötä vain `{draft, natural_key}` komennolle `voucher validate` ja
+   hyväksymisen jälkeen komennolle `voucher seal`. Tilikauden vaihtuessa
+   maksutosite nimeää tarvitsemansa jaksotuksen kentässä
+   `requires_accrual_natural_key`. Jos saat molemmat ehdotukset, sinetöi ensin
+   jaksotus. Jos se hylätään, älä sinetöi maksutositetta. Jos vastaava jaksotus
+   on jo sinetöity, ohjelma ehdottaa vain maksutositetta.
+
+   Jos tuloksessa on `calculation.voucher_blocker`, saat palkkasummat mutta et
+   tositteita. Jos jaksotuskausi on suljettu eikä jaksotusta ole kirjattu,
+   maksu ei voi purkaa sitä. Kirjanpitäjä ratkaisee, miten kulu kirjataan.
+   Jos sinetöity jaksotus poikkeaa laskelmasta, selvitä ero kirjanpitäjän
+   kanssa ennen maksun kirjaamista. Älä muuta tai kahdenna sinetöityä tositetta.
+   Jos maksukausi on suljettu, selvitä, miten maksu kirjataan. Nämä ovat
+   kirjauksen esteitä, eivät syitä lykätä palkanmaksua. Jos tapaturmavakuutuksen
+   prosenttia ei tiedetä, laskelma ei myöskään näytä työnantajan kokonaiskulua.
+
+   Jaksotus ei sisällä lomavelkaa; selvitä se erikseen. Täsmäytä pankkimaksu
+   nettopalkkavelkaan. Älä kirjaa palkkakulua uudelleen.
 3. Anna palkkatietoilmoitus Tulorekisteriin viiden kalenteripäivän kuluessa
    maksusta ja työnantajan erillisilmoitus seuraavan kuukauden viidenteen
    päivään mennessä. Laskelma näyttää määräpäivät ja tulolajit, myös
