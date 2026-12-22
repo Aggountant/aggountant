@@ -187,6 +187,11 @@ Verohallinnolta. Kun oikea ilmoitus on perillä, kirjaa se komennolla
 ja liitä näyttö Verohallinnon tilasta. Jos aiempi ilmoitus ei mennyt perille,
 hoida ilmoitus Verohallinnon kanssa ennen kirjaamista.
 
+Päivityksen jälkeen tilakysely voi pyytää selvittämään uudelleen vanhan ajon,
+joka suljettiin ilmoittamattomana. Käytä tilakyselyn näyttämää komentoa:
+vanhoja vastauksia ei sidottu lähetysyritykseen, joten ohjelma kysyy tilan
+uudelleen kahdesti ennen uutta lähetystä.
+
 ## ALV-ilmoitus keskeytyi lähetettäessä
 
 **Mitä todennäköisesti tapahtui.** Kone kaatui tai istunto päättyi, kun

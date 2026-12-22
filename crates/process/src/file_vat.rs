@@ -546,19 +546,22 @@ impl ProcessEngine {
         // If a prior call wrote the fiscal record but stopped before settling
         // the outbox, the same evidence finishes it without recording another
         // return. Require both the exact manual evidence and the matching slot.
-        let repair = filings.last().and_then(|filing| {
-            let index = filings.len() - 1;
-            let manual = filing.manual.as_ref()?;
-            (replacement == (index != 0)
-                && remote_status_evidence_ref.is_some()
-                && manual.channel == channel
-                && manual.evidence_ref == evidence_ref
-                && manual.remote_status_evidence_ref.as_deref() == remote_status_evidence_ref
-                && pending
-                    .iter()
-                    .any(|entry| is_filing_slot(&entry.effect_key, period, index)))
-            .then_some(index)
-        });
+        let repair = filings
+            .iter()
+            .enumerate()
+            .rev()
+            .find_map(|(index, filing)| {
+                let manual = filing.manual.as_ref()?;
+                (replacement == (index != 0)
+                    && remote_status_evidence_ref.is_some()
+                    && manual.channel == channel
+                    && manual.evidence_ref == evidence_ref
+                    && manual.remote_status_evidence_ref.as_deref() == remote_status_evidence_ref
+                    && pending
+                        .iter()
+                        .any(|entry| is_filing_slot(&entry.effect_key, period, index)))
+                .then_some(index)
+            });
         let replaces = repair.unwrap_or(if replacement { filings.len() } else { 0 });
         const MANUAL_ACTOR: &str = "process:file-vat-manual";
         let period_view = if repair.is_some() {
@@ -604,7 +607,11 @@ impl ProcessEngine {
                 }
             }
         }
-        let manual_filing = ledger.manual_vat_filing_evidence(period)?.ok_or_else(|| {
+        let manual_filing = match repair {
+            Some(index) => filings[index].manual.clone(),
+            None => ledger.manual_vat_filing_evidence(period)?,
+        }
+        .ok_or_else(|| {
             ProcessError::Store("manual VAT filing evidence missing after commit".into())
         })?;
         Ok(ManualVatCompletion {
@@ -1384,13 +1391,11 @@ impl ProcessEngine {
         if seam == Seam::CrashBeforeFilingDispatch {
             return Ok(());
         }
-        let outcome = if matches!(
-            entry.and_then(|entry| entry.resolution),
-            Some(aggountant_broker::outbox::Resolution::ConfirmedAbsent(_))
-        ) {
-            broker.submit_after_verified_absence(ACTOR, &outbox_key, &env)
-        } else {
-            broker.submit(ACTOR, &outbox_key, &env)
+        let outcome = match entry.and_then(|entry| entry.resolution) {
+            Some(aggountant_broker::outbox::Resolution::ConfirmedAbsent(through_attempt)) => {
+                broker.submit_after_verified_absence(ACTOR, &outbox_key, &env, through_attempt)
+            }
+            _ => broker.submit(ACTOR, &outbox_key, &env),
         }
         .map_err(map_broker)?;
         if seam == Seam::CrashAfterFilingDispatch {
@@ -1697,7 +1702,7 @@ impl ProcessEngine {
     ///
     /// Refused before the filing is accepted, when the payment already completed,
     /// and when a bank payment attempt is on record: that one may have gone
-    /// through and is settled with `file-vat retry`, never by skipping it.
+    /// through. Check the outcome with the bank before taking further action.
     /// Repeating the command on a Run already finished this way changes nothing. A
     /// return with nothing to pay gets its ordinary no-payment record instead.
     pub fn leave_file_vat_payment_to_user(
@@ -1764,8 +1769,8 @@ impl ProcessEngine {
         {
             return Err(ProcessError::InvalidAnswer(format!(
                 "a bank payment for Run {run_id} was already sent and may have gone through, so \
-                 it is not left to the user; settle that payment first (`file-vat retry --run-id \
-                 {run_id} --effect {EFFECT_SUBMIT_PAYMENT}` re-drives a parked one)"
+                 it is not left to the user; check the payment with the bank. Do not send \
+                 another payment while its outcome is uncertain"
             )));
         }
         if f.gate(GATE_APPROVE_PAYMENT)

@@ -322,7 +322,8 @@ While the version is 0.x, a minor version bump may contain breaking changes.
 - An uncertain send in the outbox blocks another dispatch of the same effect,
   even if the run journal was lost. VAT status reports `outcome_unknown` and
   explains how to verify and record a filing if the run cannot be restored.
-  A VAT retry still requires the existing authority checks; retrying a payment
+  An older run closed as not filed can repeat its authority checks to tie them
+  to its outbox attempt; old checks alone do not authorize a retry. Retrying a payment
   or payroll run no longer resends a payment or report that may have arrived.
 - Direct VAT filing checks the Tax Administration again after approval, before
   sending. It refuses a visible duplicate or a replacement whose period status

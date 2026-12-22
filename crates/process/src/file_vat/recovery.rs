@@ -63,8 +63,8 @@ use aggountant_model::PeriodId;
 
 use super::{
     approved_filing_request, assert_filing_gate_approved_and_bound, filed_vat_return_envelope,
-    filing_landed, filing_natural_key, filing_outcome_may_be_accepted, map_adapter, map_broker,
-    rebuild_filing_env, FileVatState, EFFECT_SUBMIT_FILING, EFFECT_SUBMIT_PAYMENT,
+    filing_landed, filing_natural_key, filing_outcome_may_be_accepted, is_filing_slot, map_adapter,
+    map_broker, rebuild_filing_env, FileVatState, EFFECT_SUBMIT_FILING, EFFECT_SUBMIT_PAYMENT,
 };
 use crate::journal::{EventPayload, Journal, JournalEvent};
 use crate::{fold, Clock, EffectStatus, Fold, ProcessEngine, ProcessError, RunView, SystemClock};
@@ -143,8 +143,8 @@ pub(super) fn orphaned_filing_message(period: &PeriodId) -> String {
          Run from backup if available. Otherwise check the outcome in OmaVero or with the Tax \
          Administration. Once the outcome is confirmed and the correct return is on file, \
          record it with `file-vat complete-manual` (add `--replacement` for a replacement) \
-         and supply remote status evidence. If it was not accepted, settle the filing with \
-         the Tax Administration before recording it manually."
+         and supply `--remote-status-evidence-ref`. If it was not accepted, settle the filing \
+         with the Tax Administration before recording it manually."
     )
 }
 
@@ -154,6 +154,76 @@ impl ProcessEngine {
         period: &PeriodId,
     ) -> Result<Vec<OutboxEntry>, ProcessError> {
         Broker::pending_vat_submissions(&self.home, &filing_natural_key(period)).map_err(map_broker)
+    }
+
+    pub(super) fn pending_vat_recovery_message(
+        &self,
+        period: &PeriodId,
+        pending: &[OutboxEntry],
+    ) -> Result<(Option<String>, String), ProcessError> {
+        let filings = Ledger::open(&self.home)?.vat_filings(period)?;
+        let runs = self.file_vat_filing_runs(period)?;
+        for (slot, filing) in filings.iter().enumerate().rev() {
+            if !pending
+                .iter()
+                .any(|entry| is_filing_slot(&entry.effect_key, period, slot))
+            {
+                continue;
+            }
+            if filing
+                .manual
+                .as_ref()
+                .is_some_and(|manual| manual.remote_status_evidence_ref.is_some())
+            {
+                return Ok((
+                    None,
+                    format!(
+                        "A manual VAT filing for {period} is recorded in the books but its outbox \
+                     attempt still needs to be settled. Repeat `file-vat complete-manual` with the \
+                     same arguments and evidence to finish recording it. Do not send it again."
+                    ),
+                ));
+            }
+            let Some(run_id) = filing
+                .run_id
+                .as_ref()
+                .filter(|id| runs.iter().any(|run| run.run_id == **id))
+            else {
+                continue;
+            };
+            let key = self.read_file_vat_state(run_id)?.filing_outbox_key();
+            if pending.iter().any(|entry| entry.effect_key == key) {
+                return Ok((Some(run_id.clone()), format!(
+                    "A VAT filing for {period} is recorded in the books but its outbox attempt \
+                     still needs to be settled. Run `aggountant file-vat reconcile --run-id {run_id}` \
+                     to finish recording the outcome. Do not send it again."
+                )));
+            }
+        }
+        for run in runs
+            .iter()
+            .rev()
+            .filter(|run| run.status == EffectStatus::Skipped)
+        {
+            let events = self.open_journal(&run.run_id)?.read_all()?;
+            if checks_after_not_filed(&events).is_none() {
+                continue;
+            }
+            let state = self.read_file_vat_state(&run.run_id)?;
+            if filings.len() == state.replaces_filings()
+                && pending
+                    .iter()
+                    .any(|entry| entry.effect_key == state.filing_outbox_key())
+            {
+                let run_id = &run.run_id;
+                return Ok((Some(run_id.clone()), format!(
+                    "The earlier Run for {period} was closed as not filed without tying its \
+                     checks to an outbox attempt. Run `aggountant file-vat reconcile --run-id {run_id}` \
+                     to confirm the outcome again before filing."
+                )));
+            }
+        }
+        Ok((None, orphaned_filing_message(period)))
     }
 
     /// Refuse to file `period` while an earlier filing for it may have been
@@ -166,12 +236,12 @@ impl ProcessEngine {
         own_run: Option<&str>,
     ) -> Result<(), ProcessError> {
         let Some((run_id, why)) = self.unresolved_filing(period, own_run)? else {
-            return if self.pending_vat_submissions(period)?.is_empty() {
+            let pending = self.pending_vat_submissions(period)?;
+            return if pending.is_empty() {
                 Ok(())
             } else {
-                Err(ProcessError::VatFilingUnresolved(orphaned_filing_message(
-                    period,
-                )))
+                let (_, message) = self.pending_vat_recovery_message(period, &pending)?;
+                Err(ProcessError::VatFilingUnresolved(message))
             };
         };
         let message = match why {
@@ -274,7 +344,12 @@ impl ProcessEngine {
         let filing = f.effect(EFFECT_SUBMIT_FILING).map(|effect| effect.status);
         if !matches!(
             filing,
-            Some(EffectStatus::Rejected | EffectStatus::Executing | EffectStatus::Succeeded)
+            Some(
+                EffectStatus::Rejected
+                    | EffectStatus::Executing
+                    | EffectStatus::Succeeded
+                    | EffectStatus::Skipped
+            )
         ) {
             return Err(ProcessError::InvalidAnswer(
                 "submit-filing is neither parked for reconciliation nor interrupted".into(),
@@ -292,7 +367,26 @@ impl ProcessEngine {
         let vat_filed = filing_landed(&Ledger::open(&self.home)?, &period, &state)?;
 
         let succeeded = filing == Some(EffectStatus::Succeeded);
-        let route = if vat_filed {
+        let route = if filing == Some(EffectStatus::Skipped) {
+            // Legacy runs did not bind their evidence to an attempt number. Do
+            // not use old observations (or wall-clock ordering) to clear a row
+            // that could be a newer send from a different restored Run.
+            let checks_from = checks_after_not_filed(&events).ok_or_else(|| {
+                ProcessError::InvalidAnswer("this Run was not closed as not filed".into())
+            })?;
+            if vat_filed
+                || pending_filing_attempt(broker, &period, &state, &state.filing_outbox_key())?
+                    .is_none()
+            {
+                return Err(ProcessError::InvalidAnswer(
+                    "this closed Run has no pending filing to recheck".into(),
+                ));
+            }
+            Route::Parked {
+                outcome_unknown: true,
+                checks_from,
+            }
+        } else if vat_filed {
             // The filing that followed the ones this Run started from is the Run's
             // own only when it carries the Run's request. `complete-manual` or
             // another Run may have filed the period while this Run was unresolved;
@@ -330,6 +424,7 @@ impl ProcessEngine {
             Route::Parked {
                 outcome_unknown: latest_filing_rejection(&events)
                     .is_some_and(|code| filing_outcome_may_be_accepted(&code)),
+                checks_from: 0,
             }
         } else {
             match self.interrupted_dispatch(broker, &events, &period, &state)? {
@@ -408,7 +503,10 @@ impl ProcessEngine {
                     receipt.unique_identifier, receipt.accepted_timestamp
                 ))?
             }
-            Route::Parked { outcome_unknown } => {
+            Route::Parked {
+                outcome_unknown,
+                checks_from,
+            } => {
                 let attempted = self.last_attempt_date(broker, &state)?.ok_or_else(|| {
                     ProcessError::Store("Vero filing attempt timestamp is missing".into())
                 })?;
@@ -427,6 +525,7 @@ impl ProcessEngine {
                     clock,
                     &reach,
                     false,
+                    checks_from,
                     &mut differences,
                 )?
             }
@@ -440,6 +539,7 @@ impl ProcessEngine {
                 clock,
                 &reach,
                 true,
+                0,
                 &mut differences,
             )?,
         };
@@ -473,6 +573,7 @@ impl ProcessEngine {
         clock: &dyn Clock,
         reach: &Reach,
         interrupted: bool,
+        checks_from: usize,
         differences: &mut Vec<VatValueDifference>,
     ) -> Result<ReconcileStep, ProcessError> {
         let expected = approved_filing_request(state)?;
@@ -592,7 +693,7 @@ impl ProcessEngine {
             }
             _ => {
                 record_authority_check(journal, f, &status, checked_at)?;
-                let checks = authority_checks(&journal.read_all()?)?;
+                let checks = authority_checks(&journal.read_all()?[checks_from..])?;
                 match not_found_streak(&checks) {
                     NotFoundStreak::Conclusive { first, last } => {
                         let (first, last) = (finnish_minute(first), finnish_minute(last));
@@ -785,7 +886,10 @@ type ReconcileStep = (
 enum Route {
     /// The filing effect was rejected; `outcome_unknown` when it may still have
     /// been accepted.
-    Parked { outcome_unknown: bool },
+    Parked {
+        outcome_unknown: bool,
+        checks_from: usize,
+    },
     /// Interrupted after the fiscal filing was written.
     FiscalLanded,
     /// Interrupted, and the filing that followed was not this Run's: how the
@@ -985,6 +1089,18 @@ fn not_found_streak(checks: &[AuthorityCheck]) -> NotFoundStreak {
         Some(last) => NotFoundStreak::Conclusive { first, last },
         None => NotFoundStreak::Waiting { first },
     }
+}
+
+fn checks_after_not_filed(events: &[JournalEvent]) -> Option<usize> {
+    events
+        .iter()
+        .rposition(|event| {
+            matches!(&event.payload,
+                EventPayload::EffectSkipped { effect_key, reason }
+                    if effect_key == EFFECT_SUBMIT_FILING && reason.starts_with("NOT_FILED:")
+            )
+        })
+        .map(|index| index + 1)
 }
 
 /// Close a Run as not filed: its filing and payment will never run. `reason`

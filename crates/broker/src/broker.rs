@@ -309,19 +309,20 @@ impl Broker {
         effect_key: &str,
         envelope: &Envelope,
     ) -> Result<RemoteOutcome, BrokerError> {
-        self.submit_inner(actor, effect_key, envelope, false)
+        self.submit_inner(actor, effect_key, envelope, None)
     }
 
     /// Deliberately retry the same effect and bytes after reconciliation confirmed
-    /// absence. A missing confirmation or a more recent uncertain attempt still
-    /// bars dispatch.
+    /// absence. The caller names the attempt covered by that evidence. An absent
+    /// or different confirmation, or a more recent uncertain attempt, bars dispatch.
     pub fn submit_after_verified_absence(
         &self,
         actor: &str,
         effect_key: &str,
         envelope: &Envelope,
+        through_attempt: u32,
     ) -> Result<RemoteOutcome, BrokerError> {
-        self.submit_inner(actor, effect_key, envelope, true)
+        self.submit_inner(actor, effect_key, envelope, Some(through_attempt))
     }
 
     fn submit_inner(
@@ -329,7 +330,7 @@ impl Broker {
         actor: &str,
         effect_key: &str,
         envelope: &Envelope,
-        retry_after_absence: bool,
+        retry_after_absence: Option<u32>,
     ) -> Result<RemoteOutcome, BrokerError> {
         // Kind guard first: a pull/read adapter must never reach the submit path, and
         // the refusal must happen before ANY outbox write (no `in_flight` row for an
@@ -389,13 +390,14 @@ impl Broker {
                     "filing for {effect_key} was already recorded; do not send it again"
                 )))
             }
-            (Some(Resolution::ConfirmedAbsent(_)), false) | (None, true) => {
+            (None, None) => {}
+            (Some(Resolution::ConfirmedAbsent(stored)), Some(expected)) if stored == expected => {}
+            _ => {
                 return Err(BrokerError::DispatchBlocked(format!(
                     "retry for {effect_key} requires recorded confirmation of absence and an \
                      explicit retry"
                 )))
             }
-            _ => {}
         }
 
         let cred = self

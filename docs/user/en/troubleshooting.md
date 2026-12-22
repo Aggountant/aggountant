@@ -191,6 +191,10 @@ Administration. Once the correct return is on file, record it with
 remote status evidence. If the earlier return did not get through, settle the
 filing with the Tax Administration before recording it.
 
+After an upgrade, status may ask you to reconcile an older run already closed
+as not filed. Follow the command it names: the old checks were not tied to an
+outbox attempt, so the two checks must be made again before a new send.
+
 ## A VAT filing was interrupted while sending
 
 **What probably happened.** The computer crashed or the session ended while
