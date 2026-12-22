@@ -1,12 +1,14 @@
 # Hourly cash wage calculation
 
-`payroll compute` reads JSON from stdin and the company's active chart and
-fiscal calendar. It produces a calculation and ordinary `voucher validate` /
-`voucher seal` envelopes; it does not open the employee store, write a payroll
-record, seal a voucher, pay an employee, or send an authority report. Previews
-have no effect on a future calculation. `run-payroll start` and legacy
-recalculation refuse: the legacy input cannot supply a policy-specific TyEL
-percentage, and the placeholder table is no longer bundled.
+`payroll compute` reads JSON from stdin, the active chart and the fiscal
+store. It calculates the wage and checks the proposed vouchers without opening
+or migrating the employee or fiscal store for writes. Pass the `draft` and
+`natural_key` from each usable proposal to `voucher validate` and `voucher seal`;
+`requires_accrual_natural_key` names the cross-year dependency, not a seal input.
+The calculation does not write a payroll record, seal a voucher, pay an employee,
+or send an authority report. `run-payroll start` and legacy recalculation
+refuse: the legacy input cannot supply a policy-specific TyEL percentage, and
+the placeholder table is no longer bundled.
 
 ## Verified example
 
@@ -33,6 +35,44 @@ unknown totals, unsupported cases and the retired-rate guard. The independent
 source recomputation and the review decisions are in [review.md](review.md) and
 [assessment.md](assessment.md). The model performance receipt
 `2026-12-22-llm-review-hourly-wage-calculation` was verified for both calls.
+
+## PR #41 follow-up: disposable-home binary check
+
+Built `aggountant` and ran these commands with `--home` pointing at a fresh
+practice home per row and `--json` enabled. The input file was
+`crates/cli/data/hourly-pay-example.json` (Esimerkki Oy). Each compute exited 0.
+
+- Compute: `payroll compute < "$example"`; for the changed estimate,
+  `jq '.accident_insurance_percent="1.00"' "$example" | … payroll compute`.
+- When the scenario called for an accrual, piped
+  `jq '.calculation.voucher_proposals[0] | {draft,natural_key}'` to `voucher seal`.
+- To close December: `run start close-period --period 2026-12`, then
+  `run answer --run-id "$id" --gate ApproveClose --answer approve`.
+- Ran `voucher verify` after the preview to count what was actually in the books.
+
+| State at compute | Net | Employer cost estimate | Proposals or blocker | Vouchers in books |
+| --- | ---: | ---: | --- | ---: |
+| Both periods open | €794.60 | €1,205.30 | Accrual and payment; payment requires `hourly-pay:example-2027-01:accrual` | 0 |
+| December sealed, no accrual | €794.60 | €1,205.30 | None: `PERIOD_SEALED` names the missing accrual; bookkeeper decides how to record the expense | 0 |
+| Matching accrual sealed before December closed | €794.60 | €1,205.30 | Payment only, with the same accrual key | 1 |
+| December accrual sealed at 0.50%, recalculated at 1.00% | €794.60 | €1,210.30 | None: `IDEMPOTENCY_KEY_REUSE` names the differing accrual; reconcile it before recording payment | 1 |
+| Accrual sealed, then payment date moved back to December 31 with a confirmed no-card case | €318.10 | €1,206.20 | None: `PAYROLL_ACCRUAL_ALREADY_SEALED` prevents a second expense | 1 |
+
+Tests also exercise closing and legacy-quarter gates, the payment month
+(including the same-year case), same-key payment replay, a v7 fiscal schema
+under an active writer, valid shared liability accounts, the bilingual
+`explain` lookup and the two saved legacy gate states. For a wage paid in
+May 2027 the separate-report date rolls from Saturday, June 5 to Monday,
+June 7, matching the Tax Administration's guidance linked below. The
+filing-only `file-wage employer-report` display is unchanged. The final
+`scripts/ci-local.sh` passed formatting, clippy, cargo-deny, builds and tests
+on stable and Rust 1.89.0, and the user-guide check. The independent reviewer
+found the moved-payday case and the initial preview's failure to identify an
+accrual missing after an out-of-order seal. Both are fixed and assessed in
+[assessment.md](assessment.md). Model-performance receipt
+`2026-12-22-llm-review-hourly-wage-pr41-follow-up` was verified for both calls.
+No statutory amounts were changed or rechecked in this follow-up, and nothing
+was sent to a bank or authority.
 
 ## Sources checked on December 22, 2026
 
@@ -76,15 +116,30 @@ source recomputation and the review decisions are in [review.md](review.md) and
 - Use the existing cent rounding, bank calendar, fiscal calendar, and draft
   model. Allocate a withholding display rounding difference to the additional
   band, so the two displayed amounts equal the one legally rounded total.
-  Reuse the current chart rather than add role storage: the caller chooses the
-  account roles and the allocator validates IDs and kinds against the active
-  chart. No new store, payment workflow, or filing schema.
+  Reuse the active chart and its VAT roles, not a second role store or default
+  account numbers. Verify all accounts, even an unused accrual role, and return
+  their IDs and names. Refuse VAT roles, a single account for wages and pension
+  expense, and net pay mixed with authority or insurer liabilities. The chart
+  may intentionally combine withholding and health contribution or use general
+  accruals for insurance; the payment voucher can clear the wage accrual and
+  establish an insurer liability on that same account. Leave those choices
+  visible to the bookkeeper rather than inventing chart-specific rules.
+- Reuse the bare-seal key and period decision from Ledger. Require the exact
+  sealed request for an accrual match; matching only the total could hide a
+  difference in postings. If either required voucher cannot be sealed, withhold
+  the pair instead of inviting a partial booking. The dependency is preview
+  metadata, not a new voucher format or a dependency engine in generic sealing.
+  The actual seal can still refuse, so do not seal the payment if the accrual
+  fails. No new store, payment workflow, or filing schema.
 - Missing accident rate means no cost total and no vouchers, not €0. An absent
   year's prior totals means the updated year's totals are explicitly unavailable;
   the tax-card counter is a separately required input for a valid card. The
   presentation is not a designed employee payslip; that is separate work.
 - The parent chose to stop new approvals and further effects for persisted
   legacy payroll batches with unconfirmed rates. Read and reject remain
-  available. Inspect and reconcile any earlier effects before replacing a run.
+  available; rejection only answers a waiting gate and requires no broker.
+  An approved run cannot be safely marked rejected: inspect and reconcile any
+  earlier effects before replacing it. The tests now construct saved state and
+  use the shipped resolver instead of exercising unavailable dispatch paths.
   No default was taken. An entered non-bank-day payment date is warned about,
   not changed: the input is when funds become available, not a due-date rule.
