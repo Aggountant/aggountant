@@ -389,6 +389,114 @@ fn an_unknown_outcome_points_to_reconcile_without_asking_the_authority() {
 }
 
 #[test]
+fn an_outbox_without_the_run_still_blocks_a_second_send() {
+    let home = sealed_july();
+    let server = MockVeroVatServer::start_mtls(Scenario::file_server_error("unknown")).unwrap();
+    let standby = ProcessEngine::open(home.path())
+        .start_file_vat(
+            &input(),
+            &broker(home.path(), &server),
+            &PolicySet::default(),
+        )
+        .unwrap()
+        .run
+        .run_id;
+    let original = file_july(home.path(), &server);
+    assert_eq!(count(&server, FILE_VAT_RETURN_PATH), 1);
+
+    let restored = tempfile::tempdir().unwrap();
+    for (path, bytes) in snapshot(home.path()) {
+        let destination = restored.path().join(path);
+        std::fs::create_dir_all(destination.parent().unwrap()).unwrap();
+        std::fs::write(destination, bytes).unwrap();
+    }
+    std::fs::remove_dir_all(restored.path().join("process")).unwrap();
+    let reported = status(restored.path(), &server).unwrap();
+    let engine = ProcessEngine::open(restored.path());
+    let broker = broker(restored.path(), &server);
+    let denied = engine
+        .start_file_vat(&input(), &broker, &PolicySet::default())
+        .unwrap_err();
+    assert_eq!(denied.error_code(), "VAT_FILING_UNRESOLVED");
+    assert_eq!(reported.status, FileVatFilingStatus::OutcomeUnknown);
+    assert!(reported.run_id.is_none());
+    assert!(reported.next_command.is_none());
+    assert!(reported.message.contains("complete-manual"));
+    assert!(denied.to_string().contains("OmaVero"));
+    assert!(engine
+        .ensure_file_vat_reconcile_run(&original)
+        .unwrap_err()
+        .to_string()
+        .contains("outbox entry alone cannot be reconciled"));
+
+    // A surviving approval from before the unknown send cannot bypass the fence.
+    let standby_path = Path::new("process/runs").join(&standby);
+    for (path, bytes) in snapshot(home.path())
+        .into_iter()
+        .filter(|(path, _)| path.starts_with(&standby_path))
+    {
+        let destination = restored.path().join(path);
+        std::fs::create_dir_all(destination.parent().unwrap()).unwrap();
+        std::fs::write(destination, bytes).unwrap();
+    }
+    let denied = engine
+        .answer_file_vat(&standby, "ApproveFiling", "approve", &broker)
+        .unwrap_err();
+    assert_eq!(denied.error_code(), "VAT_FILING_UNRESOLVED");
+    assert_eq!(
+        count(&server, FILE_VAT_RETURN_PATH),
+        1,
+        "must not send again"
+    );
+
+    assert!(engine
+        .complete_manual_vat(&july(), "omavero", "return.pdf", None)
+        .is_err());
+    engine
+        .complete_manual_vat(&july(), "omavero", "return.pdf", Some("status.pdf"))
+        .unwrap();
+    let settled = status(restored.path(), &server).unwrap();
+    assert_eq!(settled.status, FileVatFilingStatus::FiledWithoutReceipt);
+    assert_eq!(count(&server, FILE_VAT_RETURN_PATH), 1);
+}
+
+#[test]
+fn repeated_manual_completion_settles_the_outbox_without_recording_another_return() {
+    let home = sealed_july();
+    let server = MockVeroVatServer::start_mtls(Scenario::file_server_error("unknown")).unwrap();
+    file_july(home.path(), &server);
+    std::fs::remove_dir_all(home.path().join("process")).unwrap();
+    let ledger = Ledger::open(home.path()).unwrap();
+    let auth = ledger
+        .acquire_filing_authority(&july(), "manual-file-vat")
+        .unwrap();
+    // Simulate complete-manual stopping after the fiscal write but before the fence settles.
+    ledger
+        .file_vat_manually(
+            &july(),
+            &auth,
+            "omavero",
+            "return.pdf",
+            Some("status.pdf"),
+            "test",
+        )
+        .unwrap();
+    let engine = ProcessEngine::open(home.path());
+    assert!(engine
+        .complete_manual_vat(&july(), "omavero", "other.pdf", Some("status.pdf"))
+        .is_err());
+    engine
+        .complete_manual_vat(&july(), "omavero", "return.pdf", Some("status.pdf"))
+        .unwrap();
+    assert_eq!(ledger.vat_filings(&july()).unwrap().len(), 1);
+    assert_eq!(
+        status(home.path(), &server).unwrap().status,
+        FileVatFilingStatus::FiledWithoutReceipt
+    );
+    assert_eq!(count(&server, FILE_VAT_RETURN_PATH), 1);
+}
+
+#[test]
 fn a_reconciled_filing_has_no_receipt_to_ask_about() {
     let home = sealed_july();
     let server = MockVeroVatServer::start_mtls(Scenario::file_server_error("unknown")).unwrap();

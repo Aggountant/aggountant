@@ -12,7 +12,10 @@ rules here lean towards stopping and asking rather than retrying.
 - Do not pretend the remote side is idempotent. An adapter may rely on remote
   idempotency or a "duplicate" status only when the outside contract documents
   it; otherwise a timeout, connection loss or server error is `OutcomeUnknown`
-  and is resolved by safe status queries or by a person.
+  and is resolved by safe status queries or by a person. The outbox fences
+  another send even if its Run is lost. Settle only attempts covered by the
+  workflow's authority evidence; an explicit retry or a possible duplicate
+  response is not evidence that an earlier send can safely be retried.
 - Secrets never reach the process journal, a payload, provenance or git. They
   stay behind `CredentialHandle`, which deliberately does not implement
   `Serialize`.

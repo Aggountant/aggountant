@@ -382,6 +382,26 @@ fn scripted_broker(response: RawResponse) -> Broker {
 }
 
 #[test]
+fn an_uncertain_vat_effect_fences_other_keys_for_the_period() {
+    let broker = scripted_broker(RawResponse::new(503, json!({})));
+    let first = file_env();
+    assert_eq!(
+        broker.submit("first", "first:2026-07", &first).unwrap(),
+        RemoteOutcome::Unknown
+    );
+    let mut replacement = file_env();
+    replacement.body = json!({"different_request": true});
+    let error = broker
+        .submit("other-run", "replacement:2026-07", &replacement)
+        .unwrap_err();
+    assert_eq!(error.error_code(), "OUTBOX_DISPATCH_BLOCKED");
+    assert!(broker
+        .outbox_entry(SVC_VERO_FILE_VAT_RETURN, "replacement:2026-07")
+        .unwrap()
+        .is_none());
+}
+
+#[test]
 fn scripted_adapter_classifies_success_statuses_like_the_live_one() {
     let broker = scripted_broker(RawResponse::new(200, receipt_with_extra_field()));
     let receipt = receipt_of(broker.submit("test", "file:2026-07", &file_env()).unwrap());

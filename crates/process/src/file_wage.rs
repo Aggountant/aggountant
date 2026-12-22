@@ -264,8 +264,8 @@ impl ProcessEngine {
         self.read_wage(run_id)?;
         let _lease = self.acquire_lease(run_id)?;
         let (state, events) = self.bound_wage(run_id)?;
-        // A crash anywhere after this marker is uncertain. Never call submit again,
-        // even though the generic broker permits deliberate Unknown retries.
+        // A crash after this marker is uncertain. Use the status query, not a
+        // second send, even if the outbox does not yet hold an intent.
         if events.iter().any(|e| {
             matches!(
                 e.payload,
@@ -301,9 +301,7 @@ impl ProcessEngine {
         })?;
         let envelope =
             wage_envelope(&request, false).map_err(|_| invalid("invalid wage request"))?;
-        let outcome = broker
-            .submit("process:file-wage", &state.report.delivery_id(), &envelope)
-            .map_err(|e| ProcessError::Store(e.to_string()))?;
+        let outcome = broker.submit("process:file-wage", &state.report.delivery_id(), &envelope)?;
         self.record_wage_outcome(run_id, outcome, false)?;
         self.show(run_id)
     }

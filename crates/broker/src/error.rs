@@ -95,6 +95,9 @@ pub enum BrokerError {
     /// an idempotent replay.
     #[error("IDEMPOTENCY_MISMATCH: {0}")]
     IdempotencyMismatch(String),
+    /// The outbox does not authorize another send for this effect.
+    #[error("OUTBOX_DISPATCH_BLOCKED: {0}")]
+    DispatchBlocked(String),
     /// The durable outbox could not be read or written.
     #[error("OUTBOX_UNAVAILABLE: {0}")]
     OutboxUnavailable(String),
@@ -115,6 +118,7 @@ impl BrokerError {
             BrokerError::AdapterKindMismatch { .. } => "ADAPTER_KIND_MISMATCH",
             BrokerError::MissingCredential(_) => "MISSING_CREDENTIAL",
             BrokerError::IdempotencyMismatch(_) => "IDEMPOTENCY_MISMATCH",
+            BrokerError::DispatchBlocked(_) => "OUTBOX_DISPATCH_BLOCKED",
             BrokerError::OutboxUnavailable(_) => "OUTBOX_UNAVAILABLE",
             BrokerError::EnvelopeEncode(_) => "ENVELOPE_ENCODE",
             BrokerError::Fetch { .. } => "FETCH_FAILED",
