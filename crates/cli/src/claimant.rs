@@ -67,7 +67,8 @@ pub(crate) fn run(cmd: &ClaimantCmd, home: &Path) -> Result<Value, CliError> {
     match cmd {
         ClaimantCmd::Place { cmd: PlaceCmd::Add } => {
             let input: NewPlace = read_stdin_json()?;
-            Ok(json!({ "place": ledger.add_claimant_place(&input, now)? }))
+            let (place, identity) = ledger.add_claimant_place(&input, now)?;
+            Ok(json!({ "place": place, "municipality_identity": identity }))
         }
         ClaimantCmd::Add => {
             let input: FactInput = read_stdin_json()?;
@@ -122,10 +123,24 @@ pub(crate) fn human_line(cmd: &ClaimantCmd, value: &Value) -> String {
         }
     };
     match cmd {
-        ClaimantCmd::Place { .. } => format!(
-            "recorded place {} for {}",
-            value["place"]["place_id"], value["place"]["employee_id"]
-        ),
+        ClaimantCmd::Place { .. } => {
+            let identity = &value["municipality_identity"];
+            let location = if let Some(code) = identity["finnish_code"].as_str() {
+                format!(
+                    "municipality {code}: {} / {}",
+                    identity["name_fi"], identity["name_sv"]
+                )
+            } else {
+                format!(
+                    "foreign locality {} in {}",
+                    identity["locality"], identity["country"]
+                )
+            };
+            format!(
+                "recorded place {} for {} ({location})",
+                value["place"]["place_id"], value["place"]["employee_id"]
+            )
+        }
         ClaimantCmd::Add | ClaimantCmd::Correct => fact_line(value),
         ClaimantCmd::Show { .. } => format!(
             "{} on {}: regular workplace {}; {} workplace entr{}, {} relationship(s)",

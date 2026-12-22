@@ -23,8 +23,8 @@ use thiserror::Error;
 use aggountant_model::{Date, Hash, Instant};
 
 mod municipality;
-pub use municipality::WorkplaceMunicipality;
 use municipality::{check_secondary_location, recorded_or_legacy};
+pub use municipality::{ForeignLocality, ResolvedMunicipality, WorkplaceMunicipality};
 
 /// Attribution for the data bundled in the program.
 pub const MUNICIPALITY_NOTICE: &str = include_str!("../data/fi-municipalities.NOTICE");
@@ -345,7 +345,10 @@ pub struct Place {
     pub label: String,
     /// Address or other location distances are measured from.
     pub location: String,
-    pub municipality: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub municipality: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub foreign: Option<ForeignLocality>,
     /// The place this one replaces (the same place with corrected details).
     pub replaces: Option<String>,
     pub recorded_at: Instant,
@@ -378,7 +381,8 @@ pub struct NewPlace {
     pub kind: PlaceKind,
     pub label: String,
     pub location: String,
-    pub municipality: String,
+    pub municipality: Option<String>,
+    pub foreign: Option<ForeignLocality>,
     /// The place this one replaces, when it records the same place with
     /// corrected details.
     #[serde(default)]
@@ -629,17 +633,16 @@ pub fn resolve_as_known_at(
     }
 }
 
-/// Validate a new place against the person's existing places.
+/// Validate a new place against the person's existing register. The caller
+/// must also resolve its municipality before storing it.
 pub fn validate_place(
-    new: &NewPlace,
+    new: &Place,
     places: &[Place],
     facts: &[ClaimantFact],
-    now: Instant,
 ) -> Result<(), ClaimantRefusal> {
     validate_place_id(&new.place_id)?;
     require_text("label", &new.label)?;
     require_text("location", &new.location)?;
-    require_text("municipality", &new.municipality)?;
     require_text("confirmed_by", &new.confirmed_by)?;
     if places.iter().any(|p| p.place_id == new.place_id) {
         return Err(refuse(
@@ -664,8 +667,7 @@ pub fn validate_place(
         }
         replaced_check(places, old, None)?;
     }
-    WorkplaceMunicipality::resolve(&new.municipality, &new.place_id, true)?;
-    check_clock(now, places, facts)
+    check_clock(new.recorded_at, places, facts)
 }
 
 /// Rows not superseded as known at `at`, excluding retractions: the facts the
@@ -920,7 +922,7 @@ fn validate_workplace(
     }
 
     let municipality = place
-        .map(|p| WorkplaceMunicipality::resolve(&p.municipality, &p.place_id, true))
+        .map(|p| p.resolve_municipality().map(WorkplaceMunicipality::from))
         .transpose()?;
     for other in others {
         let FactBody::Workplace {
@@ -974,65 +976,6 @@ fn validate_workplace(
         }
     }
     Ok(municipality)
-}
-
-/// One unresolved register entry. A named place can also be used in a trip
-/// without a workplace assertion, in which case there is no fact id.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct UnresolvedMunicipality {
-    pub place_id: Option<String>,
-    pub fact_id: Option<i64>,
-    pub refusal: ClaimantRefusal,
-}
-
-/// Report unresolved assertions and places still usable in trips, without
-/// modifying the register. Pass one person's places and facts from the same
-/// history; superseded assertions are not checked.
-pub fn unresolved_workplace_municipalities(
-    places: &[Place],
-    facts: &[ClaimantFact],
-) -> Vec<UnresolvedMunicipality> {
-    let mut unresolved = Vec::new();
-    let mut asserted = std::collections::BTreeSet::new();
-    for fact in known_at(facts, None) {
-        let Some(entry) = fact.change.entry() else {
-            continue;
-        };
-        let FactBody::Workplace { place_id, role, .. } = &entry.body else {
-            continue;
-        };
-        if *role == WorkplaceRole::None {
-            continue;
-        }
-        asserted.extend(place_id.as_deref());
-        let result = find_workplace_place(places, place_id.as_deref())
-            .and_then(|place| recorded_or_legacy(place, entry.workplace_municipality.as_ref()));
-        if let Err(refusal) = result {
-            unresolved.push(UnresolvedMunicipality {
-                place_id: place_id.clone(),
-                fact_id: Some(fact.fact_id),
-                refusal,
-            });
-        }
-    }
-    // These are still valid trip endpoints even without a workplace role.
-    for place in places {
-        if asserted.contains(place.place_id.as_str())
-            || replaced_check(places, &place.place_id, None).is_err()
-        {
-            continue;
-        }
-        if let Err(refusal) =
-            WorkplaceMunicipality::resolve(&place.municipality, &place.place_id, true)
-        {
-            unresolved.push(UnresolvedMunicipality {
-                place_id: Some(place.place_id.clone()),
-                fact_id: None,
-                refusal,
-            });
-        }
-    }
-    unresolved
 }
 
 /// A workplace entry in force, with its place resolved.
@@ -1214,7 +1157,8 @@ pub struct TripPlace {
     pub role: Option<WorkplaceRole>,
     pub classification: Workplace,
     pub basis: Option<BasisCode>,
-    pub workplace_municipality: WorkplaceMunicipality,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub workplace_municipality: Option<WorkplaceMunicipality>,
 }
 
 /// What the register says about one trip, ready to be frozen into it.
@@ -1297,11 +1241,8 @@ fn trip_place(
             Workplace::SpecialWorkPlace
         }
     };
-    let workplace_municipality = match entry {
-        Some(w) => recorded_or_legacy(place, w.workplace_municipality.as_ref())?,
-        // No workplace assertion is used or location comparison made for this place.
-        None => WorkplaceMunicipality::resolve(&place.municipality, place_id, true)?,
-    };
+    // Only the secondary-workplace comparison requires a resolved identity.
+    let workplace_municipality = entry.and_then(|w| w.workplace_municipality.clone());
     Ok(TripPlace {
         place_id: place_id.to_string(),
         kind: place.kind,
@@ -1352,12 +1293,12 @@ pub fn trip_snapshot(
             ),
         ));
     }
-    let start = request
+    let mut start = request
         .start_place_id
         .as_deref()
         .map(|id| trip_place(&view, places, id))
         .transpose()?;
-    let destinations = request
+    let mut destinations = request
         .destination_place_ids
         .iter()
         .map(|id| trip_place(&view, places, id))
@@ -1379,8 +1320,8 @@ pub fn trip_snapshot(
         ));
     }
     let mut secondaries = start
-        .iter()
-        .chain(&destinations)
+        .iter_mut()
+        .chain(&mut destinations)
         .filter(|p| p.classification == Workplace::SecondaryWorkplace)
         .peekable();
     if secondaries.peek().is_some() {
@@ -1418,12 +1359,15 @@ pub fn trip_snapshot(
             recorded_or_legacy(primary_place, primary.workplace_municipality.as_ref())?;
         for secondary in secondaries {
             let secondary_place = find_workplace_place(places, Some(&secondary.place_id))?;
+            let secondary_identity =
+                recorded_or_legacy(secondary_place, secondary.workplace_municipality.as_ref())?;
             check_secondary_location(
                 secondary_place,
-                &secondary.workplace_municipality,
+                &secondary_identity,
                 primary_place,
                 &primary_identity,
             )?;
+            secondary.workplace_municipality = Some(secondary_identity);
         }
         // Keep the comparison evidence separate from the digest of the stored rows.
         primary.workplace_municipality = Some(primary_identity);
@@ -1454,7 +1398,8 @@ mod tests {
             kind,
             label: format!("{id} label"),
             location: format!("Esimerkkikatu 1, {municipality}"),
-            municipality: municipality.into(),
+            municipality: Some(municipality.into()),
+            foreign: None,
             replaces: None,
             recorded_at: t(0),
             confirmed_by: "Maija Meikäläinen".into(),
@@ -1921,18 +1866,22 @@ mod tests {
                 None,
             )
         };
-        for (main, branch, expected) in [
+        for (main, main_country, branch, branch_country, expected) in [
             (
                 "Helsinki",
+                None,
                 "  HELSINGFORS  ",
+                None,
                 Some(RefusalCode::SecondaryWorkplaceInvalid),
             ),
-            ("Helsinki", "Esbo", None),
-            ("SE:Stockholm", "Helsingfors", None),
-            ("Helsinki", "SE:Stockholm", None),
+            ("Helsinki", None, "Esbo", None, None),
+            ("Stockholm", Some("SE"), "Helsingfors", None, None),
+            ("Helsinki", None, "Stockholm", Some("SE"), None),
             (
-                "SE:Stockholm",
-                "SE:Göteborg",
+                "Stockholm",
+                Some("SE"),
+                "Göteborg",
+                Some("SE"),
                 Some(RefusalCode::ForeignWorkplacesNotCompared),
             ),
         ] {
@@ -1940,10 +1889,21 @@ mod tests {
                 let mut reg = Reg::new();
                 reg.employee();
                 reg.places.retain(|p| p.place_id != "branch");
-                reg.places.extend([
-                    place("main", PlaceKind::CompanyPremises, main),
-                    place("branch", PlaceKind::CompanyPremises, branch),
-                ]);
+                for (id, name, country) in [
+                    ("main", main, main_country),
+                    ("branch", branch, branch_country),
+                ] {
+                    let mut place = place(id, PlaceKind::CompanyPremises, name);
+                    if let Some(country) = country {
+                        place.municipality = None;
+                        place.foreign = Some(ForeignLocality {
+                            country: country.into(),
+                            locality: name.into(),
+                            confirm_finnish_name: false,
+                        });
+                    }
+                    reg.places.push(place);
+                }
                 let (first, second) = if reverse {
                     (secondary(), primary())
                 } else {
@@ -1970,44 +1930,6 @@ mod tests {
                 }
             }
         }
-    }
-
-    #[test]
-    fn an_unresolved_legacy_workplace_is_listed_and_refuses_only_affected_trips() {
-        let mut reg = Reg::new();
-        reg.employee();
-        let office = reg
-            .add(regular("office", BasisCode::WorksThereRegularly), t(10))
-            .unwrap();
-        let FactChange::Assert(entry) = &mut reg.facts.last_mut().unwrap().change else {
-            unreachable!()
-        };
-        entry.workplace_municipality = None;
-        let office_place = reg
-            .places
-            .iter_mut()
-            .find(|p| p.place_id == "office")
-            .unwrap();
-        office_place.municipality = "Tamperre".into();
-        reg.places.push(place(
-            "old-customer",
-            PlaceKind::CustomerSite,
-            "Tampereen kaupunki",
-        ));
-        let issues = unresolved_workplace_municipalities(&reg.places, &reg.facts);
-        assert_eq!(issues.len(), 2);
-        assert_eq!(issues[0].fact_id, Some(office));
-        assert_eq!(issues[0].refusal.code, RefusalCode::MunicipalityUnknown);
-        assert!(issues[0].refusal.message.contains("Tamperre"));
-        assert_eq!(issues[1].fact_id, None);
-        assert_eq!(issues[1].place_id.as_deref(), Some("old-customer"));
-        let affected = reg
-            .snapshot("2026-03-04", Some("office"), &["customer"], None)
-            .unwrap_err();
-        assert_eq!(affected, issues[0].refusal);
-        assert!(reg
-            .snapshot("2026-03-04", Some("home"), &["customer"], None)
-            .is_ok());
     }
 
     #[test]
@@ -2044,7 +1966,7 @@ mod tests {
                 .iter_mut()
                 .find(|p| p.place_id == id)
                 .unwrap()
-                .municipality = old_name.into();
+                .municipality = Some(old_name.into());
             let mut corrected = place(new_id, PlaceKind::CompanyPremises, new_name);
             corrected.replaces = Some(id.into());
             corrected.recorded_at = t(3);
@@ -2353,28 +2275,12 @@ mod tests {
             .add(regular("office", BasisCode::WorksThereRegularly), t(10))
             .unwrap();
         // The office's address was mistyped: record it again as office-2.
-        let new = NewPlace {
-            employee_id: "maija".into(),
-            place_id: "office-2".into(),
-            kind: PlaceKind::CompanyPremises,
-            label: "office".into(),
-            location: "Toimistotie 2, Tampere".into(),
-            municipality: "Tampere".into(),
-            replaces: Some("office".into()),
-            confirmed_by: "Maija Meikäläinen".into(),
-        };
-        validate_place(&new, &reg.places, &reg.facts, t(20)).unwrap();
-        reg.places.push(Place {
-            employee_id: new.employee_id.clone(),
-            place_id: new.place_id.clone(),
-            kind: new.kind,
-            label: new.label.clone(),
-            location: new.location.clone(),
-            municipality: new.municipality.clone(),
-            replaces: new.replaces.clone(),
-            recorded_at: t(20),
-            confirmed_by: new.confirmed_by.clone(),
-        });
+        let mut new = place("office-2", PlaceKind::CompanyPremises, "Tampere");
+        new.location = "Toimistotie 2, Tampere".into();
+        new.replaces = Some("office".into());
+        new.recorded_at = t(20);
+        validate_place(&new, &reg.places, &reg.facts).unwrap();
+        reg.places.push(new.clone());
         // A trip naming the old id is refused instead of passing for a special
         // work site; as known before the replacement it was the regular workplace.
         let err = reg
@@ -2431,18 +2337,19 @@ mod tests {
             .unwrap_err();
         assert_eq!(before_fact_correction.code, RefusalCode::PlaceReplaced);
         // A place is replaced once, and only a recorded place can be replaced.
-        let again = NewPlace {
+        let again = Place {
             place_id: "office-3".into(),
+            recorded_at: t(30),
             ..new.clone()
         };
-        let err = validate_place(&again, &reg.places, &reg.facts, t(30)).unwrap_err();
+        let err = validate_place(&again, &reg.places, &reg.facts).unwrap_err();
         assert_eq!(err.error_code(), "PLACE_REPLACED");
-        let ghost = NewPlace {
+        let ghost = Place {
             place_id: "office-4".into(),
             replaces: Some("nowhere".into()),
-            ..new
+            ..again
         };
-        let err = validate_place(&ghost, &reg.places, &reg.facts, t(30)).unwrap_err();
+        let err = validate_place(&ghost, &reg.places, &reg.facts).unwrap_err();
         assert_eq!(err.error_code(), "PLACE_NOT_FOUND");
     }
 

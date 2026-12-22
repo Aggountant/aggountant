@@ -49,7 +49,11 @@ kululaskussa, ja juuri niistä tarkastaja kysyy.
   kunnan nimi, ei postitoimipaikkaa. Jos ohjelma ei tunnista vanhaa nimeä, korjaa
   käyttäjän vahvistama paikka ja siihen viittaavat tiedot ennen laskentaa; älä kierrä
   kieltäytymistä jättämällä paikka pois. Pyydä ulkomaisesta paikasta nimenomaisesti
-  maa ja paikkakunta. Kahden ulkomaisen työpaikan vertailuraja ei ole verotuspäätös.
+  maa ja paikkakunta. Jos nimi on sama kuin suomalaisen kunnan, pyydä käyttäjää
+  vahvistamaan, että paikka todella on ilmoitetussa maassa; älä vahvista itse.
+  Näytä käyttäjälle `claimant place add` -komennon palauttama kuntakoodi ja
+  viralliset nimet tai ulkomaisen paikan maa ja paikkakunta. Kahden ulkomaisen
+  työpaikan vertailuraja ei ole verotuspäätös.
 - **Ajot kalenterista.** Voit ehdottaa ajoja kalenterista tai sähköpostista, mutta ajo
   kirjataan vasta, kun käyttäjä vahvistaa sen. Silloin lähteeksi tulee
   `confirmed_reconstruction`. Vahvistamaton ehdotus ei ole fakta, eikä sitä tallenneta.

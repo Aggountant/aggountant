@@ -6,29 +6,71 @@ use serde::{Deserialize, Serialize};
 use super::{refuse, ClaimantRefusal, Place, RefusalCode};
 use crate::travel::fi::is_country_code;
 
-static CODES_BY_NAME: LazyLock<BTreeMap<String, &'static str>> = LazyLock::new(|| {
+type Municipality = (&'static str, &'static str, &'static str);
+
+static MUNICIPALITIES_BY_NAME: LazyLock<BTreeMap<String, Municipality>> = LazyLock::new(|| {
     let rows: Vec<(&str, &str, &str)> =
         serde_json::from_str(include_str!("../../data/fi-municipalities.json"))
             .expect("bundled Finnish municipality list");
     let mut names = BTreeMap::new();
-    for (code, fi, sv) in rows {
-        for name in [fi, sv] {
-            insert_name(&mut names, name, code);
-        }
+    for row @ (code, fi, sv) in rows {
+        let mut insert = |name: &str| {
+            let previous = names.insert(name.to_lowercase(), row);
+            assert!(
+                previous.is_none_or(|previous| previous == row),
+                "ambiguous bundled municipality name: {name}"
+            );
+        };
+        insert(fi);
+        insert(sv);
         // Statistics Finland's Finnish label for 478 also includes its Swedish name.
         if code == "478" {
-            insert_name(&mut names, "Maarianhamina", code);
+            insert("Maarianhamina");
         }
     }
     names
 });
 
-fn insert_name(names: &mut BTreeMap<String, &'static str>, name: &str, code: &'static str) {
-    let previous = names.insert(name.to_lowercase(), code);
-    assert!(
-        previous.is_none_or(|previous| previous == code),
-        "ambiguous bundled municipality name: {name}"
-    );
+fn finnish_municipality(name: &str) -> Option<Municipality> {
+    MUNICIPALITIES_BY_NAME
+        .get(&name.trim().to_lowercase())
+        .copied()
+}
+
+/// The explicitly confirmed locality of a place abroad, not parsed from a name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ForeignLocality {
+    pub country: String,
+    pub locality: String,
+    #[serde(default)]
+    pub confirm_finnish_name: bool,
+}
+
+/// The location identity shown after recording a place.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(untagged)]
+pub enum ResolvedMunicipality {
+    Finnish {
+        finnish_code: &'static str,
+        name_fi: &'static str,
+        name_sv: &'static str,
+    },
+    Foreign {
+        country: String,
+        locality: String,
+    },
+}
+
+impl From<ResolvedMunicipality> for WorkplaceMunicipality {
+    fn from(resolved: ResolvedMunicipality) -> Self {
+        match resolved {
+            ResolvedMunicipality::Finnish { finnish_code, .. } => {
+                Self::FinnishCode(finnish_code.into())
+            }
+            ResolvedMunicipality::Foreign { country, .. } => Self::ForeignCountry(country),
+        }
+    }
 }
 
 /// Derived when recording a workplace, not a second location supplied by the caller.
@@ -39,37 +81,67 @@ pub enum WorkplaceMunicipality {
     ForeignCountry(String),
 }
 
-impl WorkplaceMunicipality {
-    /// A legacy workplace assertion establishes a Finnish name only. An explicit
-    /// foreign country and locality must be confirmed in a new assertion.
-    pub(super) fn resolve(
-        name: &str,
-        place_id: &str,
-        allow_foreign: bool,
-    ) -> Result<Self, ClaimantRefusal> {
-        if let Some(code) = CODES_BY_NAME.get(&name.trim().to_lowercase()) {
-            return Ok(Self::FinnishCode((*code).into()));
-        }
-        if allow_foreign {
-            if let Some((country, locality)) = name.trim().split_once(':') {
-                let country = country.trim().to_ascii_uppercase();
-                if is_country_code(&country)
-                    && !matches!(country.as_str(), "FI" | "AX")
-                    && !locality.trim().is_empty()
-                {
-                    return Ok(Self::ForeignCountry(country));
+impl Place {
+    pub fn resolve_municipality(&self) -> Result<ResolvedMunicipality, ClaimantRefusal> {
+        resolve(
+            self.municipality.as_deref(),
+            self.foreign.as_ref(),
+            &self.place_id,
+        )
+    }
+}
+
+fn resolve(
+    municipality: Option<&str>,
+    foreign: Option<&ForeignLocality>,
+    place_id: &str,
+) -> Result<ResolvedMunicipality, ClaimantRefusal> {
+    let problem = |message| {
+        refuse(
+            RefusalCode::MunicipalityUnknown,
+            format!("place {place_id:?}: {message}"),
+        )
+    };
+    match (municipality, foreign) {
+        (Some(name), None) => match finnish_municipality(name) {
+            Some((finnish_code, name_fi, name_sv)) => Ok(ResolvedMunicipality::Finnish {
+                finnish_code,
+                name_fi,
+                name_sv,
+            }),
+            None => Err(problem(format!(
+                "municipality {name:?} does not resolve; use the official Finnish or Swedish \
+                 municipality name, not the postal district. For a place abroad, record a place \
+                 with separate foreign.country and foreign.locality fields and correct any \
+                 workplace entry that names the old place"
+            ))),
+        },
+        (None, Some(foreign)) => {
+            let country = &foreign.country;
+            let locality = foreign.locality.trim();
+            if !is_country_code(country) || matches!(country.as_str(), "FI" | "AX") {
+                return Err(problem(format!("foreign country {country:?} must be a non-Finnish uppercase country code; use municipality for mainland Finland or Åland")));
+            }
+            if locality.is_empty() {
+                return Err(problem("foreign.locality must not be blank".into()));
+            }
+            if let Some((code, fi, sv)) = finnish_municipality(locality) {
+                if !foreign.confirm_finnish_name {
+                    return Err(problem(format!(
+                        "foreign locality {locality:?} matches Finnish municipality {code} ({fi} / {sv}); \
+                         use municipality for a place in Finland, or set foreign.confirm_finnish_name \
+                         to true only after the user confirms this is a place in {country}"
+                    )));
                 }
             }
+            Ok(ResolvedMunicipality::Foreign {
+                country: country.clone(),
+                locality: locality.into(),
+            })
         }
-        Err(refuse(
-            RefusalCode::MunicipalityUnknown,
-            format!(
-                "place {place_id:?}: municipality {name:?} does not resolve; check the official \
-                 Finnish or Swedish municipality name, not the postal district. For a place \
-                 abroad, confirm the country and locality as COUNTRY:Locality (e.g. SE:Stockholm) \
-                 and record or correct its workplace entry"
-            ),
-        ))
+        _ => Err(problem(
+            "provide either municipality or foreign (country and locality), not both".into(),
+        )),
     }
 }
 
@@ -78,8 +150,11 @@ pub(super) fn recorded_or_legacy(
     recorded: Option<&WorkplaceMunicipality>,
 ) -> Result<WorkplaceMunicipality, ClaimantRefusal> {
     match recorded {
-        Some(recorded) => Ok(recorded.clone()),
-        None => WorkplaceMunicipality::resolve(&place.municipality, &place.place_id, false),
+        Some(recorded @ WorkplaceMunicipality::FinnishCode(_)) => Ok(recorded.clone()),
+        // A country alone never proves that the place was recorded as explicitly foreign.
+        Some(WorkplaceMunicipality::ForeignCountry(_)) | None => {
+            place.resolve_municipality().map(Into::into)
+        }
     }
 }
 
@@ -98,7 +173,10 @@ pub(super) fn check_secondary_location(
                 "secondary place {:?} ({}) and primary place {:?} ({}) are in the same \
                  municipality ({a}); a second regular place in the same municipality has role \
                  \"regular_other\" (VH/630/00.01.00/2026 4.1, 3.2)",
-                secondary.place_id, secondary.municipality, primary.place_id, primary.municipality
+                secondary.place_id,
+                secondary.municipality.as_deref().unwrap_or(""),
+                primary.place_id,
+                primary.municipality.as_deref().unwrap_or("")
             ),
         )),
         (ForeignCountry(_), ForeignCountry(_)) => Err(refuse(
@@ -129,16 +207,14 @@ mod tests {
             for name in [fi, sv] {
                 assert!(!name.is_empty());
                 assert_eq!(name.trim(), name);
-                assert_eq!(CODES_BY_NAME[&name.to_lowercase()], code);
+                assert_eq!(finnish_municipality(&name).unwrap().0, code);
             }
         }
     }
 
     #[test]
     fn resolves_official_names_and_explicit_foreign_localities_only() {
-        use WorkplaceMunicipality::{FinnishCode, ForeignCountry};
-        let resolve =
-            |name, allow_foreign| WorkplaceMunicipality::resolve(name, "office", allow_foreign);
+        let domestic = |name| resolve(Some(name), None, "office").map(WorkplaceMunicipality::from);
         for (name, code) in [
             ("Helsinki", "091"),
             ("  HELSINGFORS\t", "091"),
@@ -147,26 +223,54 @@ mod tests {
             ("Maarianhamina", "478"),
             ("  KÖKAR  ", "318"),
         ] {
-            assert_eq!(resolve(name, false).unwrap(), FinnishCode(code.into()));
+            assert_eq!(
+                domestic(name).unwrap(),
+                WorkplaceMunicipality::FinnishCode(code.into())
+            );
         }
-        assert_eq!(
-            resolve(" se:Stockholm  ", true).unwrap(),
-            ForeignCountry("SE".into())
-        );
         for name in [
             "Helsinkki",
             "Tampereen kaupunki",
             "Stockholm",
-            "SE: ",
-            "ZZ:Stockholm",
-            "FI:Helsinki",
-            "AX:Mariehamn",
+            "SE:Stockholm",
+            "St:Michel",
         ] {
             assert_eq!(
-                resolve(name, true).unwrap_err().code,
+                domestic(name).unwrap_err().code,
                 RefusalCode::MunicipalityUnknown
             );
         }
-        assert!(resolve("SE:Stockholm", false).is_err());
+        let abroad = |country: &str, locality: &str, confirm_finnish_name| {
+            resolve(
+                None,
+                Some(&ForeignLocality {
+                    country: country.into(),
+                    locality: locality.into(),
+                    confirm_finnish_name,
+                }),
+                "office",
+            )
+        };
+        assert_eq!(
+            abroad("SE", "Stockholm", false).unwrap(),
+            ResolvedMunicipality::Foreign {
+                country: "SE".into(),
+                locality: "Stockholm".into()
+            }
+        );
+        for (country, locality) in [
+            ("SE", " "),
+            ("ZZ", "Stockholm"),
+            ("FI", "Helsinki"),
+            ("AX", "Mariehamn"),
+            ("SE", " helsingFORS "),
+            ("SE", "Helsinki"),
+        ] {
+            assert_eq!(
+                abroad(country, locality, false).unwrap_err().code,
+                RefusalCode::MunicipalityUnknown
+            );
+        }
+        assert!(abroad("SE", "Helsinki", true).is_ok());
     }
 }

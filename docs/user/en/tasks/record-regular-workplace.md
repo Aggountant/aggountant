@@ -57,9 +57,12 @@ aggountant asks nothing.
 
 Use the official Finnish or Swedish municipality name, such as Helsinki or
 Helsingfors, not a postal district. Case and surrounding spaces do not matter.
-If the program cannot resolve a name, check the municipality with the claimant
-and correct the place and any facts that name it before calculating the trip.
-For a place abroad, confirm the country and locality (for example `SE:Stockholm`).
+If the program cannot resolve a name, check the municipality with the claimant.
+If the workplace comparison needs it, correct the place and any facts that name
+it before calculating the trip. For a place abroad, confirm the country and
+locality separately. If the locality has the same name as a Finnish municipality,
+confirm that the place really is in the stated country. Check the municipality
+code and official names, or the foreign country and locality, that the agent shows.
 A Finnish and a foreign workplace pass the location check. The program does
 not compare two foreign workplaces; that is a program limit, not a tax decision.
 

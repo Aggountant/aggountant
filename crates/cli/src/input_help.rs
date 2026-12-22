@@ -902,8 +902,9 @@ Run it:
   aggountant --home ./accounting --json knowledge company retire bank-fees-practice < retire.json"#;
 
 pub(crate) const CLAIMANT_PLACE_ADD: &str = r#"INPUT (JSON on stdin)
-  All fields except replaces are required; unknown fields are refused. The
-  person must be in the personal-data register (`employee add`). A place is
+  Supply either municipality or foreign. All other fields except replaces are
+  required; unknown fields are refused. The person must be in the
+  personal-data register (`employee add`). A place is
   never edited: record a corrected place under a new id and correct the entries
   that name it.
   employee_id   the person the place belongs to.
@@ -916,12 +917,19 @@ pub(crate) const CLAIMANT_PLACE_ADD: &str = r#"INPUT (JSON on stdin)
   municipality  the official Finnish or Swedish municipality name (case and
                 surrounding whitespace do not matter), e.g. Helsinki or
                 Helsingfors. Unknown names are refused: check the municipality,
-                not the postal district. For a place abroad use COUNTRY:Locality,
-                e.g. SE:Stockholm. Åland uses its municipality names.
+                not the postal district. Åland uses its municipality names.
+  foreign       an object with country (uppercase two-letter code other than
+                FI or AX) and locality (nonblank), e.g.
+                {"country":"SE","locality":"Stockholm"}. If the locality
+                matches a Finnish municipality name, set confirm_finnish_name
+                to true only after the user confirms the place is abroad.
   replaces      optional, the id of a place this one corrects (same place,
                 corrected details). The old place can then no longer be named:
                 correct the entries that name it to name the new place.
   confirmed_by  who confirmed the place.
+
+  Output includes municipality_identity: the Finnish code and official names,
+  or the foreign country and locality.
 
 Example JSON (input-shape demonstration only):
 ```json
