@@ -58,6 +58,7 @@ mod export;
 mod home;
 mod input_help;
 mod knowledge;
+mod payroll;
 mod reports;
 mod skill;
 mod tax_payments;
@@ -209,9 +210,12 @@ enum Command {
         #[command(subcommand)]
         cmd: claimant::ClaimantCmd,
     },
-    /// The `run-payroll` Run (RF4/S4): compute the batch, approve it, and drive each
-    /// employee's payment + Tulorekisteri reports over the Broker edge. The authority
-    /// transport is supplied by `$AGGOUNTANT_BROKER_SCRIPT` (as for `file-vat`).
+    /// Compute one hourly cash wage without recording, paying or filing it.
+    Payroll {
+        #[command(subcommand)]
+        cmd: payroll::PayrollCmd,
+    },
+    /// Legacy payroll runs. New calculations are disabled; use `payroll compute`.
     RunPayroll {
         #[command(subcommand)]
         cmd: RunPayrollCmd,
@@ -650,35 +654,32 @@ enum EmployeeCmd {
 
 #[derive(Subcommand, Debug)]
 enum RunPayrollCmd {
-    /// Start a run from stdin JSON (`PayrollIntent`: payment_date + per-employee
-    /// gross/tulolaji); computes every payslip and parks on the `ApproveRun` gate.
+    /// Retired: starting a legacy run is refused. Use `payroll compute`.
     #[command(after_help = input_help::RUN_PAYROLL_START)]
     Start,
-    /// Approve (or reject) the batch: `--answer approve` or `--answer reject`.
-    /// Approve drives every employee's payment + report.
+    /// Reject a legacy batch awaiting approval with `--answer reject`.
+    /// Approval is disabled; rejection does not undo previously attempted effects.
     ApproveRun {
         #[arg(long)]
         run_id: String,
         #[arg(long, default_value = "approve")]
         answer: String,
     },
-    /// Re-run a parked compute after fixing an employee's master data (ResolveErrors).
+    /// Retired: a legacy payroll calculation cannot be re-run.
     ResolveErrors {
         #[arg(long)]
         run_id: String,
         #[arg(long)]
         employee: String,
     },
-    /// Deliberately re-drive a parked employee chain after a payment/report failure
-    /// (HandlePaymentFailure). Never automatic.
+    /// Retired: inspect `run show` and reconcile prior effects without retrying this run.
     HandlePaymentFailure {
         #[arg(long)]
         run_id: String,
         #[arg(long)]
         employee: String,
     },
-    /// Resume an interrupted run after a crash: reconcile every employee chain to the
-    /// durable state and re-drive the incomplete ones (idempotent).
+    /// Check a legacy run. An approved run cannot drive further effects.
     Resume {
         #[arg(long)]
         run_id: String,
@@ -1160,6 +1161,7 @@ impl From<aggountant_process::ProcessError> for CliError {
             | RunLeased(_)
             | GateNotOpen(_)
             | InvalidAnswer(_)
+            | PayrollRates(_)
             | VatFiguresMismatch(_)
             | VatFilingUnresolved(_)
             | VatPaymentRouteUnavailable(_)
@@ -1651,6 +1653,7 @@ fn run(cli: &Cli) -> Result<Value, CliError> {
     match &cli.command {
         Command::FileWage { cmd } => wage::execute(cmd, &existing_home(cli)?),
         Command::Claim { cmd } => claim::run(cmd, &existing_home(cli)?),
+        Command::Payroll { cmd } => payroll::run(cmd, &existing_home(cli)?),
         Command::Tulorekisteri { cmd } => tulorekisteri::execute(cmd, &existing_home(cli)?),
         Command::TaxPayments { cmd } => tax_payments::run(cmd, &existing_home(cli)?),
         Command::Config { cmd } => match cmd {
@@ -2196,8 +2199,8 @@ fn run(cli: &Cli) -> Result<Value, CliError> {
                     Ok(serde_json::to_value(view).expect("run view serializes"))
                 }
                 RunPayrollCmd::ApproveRun { run_id, answer } => {
-                    let broker = build_broker(&home)?;
-                    let view = engine.answer_run_payroll(run_id, answer, &broker)?;
+                    // A legacy rejection is local; retired approvals cannot dispatch.
+                    let view = engine.answer_run_payroll(run_id, answer, None)?;
                     Ok(serde_json::to_value(view).expect("run view serializes"))
                 }
                 RunPayrollCmd::ResolveErrors { run_id, employee } => {
@@ -2205,13 +2208,11 @@ fn run(cli: &Cli) -> Result<Value, CliError> {
                     Ok(serde_json::to_value(view).expect("run view serializes"))
                 }
                 RunPayrollCmd::HandlePaymentFailure { run_id, employee } => {
-                    let broker = build_broker(&home)?;
-                    let view = engine.handle_payment_failure(run_id, employee, &broker)?;
+                    let view = engine.handle_payment_failure(run_id, employee, None)?;
                     Ok(serde_json::to_value(view).expect("run view serializes"))
                 }
                 RunPayrollCmd::Resume { run_id } => {
-                    let broker = build_broker(&home)?;
-                    let view = engine.resume_run_payroll(run_id, &broker)?;
+                    let view = engine.resume_run_payroll(run_id, None)?;
                     Ok(serde_json::to_value(view).expect("run view serializes"))
                 }
             }
@@ -3128,6 +3129,7 @@ open obligation {}: {}",
 fn human_line(command: &Command, value: &Value) -> String {
     match command {
         Command::Claim { cmd } => claim::human_line(cmd, value),
+        Command::Payroll { .. } => payroll::human_line(value),
         Command::Config { cmd } => match cmd {
             ConfigCmd::Path => value["config_path"].as_str().unwrap_or("?").to_string(),
             ConfigCmd::Show => format!(

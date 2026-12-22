@@ -418,8 +418,8 @@ Run it:
   aggountant --home ./accounting --json employee add < employee.json"#;
 
 pub(crate) const RUN_PAYROLL_START: &str = r#"INPUT (JSON on stdin)
-  Only the gross pay is given; every statutory amount is computed. Every field
-  is required; unknown fields are refused.
+  Legacy shape, shown only for reference. New calculations are refused; use
+  `payroll compute`. Unknown fields are refused.
   payment_date  YYYY-MM-DD. Drives the rate edition and the Incomes Register
                 deadline.
   employees     list of {employee_id, gross, tulolaji}:
@@ -432,8 +432,52 @@ Example JSON (input-shape demonstration only, not payroll advice):
 ```json
 {"payment_date":"2026-02-27","employees":[{"employee_id":"employee-1","gross":{"amount":"3000.00","currency":"EUR"},"tulolaji":"201"}]}
 ```
-Run it:
+Run it (returns PAYROLL_RATES without creating a run):
   aggountant --home ./accounting --json run-payroll start < payroll.json"#;
+
+pub(crate) const HOURLY_PAY: &str = concat!(
+    r#"INPUT (JSON on stdin)
+  One hourly cash wage, in EUR. The example uses synthetic policy rates and
+  the practice chart. Read your chart with `chart list`; select accounts by role.
+  Dates are YYYY-MM-DD. Decimal amounts and percentages are strings. Unknown
+  fields are refused. Use an opaque employee label and a unique non-personal
+  pay reference. Only hours and the explicitly stated Sunday/holiday premium
+  are computed here; confirm the work terms separately. Omit `sunday` for no premium.
+
+  Confirm ordinary Finnish TyEL employment and a monthly tax period. List any
+  unsupported other_pay_cases (benefits_in_kind, distraint, holiday_pay,
+  group_life_insurance, temporary_employer, non_monthly_tax_period) or supply [].
+  only_payment_in_month is for the whole employer, not just this employee.
+  estimated_annual_unemployment_payroll includes this payment and must fall
+  above the billing threshold within the ordinary lower bracket.
+
+  Use the dated payment-year card and provide its earlier earnings counter.
+  Only when no card or prior-year rate applies, use
+  {"status":"no_card","prior_year_rate_applies":false}. Missing tax_card refuses.
+  Confirm the payment-year total TyEL rate with the insurer. Set accident rate
+  to zero only if no premium is due, not when unknown; unknown omits drafts.
+  Set daily_allowance_applies after checking the annual income threshold; omit
+  if unknown (the payslip then needs manual completion).
+  Use explicit zero year_totals_before for the year's confirmed first payment;
+  omit the object if totals are unknown. They are separate from the card counter.
+
+OUTPUT
+  Review the resolved account ids and names. If voucher_blocker is set, the
+  wage figures are available but there are no voucher proposals. For each
+  proposal pass only {draft,natural_key} to `voucher validate` and `voucher seal`.
+  A cross-year payment names requires_accrual_natural_key. If both are proposed,
+  seal the accrual first; if it is refused, do not seal the payment voucher.
+  A matching accrual already sealed is not proposed again. If it is missing
+  and cannot be sealed, or it differs, ask the bookkeeper how to record the wage.
+
+Example JSON (Esimerkki Oy):
+```json
+"#,
+    include_str!("../data/hourly-pay-example.json"),
+    r#"```
+Run it:
+  aggountant --home ./accounting --json payroll compute < hourly-pay.json"#
+);
 
 pub(crate) const IMPORT_CAMT_SEAL: &str = r#"INPUT (JSON on stdin)
   {"assignments":[...],"existing_vouchers":[...],"actor":"..."}. One assignment
@@ -1084,6 +1128,10 @@ mod tests {
             (
                 "run-payroll start",
                 parses::<aggountant_domain::PayrollIntent>,
+            ),
+            (
+                "payroll compute",
+                parses::<aggountant_domain::hourly_pay::Input>,
             ),
             ("import camt seal", parses::<crate::ImportSealInput>),
             (

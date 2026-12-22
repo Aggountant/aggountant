@@ -154,16 +154,14 @@ käännetään lähdekoodista Rust-työkaluilla. Windowsia ei ole testattu. Ohje
 
 ## Palkat
 
-Rahapalkkoja ei vielä voi laskea, maksaa eikä ilmoittaa aggountantilla.
-Palkka-ajo (`run-payroll`) on ohjelmassa, mutta sen maksutaulukot
-(työeläke-, sairausvakuutus- ja työttömyysvakuutusmaksut) ovat alustavia
-arvoja, joita ei ole tarkistettu virallisista lähteistä. Verokortin käsittely
-on yksinkertaistettu, eikä ajon takana ole oikeaa maksu- tai
-Tulorekisteri-yhteyttä.
-
-Laske, maksa ja ilmoita palkat palkanlaskentapalvelulla tai Tulorekisterin
-asiointipalvelussa ja kirjaa palkkatosite aggountantiin:
-[Kirjaa myyntilasku, palkka tai muu erikoiskirjaus](../tasks/record-other-entries.md).
+[Laske tuntipalkka](../tasks/compute-hourly-pay.md) näyttää yhden tuetun
+rahapalkan laskelman ja ehdottaa tositteita. Aggountant ei maksa eikä ilmoita
+rahapalkkoja. Vanha `run-payroll` ei laske uusia palkkoja eikä jatka
+hyväksyttyä ajoa. Hyväksyntää odottavan ajon voi hylätä ilman ilmoitusyhteyttä.
+Jos ajo on jo hyväksytty, tarkista se komennolla `run show` ja selvitä
+aiemmat kirjaus-, maksu- ja ilmoitusyritykset ennen ajon korvaamista.
+Laske muut palkat
+palkanlaskentapalvelussa ja [kirjaa tosite käsin](../tasks/record-other-entries.md).
 
 ## Tulorekisteri ja työntekijät
 
@@ -175,13 +173,15 @@ asiointipalvelussa ja kirjaa palkkatosite aggountantiin:
 - [Työnantajan erillisilmoituksen](../tasks/file-employer-report.md)
   aggountant antaa vain kuukausilta, joilta ei maksettu palkkaa: "Ei
   palkanmaksua" -ilmoituksen ja kuukausille, joilta maksettiin vain
-  verovapaita matkakorvauksia, sairausvakuutusmaksun 0 €. Palkkakuukauden
-  sairausvakuutusmaksua se ei laske, joten sellainen kuukausi hylätään
+  verovapaita matkakorvauksia, sairausvakuutusmaksun 0 €. Ilmoituskomento hylkää
+  palkkakuukauden
   (`EMPLOYER_REPORT_WAGES_UNSUPPORTED`). Anna sen kuukauden ilmoitus
   asiointipalvelussa ja anna viite agentille. Myös eläkevakuutustietojen
   korjaus ja ilmoituksen mitätöinti tehdään asiointipalvelussa.
-- Erillisilmoituksen määräpäivänä näytetään aina kuukauden 5. päivä, vaikka
-  lauantaina tai pyhänä ilmoituksen saa antaa seuraavana pankkipäivänä.
+- [Erillisilmoituksen määräpäivä on seuraavan kuukauden 5. päivä](https://www.vero.fi/yritykset-ja-yhteisot/verot-ja-maksut/yritys_tyonantajana/nain-ilmoitat-palkat-ja-tyonantajasuoritukset/),
+  tai seuraava arkipäivä, jos 5. päivä on lauantai, sunnuntai tai muu pyhäpäivä.
+  `payroll compute` näyttää siirretyn määräpäivän; `file-wage employer-report`
+  näyttää ilmoitusajossa aina 5. päivän.
 - Työntekijärekisteriä ei ole salattu, vaan tiedot tallentuvat
   selväkielisinä. Sama koskee varsinaisen työpaikan rekisteriä, jossa voi olla
   kotiosoite. Suojana on vain se, että tiedosto pidetään erillään

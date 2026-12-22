@@ -57,7 +57,15 @@ const GATE_APPROVE_RUN: &str = "ApproveRun";
 const EFFECT_ERILLISILMOITUS: &str = "erillisilmoitus";
 const ACTOR: &str = "process:run-payroll";
 
-/// Per-employee effect-key prefixes.
+#[cfg(test)]
+mod tests;
+
+fn dispatch_disabled() -> ProcessError {
+    ProcessError::PayrollRates(aggountant_domain::DomainError::PayrollRates(
+        "legacy payroll dispatch is disabled; inspect `run show` and reconcile any attempted effects before recording, paying or filing outside this run".into(),
+    ))
+}
+
 fn k_compute(id: &str) -> String {
     format!("compute:{id}")
 }
@@ -87,6 +95,20 @@ struct PayrollState {
     employees: Vec<EmployeePlan>,
     /// Populated when the batch is finalized (gate open); `None` before that.
     erillisilmoitus: Option<Erillisilmoitus>,
+}
+
+impl PayrollState {
+    fn confirmed_rates(&self) -> Result<aggountant_domain::ResolvedRates, ProcessError> {
+        let date = Date::parse(&self.payment_date)
+            .map_err(|e| ProcessError::JournalCorrupt(format!("bad payment_date: {e}")))?;
+        let rates = resolve_rates(date)
+            .ok()
+            .filter(|rates| rates.rates_version == self.rates_version);
+        rates.ok_or_else(|| ProcessError::PayrollRates(aggountant_domain::DomainError::PayrollRates(format!(
+            "legacy payroll rate version {} is not confirmed for {date}; this run cannot drive further effects. Inspect `run show` and reconcile any attempted postings, payments or filings before replacing it",
+            self.rates_version
+        ))))
+    }
 }
 
 /// One successfully-computed employee's non-PII plan.
@@ -155,7 +177,7 @@ impl ProcessEngine {
     ) -> Result<RunView, ProcessError> {
         // Resolve the statutory rates before creating the run — a run with no rate
         // edition for its payment_date is a precondition failure, not a parked Run.
-        let rates = resolve_rates(intent.payment_date).map_err(map_domain)?;
+        let rates = resolve_rates(intent.payment_date).map_err(ProcessError::PayrollRates)?;
         if intent.employees.is_empty() {
             return Err(ProcessError::InvalidAnswer(
                 "a payroll run needs at least one employee".into(),
@@ -412,21 +434,7 @@ impl ProcessEngine {
         }
 
         let mut state = self.read_payroll_state(run_id)?;
-        let rates = resolve_rates(
-            Date::parse(&state.payment_date)
-                .map_err(|e| ProcessError::JournalCorrupt(format!("bad payment_date: {e}")))?,
-        )
-        .map_err(map_domain)?;
-        // Pin the rate edition: if the bundled rate data changed while this run was
-        // parked, refuse rather than silently mix editions within one run (a
-        // determinism failure). The operator starts a fresh run under the new rates.
-        if rates.rates_version != state.rates_version {
-            return Err(ProcessError::WorkflowVersionMismatch(format!(
-                "statutory rates changed since this run started (run {}, binary {}) — \
-                 start a new payroll run under the current rates",
-                state.rates_version, rates.rates_version
-            )));
-        }
+        let rates = state.confirmed_rates()?;
         // The gross + tulolaji are re-read from the original intent sidecar: a
         // compute that failed on master data (e.g. EMPLOYEE_NOT_FOUND) never produced
         // a plan, so the intent is the only place its gross still lives.
@@ -447,7 +455,7 @@ impl ProcessEngine {
         &self,
         run_id: &str,
         answer: &str,
-        broker: &Broker,
+        broker: Option<&Broker>,
     ) -> Result<RunView, ProcessError> {
         let _lease = self.acquire_lease(run_id)?;
         let journal = self.open_journal(run_id)?;
@@ -457,10 +465,10 @@ impl ProcessEngine {
         let gate = f.gate(GATE_APPROVE_RUN).ok_or_else(|| {
             ProcessError::GateNotOpen(format!("ApproveRun is not open on run {run_id}"))
         })?;
-        if gate.answered.is_some() {
-            return Err(ProcessError::GateNotOpen(
-                "ApproveRun already answered".into(),
-            ));
+        if let Some(answer) = &gate.answered {
+            return Err(ProcessError::GateNotOpen(format!(
+                "ApproveRun already answered ({answer}); this does not undo earlier effects. Inspect `run show` and reconcile any attempted postings, payments or filings"
+            )));
         }
         if answer != "approve" && answer != "reject" {
             return Err(ProcessError::InvalidAnswer(format!(
@@ -468,8 +476,10 @@ impl ProcessEngine {
             )));
         }
 
-        let mut state = self.read_payroll_state(run_id)?;
-        if answer == "approve" {
+        let approved = if answer == "approve" {
+            let state = self.read_payroll_state(run_id)?;
+            state.confirmed_rates()?;
+            let broker = broker.ok_or_else(dispatch_disabled)?;
             let recomputed = batch_hash(&state);
             if recomputed != gate.snapshot_hash {
                 return Err(ProcessError::JournalCorrupt(format!(
@@ -477,14 +487,16 @@ impl ProcessEngine {
                     gate.snapshot_hash
                 )));
             }
-        }
-
+            Some((state, broker))
+        } else {
+            None
+        };
         journal.append(EventPayload::GateAnswered {
             gate_id: GATE_APPROVE_RUN.to_string(),
             answer: answer.to_string(),
         })?;
 
-        if answer == "approve" {
+        if let Some((mut state, broker)) = approved {
             // Drive every employee's chain. A parked (Unknown) effect leaves that
             // employee NeedsAttention but never blocks the next employee.
             let ids: Vec<String> = state
@@ -509,7 +521,7 @@ impl ProcessEngine {
         &self,
         run_id: &str,
         employee_id: &str,
-        broker: &Broker,
+        broker: Option<&Broker>,
     ) -> Result<RunView, ProcessError> {
         let _lease = self.acquire_lease(run_id)?;
         let journal = self.open_journal(run_id)?;
@@ -539,6 +551,8 @@ impl ProcessEngine {
         }
 
         let mut state = self.read_payroll_state(run_id)?;
+        state.confirmed_rates()?;
+        let broker = broker.ok_or_else(dispatch_disabled)?;
         self.drive_employee(&journal, run_id, employee_id, &mut state, broker)?;
         self.maybe_run_erillisilmoitus(&journal, run_id, &state, broker)?;
 
@@ -554,7 +568,7 @@ impl ProcessEngine {
     pub fn resume_run_payroll(
         &self,
         run_id: &str,
-        broker: &Broker,
+        broker: Option<&Broker>,
     ) -> Result<RunView, ProcessError> {
         let _lease = self.acquire_lease(run_id)?;
         let journal = self.open_journal(run_id)?;
@@ -566,10 +580,18 @@ impl ProcessEngine {
             // No gate yet: a crash after the state was finalized but before GateOpened.
             // Re-open it if the batch is ready (idempotent — no-op if a compute parked).
             None => {
+                state.confirmed_rates()?;
                 self.finalize_batch_if_ready(&journal, run_id, &mut state)?;
             }
             // Approved: re-drive incomplete employees + the monthly report.
             Some(Some(a)) if a == "approve" => {
+                if f.effect(EFFECT_ERILLISILMOITUS).map(|e| e.status)
+                    == Some(EffectStatus::Succeeded)
+                {
+                    return Ok(f.to_view());
+                }
+                state.confirmed_rates()?;
+                let broker = broker.ok_or_else(dispatch_disabled)?;
                 let ids: Vec<String> = state
                     .employees
                     .iter()
@@ -1075,13 +1097,6 @@ fn sanitize_receipt(receipt: &str) -> String {
     } else {
         cleaned
     }
-}
-
-/// A domain error surfaced by the payroll Run is a user/config error (a missing rate
-/// edition, a bad tulolaji), not a system failure — classify it as `user` so the CLI
-/// exits 1, not 2.
-fn map_domain(e: aggountant_domain::DomainError) -> ProcessError {
-    ProcessError::InvalidAnswer(format!("{}: {e}", e.error_code()))
 }
 
 fn map_broker(e: aggountant_broker::BrokerError) -> ProcessError {

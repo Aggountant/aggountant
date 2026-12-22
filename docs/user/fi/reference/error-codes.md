@@ -68,7 +68,7 @@ Vero.fi-valmiuden esteiden koodit (`VERO_…`) ovat omalla sivullaan:
 | `EMPLOYER_REPORT_REPLACEMENT_NOT_ALLOWED` | korvaava ilmoitus muuttaisi eläkevakuutustietoja | mitätöi ilmoitus asiointipalvelussa ja anna sinne uusi |
 | `EMPLOYER_REPORT_STATUS_UNKNOWN` | Tulorekisteri ei antanut lopullista tilaa | kysy myöhemmin uudelleen tai tarkista asiointipalvelusta; älä lähetä uudelleen |
 | `EMPLOYER_REPORT_TRANSCRIPT_CONFLICT` | tuodut raportit 630 ovat eri mieltä kuukaudesta | tarkista kuukausi asiointipalvelusta ja kirjaa ilmoituksen viite (`complete-manual`) |
-| `EMPLOYER_REPORT_WAGES_UNSUPPORTED` | kuukaudella maksettiin palkkaa, eikä aggountant laske sairausvakuutusmaksua | anna ilmoitus asiointipalvelussa ([Mitä on valmista ja mitä ei](status.md#tulorekisteri-ja-työntekijät)) |
+| `EMPLOYER_REPORT_WAGES_UNSUPPORTED` | kuukaudella maksettiin palkkaa, eikä erillisilmoituksen antava komento laske sairausvakuutusmaksua | anna ilmoitus asiointipalvelussa ([Mitä on valmista ja mitä ei](status.md#tulorekisteri-ja-työntekijät)) |
 | `EXPORT_RANGE_SPANS_FISCAL_YEARS` | vietävä neljännes osuu kahdelle tilikaudelle, eikä yksi vienti voi kattaa niitä molempia | vie neljänneksen kuukaudet erikseen ([Vie kirjanpito hledgeriin](../tasks/export-journal.md)) |
 | `FISCAL_YEAR_CONFLICT` | tilikauden määrittely siirtäisi kirjattuja tositteita tai suljetun tilikauden toiselle tilikaudelle | lue viesti; määrittely ei voi muuttaa jo kirjattua |
 | `FISCAL_YEAR_UNDEFINED` | päivä on ennen yrityksen ensimmäistä tilikautta, tai annettuna vuonna ei pääty tilikautta | tarkista päivä tai vuosi; `fiscal-year list` näyttää määrittelyt |
@@ -84,6 +84,38 @@ Vero.fi-valmiuden esteiden koodit (`VERO_…`) ovat omalla sivullaan:
 | `NATURAL_KEY_ALREADY_SEALED` | `voucher validate` -komennon varoitus: sama sisältö on jo sinetöity tällä `natural_key`-avaimella | ei mitään; sinetöinti palauttaa olemassa olevan tositteen eikä kirjoita uutta. Älä vaihda avainta varoituksen ohittamiseksi |
 | `OPEN_OBLIGATION` | avoin velvoite estää kauden sulun | hoida asia ja merkitse velvoite ratkaistuksi ([Kaudet](../concepts/periods.md#velvoitteet)) |
 | `OUTPUT_EXISTS` | raportti- tai vientitiedosto on jo olemassa | anna uusi tiedostonimi |
+| `PAYROLL_RATES` | vanhaa palkka-ajoa ei voi aloittaa, hyväksyä tai jatkaa ilman vahvistettuja maksuja | hylkää hyväksyntää odottava ajo tai tarkista jo hyväksytty ajo komennolla `run show` ja selvitä aiempien toimien tila ennen ajon korvaamista |
+| `PAYROLL` | vanhan palkka-ajon laskenta ei voinut käyttää annettua palkkaa tai verokortin tietoja | tarkista tallennettu ajo; laske uudet palkat vanhan ajon ulkopuolella |
+| `TULOLAJI` | vanha palkka-ajo ei voinut käyttää annettua tulolajia | tarkista tulolaji ajantasaisesta Tulorekisterin luettelosta |
+| `INVALID_HETU` | henkilötunnus ei läpäissyt tarkistusta | tarkista tunnus suojatusta työntekijärekisteristä, ei keskustelussa tai lokissa |
+| `EMPLOYEE_NOT_FOUND` | annetulla tunnisteella ei löydy työntekijää | tarkista tunniste ja yrityksen kirjanpitokoti |
+| `RATE_UNCONFIRMED` | maksupäivälle tai kortittomaan pidätykseen ei ole vahvistettua prosenttia | tarkista päivä ja käytä päivitettyä versiota tai palkanlaskentapalvelua, ei edellisen vuoden prosenttia |
+| `INVALID_HOURLY_PAY` | palkkatiedot ovat ristiriidassa tai syötteen rajojen ulkopuolella | korjaa viestissä mainittu tieto komennon `payroll compute --help` ohjeen mukaan |
+| `MULTI_MONTH_EARNINGS_UNSUPPORTED` | ansaintajakso ulottuu usealle kalenterikuukaudelle | käytä laskemiseen palkanlaskentapalvelua |
+| `LOW_GROSS_UNSUPPORTED` | bruttopalkka on alle komennon 100 euron alarajan | käytä pienemmät palkat kattavaa palkanlaskentapalvelua |
+| `YEL_OWNER_UNSUPPORTED` | palkka kuuluu YEL-vakuutetulle omistajalle | käytä omistajan palkan kattavaa palkanlaskentapalvelua |
+| `PART_OWNER_UNSUPPORTED` | palkka kuuluu osaomistajalle | käytä osaomistajan maksut kattavaa palkanlaskentapalvelua |
+| `EMPLOYMENT_UNSUPPORTED` | työsuhde ei kuulu tavallisen suomalaisen TyEL-vakuutuksen piiriin | käytä kyseisen työsuhteen ja vakuutuksen kattavaa palkanlaskentapalvelua |
+| `BENEFITS_IN_KIND_UNSUPPORTED` | maksuun liittyy luontoisetuja | käytä edut huomioivaa palkanlaskentapalvelua |
+| `DISTRAINT_UNSUPPORTED` | maksuun liittyy palkan ulosotto | käytä ulosoton huomioivaa palkanlaskentapalvelua |
+| `HOLIDAY_PAY_UNSUPPORTED` | laskelmaan kuuluu lomapalkkaa tai lomakorvausta | laske se palkanlaskentapalvelussa |
+| `GROUP_LIFE_INSURANCE_UNSUPPORTED` | työntekijään sovelletaan ryhmähenkivakuutusta | käytä työnantajan kaikki vakuutuskulut kattavaa palkanlaskentapalvelua |
+| `TEMPORARY_EMPLOYER_UNSUPPORTED` | työnantaja on tilapäinen työnantaja | käytä kyseisen vakuutustavan kattavaa palkanlaskentapalvelua |
+| `NON_MONTHLY_TAX_PERIOD_UNSUPPORTED` | työnantajan verokausi ei ole kuukausi | käytä palkanlaskentapalvelua ja tarkista eräpäivä OmaVerosta |
+| `CONTRIBUTION_AGE_UNSUPPORTED` | työntekijä ei ole 19–62-vuotias koko ansaintajakson ajan ja maksettaessa | käytä ikärajat kattavaa palkanlaskentapalvelua |
+| `MULTIPLE_MONTHLY_PAYMENTS_UNSUPPORTED` | maksu ei ole työnantajan kuukauden ainoa palkanmaksu | laske ja täsmäytä kuukausi palkanlaskentapalvelussa |
+| `UNEMPLOYMENT_PAYROLL_MISSING` | vuotuinen arvio työttömyysvakuutusmaksun alaisesta palkkasummasta puuttuu | anna perusteltu arvio, joka sisältää tämän palkan |
+| `UNEMPLOYMENT_BRACKET_UNSUPPORTED` | arvio ei ylitä maksuvelvollisuuden alarajaa tai ylittää alemman maksuluokan | selvitä tämän tapauksen maksu palkanlaskentapalvelussa |
+| `TAX_CARD_MISSING` | ennakonpidätyksen tietoja ei ole annettu | hanki maksuvuoden verokortti tai varmista, ettei korttia eikä edellisvuoden prosenttia sovelleta |
+| `PRIOR_YEAR_TAX_CARD_UNSUPPORTED` | maksuun sovelletaan edellisen vuoden pidätysprosenttia | laske palkka tämän tilanteen kattavassa palkanlaskentapalvelussa |
+| `TAX_CARD_INVALID_DATE` | maksu ei osu maksuvuoden kortin voimassaoloaikaan | hanki toteutuneena maksupäivänä voimassa oleva kortti |
+| `TAX_CARD_TOTAL_MISSING` | verokorttiin jo laskettu kertymä puuttuu | tarkista maksajan kertymä kyseiseltä kortilta, käytä nollaa vain jos se on varmistettu |
+| `TYEL_RATE_MISSING` | maksuvuoden vakuutuskohtainen TyEL-kokonaisprosentti puuttuu | tarkista vakuuttajalta prosentti, joka sisältää työntekijän osuuden |
+| `INVALID_YEAR_TOTALS` | aiemmat palkkakertymät eivät täsmää tai ovat väärältä maksuvuodelta | tarkista aiemmat maksut ja vähennykset suojatusta palkka-aineistosta |
+| `PAYROLL_ACCOUNT_INVALID` | tili puuttuu, on väärää tyyppiä, on ALV-roolissa tai on yhteinen yhteensopimattomille rooleille | valitse tilit tehtävän mukaan käytössä olevasta tilikartasta ja tarkista tilinumerot ja -nimet |
+| `PAYROLL_FISCAL_YEARS_UNSUPPORTED` | ansainta ulottuu usealle tilikaudelle tai maksu ei osu ansaintatilikauteen tai seuraavaan tilikauteen | selvitä kirjanpitäjän kanssa, miten palkka kirjataan |
+| `PAYROLL_ACCRUAL_ALREADY_SEALED` | samalle tilikaudelle laskettu maksutosite kirjaisi saman palkan sinetöidyllä jaksotuksella jo kirjatut kulut uudelleen | täsmäytä jaksotus kirjanpitäjän kanssa ennen maksun kirjaamista, älä kirjaa kulua kahdesti |
+| `ACCIDENT_RATE_MISSING` | `payroll compute` näyttää palkkasummat, muttei tositteita tai työnantajan kokonaiskulua | varmista vakuuttajalta kattavuus ja maksuprosentti |
 | `PERIOD_CLOSING` | kauden sulku on kesken | jos tosite kuuluu tälle kaudelle, hylkää sulku ja kirjaa se; muuten kirjaa seuraavalle kaudelle ([Sulje kuukausi](../tasks/close-month.md)) |
 | `PERIOD_NOT_SEALED` | ALV-ilmoitusta yritettiin kaudelle, jota ei ole suljettu, tai raportti tarvitsee edellisen tilikauden loppusaldot, eikä sitä tilikautta ole suljettu | sulje ensin kausi tai edellinen tilikausi. Uuden tilikauden kuukausiraportti odottaa edellisen tilikauden tilinpäätösajoa, mutta kirjaaminen, kuukausien sulku ja ALV-ilmoitukset eivät odota ([Valmistele tilinpäätös](../tasks/year-end.md)). Jos edellisellä tilikaudella on vain käyttöönoton avaavat saldot, katso niiden päiväys kohdasta [Ota yrityksesi kirjanpito käyttöön](../start/set-up-company.md) |
 | `PERIOD_SEALED` | kausi on suljettu, tai päivä osuu suljetulle tai sitä edeltävälle tilikaudelle | kirjaa seuraavalle avoimelle kaudelle |

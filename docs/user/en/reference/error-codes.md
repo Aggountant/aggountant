@@ -67,7 +67,7 @@ The Vero.fi readiness blocker codes (`VERO_…`) have their own page:
 | `EMPLOYER_REPORT_REPLACEMENT_NOT_ALLOWED` | a replacement report would change the pension insurance details | cancel the report in the e-service and send a new one there |
 | `EMPLOYER_REPORT_STATUS_UNKNOWN` | Tulorekisteri gave no final state | ask again later or check the e-service; do not send again |
 | `EMPLOYER_REPORT_TRANSCRIPT_CONFLICT` | imported transcripts 630 disagree about the month | check the month in the e-service and record the report reference (`complete-manual`) |
-| `EMPLOYER_REPORT_WAGES_UNSUPPORTED` | wages were paid in the month, and aggountant does not compute the health insurance contribution | file the report in the e-service ([What is ready and what is not](status.md#tulorekisteri-and-employees)) |
+| `EMPLOYER_REPORT_WAGES_UNSUPPORTED` | wages were paid in the month, and the separate-report filing command does not compute the health insurance contribution | file the report in the e-service ([What is ready and what is not](status.md#tulorekisteri-and-employees)) |
 | `EXPORT_RANGE_SPANS_FISCAL_YEARS` | the quarter to export falls on two fiscal years, and one export cannot cover both | export the quarter's months separately ([Export the books to hledger](../tasks/export-journal.md)) |
 | `FISCAL_YEAR_CONFLICT` | a fiscal-year definition would move recorded vouchers or a closed year to another fiscal year | read the message; a definition cannot change what has already been recorded |
 | `FISCAL_YEAR_UNDEFINED` | the date is before the company's first fiscal year, or no fiscal year ends in the given year | check the date or the year; `fiscal-year list` shows the definitions |
@@ -83,6 +83,38 @@ The Vero.fi readiness blocker codes (`VERO_…`) have their own page:
 | `NATURAL_KEY_ALREADY_SEALED` | warning from `voucher validate`: the same content has already been sealed under this `natural_key` | nothing; sealing returns the existing voucher and writes nothing new. Do not change the key to get past it |
 | `OPEN_OBLIGATION` | an open obligation blocks the period's close | deal with the matter and mark the obligation resolved ([Periods](../concepts/periods.md#obligations)) |
 | `OUTPUT_EXISTS` | the report or export file already exists | give a new file name |
+| `PAYROLL_RATES` | a legacy payroll run cannot start, be approved or drive further effects without a confirmed legacy rate edition | reject a run awaiting approval, or inspect an approved run with `run show` and reconcile prior effects before replacing it |
+| `PAYROLL` | a legacy payroll computation could not use the wage or tax card details | inspect the saved run; calculate new wages outside the legacy workflow |
+| `TULOLAJI` | a legacy payroll run could not use its income type code | check the income type in the current Incomes Register catalogue |
+| `INVALID_HETU` | the identity code does not pass validation | verify the code in the protected employee record, not in chat or logs |
+| `EMPLOYEE_NOT_FOUND` | there is no employee record with the requested identifier | verify the employee identifier and the company home |
+| `RATE_UNCONFIRMED` | no confirmed payroll rate covers the payment date or the applicable no-card withholding | verify the date; use an updated edition or another payroll service, not a prior year's rate |
+| `INVALID_HOURLY_PAY` | wage facts are inconsistent or outside the typed input ranges | correct the input named in the message using `payroll compute --help` |
+| `MULTI_MONTH_EARNINGS_UNSUPPORTED` | the earnings period spans calendar months | use a payroll service for this calculation |
+| `LOW_GROSS_UNSUPPORTED` | gross pay is below the command's €100 floor | use a payroll service that handles lower earnings |
+| `YEL_OWNER_UNSUPPORTED` | the wage is for a YEL-insured owner | use a payroll service that handles owner pay |
+| `PART_OWNER_UNSUPPORTED` | the wage is for a part-owner | use a payroll service that handles part-owners' contributions |
+| `EMPLOYMENT_UNSUPPORTED` | the employee is outside the ordinary Finnish TyEL case | use a payroll service for the applicable employment and insurance |
+| `BENEFITS_IN_KIND_UNSUPPORTED` | the payment involves benefits in kind | use a payroll service that includes the benefits |
+| `DISTRAINT_UNSUPPORTED` | the payment involves wage distraint | use a payroll service that accounts for distraint |
+| `HOLIDAY_PAY_UNSUPPORTED` | the calculation involves holiday pay or compensation | calculate it with a payroll service |
+| `GROUP_LIFE_INSURANCE_UNSUPPORTED` | group life insurance applies | use a payroll service that includes the employer's full insurance costs |
+| `TEMPORARY_EMPLOYER_UNSUPPORTED` | the employer uses the temporary-employer arrangement | use a payroll service that handles the applicable insurance |
+| `NON_MONTHLY_TAX_PERIOD_UNSUPPORTED` | the employer's tax period is not monthly | use a payroll service and verify the actual MyTax due date |
+| `CONTRIBUTION_AGE_UNSUPPORTED` | the employee is not 19–62 throughout earning and payment | compute contributions with a service that handles age boundaries |
+| `MULTIPLE_MONTHLY_PAYMENTS_UNSUPPORTED` | this is not the employer's only wage payment in the month | calculate and reconcile the month with a payroll service |
+| `UNEMPLOYMENT_PAYROLL_MISSING` | the employer's estimated annual unemployment-insurable payroll is missing | provide a supported estimate that includes this wage |
+| `UNEMPLOYMENT_BRACKET_UNSUPPORTED` | estimated payroll does not exceed the billing threshold or is above the lower bracket | use a payroll service for that contribution case |
+| `TAX_CARD_MISSING` | the withholding case was not supplied | obtain the payment-year card or confirm that neither a card nor a prior-year rate applies |
+| `PRIOR_YEAR_TAX_CARD_UNSUPPORTED` | a prior-year withholding percentage applies | calculate the payment with a payroll service that supports it |
+| `TAX_CARD_INVALID_DATE` | the payment is outside the card's payment-year validity | obtain the card covering the actual payment date |
+| `TAX_CARD_TOTAL_MISSING` | the earnings already counted against the card are missing | verify the payer's counter for that card; use zero only if confirmed |
+| `TYEL_RATE_MISSING` | the payment-year policy's total TyEL percentage is missing | obtain the policy percentage including the employee's share from the insurer |
+| `INVALID_YEAR_TOTALS` | starting payslip totals do not reconcile or do not refer to the payment year | check the earlier payments and deductions against the protected payroll records |
+| `PAYROLL_ACCOUNT_INVALID` | an account is absent, of the wrong kind, has a VAT role or is shared by incompatible payroll roles | choose accounts by role from the active company chart and review the resulting IDs and names |
+| `PAYROLL_FISCAL_YEARS_UNSUPPORTED` | earnings span multiple fiscal years or payment is not in the earnings year or its successor | ask the bookkeeper how to record the wage |
+| `PAYROLL_ACCRUAL_ALREADY_SEALED` | a same-year recalculation would book expenses already recorded by the sealed accrual for this wage | reconcile the accrual with the bookkeeper before recording the payment; do not duplicate the expense |
+| `ACCIDENT_RATE_MISSING` | `payroll compute` returns wage figures but cannot propose vouchers or total employer cost | confirm coverage and the premium rate with the insurer |
 | `PERIOD_CLOSING` | the period's close is in progress | if the voucher belongs to this period, reject the close and record it; otherwise record it in the next period ([Close the month](../tasks/close-month.md)) |
 | `PERIOD_NOT_SEALED` | a VAT return was attempted for a period that has not been closed, or a report needs the previous fiscal year's closing balances and that year has not been closed | close the period or the previous fiscal year first. The new fiscal year's monthly report waits for the previous year's year-end close, but recording, month closes and VAT returns do not ([Prepare the financial statements](../tasks/year-end.md)). If the previous fiscal year holds only the opening balances from setup, see how to date them in [Set up your company's books](../start/set-up-company.md) |
 | `PERIOD_SEALED` | the period is closed, or the date falls in a closed fiscal year or one before it | record it in the next open period |

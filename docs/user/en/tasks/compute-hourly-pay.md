@@ -1,0 +1,93 @@
+# Calculate an hourly wage
+
+Use `payroll compute` to check one Finnish TyEL employee's hourly cash wage.
+It does not save the calculation, seal the vouchers, pay the employee or
+send anything to the Incomes Register.
+
+## Before you start
+
+- Confirm the hours, hourly rate, any Sunday or public-holiday premium and
+  the contractual payday. The command does not decide which premium is owed.
+- Obtain the payment-year tax card and the earnings already counted against
+  that card by this payer. If there is no card, confirm that no previous-year
+  percentage applies before using the explicit no-card option (60%).
+- Check the policy's total TyEL percentage with the insurer, not a national
+  average. Confirm accident insurance coverage and the rate, the employer's
+  estimated annual unemployment-insurable payroll, and whether the employee's
+  annual income reaches the daily allowance contribution threshold. The
+  daily allowance contribution is not another deduction from net pay.
+
+## Calculate, then check and act
+
+```sh
+aggountant payroll compute --help
+aggountant --json chart list
+aggountant --json payroll compute < hourly-pay.json
+```
+
+Use the help's JSON example as a starting point, not as insurance or account
+advice. Confirm this is the employer's only wage payment in the month before
+setting `only_payment_in_month`. Select the expense and liability accounts
+from your active chart and check the returned account IDs and names. Use
+an opaque employee label and a unique, non-personal payment reference. Do not
+include a personal identity code or bank account. Keep the input and output
+in protected payroll records, out of git and shared logs.
+
+The result gives the pay lines, deductions, net pay, split withholding and
+remaining tax-card ceiling. Supply the employee's earlier **payment-year**
+totals at this employer to get the updated totals for the payslip. Use explicit
+zeros only when verified; missing input leaves the year's totals unavailable.
+The tax-card counter is separate: for a replacement card, use the earnings
+counted under that card, not the whole year's total.
+
+1. Check the calculation, pay the net amount by the payday and give the
+   employee a payslip. Recalculate if the actual payment date changes.
+2. Review each JSON `calculation.voucher_proposals` item. Pass only
+   `{draft, natural_key}` to `voucher validate`, then, after approval, to
+   `voucher seal`. A cross-year payment names its accrual in
+   `requires_accrual_natural_key`. When both are proposed, seal the accrual
+   first. If it is refused, do not seal the payment voucher. If the matching
+   accrual is already sealed, only the payment is proposed.
+
+   If `calculation.voucher_blocker` is set, you still have the wage figures but
+   no voucher proposals. If the accrual period is closed without the accrual,
+   the payment cannot clear it; the bookkeeper decides how to record the
+   expense. If the sealed accrual differs, reconcile it with the bookkeeper
+   before recording payment; do not edit or duplicate the sealed voucher. This
+   also applies if the payment date moves back into the accrual's fiscal year.
+   If the accrual was separately corrected or reversed, review those entries
+   before relying on a matching proposal. If the payment period itself is
+   closed, ask how to record the payment. These
+   are booking problems, not reasons to delay wages. An unknown accident rate
+   also leaves the total employer cost unavailable.
+
+   The accrual does not include holiday-pay liability; assess it separately.
+   Reconcile the bank payment against the net-pay liability; don't post the
+   salary expense again.
+3. File the earnings payment report in the Incomes Register within five calendar
+   days of payment. File the employer's separate report by the fifth of the
+   following month. The calculation shows the dates and income type codes,
+   including the health insurance contribution for the separate report. Add
+   the employee identity and pension policy in the e-service. Confirm accident
+   insurance details and the occupational class or the applicable insurance
+   exception; a missing premium rate does not prove an exception. If the
+   employer is registered and had no payments in the accrual month, check the
+   separate report for that month too.
+4. Check the amount and reference in OmaVero and pay withholding and the
+   employer health contribution by the 12th of the following month under the
+   monthly tax period. Pay TyEL, unemployment and accident insurance on their
+   invoices' due dates. Compare the invoices with the estimated liabilities
+   and book any difference. The command adjusts statutory deadlines that fall
+   on non-working days; insurer invoice dates are not calculated.
+
+## Supported cases
+
+Payment dates in 2026 or 2027, one earnings month, cash pay of at least €100,
+ages 19–62 throughout earning and payment, ordinary Finnish TyEL coverage
+and ordinary Finnish tax withholding, and one wage payment for the employer
+that month. The annual unemployment
+payroll estimate must be above the billing threshold but within the ordinary
+lower bracket. For cases outside these limits (including a previous-year tax
+rate, missing card earnings counter, YEL, part-ownership, benefits in kind,
+distraint, holiday compensation or group life insurance), use a payroll
+service. The legacy `run-payroll` command refuses new calculations.

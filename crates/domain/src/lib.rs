@@ -23,6 +23,7 @@ pub mod closeyear;
 pub mod consult;
 pub mod eligibility;
 pub mod expense_claim;
+pub mod hourly_pay;
 pub mod payroll;
 pub mod statements;
 pub mod travel;
@@ -44,8 +45,7 @@ pub use eligibility::{
 pub use payroll::{
     build_payroll_voucher, compute_payslip, erillisilmoitus, palkkatieto_deadline,
     palkkatietoilmoitus, payroll_accounts, resolve_rates, resolve_tulolaji, validate_hetu,
-    EmployeeIntent, PayrollIntent, Payslip, RateEdition, RateTable, ResolvedRates, TaxCard,
-    TulorekisteriReport,
+    EmployeeIntent, PayrollIntent, Payslip, ResolvedRates, TaxCard, TulorekisteriReport,
 };
 pub use statements::{
     compute_statements, kpa_policy, kpa_policy_version, statement_amount_str, tase_erittelyt,
@@ -118,6 +118,8 @@ pub enum DomainError {
     /// `payment_date`, or an edition holds a malformed percentage (must-spec #1).
     #[error("PAYROLL_RATES: {0}")]
     PayrollRates(String),
+    #[error("{message}")]
+    HourlyPay { code: &'static str, message: String },
     /// A tulolaji (income-type) code is not in the catalog data (must-spec #5).
     #[error("TULOLAJI: {0}")]
     Tulolaji(String),
@@ -155,6 +157,7 @@ impl DomainError {
             DomainError::VatTreatmentClassMismatch(_) => "VAT_TREATMENT_CLASS_MISMATCH",
             DomainError::VatSourceOutsideRounding(_) => "VAT_SOURCE_OUTSIDE_ROUNDING",
             DomainError::PayrollRates(_) => "PAYROLL_RATES",
+            DomainError::HourlyPay { code, .. } => code,
             DomainError::Tulolaji(_) => "TULOLAJI",
             DomainError::Hetu(_) => "INVALID_HETU",
             DomainError::Payroll(_) => "PAYROLL",

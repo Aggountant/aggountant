@@ -1,0 +1,35 @@
+---
+name: tuntipalkka
+description: >-
+  Laske Suomessa TyEL-vakuutetun työntekijän tuntipalkka ja tarkista sen
+  tositteet, kun käyttäjä pyytää rahapalkan laskemista tai kirjaamista.
+  Ei matka- tai kulukorvauksiin eikä yrityksille, jotka eivät maksa palkkaa.
+cli_version: "0.3.0"
+schema_version: 1
+---
+
+# Tuntipalkka
+
+Lue ensin [SOUL.md](../aggountant-init/SOUL.md). Avaa `aggountant payroll compute --help`
+ennen laskemista. Komento ei kirjaa, maksa tai ilmoita palkkaa.
+
+Varmista maksuvuoden verokortti ja saman maksajan siihen jo laskema kertymä.
+Muutosverokortin kertymä ei ole sama kuin palkkalaskelman maksuvuoden kertymä.
+Älä oleta nollaa. Hae TyEL-kokonaisprosentti maksuvuoden vakuutussopimuksesta
+(tai kysy vakuuttajalta); keskimääräinen prosentti ei kuvaa tätä vakuutusta.
+Varmista `only_payment_in_month` koko työnantajalta, ei vain työntekijältä:
+muuten laskelmasta ei saa koko kuukauden sairausvakuutusmaksua. Jos ehto ei
+pidä, käytä palkanlaskentapalvelua. Älä käytä esimerkin vakuutusprosentteja.
+
+Valitse tilit yrityksen tilikartan ja kirjauskäytännön mukaan, ei esimerkin
+numeroilla. Tarkista tuloksen tilinimet kirjanpitäjän kanssa: komennon tarkistus
+ei tiedä, mihin velat on tapana kirjata tässä yrityksessä.
+
+Jos saat sekä tilikauden jaksotuksen että maksutositteen, pyydä hyväksyntä ja
+sinetöi jaksotus ensin. Älä sinetöi maksutositetta, jos jaksotus hylätään:
+maksutosite purkaisi kirjaamattoman velan. Jos jaksotuskausi on suljettu eikä
+jaksotusta ole, kirjanpitäjä ratkaisee, miten kulu kirjataan. Jos sinetöity
+jaksotus poikkeaa laskelmasta, sitä on korjattu tai purettu erillisellä
+tositteella, tai maksukausi on suljettu, selvitä kirjaus kirjanpitäjän kanssa.
+Tarkista myös jaksotus, jos maksupäivä muuttuu. Älä muuta sinetöityä tositetta. Kirjauksen este ei siirrä
+palkanmaksua. Käyttäjä hoitaa maksun ja rahapalkan ilmoitukset erikseen.
