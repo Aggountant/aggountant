@@ -5,7 +5,7 @@ use std::process::{Command, Output};
 use std::time::SystemTime;
 
 use aggountant_broker::Outbox;
-use rusqlite::Connection;
+use rusqlite::{Connection, OpenFlags};
 use serde_json::Value;
 
 fn command(root: &Path) -> Command {
@@ -14,7 +14,8 @@ fn command(root: &Path) -> Command {
         .current_dir(root)
         .env_clear()
         .env("HOME", root)
-        .env("USERPROFILE", root);
+        .env("USERPROFILE", root)
+        .env("TMPDIR", std::env::temp_dir());
     command
 }
 
@@ -180,20 +181,181 @@ fn old_fiscal_and_pii_schemas_are_reported_but_not_migrated() {
     assert_eq!(snapshot(root.path()), before);
 }
 
+// Keep a read transaction open through a writer's close. SQLite cannot clean
+// up the WAL then, and the final read-only connection cannot clean it either.
+fn wal_reader(path: &Path) -> Connection {
+    let reader = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+    reader
+        .execute_batch("BEGIN; SELECT * FROM sqlite_schema;")
+        .unwrap();
+    reader
+}
+
 #[test]
-fn wal_side_files_are_left_byte_identical_and_do_not_yield_a_stale_ok() {
-    let (root, home) = setup();
-    let writer = Connection::open(home.join("fiscal.sqlite")).unwrap();
-    writer.execute_batch("PRAGMA user_version=1;").unwrap();
+fn a_real_outbox_with_idle_sqlite_side_files_passes() {
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path().join("Esimerkki Oy");
+    super::file_vat_status_cli::filed_q1(&home);
+    let path = Outbox::path(&home);
+    assert!(path.is_file()); // The synthetic filing, not doctor, created it.
+                             // Normal standalone commands closed cleanly in this experiment.
+    assert!(!path.with_extension("db-wal").exists());
+    let outbox = Outbox::open(&home).unwrap();
+    assert!(outbox
+        .load("synthetic-service", "no-attempt")
+        .unwrap()
+        .is_none());
+    let reader = wal_reader(&path);
+    drop(outbox);
+    drop(reader);
+    let wal = path.with_extension("db-wal");
+    let shm = path.with_extension("db-shm");
+    assert_eq!(fs::metadata(&wal).unwrap().len(), 0);
+    assert!(shm.is_file());
+
+    for remove in [None, Some(&shm)] {
+        if let Some(side) = remove {
+            fs::remove_file(side).unwrap();
+        }
+        let before = snapshot(root.path());
+        let output = report(&run(root.path(), &home, &["doctor", "--json"]), 0);
+        check(&output, "store.outbox", "ok");
+        assert_eq!(snapshot(root.path()), before);
+    }
+    fs::remove_file(wal).unwrap();
+    // SQLite's SHM is derived state even if it is the only file left.
+    fs::write(shm, []).unwrap();
     let before = snapshot(root.path());
-    assert!(before.contains_key(&home.join("fiscal.sqlite-wal")));
-    assert!(before.contains_key(&home.join("fiscal.sqlite-shm")));
+    let output = report(&run(root.path(), &home, &["doctor", "--json"]), 0);
+    check(&output, "store.outbox", "ok");
+    assert_eq!(snapshot(root.path()), before);
+}
+
+#[test]
+fn committed_wal_is_read_on_a_copy_without_changing_the_idle_source() {
+    let (root, home) = setup();
+    let path = home.join("fiscal.sqlite");
+    let writer = Connection::open(&path).unwrap();
+    let reader = wal_reader(&path);
+    writer
+        .execute_batch("UPDATE chain_head SET head_num=1;")
+        .unwrap();
+    drop(writer);
+    drop(reader);
+    let wal = path.with_extension("sqlite-wal");
+    assert!(fs::metadata(&wal).unwrap().len() > 0);
+    let before = snapshot(root.path());
     let output = report(&run(root.path(), &home, &["doctor", "--json"]), 1);
-    assert!(check(&output, "store.fiscal", "fail")["message"]
+    check(&output, "store.fiscal", "ok");
+    check(&output, "ledger.voucher_chain", "fail");
+    assert_eq!(snapshot(root.path()), before);
+
+    let out = command(root.path())
+        .arg("--home")
+        .arg(&home)
+        .args(["doctor", "--json"])
+        .env("TMPDIR", &home)
+        .output()
+        .unwrap();
+    let output = report(&out, 0);
+    check(&output, "store.fiscal", "warn");
+    check(&output, "ledger.voucher_chain", "skipped");
+    assert_eq!(snapshot(root.path()), before);
+
+    // Without an explicit header check SQLite ignores this WAL and the old,
+    // structurally valid main database can appear healthy.
+    let mut bytes = fs::read(&wal).unwrap();
+    bytes[24] ^= 1; // Header checksum, not a trailing or uncommitted frame.
+    fs::write(&wal, bytes).unwrap();
+    let before = snapshot(root.path());
+    let output = report(&run(root.path(), &home, &["doctor", "--json"]), 0);
+    assert!(check(&output, "store.fiscal", "warn")["message"]
         .as_str()
         .unwrap()
-        .contains("WAL side files"));
+        .contains("invalid header"));
     check(&output, "ledger.voucher_chain", "skipped");
+    assert_eq!(snapshot(root.path()), before);
+}
+
+#[test]
+fn hot_rollback_journal_is_recovered_only_on_a_copy() {
+    let (root, home) = setup();
+    let fiscal = home.join("fiscal.sqlite");
+    let staged = root.path().join("staged.sqlite");
+    fs::copy(&fiscal, &staged).unwrap();
+    let writer = Connection::open(&staged).unwrap();
+    writer
+        .execute_batch(
+            "PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL; BEGIN; UPDATE chain_head SET head_num=1;",
+        )
+        .unwrap();
+    writer.cache_flush().unwrap();
+    // Freeze the on-disk database and journal while the uncommitted change is
+    // flushed. With the writer absent from this copy, the journal is hot.
+    fs::copy(&staged, &fiscal).unwrap();
+    fs::copy(
+        staged.with_extension("sqlite-journal"),
+        fiscal.with_extension("sqlite-journal"),
+    )
+    .unwrap();
+    drop(writer);
+    let main_file_only = root.path().join("main-only.sqlite");
+    fs::copy(&fiscal, &main_file_only).unwrap();
+    let head: i32 = Connection::open(main_file_only)
+        .unwrap()
+        .query_row("SELECT head_num FROM chain_head", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(head, 1);
+    let before = snapshot(root.path());
+    let output = report(&run(root.path(), &home, &["doctor", "--json"]), 0);
+    check(&output, "store.fiscal", "ok");
+    check(&output, "ledger.voucher_chain", "ok");
+    assert_eq!(snapshot(root.path()), before);
+
+    // A rollback journal ending in the super-journal marker must not be used
+    // for recovery in an isolated copy. The format can name an external path.
+    use std::io::Write as _;
+    fs::OpenOptions::new()
+        .append(true)
+        .open(fiscal.with_extension("sqlite-journal"))
+        .unwrap()
+        .write_all(&[0xd9, 0xd5, 0x05, 0xf9, 0x20, 0xa1, 0x63, 0xd7])
+        .unwrap();
+    let before = snapshot(root.path());
+    let output = report(&run(root.path(), &home, &["doctor", "--json"]), 0);
+    check(&output, "store.fiscal", "warn");
+    check(&output, "ledger.voucher_chain", "skipped");
+    assert_eq!(snapshot(root.path()), before);
+}
+
+#[test]
+fn skills_absent_at_default_target_and_found_at_explicit_target() {
+    let (root, home) = setup();
+    let target = root.path().join("custom-skills");
+    let args = target.to_str().unwrap();
+    let installed = command(root.path())
+        .args(["skill", "install", "aggountant-init", "--target", args])
+        .output()
+        .unwrap();
+    assert!(installed.status.success());
+    let before = snapshot(root.path());
+    let output = report(&run(root.path(), &home, &["doctor", "--json"]), 0);
+    let message = check(&output, "skill.sync", "warn")["message"]
+        .as_str()
+        .unwrap();
+    assert!(
+        message.contains("No installed aggountant skills found at the default installation target")
+    );
+    assert!(message.contains("other locations were not checked"));
+    let output = report(
+        &run(
+            root.path(),
+            &home,
+            &["doctor", "--skill-target", args, "--json"],
+        ),
+        0,
+    );
+    check(&output, "skill.sync", "ok");
     assert_eq!(snapshot(root.path()), before);
 }
 
