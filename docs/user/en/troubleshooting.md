@@ -11,15 +11,19 @@ would make the books wrong. A refusal leaves the books as they were.
 Ask the agent to run `aggountant doctor`. It shows which company home was
 selected and why. It checks the databases and their versions, the voucher
 chain, the chart and its VAT roles, and the skills at the default installation
-location. It flags open runs and uncertain filings in the run journals. If
+location. If it finds no aggountant skills there, it warns rather than passing
+that check. For a custom `skill install --target` directory, use
+`aggountant doctor --skill-target <DIR>`; other locations are not searched.
+It flags open runs and uncertain filings in the run journals. If
 you use direct filing, it also checks the local settings and certificates.
 Filing by hand or in an authority's web service does not require setting up
 direct filing to pass this check.
 
-Run the check while no other command is using the home. If SQLite journal files
-such as `-wal` are present, don't delete them. Wait for the other commands to
-finish, then try again. If the files remain, keep them and investigate recovery with a
-backup and a binary that matches the database. `doctor` does not write files,
+Run the check while no other command is using the home. An empty SQLite WAL
+or a leftover `-shm` file is not a problem. With a non-empty WAL or a rollback
+journal, `doctor` checks the database using a private temporary copy outside
+the home. If it cannot safely check the copy, it says so. Don't delete the
+original journal files. `doctor` does not change the home or skill installation,
 upgrade databases or contact authorities.
 
 The report puts problems first and tells you what to do next. For agents,
