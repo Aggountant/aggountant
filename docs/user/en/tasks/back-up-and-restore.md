@@ -85,9 +85,10 @@ and [before every upgrade](upgrade.md).
    just because the copy is still waiting for approval. `file-vat status`
    can report `not_filed` from an old copy without asking the authority.
 
-   Before sending, direct VAT filing reads the period status again and, for
-   a replacement, checks that the status and the return in force still match
-   the preview. This is not a guarantee against sending twice: processing
+   Before sending, direct VAT filing reads the period status again. It
+   refuses to send a first return if one is already visible. For a replacement,
+   the status and the return in force must still match the preview. This is
+   not a guarantee against sending twice: processing
    takes time, and returns usually show in OmaVero about half a day later.
    How long the API status service itself can lag has not been tested.
    If the original may have filed, do not approve in the restored copy.

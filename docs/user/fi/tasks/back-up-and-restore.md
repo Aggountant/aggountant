@@ -84,9 +84,10 @@ selvitetty ja [ennen jokaista päivitystä](upgrade.md).
    että kopiossa hyväksyntä vielä puuttuu. `file-vat status` voi näyttää
    vanhassa kopiossa `not_filed` kysymättä asiaa viranomaiselta.
 
-   Suora ALV-ilmoitus tarkistaa kauden tilan uudelleen ennen lähetystä.
-   Korvaavan ilmoituksen yhteydessä se tarkistaa myös, että tila ja voimassa
-   oleva ilmoitus vastaavat esikatselua. Tarkistus ei takaa, ettei ilmoitusta
+   Suora ALV-ilmoitus tarkistaa kauden tilan uudelleen ennen lähetystä. Jos
+   ensimmäinen ilmoitus jo näkyy, ohjelma ei lähetä sitä uudelleen. Korvaavan
+   ilmoituksen yhteydessä kauden tilan ja voimassa olevan ilmoituksen on
+   vastattava esikatselua. Tarkistus ei takaa, ettei ilmoitusta
    voi lähettää kahdesti: käsittely vie aikaa, ja ilmoitus näkyy OmaVerossa
    yleensä noin puolen vuorokauden kuluttua. Rajapinnan tilapalvelun viivettä
    ei ole testattu. Jos alkuperäisestä kirjanpitokodista on voitu lähettää
