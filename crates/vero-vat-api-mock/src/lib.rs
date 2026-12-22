@@ -18,6 +18,9 @@ use rustls::server::WebPkiClientVerifier;
 use rustls::{RootCertStore, ServerConfig, ServerConnection, StreamOwned};
 use serde_json::{json, Value};
 
+mod tls_provider;
+use tls_provider::tls_provider;
+
 /// Documented SelfAssessedTaxes operation paths used by the adapter.
 pub const GET_VAT_PERIODS_PATH: &str = "/GetVATPeriods/v1";
 pub const FILE_VAT_RETURN_PATH: &str = "/FileVATReturn/v2";
@@ -268,10 +271,14 @@ fn test_server_config() -> io::Result<Arc<ServerConfig>> {
             .add(certificate)
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
     }
-    let client_verifier = WebPkiClientVerifier::builder(Arc::new(roots))
-        .build()
-        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
-    let config = ServerConfig::builder()
+    let provider = tls_provider();
+    let client_verifier =
+        WebPkiClientVerifier::builder_with_provider(Arc::new(roots), provider.clone())
+            .build()
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+    let config = ServerConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?
         .with_client_cert_verifier(client_verifier)
         .with_single_cert(
             pem_certificates(include_bytes!("test_pki/server.pem.fixture"))?,
@@ -651,10 +658,13 @@ fn wage_server_config() -> io::Result<Arc<ServerConfig>> {
     for c in pem_certificates(WageTestCredentials::CA.as_bytes())? {
         roots.add(c).map_err(io::Error::other)?;
     }
-    let verifier = WebPkiClientVerifier::builder(Arc::new(roots))
+    let provider = tls_provider();
+    let verifier = WebPkiClientVerifier::builder_with_provider(Arc::new(roots), provider.clone())
         .build()
         .map_err(io::Error::other)?;
-    let config = ServerConfig::builder()
+    let config = ServerConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .map_err(io::Error::other)?
         .with_client_cert_verifier(verifier)
         .with_single_cert(
             pem_certificates(include_bytes!("wage_pki/server.pem.fixture"))?,
