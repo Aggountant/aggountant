@@ -21,7 +21,7 @@ use aggountant_process::{
 };
 use aggountant_vero_vat_api_mock::{
     FileVatReturnFixture, GetFiledVatReturnFixture, MockVeroVatServer, MtlsTestCredentials,
-    Scenario, FILE_VAT_RETURN_PATH, GET_FILED_VAT_RETURN_PATH,
+    Scenario, FILE_VAT_RETURN_PATH, GET_FILED_VAT_RETURN_PATH, GET_VAT_PERIODS_PATH,
 };
 
 fn july() -> PeriodId {
@@ -204,7 +204,19 @@ fn processed_return_is_reported_without_a_filing_request() {
     let server =
         MockVeroVatServer::start_mtls(scenario(GetFiledVatReturnFixture::Matching)).unwrap();
     let run_id = file_july(home.path(), &server);
-    assert_eq!(count(&server, FILE_VAT_RETURN_PATH), 1);
+    let requests = server.requests();
+    let paths: Vec<_> = requests
+        .iter()
+        .map(|request| request.path.as_str())
+        .collect();
+    assert_eq!(
+        paths,
+        [
+            GET_VAT_PERIODS_PATH,
+            GET_VAT_PERIODS_PATH,
+            FILE_VAT_RETURN_PATH
+        ]
+    );
 
     let reported = status(home.path(), &server).unwrap();
     assert_eq!(reported.status, FileVatFilingStatus::Processed);

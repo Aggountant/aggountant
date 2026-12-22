@@ -398,6 +398,134 @@ fn file_vat_help_describes_direct_and_scripted_vero_transport_truthfully() {
     }
 }
 
+/// Start a first return but leave the approval gate unanswered.
+fn open_q1_gate(home: &std::path::Path, script: &std::path::Path) -> String {
+    seal_q1(home);
+    std::fs::write(script, happy_script()).unwrap();
+    let (code, stdout, err) = run(home, Some(script), &["file-vat", "start"], FILE_VAT_INPUT);
+    assert_eq!(code, 0, "{err}");
+    let started: Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(started["status"], "awaiting_gate");
+    started["run_id"].as_str().unwrap().to_string()
+}
+
+fn assert_first_return_not_attempted(home: &std::path::Path, run_id: &str) {
+    use aggountant_broker::{Outbox, SVC_VERO_FILE_VAT_RETURN};
+
+    assert!(Outbox::open(home)
+        .unwrap()
+        .load(SVC_VERO_FILE_VAT_RETURN, "submit-filing:2026-Q1")
+        .unwrap()
+        .is_none());
+    let (code, stdout, err) = run(home, None, &["run", "show", "--run-id", run_id], "");
+    assert_eq!(code, 0, "{err}");
+    let view: Value = serde_json::from_str(&stdout).unwrap();
+    let filing = view["effects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|effect| effect["key"] == "submit-filing")
+        .unwrap();
+    assert_eq!(filing["status"], "planned");
+    assert!(filing["outcome"].is_null());
+    let (code, stdout, err) = run(
+        home,
+        None,
+        &["file-vat", "status", "--period", "2026-Q1"],
+        "",
+    );
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(
+        serde_json::from_str::<Value>(&stdout).unwrap()["status"],
+        "not_filed"
+    );
+}
+
+#[test]
+fn approving_a_restored_open_gate_does_not_send_an_already_filed_return() {
+    let original = tempfile::tempdir().unwrap();
+    let restored = tempfile::tempdir().unwrap();
+    let script_dir = tempfile::tempdir().unwrap();
+    let script = script_dir.path().join("vero.json");
+    let run_id = open_q1_gate(original.path(), &script);
+    for (path, contents) in file_snapshot(original.path()) {
+        let destination = restored.path().join(path);
+        std::fs::create_dir_all(destination.parent().unwrap()).unwrap();
+        std::fs::write(destination, contents).unwrap();
+    }
+
+    let approve = [
+        "file-vat",
+        "approve-filing",
+        "--run-id",
+        &run_id,
+        "--answer",
+        "approve",
+    ];
+    let (code, stdout, err) = run(original.path(), Some(&script), &approve, "");
+    assert_eq!(code, 0, "{err}");
+    assert!(stdout.contains("VERO-R1"), "{stdout}");
+
+    // The same scripted authority now advertises Filed; it would still return
+    // a receipt if the restored gate ignored the read and submitted again.
+    let mut filed: Value = serde_json::from_str(&happy_script()).unwrap();
+    filed["vero-vat-periods"][0]["body"]["FilingPeriod"][0]["Status"] = json!("Filed");
+    std::fs::write(&script, filed.to_string()).unwrap();
+    let (code, _, err) = run(restored.path(), Some(&script), &approve, "");
+    assert_eq!(code, 1, "{err}");
+    let error: Value = serde_json::from_str(&err).unwrap();
+    assert_eq!(error["error_code"], "VAT_FILING_NOT_FILEABLE");
+    for text in [
+        "already filed",
+        "nothing was sent",
+        "--answer reject",
+        "file-vat status",
+        "file-vat complete-manual",
+    ] {
+        assert!(err.contains(text), "{err}");
+    }
+    assert_first_return_not_attempted(restored.path(), &run_id);
+
+    let mut reject = approve;
+    reject[5] = "reject";
+    let (code, stdout, err) = run(restored.path(), None, &reject, "");
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(
+        serde_json::from_str::<Value>(&stdout).unwrap()["status"],
+        "rejected"
+    );
+    std::fs::write(&script, happy_script()).unwrap();
+    let (_, _, err) = run(restored.path(), Some(&script), &approve, "");
+    assert!(err.contains("GATE_NOT_OPEN"), "{err}");
+    assert_first_return_not_attempted(restored.path(), &run_id);
+}
+
+#[test]
+fn an_unreadable_period_status_can_retry_the_same_approval() {
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    let script = home.join("vero.json");
+    let run_id = open_q1_gate(home, &script);
+    let approve = ["file-vat", "approve-filing", "--run-id", &run_id];
+    let mut unavailable: Value = serde_json::from_str(&happy_script()).unwrap();
+    // A second read in the same command would succeed and wrongly let it send.
+    let healthy = unavailable["vero-vat-periods"][0].clone();
+    unavailable["vero-vat-periods"] = json!([{"timeout": true}, healthy]);
+    std::fs::write(&script, unavailable.to_string()).unwrap();
+    let (code, _, err) = run(home, Some(&script), &approve, "");
+    assert_eq!(code, 2, "{err}");
+    assert!(
+        err.contains("VAT_STATUS_UNKNOWN") && err.contains("nothing was sent"),
+        "{err}"
+    );
+    assert_first_return_not_attempted(home, &run_id);
+
+    std::fs::write(&script, happy_script()).unwrap();
+    let (code, stdout, err) = run(home, Some(&script), &approve, "");
+    assert_eq!(code, 0, "{err}");
+    assert!(stdout.contains("VERO-R1"), "{stdout}");
+}
+
 #[test]
 fn file_vat_end_to_end_via_cli() {
     let home = tempfile::tempdir().unwrap();
@@ -857,6 +985,46 @@ fn a_filed_return_is_replaced_end_to_end_via_cli() {
         .all(|item| item["code"] != "VAT_REPLACEMENT_DUE"));
     let (code, _, _) = run(home, None, &["voucher", "verify"], "");
     assert_eq!(code, 0);
+}
+
+#[test]
+fn an_approved_replacement_cannot_overwrite_a_different_return_in_force() {
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    file_q1(home);
+    let (code, _, err) = run(home, None, &["voucher", "seal"], Q1_CORRECTION);
+    assert_eq!(code, 0, "{err}");
+    let script = home.join("replacement.json");
+    std::fs::write(&script, replacement_script()).unwrap();
+    let (code, stdout, err) = run(
+        home,
+        Some(&script),
+        &["file-vat", "replace"],
+        REPLACEMENT_INPUT,
+    );
+    assert_eq!(code, 0, "{err}");
+    let started: Value = serde_json::from_str(&stdout).unwrap();
+    let run_id = started["run_id"].as_str().unwrap();
+
+    // Keep the amounts the same: a change to the submission date alone makes
+    // this a different authority snapshot, not the one the operator previewed.
+    let mut changed: Value = serde_json::from_str(&replacement_script()).unwrap();
+    changed["vero-filed-vat-return"][0]["body"]["SubmittedDate"] = json!("2026-06-01");
+    std::fs::write(&script, changed.to_string()).unwrap();
+    let outbox = home.join("integration/outbox");
+    let before = file_snapshot(&outbox);
+    let (code, _, err) = run(
+        home,
+        Some(&script),
+        &["file-vat", "approve-filing", "--run-id", run_id],
+        "",
+    );
+    assert_eq!(code, 1, "{err}");
+    assert!(
+        err.contains("VAT_REPLACEMENT_BASE_CHANGED") && err.contains("nothing was sent"),
+        "{err}"
+    );
+    assert_eq!(file_snapshot(&outbox), before);
 }
 
 #[test]

@@ -67,15 +67,18 @@ fn broker(home: &std::path::Path, periods: Steps, submit: Steps, filed: Steps) -
 }
 
 fn october_period(status: &str) -> Steps {
-    vec![ok(
-        200,
-        json!({"FilingPeriod":[{
-            "Period":"2026-10-31", "Frequency":"VATMON",
-            "StartDate":"2026-10-01", "EndDate":"2026-10-31",
-            "Status":status, "CustomsComparisonDataOnImportsOfGoods":0,
-            "DueDate":"2026-12-14"
-        }]}),
-    )]
+    vec![
+        ok(
+            200,
+            json!({"FilingPeriod":[{
+                "Period":"2026-10-31", "Frequency":"VATMON",
+                "StartDate":"2026-10-01", "EndDate":"2026-10-31",
+                "Status":status, "CustomsComparisonDataOnImportsOfGoods":0,
+                "DueDate":"2026-12-14"
+            }]}),
+        );
+        2
+    ] // preview and pre-dispatch
 }
 
 fn receipt(id: &str, at: &str) -> Result<RawResponse, TransportError> {
@@ -246,7 +249,7 @@ fn start_replacement(
         home,
         october_period("Processed"),
         submit,
-        vec![first_return()],
+        vec![first_return(); 2],
     );
     let start = engine
         .start_file_vat_replacement(&replacement_input(), &broker, &PolicySet::default())
@@ -409,7 +412,7 @@ fn a_replacement_is_previewed_approved_sent_and_receipted_beside_the_first() {
         home,
         october_period("Processed"),
         vec![receipt("RECEIPT-2", "2026-12-03T09:00:00Z")],
-        vec![first_return()],
+        vec![first_return(); 2],
     );
 
     let start = engine
@@ -570,7 +573,7 @@ fn replace_october(
         home,
         october_period("Processed"),
         vec![receipt(receipt_id, "2026-12-03T09:00:00Z")],
-        vec![shown],
+        vec![shown; 2],
     );
     let start = engine
         .start_file_vat_replacement(
@@ -848,7 +851,7 @@ fn a_rejected_replacement_leaves_the_first_return_in_force() {
         home,
         october_period("Processed"),
         vec![receipt("RECEIPT-2", "2026-12-03T09:00:00Z")],
-        vec![first_return()],
+        vec![first_return(); 2],
     );
     let second = engine
         .start_file_vat_replacement(
@@ -880,7 +883,7 @@ fn of_two_approved_replacements_only_the_first_is_sent() {
         home,
         october_period("Processed"),
         vec![receipt("RECEIPT-3", "2026-12-03T09:05:00Z")],
-        vec![first_return()],
+        vec![first_return(); 2],
     );
     let other = engine
         .start_file_vat_replacement(

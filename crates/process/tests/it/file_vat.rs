@@ -322,15 +322,18 @@ fn ok(status: u16, body: Value) -> Result<RawResponse, TransportError> {
 }
 
 fn verotili_ok() -> Steps {
-    vec![ok(
-        200,
-        json!({"FilingPeriod":[{
-            "Period":"2026-03-31", "Frequency":"VATQTR",
-            "StartDate":"2026-01-01", "EndDate":"2026-03-31",
-            "Status":"Missing", "CustomsComparisonDataOnImportsOfGoods":0,
-            "DueDate":"2026-05-12"
-        }]}),
-    )]
+    vec![
+        ok(
+            200,
+            json!({"FilingPeriod":[{
+                "Period":"2026-03-31", "Frequency":"VATQTR",
+                "StartDate":"2026-01-01", "EndDate":"2026-03-31",
+                "Status":"Missing", "CustomsComparisonDataOnImportsOfGoods":0,
+                "DueDate":"2026-05-12"
+            }]}),
+        );
+        2
+    ] // preview and pre-dispatch
 }
 
 fn broker_with(home: &std::path::Path, verotili: Steps, submit: Steps, payment: Steps) -> Broker {
@@ -781,6 +784,48 @@ fn crash_resume_refuses_an_old_proposal_before_dispatch() {
     assert!(error.to_string().contains("VAT_FILING_SOURCE_CHANGED"));
     assert_no_filing_attempt(&broker);
     assert!(!ledger.period_view(&q1()).unwrap().vat_filed);
+}
+
+#[test]
+fn resume_checks_the_authority_after_crashing_with_an_approved_gate() {
+    let home = sealed_home();
+    let engine = ProcessEngine::open(home.path());
+    let broker = broker_with(home.path(), verotili_ok(), vec![], vec![]);
+    let start = engine
+        .start_file_vat(&input(), &broker, &PolicySet::default())
+        .unwrap();
+    let run_id = &start.run.run_id;
+    engine
+        .answer_file_vat_seam(
+            run_id,
+            "ApproveFiling",
+            "approve",
+            &broker,
+            Seam::CrashAfterGateAnswer,
+        )
+        .unwrap();
+
+    let mut filed = verotili_ok();
+    filed[0].as_mut().unwrap().body["FilingPeriod"][0]["Status"] = json!("Filed");
+    let broker = broker_with(
+        home.path(),
+        filed,
+        vec![ok(200, json!({"receipt":"NEVER"}))],
+        vec![],
+    );
+    let error = engine.resume_file_vat(run_id, &broker).unwrap_err();
+    assert_eq!(error.error_code(), "VAT_FILING_NOT_FILEABLE");
+    assert_no_filing_attempt(&broker);
+    let run = engine.show(run_id).unwrap();
+    assert_eq!(effect_status(&run, "submit-filing"), EffectStatus::Planned);
+    assert!(filing_outcome(&run).is_none());
+    assert_eq!(
+        engine
+            .answer_file_vat(run_id, "ApproveFiling", "reject", &broker)
+            .unwrap()
+            .status,
+        RunStatus::Rejected
+    );
 }
 
 #[test]
@@ -2702,14 +2747,17 @@ fn monthly_filing_is_scoped_to_the_sealed_month() {
     let engine = ProcessEngine::open(home.path());
     let broker = broker_with(
         home.path(),
-        vec![ok(
-            200,
-            json!({"FilingPeriod":[{
-                "Period":"2026-07-31", "Frequency":"VATMON",
-                "StartDate":"2026-07-01", "EndDate":"2026-07-31",
-                "Status":"Missing", "DueDate":"2026-09-14"
-            }]}),
-        )],
+        vec![
+            ok(
+                200,
+                json!({"FilingPeriod":[{
+                    "Period":"2026-07-31", "Frequency":"VATMON",
+                    "StartDate":"2026-07-01", "EndDate":"2026-07-31",
+                    "Status":"Missing", "DueDate":"2026-09-14"
+                }]}),
+            );
+            2
+        ],
         vec![ok(200, json!({"receipt":"JULY"}))],
         vec![],
     );
@@ -2739,10 +2787,10 @@ fn monthly_filing_is_scoped_to_the_sealed_month() {
     assert!(ledger.verify().unwrap().ok);
 }
 
-/// A Run that adopts on resume a filing another Run sent with different bytes
-/// does not show that Run's receipt as its own.
+/// If another run filed while an approved proposal was still Planned, resume
+/// must not claim it as this Run's own filing, even without a receipt.
 #[test]
-fn a_receipt_is_not_attributed_to_a_run_whose_request_it_does_not_acknowledge() {
+fn resume_does_not_adopt_another_filing_for_a_planned_effect() {
     let home = sealed_home();
     let engine = ProcessEngine::open(home.path());
     let broker_a = broker_with(home.path(), verotili_ok(), vec![], vec![]);
@@ -2786,18 +2834,11 @@ fn a_receipt_is_not_attributed_to_a_run_whose_request_it_does_not_acknowledge() 
         }) if unique_identifier == "VERO-B"
     ));
 
-    let resumed_a = engine.resume_file_vat(&run_a, &broker_a).unwrap();
-    assert_eq!(
-        effect_status(&resumed_a, "submit-filing"),
-        EffectStatus::Succeeded
-    );
-    assert_eq!(
-        filing_outcome(&resumed_a),
-        Some(AuthorityOutcome::Accepted {
-            receipt: None,
-            next_command: Some("aggountant file-vat status --period 2026-Q1".into()),
-        })
-    );
+    let error = engine.resume_file_vat(&run_a, &broker_a).unwrap_err();
+    assert_eq!(error.error_code(), "PERIOD_TRANSITION_CONFLICT");
+    let run = engine.show(&run_a).unwrap();
+    assert_eq!(effect_status(&run, "submit-filing"), EffectStatus::Planned);
+    assert!(filing_outcome(&run).is_none());
 }
 
 // --- Payment on the direct Vero.fi route (issue vat-run-payment-terminal) ----
