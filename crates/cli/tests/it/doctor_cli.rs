@@ -60,7 +60,7 @@ fn report(out: &Output, code: i32) -> Value {
             "duplicate id: {check}"
         );
     }
-    for status in ["ok", "warn", "fail"] {
+    for status in ["ok", "warn", "fail", "skipped"] {
         assert_eq!(
             value["summary"][status],
             checks
@@ -257,8 +257,11 @@ fn committed_wal_is_read_on_a_copy_without_changing_the_idle_source() {
         .env("TMPDIR", &home)
         .output()
         .unwrap();
-    let output = report(&out, 0);
-    check(&output, "store.fiscal", "warn");
+    let output = report(&out, 1);
+    assert!(check(&output, "store.fiscal", "fail")["fix_suggestion"]
+        .as_str()
+        .unwrap()
+        .contains("rerun doctor"));
     check(&output, "ledger.voucher_chain", "skipped");
     assert_eq!(snapshot(root.path()), before);
 
@@ -268,12 +271,28 @@ fn committed_wal_is_read_on_a_copy_without_changing_the_idle_source() {
     bytes[24] ^= 1; // Header checksum, not a trailing or uncommitted frame.
     fs::write(&wal, bytes).unwrap();
     let before = snapshot(root.path());
-    let output = report(&run(root.path(), &home, &["doctor", "--json"]), 0);
-    assert!(check(&output, "store.fiscal", "warn")["message"]
+    let output = report(&run(root.path(), &home, &["doctor", "--json"]), 1);
+    assert!(check(&output, "store.fiscal", "fail")["message"]
         .as_str()
         .unwrap()
         .contains("invalid header"));
     check(&output, "ledger.voucher_chain", "skipped");
+    assert_eq!(snapshot(root.path()), before);
+}
+
+#[test]
+fn existing_pii_and_outbox_that_cannot_be_checked_fail_independently_of_fiscal() {
+    let (root, home) = setup();
+    drop(Outbox::open(&home).unwrap());
+    fs::write(home.join("masterdata/pii.sqlite-wal"), b"torn").unwrap();
+    fs::write(Outbox::path(&home).with_extension("db-wal"), b"torn").unwrap();
+    let before = snapshot(root.path());
+    let output = report(&run(root.path(), &home, &["doctor", "--json"]), 1);
+    check(&output, "store.pii", "fail");
+    check(&output, "store.outbox", "fail");
+    check(&output, "ledger.voucher_chain", "ok");
+    assert_eq!(output["summary"]["fail"], 2);
+    assert_eq!(output["summary"]["skipped"], 0);
     assert_eq!(snapshot(root.path()), before);
 }
 
@@ -322,8 +341,8 @@ fn hot_rollback_journal_is_recovered_only_on_a_copy() {
         .write_all(&[0xd9, 0xd5, 0x05, 0xf9, 0x20, 0xa1, 0x63, 0xd7])
         .unwrap();
     let before = snapshot(root.path());
-    let output = report(&run(root.path(), &home, &["doctor", "--json"]), 0);
-    check(&output, "store.fiscal", "warn");
+    let output = report(&run(root.path(), &home, &["doctor", "--json"]), 1);
+    check(&output, "store.fiscal", "fail");
     check(&output, "ledger.voucher_chain", "skipped");
     assert_eq!(snapshot(root.path()), before);
 }
@@ -447,7 +466,11 @@ fn drift_and_open_run_warn_and_problems_appear_first_in_text() {
     assert!(text.status.success());
     let text = std::str::from_utf8(&text.stdout).unwrap();
     assert!(text.starts_with("WARN "));
-    assert!(text.lines().last().unwrap().ends_with("2 warn, 0 fail"));
+    assert!(text
+        .lines()
+        .last()
+        .unwrap()
+        .ends_with("2 warn, 0 fail, 0 skipped"));
 }
 
 #[test]

@@ -18,8 +18,8 @@ use serde::Serialize;
 use serde_json::{json, Value};
 
 use super::{
-    config_path, environment_path, home_is_initialized, read_config, resolve_home, skill,
-    tulorekisteri, vero_fi, Cli, CliError, ResolvedHome,
+    config_path, environment_path, home_has_reference_data, home_is_initialized, read_config,
+    resolve_home, skill, tulorekisteri, vero_fi, Cli, CliError, ResolvedHome,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize)]
@@ -99,19 +99,22 @@ pub(super) fn run(cli: &Cli, skill_target: Option<&Path>) -> Result<Value, CliEr
     }
     let (home, resolution) = resolve(cli);
     let mut checks = vec![resolution, skills(skill_target)];
-    // Keep the candidate path separate from the proof that this is a company home.
-    let initialized = home
+    // Recognize a company home by its reference data even if the fiscal file
+    // is missing. Otherwise a lost database would also hide the Run journals.
+    let company = home
         .as_ref()
         .map(|home| home.value.as_path())
-        .filter(|home| home_is_initialized(home));
+        .filter(|home| home_has_reference_data(home));
     checks.push(match home.as_ref() {
-        Some(_) if initialized.is_some() => Check::ok("home.initialized", "Company home is initialized."),
+        Some(_) if company.is_some_and(home_is_initialized) => Check::ok("home.initialized", "Company home is initialized."),
+        Some(_) if company.is_some() => Check::problem("home.initialized", Status::Fail, "Company home is incomplete or inaccessible.",
+            "See store.fiscal for the database diagnosis; do not initialize over existing books."),
         Some(_) => Check::problem("home.initialized", Status::Fail, "No initialized company home at the selected location.",
             "Point --home at the existing books; use `aggountant init` only for a new company home."),
         None => Check::skipped("home.initialized", "home.resolution"),
     });
     let mut ctx = Context {
-        home: initialized,
+        home: company,
         fiscal: None,
         runs: None,
     };
@@ -119,7 +122,10 @@ pub(super) fn run(cli: &Cli, skill_target: Option<&Path>) -> Result<Value, CliEr
     let count = |status| checks.iter().filter(|check| check.status == status).count();
     Ok(json!({
         "schema_version": 1,
-        "summary": {"ok": count(Status::Ok), "warn": count(Status::Warn), "fail": count(Status::Fail)},
+        "summary": {
+            "ok": count(Status::Ok), "warn": count(Status::Warn),
+            "fail": count(Status::Fail), "skipped": count(Status::Skipped),
+        },
         "checks": checks,
     }))
 }
@@ -350,12 +356,17 @@ fn filings(ctx: &mut Context<'_>) -> Check {
     let Some(runs) = ctx.runs.as_ref() else {
         return Check::skipped(ID, "process.open_runs");
     };
+    let fiscal_note = if runs.filings_need_fiscal {
+        " The books could not be consulted to settle the VAT outcome."
+    } else {
+        ""
+    };
     if runs.unclassified_filings > 0 {
         Check::problem(
             ID,
             Status::Fail,
             format!(
-                "{} filing effects could not be classified; {} have an unknown outcome.",
+                "{} filing effects could not be classified; {} have an unknown outcome.{fiscal_note}",
                 runs.unclassified_filings, runs.unknown_filings
             ),
             NEXT,
@@ -365,7 +376,7 @@ fn filings(ctx: &mut Context<'_>) -> Check {
             ID,
             Status::Warn,
             format!(
-                "At least {} filing effects have an unknown outcome in the local records.",
+                "At least {} filing effects have an unknown outcome in the local records.{fiscal_note}",
                 runs.unknown_filings
             ),
             NEXT,
@@ -533,15 +544,15 @@ impl DatabaseProblem {
     fn check(&self, id: &'static str, expected: i32) -> Check {
         let (message, fix) = match *self {
             Self::Unreadable => ("SQLite database is unreadable or failed its integrity check.".into(),
-                "Check local file access and inspect a verified backup before continuing."),
+                "Wait for commands using this home to finish and rerun doctor. If it still fails, check local file access and inspect a verified backup."),
             Self::SnapshotUnavailable => ("Could not make a private SQLite snapshot outside the company home.".into(),
-                "Check read access and available space, and point the system temporary directory outside the home."),
+                "Check read access, free space and that the system temporary directory is writable and outside the home; then rerun doctor."),
             Self::Changed => ("SQLite files changed during inspection; the store was not checked.".into(),
                 "Wait for commands using this home to finish, then rerun doctor."),
             Self::UnsupportedJournal => ("SQLite side files could not be safely interpreted as a journal for a single store.".into(),
-                "Keep all database and journal files together and inspect a verified backup before continuing."),
+                "Keep the database and journal files together. Rerun doctor with the home idle; if it still fails, inspect a verified backup."),
             Self::InvalidWalHeader => ("SQLite WAL has an incomplete or invalid header; the store was not checked.".into(),
-                "Keep the WAL with the database and inspect a verified backup before continuing."),
+                "Keep the WAL with the database. Rerun doctor with the home idle; if it still fails, inspect a verified backup."),
             Self::Schema(actual) => (format!("SQLite schema version {actual} does not match this binary (expects {expected})."),
                 if (1..expected).contains(&actual) {
                     "Back up the home before opening it with a normal command (for example `aggountant voucher verify`) to apply supported migrations."
@@ -549,14 +560,7 @@ impl DatabaseProblem {
                     "Use the binary that supports this schema or consult a supported migration path. Do not edit the database version."
                 }),
         };
-        let status = match self {
-            Self::SnapshotUnavailable
-            | Self::Changed
-            | Self::UnsupportedJournal
-            | Self::InvalidWalHeader => Status::Warn,
-            Self::Unreadable | Self::Schema(_) => Status::Fail,
-        };
-        Check::problem(id, status, message, fix)
+        Check::problem(id, Status::Fail, message, fix)
     }
 }
 
@@ -827,8 +831,8 @@ pub(super) fn human(value: &Value) -> String {
     let summary = &value["summary"];
     write!(
         text,
-        "summary: {} ok, {} warn, {} fail",
-        summary["ok"], summary["warn"], summary["fail"]
+        "summary: {} ok, {} warn, {} fail, {} skipped",
+        summary["ok"], summary["warn"], summary["fail"], summary["skipped"]
     )
     .expect("writing to String");
     text

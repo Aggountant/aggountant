@@ -129,6 +129,14 @@ const INPUT: &str = r#"{
   "payee_iban": "FI2112345600000785"
 }"#;
 
+fn missing_q1_periods() -> Value {
+    json!([{"status": 200, "body": {"FilingPeriod": [{
+        "Period": "2026-03-31", "Frequency": "VATQTR",
+        "StartDate": "2026-01-01", "EndDate": "2026-03-31",
+        "Status": "Missing", "DueDate": "2026-05-12"
+    }]}}])
+}
+
 /// File Q1 through the scripted seam; returns the approved request JSON.
 pub(super) fn filed_q1(home: &Path) -> Value {
     sealed_q1(home);
@@ -136,11 +144,7 @@ pub(super) fn filed_q1(home: &Path) -> Value {
     std::fs::write(
         &script,
         json!({
-            "vero-vat-periods": [{"status": 200, "body": {"FilingPeriod": [{
-                "Period": "2026-03-31", "Frequency": "VATQTR",
-                "StartDate": "2026-01-01", "EndDate": "2026-03-31",
-                "Status": "Missing", "DueDate": "2026-05-12"
-            }]}}],
+            "vero-vat-periods": missing_q1_periods(),
             "vero-file-vat-return": [{"status": 200, "body": {
                 "UniqueIdentifier": "VERO-R1", "AcceptedTimestamp": "2026-05-01T10:00:00Z"
             }}]
@@ -237,11 +241,82 @@ fn missing_vero_readiness_is_status_unknown_not_not_filed() {
 fn an_unfiled_period_needs_no_credentials() {
     let home = tempfile::tempdir().unwrap();
     sealed_q1(home.path());
+    // A refused reconcile can leave a directory, but without a journal it
+    // is not a Run and must not affect status, discovery or the dispatch guard.
+    let script = status_script(home.path(), json!({"timeout": true}));
+    let (code, _, err) = run(
+        home.path(),
+        Some(&script),
+        &["file-vat", "reconcile", "--run-id", "nope"],
+        "",
+    );
+    assert_ne!(code, 0);
+    assert!(err.contains("RUN_NOT_FOUND"), "{err}");
+    let (code, listed, err) = run(home.path(), None, &["run", "list", "--open"], "");
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(listed["runs"], json!([]));
+    let (code, diagnostics, err) = run(home.path(), None, &["doctor"], "");
+    assert_eq!(code, 0, "{diagnostics} {err}");
+
     // No script and no readiness: answered from local records alone.
     let (code, status, err) = run(home.path(), None, &STATUS, "");
     assert_eq!(code, 0, "{err}");
     assert_eq!(status["status"], "not_filed");
     assert_eq!(status["authority_checked"], false);
+}
+
+#[cfg(unix)]
+#[test]
+fn unreadable_run_inventory_refuses_status_and_dispatch() {
+    use std::{
+        ffi::OsStr,
+        os::unix::{ffi::OsStrExt, fs::symlink},
+    };
+
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    sealed_q1(home);
+    let script = home.join("file-script.json");
+    std::fs::write(
+        &script,
+        json!({
+            "vero-vat-periods": missing_q1_periods(),
+            "vero-file-vat-return": [{"timeout": true}],
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let (code, started, err) = run(home, Some(&script), &["file-vat", "start"], INPUT);
+    assert_eq!(code, 0, "{err}");
+    let run_id = started["run_id"].as_str().unwrap();
+    let approve = ["file-vat", "approve-filing", "--run-id", run_id];
+    let root = home.join("process/runs");
+    let dangling = root.join("dangling");
+    let invalid_name = root.join(OsStr::from_bytes(b"not-utf8-\xff"));
+
+    let check = |reason| {
+        for args in [&["run", "list"][..], &STATUS, &approve] {
+            let (code, _, err) = run(home, Some(&script), args, "");
+            assert_ne!(code, 0, "{args:?}");
+            assert!(
+                err.contains("PROCESS_STORE") && err.contains(reason),
+                "{args:?}: {err}"
+            );
+        }
+        assert!(
+            Outbox::open(home)
+                .unwrap()
+                .load(SVC_VERO_FILE_VAT_RETURN, "submit-filing:2026-Q1")
+                .unwrap()
+                .is_none(),
+            "dispatch reached the outbox"
+        );
+    };
+    symlink("missing", &dangling).unwrap();
+    check("No such file");
+    std::fs::remove_file(dangling).unwrap();
+    std::fs::create_dir(&invalid_name).unwrap();
+    check("not valid UTF-8");
 }
 
 fn copy_home(from: &Path, to: &Path) {
@@ -275,11 +350,7 @@ fn restoring_an_unknown_filing_still_refuses_a_new_run_and_allows_reconciliation
     sealed_q1(home);
     let older_backup = &fixture.path().join("before-approval");
     let script = fixture.path().join("unknown-script.json");
-    let periods = json!([{"status": 200, "body": {"FilingPeriod": [{
-        "Period": "2026-03-31", "Frequency": "VATQTR",
-        "StartDate": "2026-01-01", "EndDate": "2026-03-31",
-        "Status": "Missing", "DueDate": "2026-05-12"
-    }]}}]);
+    let periods = missing_q1_periods();
     std::fs::write(
         &script,
         json!({
@@ -337,6 +408,37 @@ fn restoring_an_unknown_filing_still_refuses_a_new_run_and_allows_reconciliation
         .unwrap()
         .contains("Do not resend"));
     assert!(!diagnostics.to_string().contains(&run_id));
+
+    // Even without fiscal, the journal independently proves a filing is in
+    // doubt. The home still fails, but the do-not-resend warning must survive.
+    let unreadable = fixture.path().join("unreadable-fiscal");
+    copy_home(restored, &unreadable);
+    let fiscal = unreadable.join("fiscal.sqlite");
+    std::fs::write(&fiscal, b"not SQLite").unwrap();
+    for fails in [1, 2] {
+        let (code, diagnostics, err) = run(&unreadable, None, &["doctor"], "");
+        assert_eq!(code, 1, "{diagnostics} {err}");
+        assert_eq!(diagnostics["summary"]["fail"], fails);
+        assert_eq!(diagnostics["summary"]["skipped"], 1);
+        let filing_check = diagnostics["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|check| check["id"] == "process.unknown_filings")
+            .unwrap();
+        assert_eq!(filing_check["status"], "warn", "{diagnostics}");
+        assert!(filing_check["message"]
+            .as_str()
+            .unwrap()
+            .contains("books could not be consulted"));
+        assert!(filing_check["fix_suggestion"]
+            .as_str()
+            .unwrap()
+            .contains("Do not resend"));
+        if fails == 1 {
+            std::fs::remove_file(&fiscal).unwrap();
+        }
+    }
 
     // A second Run would receive a receipt if it were allowed to send.
     let again = fixture.path().join("again-script.json");

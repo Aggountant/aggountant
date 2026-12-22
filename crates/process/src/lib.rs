@@ -977,7 +977,15 @@ impl ProcessEngine {
     pub fn list(&self) -> Result<Vec<String>, ProcessError> {
         let entries = match fs::read_dir(self.process_root()) {
             Ok(entries) => entries,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                // A missing root is normal; a dangling link hiding the root isn't.
+                match fs::symlink_metadata(self.process_root()) {
+                    Err(missing) if missing.kind() == std::io::ErrorKind::NotFound => {
+                        return Ok(Vec::new());
+                    }
+                    _ => return Err(ProcessError::Store(e.to_string())),
+                }
+            }
             Err(e) => return Err(ProcessError::Store(e.to_string())),
         };
         let mut ids = Vec::new();
@@ -987,9 +995,15 @@ impl ProcessEngine {
                 .map_err(|e| ProcessError::Store(e.to_string()))?
                 .is_dir()
             {
-                ids.push(entry.file_name().into_string().map_err(|_| {
+                let run_id = entry.file_name().into_string().map_err(|_| {
                     ProcessError::Store("Run directory name is not valid UTF-8".into())
-                })?);
+                })?;
+                match self.open_journal(&run_id) {
+                    Ok(_) => ids.push(run_id),
+                    // A directory left by a refused lease is not a Run.
+                    Err(ProcessError::RunNotFound(_)) => {}
+                    Err(error) => return Err(error),
+                }
             }
         }
         ids.sort();
@@ -1037,26 +1051,34 @@ impl ProcessEngine {
             };
             diagnostics.open += usize::from(!run.status().is_terminal());
             for effect in &run.effects {
-                let unknown = match self.journal_authority_outcome(&run, effect) {
-                    Ok(outcome) => matches!(outcome, Some(AuthorityOutcome::OutcomeUnknown { .. })),
-                    Err(_) => {
-                        diagnostics.unclassified_filings += 1;
+                if run.workflow == "file-vat" && effect.key == file_vat::EFFECT_SUBMIT_FILING {
+                    let code = run.error_codes.get(&effect.key).map(String::as_str);
+                    if file_vat::unresolved_dispatch(effect.status, code).is_none() {
                         continue;
                     }
-                };
-                if run.workflow == "file-vat" && effect.key == file_vat::EFFECT_SUBMIT_FILING {
-                    if unknown || effect.status == EffectStatus::Succeeded {
-                        match fiscal
-                            .map(|fiscal| self.diagnostic_vat_filing_is_recorded(&run, fiscal))
-                        {
-                            Some(Ok(true)) => {}
-                            Some(Ok(false)) => diagnostics.unknown_filings += 1,
-                            Some(Err(_)) => diagnostics.unclassified_filings += 1,
-                            None => diagnostics.filings_need_fiscal = true,
+                    match fiscal.map(|fiscal| self.diagnostic_vat_filing_is_recorded(&run, fiscal))
+                    {
+                        Some(Ok(true)) => {}
+                        Some(Ok(false)) => diagnostics.unknown_filings += 1,
+                        Some(Err(_)) => diagnostics.unclassified_filings += 1,
+                        None => {
+                            diagnostics.filings_need_fiscal = true;
+                            // A success note needs the books to confirm it was
+                            // recorded. An unknown rejection or interrupted send
+                            // already warrants a warning on journal evidence alone.
+                            if effect.status != EffectStatus::Succeeded {
+                                diagnostics.unknown_filings += 1;
+                            }
                         }
                     }
-                } else if unknown {
-                    diagnostics.unknown_filings += 1;
+                } else {
+                    match self.journal_authority_outcome(&run, effect) {
+                        Ok(Some(AuthorityOutcome::OutcomeUnknown { .. })) => {
+                            diagnostics.unknown_filings += 1;
+                        }
+                        Ok(_) => {}
+                        Err(_) => diagnostics.unclassified_filings += 1,
+                    }
                 }
             }
         }
@@ -1285,7 +1307,7 @@ impl ProcessEngine {
     fn open_journal(&self, run_id: &str) -> Result<journal::Journal, ProcessError> {
         let dir = self.run_dir(run_id);
         let journal = journal::Journal::new(&dir);
-        if !journal.exists() {
+        if !journal.exists()? {
             return Err(ProcessError::RunNotFound(run_id.to_string()));
         }
         Ok(journal)

@@ -1552,9 +1552,12 @@ fn home_path(cli: &Cli) -> Result<PathBuf, CliError> {
 /// and the PII store are not required: an empty `artifacts/` does not survive
 /// a git checkout or some copies, and recreating either inside a real home is
 /// what opening has always done.
+fn home_has_reference_data(home: &Path) -> bool {
+    home.join("masterdata").join("reference").is_dir()
+}
+
 fn home_is_initialized(home: &Path) -> bool {
-    aggountant_ledger::fiscal_path(home).is_file()
-        && home.join("masterdata").join("reference").is_dir()
+    aggountant_ledger::fiscal_path(home).is_file() && home_has_reference_data(home)
 }
 
 fn existing_home(cli: &Cli) -> Result<PathBuf, CliError> {
