@@ -55,8 +55,8 @@ class Screen:
                     self.alt = op == "h"
                     self.enters += self.alt
                     self.leaves += not self.alt
-                elif op == "J" and arg == "2":
-                    assert self.alt, "ordinary screen cleared"
+                elif op == "J" and arg in ("", "0"):
+                    assert self.alt and (self.x, self.y) == (0, 0), "erase outside the alternate screen"
                     self.cells.clear()
                     self.clears += 1
                 elif op == "H":
@@ -228,6 +228,11 @@ def navigate(home, lang, cols):
     facts = call(home, "claimant", "history", "--employee", identity, "--json")["facts"]
     assert len(facts) == 2 and all(f["confirmed_by"] == "Sini Esimerkki" for f in facts), facts
     assert all(f["change"]["assert"]["valid_from"] == "2026-02-01" for f in facts), facts
+    with Terminal(home, cols, "employee", "edit", identity) as t:
+        t.until(lambda s: s.focus(1))
+        os.write(t.master, CANCEL)
+        t.done(130, "Not saved")
+    assert "draft" not in call(home, "employee", "show", identity, "--json"), "an unchanged reason created a draft"
 
 
 def boundaries(home):
@@ -235,7 +240,7 @@ def boundaries(home):
     for key in ("hetu", "iban"):
         r = call(home, "employee", "draft", "travel", "--json", data={"name": "Aino Esimerkki", key: HETU}, expected=1)
         assert HETU not in str(r), r
-    for text in (HETU, "FI83 9999 9900 0543 20"):
+    for text in (HETU, HETU[:-1], "FI83 9999 9900 0543 20"):
         assert call(home, "employee", "draft", "travel", "--json", data={"name": text}, expected=1)["error_code"] == "INVALID_EMPLOYEE_DRAFT"
     initial = {"name": "Aino Esimerkki", "paid": "travel_only", "relationship": "board_member",
                "valid_from": "2026-01-01", "part_owner": False, "confirmed_by": "Sini Esimerkki"}
@@ -251,8 +256,8 @@ def boundaries(home):
     r = call(home / "not-even-a-home", "employee", "show", "travel", "--reveal", "--json", expected=1)
     assert r["error_code"] == "REVEAL_NEEDS_TERMINAL", r
     with Terminal(home, 80, "employee", "edit", "trave") as t:
-        t.until(lambda s: "Open travel" in s.row(2))
-        t.send(ENTER, lambda s: s.focus(6))
+        t.until(lambda s: "Open travel" in s.row(2) and s.focus(4))
+        t.send(UP + UP + ENTER, lambda s: s.focus(6))
         t.send(paste(HETU) + SHOW, lambda s: HETU in s.row(6))
         t.proc.send_signal(signal.SIGTERM)
         t.done(143, "Not saved")
@@ -260,6 +265,8 @@ def boundaries(home):
     with Terminal(home, 80, "employee", "edit", "travel") as t:
         t.until(lambda s: s.focus(6))
         t.send(UP * 5 + CLEAR, lambda s: s.focus(1) and "Aino Esimerkki" not in s.row(1))
+        t.send(paste(HETU[:-1]), lambda s: "not a code or account" in s.row(14))
+        assert HETU[:-1].encode() not in t.raw
         os.write(t.master, CANCEL)
         t.done(130, "Not saved")
     assert files[0].read_bytes() == before, "cancel discarded the prepared name"
@@ -288,6 +295,12 @@ def boundaries(home):
     change = call(home, "employee", "draft", "travel", "--json", data={"relationship": "employee"}, expected=1)
     assert change["error_code"] == "EMPLOYEE_CLAIMANT_ALREADY_RECORDED"
     assert "draft" not in call(home, "employee", "show", "travel", "--json")
+    # Simulate a draft that predates the confirmed register facts.
+    files[0].write_bytes(before)
+    with Terminal(home, 80, "employee", "edit", "travel") as t:
+        t.done(1, "EMPLOYEE_CLAIMANT_ALREADY_RECORDED")
+    assert files[0].read_bytes() == before
+    call(home, "employee", "draft", "travel", "--discard", "--json")
     call(home, "employee", "draft", "travel", "--json", data={"ask": ["iban"]})
     with Terminal(home, 80, "employee", "edit", "travel") as t:
         t.until(lambda s: s.focus(7))

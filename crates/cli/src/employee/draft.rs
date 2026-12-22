@@ -83,11 +83,11 @@ pub(super) fn sensitive_text(text: &str) -> bool {
     let b = candidate.as_bytes();
     // Reject identifier-shaped input even when its checksum is wrong. The
     // account shape also covers ungrouped BBANs with letters via the checksum.
-    b.windows(11).any(|s| {
+    // A code without its final check character is already identifying.
+    b.windows(10).any(|s| {
         s[..6].iter().all(u8::is_ascii_digit)
             && b"-+ABCDEFYXWVU".contains(&s[6])
             && s[7..10].iter().all(u8::is_ascii_digit)
-            && s[10].is_ascii_alphanumeric()
     }) || (0..b.len().saturating_sub(5)).any(|i| {
         let s = &b[i..];
         if !s[..2].iter().all(u8::is_ascii_uppercase) || !s[2..4].iter().all(u8::is_ascii_digit) {

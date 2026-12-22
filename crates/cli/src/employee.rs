@@ -82,7 +82,14 @@ fn terminal_required(json: bool, code: &str, hint: &str) -> Result<(), CliError>
     if !(std::io::stdin().is_terminal() && std::io::stdout().is_terminal()) || json {
         return Err(CliError::user(code, hint));
     }
-    if !cfg!(unix) || std::env::var("TERM").map_or(true, |s| s.is_empty() || s == "dumb") {
+    if !cfg!(unix)
+        || std::env::var("TERM").map_or(true, |s| {
+            matches!(
+                s.split('-').next(),
+                None | Some("" | "dumb" | "unknown" | "linux" | "vt100" | "vt220")
+            )
+        })
+    {
         return Err(CliError::user(
             "EMPLOYEE_TERMINAL_UNSUPPORTED",
             "a terminal with an alternate screen is required; nothing was changed",
@@ -106,6 +113,13 @@ pub(crate) fn run(cmd: &EmployeeCmd, cli: &Cli) -> Result<Value, CliError> {
         )?,
         _ => {}
     }
+    #[cfg(unix)]
+    let mut tty = match cmd {
+        EmployeeCmd::Edit { .. } | EmployeeCmd::Show { reveal: true, .. } => {
+            Some(terminal::Terminal::open().map_err(io_error)?)
+        }
+        _ => None,
+    };
     let home = existing_home(cli)?;
     let ledger = Ledger::open(&home)?;
     let drafts = Drafts::new(&home);
@@ -132,12 +146,23 @@ pub(crate) fn run(cmd: &EmployeeCmd, cli: &Cli) -> Result<Value, CliError> {
             drafts.write(id, &draft)?;
             Ok(json!({"employee_id": id, "draft": draft_view(&draft, &form)}))
         }
-        EmployeeCmd::Edit { id, lang } => edit(
-            &ledger,
-            &drafts,
-            id.as_deref(),
-            lang.unwrap_or_else(Language::locale),
-        ),
+        EmployeeCmd::Edit { id, lang } => {
+            #[cfg(unix)]
+            {
+                edit(
+                    tty.as_mut().expect("edit terminal"),
+                    &ledger,
+                    &drafts,
+                    id.as_deref(),
+                    lang.unwrap_or_else(Language::locale),
+                )
+            }
+            #[cfg(not(unix))]
+            {
+                let _ = (id, lang);
+                unreachable!("terminal gate refuses this platform")
+            }
+        }
         EmployeeCmd::Show {
             id,
             employee,
@@ -171,7 +196,10 @@ pub(crate) fn run(cmd: &EmployeeCmd, cli: &Cli) -> Result<Value, CliError> {
                     #[cfg(unix)]
                     {
                         let lang = Language::locale();
-                        let signal = terminal::reveal(record, lang)?;
+                        let tty = tty.as_mut().expect("reveal terminal");
+                        let signal = terminal::reveal(tty, record, lang)?;
+                        tty.restore().map_err(io_error)?;
+                        let signal = tty.signal().or(signal);
                         out["exit_code"] = json!(exit_code(signal));
                         out["line"] =
                             json!(lang.text("Arvot on piilotettu.", "Values are hidden."));
@@ -314,6 +342,7 @@ fn exit_code(signal: Option<u8>) -> u8 {
 
 #[cfg(unix)]
 fn edit(
+    tty: &mut terminal::Terminal,
     ledger: &Ledger,
     drafts: &Drafts,
     id: Option<&str>,
@@ -329,9 +358,18 @@ fn edit(
     options.retain(|id| draft::validate_id(id).is_ok());
     options.sort();
     options.dedup();
-    let outcome = terminal::edit(id, &options, lang, |id| {
+    let outcome = terminal::edit(tty, id, &options, lang, |id| {
         load_form(ledger, id, drafts.read(id)?)
     })?;
+    tty.restore().map_err(io_error)?;
+    let outcome = if let Some(sig) = tty.signal() {
+        Completion::Cancel {
+            form: None,
+            signal: Some(sig),
+        }
+    } else {
+        outcome
+    };
     match outcome {
         Completion::Save(form) => {
             let id = &form.id;
@@ -339,6 +377,7 @@ fn edit(
             ledger.save_employee_edit(&state, &facts, aggountant_model::Instant::now())?;
             let clean = drafts.discard(id).is_ok();
             let mut out = masked(&state);
+            out["exit_code"] = json!(exit_code(tty.signal()));
             out["line"] = json!(format!(
                 "{}: {} · {} · {}{}",
                 lang.text("Tallennettu", "Saved"),
@@ -367,15 +406,10 @@ fn edit(
                 }
             }
             Ok(
-                json!({"line": lang.text("Ei tallennettu rekisteriin.", "Not saved to the register."), "exit_code": exit_code(signal)}),
+                json!({"line": lang.text("Ei tallennettu rekisteriin.", "Not saved to the register."), "exit_code": exit_code(tty.signal().or(signal))}),
             )
         }
     }
-}
-
-#[cfg(not(unix))]
-fn edit(_: &Ledger, _: &Drafts, _: Option<&str>, _: Language) -> Result<Value, CliError> {
-    unreachable!("terminal gate refuses this platform")
 }
 
 pub(crate) fn human_line(cmd: &EmployeeCmd, value: &Value) -> String {

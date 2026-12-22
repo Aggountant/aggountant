@@ -51,8 +51,8 @@ report gives a health insurance contribution of €0.
    Run it from your company folder. The id can be a name and may stay in
    your shell history.
 
-   Enter the Finnish personal identity code (henkilötunnus) and, if needed,
-   the IBAN in the form, not in the agent conversation. Use the arrow keys to
+   Wait for the form to open. Enter the Finnish personal identity code
+   (henkilötunnus) and, if needed, the IBAN there, not in the agent conversation. Use the arrow keys to
    move or change a choice, and Enter to go to the next missing field. Ctrl-O
    briefly shows the value you just typed on the alternate screen. Do not
    reveal it on a shared or recorded screen. `--lang fi` or `--lang en`

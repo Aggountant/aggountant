@@ -187,8 +187,9 @@ asiointipalvelussa ja kirjaa palkkatosite aggountantiin:
   kotiosoite. Suojana on vain se, että tiedosto pidetään erillään
   gitistä. Pidä kotihakemisto ja sen varmuuskopiot vain omassa käytössäsi.
 - [Tulonsaajan syöttölomake](../tasks/report-travel-allowances.md) tarvitsee
-  päätteen, jossa on vaihtoruutu. Se ei suojaa tietoja näytönjaolta tai istunnon
-  tallennukselta, jos otat arvot näkyviin.
+  päätteen, jossa vaihtoruutu on käytössä ja tilaa on vähintään 40 saraketta
+  ja 20 riviä. Se ei suojaa näkyviin otettuja arvoja näytönjaolta tai istunnon
+  tallennukselta.
 
 ## Tilinpäätös
 

@@ -11,12 +11,13 @@ use std::{
 
 use aggountant_ledger::EmployeeState;
 use crossterm::{
-    cursor::{Hide, Show},
+    cursor::{Hide, MoveTo, Show},
     event::{
         self, DisableBracketedPaste, EnableBracketedPaste, Event, KeyCode, KeyEvent, KeyEventKind,
         KeyModifiers,
     },
     execute,
+    style::{Attribute, SetAttribute},
     terminal::{Clear, ClearType, EnterAlternateScreen, LeaveAlternateScreen},
 };
 use rustix::{
@@ -40,16 +41,17 @@ use draw::{Frame, Layout, Painter, Style};
 const REVEAL_FOR: Duration = Duration::from_secs(20);
 const POLL: Duration = Duration::from_millis(80);
 
-struct Terminal {
+pub(super) struct Terminal {
     out: Stdout,
     original: Termios,
     signalled: Arc<AtomicUsize>,
     hooks: Vec<SigId>,
     alternate: bool,
+    raw: bool,
 }
 
 impl Terminal {
-    fn open() -> io::Result<Self> {
+    pub(super) fn open() -> io::Result<Self> {
         let stdin = stdio::stdin();
         let mut term = Self {
             out: io::stdout(),
@@ -57,6 +59,7 @@ impl Terminal {
             signalled: Arc::new(AtomicUsize::new(0)),
             hooks: Vec::new(),
             alternate: false,
+            raw: false,
         };
         // Catch before raw mode and keep the handlers until after cleanup.
         for sig in [SIGINT, SIGTERM, SIGHUP, SIGQUIT, SIGTSTP] {
@@ -69,18 +72,20 @@ impl Terminal {
         let mut raw = term.original.clone();
         raw.make_raw();
         termios::tcsetattr(stdin, OptionalActions::Flush, &raw)?;
+        term.raw = true;
         term.alternate = true;
         execute!(
             term.out,
             EnterAlternateScreen,
-            Clear(ClearType::All),
+            MoveTo(0, 0),
+            Clear(ClearType::FromCursorDown),
             Hide,
             EnableBracketedPaste
         )?;
         Ok(term)
     }
 
-    fn signal(&self) -> Option<u8> {
+    pub(super) fn signal(&self) -> Option<u8> {
         let n = self.signalled.load(Ordering::Relaxed) as u8;
         (n != 0).then_some(n)
     }
@@ -102,22 +107,39 @@ impl Terminal {
             _ => Ok(Input::Idle),
         }
     }
+    pub(super) fn restore(&mut self) -> io::Result<()> {
+        let screen = if std::mem::take(&mut self.alternate) {
+            // Erase without the full-screen clear that can move old contents
+            // into terminal history. Keep echo off until input is flushed.
+            execute!(
+                self.out,
+                DisableBracketedPaste,
+                SetAttribute(Attribute::Reset),
+                MoveTo(0, 0),
+                Clear(ClearType::FromCursorDown),
+                LeaveAlternateScreen,
+                Show
+            )
+        } else {
+            Ok(())
+        };
+        if self.raw {
+            loop {
+                match termios::tcsetattr(stdio::stdin(), OptionalActions::Flush, &self.original) {
+                    Err(rustix::io::Errno::INTR) => continue,
+                    result => result?,
+                }
+                break;
+            }
+            self.raw = false;
+        }
+        screen
+    }
 }
 
 impl Drop for Terminal {
     fn drop(&mut self) {
-        if self.alternate {
-            // Clear the alternate buffer too (some terminals retain it). Do not
-            // restore echo until unread keys/paste on stdin have been flushed.
-            let _ = execute!(
-                self.out,
-                DisableBracketedPaste,
-                Clear(ClearType::All),
-                LeaveAlternateScreen,
-                Show
-            );
-        }
-        let _ = termios::tcsetattr(stdio::stdin(), OptionalActions::Flush, &self.original);
+        let _ = self.restore();
         for hook in self.hooks.drain(..) {
             low_level::unregister(hook);
         }
@@ -154,23 +176,26 @@ fn ctrl(k: KeyEvent, c: char) -> bool {
 }
 
 pub(super) fn edit(
+    term: &mut Terminal,
     id: Option<&str>,
     ids: &[String],
     lang: Language,
     load: impl FnOnce(&str) -> Result<Form, CliError>,
 ) -> Result<Completion, CliError> {
-    let mut term = Terminal::open().map_err(io_error)?;
+    if let Some(sig) = term.signal() {
+        return Ok(cancel(Some(sig)));
+    }
     let mut painter = Painter::new(size().map_err(io_error)?);
     let selected = match id {
         Some(id) if ids.iter().any(|known| known == id) => Selected::Id(id.into()),
-        _ => select_person(&mut term, &mut painter, id, ids, lang).map_err(io_error)?,
+        _ => select_person(term, &mut painter, id, ids, lang).map_err(io_error)?,
     };
     let id = match selected {
         Selected::Id(id) => id,
         Selected::Cancel(signal) => return Ok(cancel(signal)),
     };
     let form = load(&id)?;
-    form_loop(&mut term, &mut painter, form, lang).map_err(io_error)
+    form_loop(term, &mut painter, form, lang).map_err(io_error)
 }
 
 fn form_loop(
@@ -537,7 +562,8 @@ fn select_person(
     );
     entries.push(("", new_label));
     entries.push(("", l.text("Lopeta", "Stop").into()));
-    let mut at = 0;
+    // A typo is not confirmation to edit a different person or create one.
+    let mut at = if id.is_some() { entries.len() - 1 } else { 0 };
     loop {
         let (w, h) = painter.size();
         let mut f = Frame::new(w, h);
@@ -682,9 +708,15 @@ fn distance(a: &str, b: &str) -> usize {
     *row.last().expect("at least column zero")
 }
 
-pub(super) fn reveal(record: &EmployeeState, l: Language) -> Result<Option<u8>, CliError> {
+pub(super) fn reveal(
+    term: &mut Terminal,
+    record: &EmployeeState,
+    l: Language,
+) -> Result<Option<u8>, CliError> {
     (|| -> io::Result<_> {
-        let mut term = Terminal::open()?;
+        if let Some(sig) = term.signal() {
+            return Ok(Some(sig));
+        }
         let mut painter = Painter::new(size()?);
         let until = Instant::now() + REVEAL_FOR;
         while Instant::now() < until {

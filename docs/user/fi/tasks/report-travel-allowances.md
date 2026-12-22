@@ -52,8 +52,8 @@ sairausvakuutusmaksu 0 €.
    tunnisteineen. Aja se yrityksen kansiossa omassa päätteessäsi. Tunniste
    voi olla nimi, ja se voi jäädä komentohistoriaan.
 
-   Syötä henkilötunnus ja tarvittaessa tilinumero lomakkeelle, älä agentin
-   keskusteluun. Nuolilla vaihdat kenttää tai valintaa ja Enter vie
+   Odota, että lomake aukeaa. Syötä henkilötunnus ja tarvittaessa tilinumero
+   lomakkeelle, älä agentin keskusteluun. Nuolilla vaihdat kenttää tai valintaa ja Enter vie
    seuraavaan puuttuvaan kenttään. Ctrl-O näyttää juuri kirjoittamasi
    arvon hetkeksi vaihtoruudulla. Älä näytä sitä jaetulla tai tallennettavalla
    ruudulla. `--lang fi` tai `--lang en` ohittaa päätteen kieliasetuksen.

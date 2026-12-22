@@ -218,7 +218,7 @@ impl Layout {
                 14,
                 y + 1,
                 12,
-                l.text("Ctrl-U pyyhi", "Ctrl-U clear"),
+                l.text("Ctrl-U pois", "Ctrl-U wipe"),
                 field != Field::Save && field.choices().is_empty(),
             ),
             (26, y + 1, 13, l.text("Ctrl-C lopeta", "Ctrl-C quit"), true),
@@ -274,7 +274,7 @@ impl Painter {
         if self.size != size {
             self.size = size;
             self.previous = None;
-            queue!(out, Clear(ClearType::All))?;
+            queue!(out, MoveTo(0, 0), Clear(ClearType::FromCursorDown))?;
         }
         Ok(())
     }
