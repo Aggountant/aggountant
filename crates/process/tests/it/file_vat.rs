@@ -1925,6 +1925,52 @@ fn an_interrupted_run_after_the_fiscal_commit_catches_up_through_reconcile() {
 }
 
 #[test]
+fn reconciliation_repairs_the_fence_after_the_reconciled_fiscal_commit() {
+    let home = sealed_home();
+    let engine = ProcessEngine::open(home.path());
+    let run_id = run_with_unknown_outcome(&engine, home.path());
+    let state: Value = serde_json::from_slice(
+        &std::fs::read(
+            home.path()
+                .join("process/runs")
+                .join(&run_id)
+                .join("file_vat_state.json"),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let ledger = Ledger::open(home.path()).unwrap();
+    let auth = ledger.acquire_filing_authority(&q1(), &run_id).unwrap();
+    // Simulate reconciliation matching the return remotely and crashing immediately
+    // after the fiscal write, before it could settle the outbox or the Run.
+    ledger
+        .file_vat(
+            &q1(),
+            &auth,
+            state["filing_sent_hash"].as_str().unwrap(),
+            "test",
+        )
+        .unwrap();
+    let reported = status_with(&engine, home.path(), vec![]).unwrap();
+    assert_eq!(
+        reported.next_command,
+        Some(format!("aggountant file-vat reconcile --run-id {run_id}"))
+    );
+    let adopted = engine
+        .reconcile_file_vat(
+            &run_id,
+            &broker_with_filed(home.path(), vec![], vec![], vec![], vec![]),
+        )
+        .unwrap();
+    assert_eq!(adopted.outcome, FileVatReconcileOutcome::Adopted);
+    assert_eq!(filing_attempts(home.path()), 1);
+    assert_eq!(
+        status_with(&engine, home.path(), vec![]).unwrap().status,
+        FileVatFilingStatus::FiledWithoutReceipt
+    );
+}
+
+#[test]
 fn failed_remote_period_preflight_does_not_claim_local_filing_authority() {
     let home = sealed_home();
     let engine = ProcessEngine::open(home.path());
@@ -2645,11 +2691,16 @@ fn resume_does_not_blindly_retry_a_parked_unknown_payment() {
         EffectStatus::Rejected
     );
 
-    // Deliberate retry still recovers (the recovery transport step was untouched).
-    let done = engine
+    // Asking explicitly is not evidence that the bank did not receive it.
+    let error = engine
         .retry_file_vat_submit(&run_id, "submit-payment", &broker)
+        .unwrap_err();
+    assert_eq!(error.error_code(), "OUTBOX_DISPATCH_BLOCKED");
+    let entry = broker
+        .outbox_entry(SVC_PANKKI_MAKSU, "submit-payment:2026-Q1")
+        .unwrap()
         .unwrap();
-    assert_eq!(done.status, RunStatus::Completed);
+    assert_eq!(entry.attempts.len(), 1);
 }
 
 #[test]

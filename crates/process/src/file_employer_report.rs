@@ -768,13 +768,11 @@ impl ProcessEngine {
             status_timestamp: None,
         };
         let envelope = employer_envelope(&request, false).map_err(|e| store(e.to_string()))?;
-        let outcome = broker
-            .submit(
-                "process:file-employer-report",
-                &preview.delivery_id,
-                &envelope,
-            )
-            .map_err(store)?;
+        let outcome = broker.submit(
+            "process:file-employer-report",
+            &preview.delivery_id,
+            &envelope,
+        )?;
         record_outcome(&journal, EFFECT, outcome, false)?;
         self.employer_report_status(preview.month)
     }
