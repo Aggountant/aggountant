@@ -262,13 +262,9 @@ fn interpret(resp: RawResponse, recover: Recover<'_>) -> Result<AdapterResponse,
         // served" — may come from a *proxy* that already forwarded the request and saw
         // the upstream commit before the connection dropped. That is exactly the
         // double-effect hazard the ambiguous-outcome mapping guards, so surface it as
-        // `AmbiguousDelivery` → the Broker returns `Unknown` and does NOT blind-retry;
-        // the driver's deliberate retry reconciles via the authority's `409`. Unlike a
-        // socket timeout, an answer *did* arrive here, so it carries its own `HTTP_<n>`
-        // cause code — the outbox trail keeps the two apart. This is a deliberate
-        // conservative trade: a genuine transient origin `5xx` no longer auto-retries (it
-        // needs a deliberate retry), buying at-most-once safety with a throughput cost. A
-        // pull (idempotent read) has no such hazard and may safely retry any `5xx`.
+        // `AmbiguousDelivery`: the Broker returns `Unknown` and fences another send.
+        // Unlike a socket timeout, an answer did arrive, so the outbox keeps its
+        // `HTTP_<n>` cause. A pull is an idempotent read and may safely retry.
         // Exhaustive inner match on `recover` (not a guard + fall-through): adding a
         // `Recover` variant must force a compile error here rather than silently drop a
         // new posture into the safe-to-retry arm — the same closed-set discipline the

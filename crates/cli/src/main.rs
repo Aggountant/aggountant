@@ -1163,6 +1163,7 @@ impl From<aggountant_process::ProcessError> for CliError {
             | VatFiguresMismatch(_)
             | VatFilingNotFileable(_)
             | VatFilingUnresolved(_)
+            | OutboxDispatchBlocked(_)
             | VatPaymentRouteUnavailable(_)
             | VatAccountsUnreconciled(_)
             | VatReconciliationAckMismatch(_)
@@ -2132,6 +2133,7 @@ fn run(cli: &Cli) -> Result<Value, CliError> {
                     Ok(serde_json::to_value(view).expect("run view serializes"))
                 }
                 FileVatCmd::Reconcile { run_id } => {
+                    engine.ensure_file_vat_reconcile_run(run_id)?;
                     let operation = build_file_vat_broker(&home, broker_script.as_deref())?;
                     let view = engine.reconcile_file_vat(run_id, &operation.broker)?;
                     Ok(serde_json::to_value(view).expect("run view serializes"))

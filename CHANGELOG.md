@@ -319,6 +319,11 @@ While the version is 0.x, a minor version bump may contain breaking changes.
   workplaces. No store migration, but an older build cannot read foreign
   places or new workplace entries with a named place (including
   `regular_other` and `tracked_site`). Do not downgrade after recording either.
+- An uncertain send in the outbox blocks another dispatch of the same effect,
+  even if the run journal was lost. VAT status reports `outcome_unknown` and
+  explains how to verify and record a filing if the run cannot be restored.
+  A VAT retry still requires the existing authority checks; retrying a payment
+  or payroll run no longer resends a payment or report that may have arrived.
 - Direct VAT filing checks the Tax Administration again after approval, before
   sending. It refuses a visible duplicate or a replacement whose period status
   or return in force has changed since preview. This is not a double-send

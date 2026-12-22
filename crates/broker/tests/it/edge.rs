@@ -99,51 +99,35 @@ fn adapter_not_broker_interprets_409_as_recovered() {
     );
 }
 
-// --- M3: the killer edge — timeout, then a deliberate retry meets the 409 ---
-
 #[test]
-fn unknown_then_driver_retry_recovers_via_remote_idempotency() {
+fn an_unknown_send_fences_another_actor_even_with_the_same_bytes() {
     let home = tempfile::tempdir().unwrap();
-    // First submit times out (Unknown); the request actually landed. A later,
-    // driver-initiated retry meets the authority's 409 and recovers — NO double
-    // filing, and the same sent_hash throughout.
     let broker = submit_broker(
         home.path(),
-        Box::new(ScriptedTransport::new(vec![
-            Err(TransportError::Timeout),
-            Ok(RawResponse::new(
-                409,
-                json!({"receipt": "R-recovered", "idempotency_key": "nk:1"}),
-            )),
-        ])),
+        Box::new(ScriptedTransport::new(vec![Err(TransportError::Timeout)])),
     );
     let env = filing_envelope("nk:1");
-    let first = broker.submit("agent", "file", &env).unwrap();
-    assert_eq!(first, RemoteOutcome::Unknown);
-
-    let second = broker.submit("agent", "file", &env).unwrap();
     assert_eq!(
-        second,
-        RemoteOutcome::RecoveredAlreadyProcessed {
-            receipt: "R-recovered".into()
-        }
+        broker.submit("agent", "file", &env).unwrap(),
+        RemoteOutcome::Unknown
     );
-
-    // Two attempts, both with the SAME sent_hash (per-attempt provenance preserved).
-    let entry = broker
-        .outbox_entry(SVC_SYNTHETIC_SUBMIT, "file")
-        .unwrap()
-        .unwrap();
-    assert_eq!(entry.attempts.len(), 2);
-    assert_eq!(entry.attempts[0].sent_hash, entry.attempts[1].sent_hash);
-    assert!(matches!(
-        &entry.attempts[0].outcome,
-        AttemptOutcome::Unknown { code, .. } if code == "TIMEOUT"
-    ));
-    assert!(matches!(
-        entry.attempts[1].outcome,
-        AttemptOutcome::RecoveredAlreadyProcessed { .. }
-    ));
+    for result in [
+        broker.submit("another-run", "file", &env),
+        broker.submit_after_verified_absence("another-run", "file", &env),
+    ] {
+        let error = result.unwrap_err();
+        assert_eq!(error.error_code(), "OUTBOX_DISPATCH_BLOCKED");
+        assert!(error.to_string().contains("check its outcome"));
+    }
+    assert_eq!(
+        broker
+            .outbox_entry(SVC_SYNTHETIC_SUBMIT, "file")
+            .unwrap()
+            .unwrap()
+            .attempts
+            .len(),
+        1
+    );
 }
 
 // --- M3: per-attempt sent_hash preserved across a retry --------------------
@@ -778,22 +762,13 @@ fn pankki_maksu_is_a_request_response_example() {
     );
 }
 
-// --- S4: the Tulorekisteri adapter recovers a duplicate report (409) --------
-
 #[test]
-fn tulorekisteri_409_is_recovered_not_double_reported() {
+fn a_scripted_payroll_report_timeout_also_fences_resubmit() {
     use aggountant_broker::{TulorekisteriAdapter, SVC_TULOREKISTERI};
 
     let home = tempfile::tempdir().unwrap();
-    // First attempt times out (Unknown), the deliberate retry meets a 409 the
-    // adapter interprets as already-processed — so a report is never filed twice.
-    let transport: Box<dyn Transport> = Box::new(ScriptedTransport::new(vec![
-        Err(TransportError::Timeout),
-        Ok(RawResponse::new(
-            409,
-            json!({"receipt": "IR-DUP", "idempotency_key": "report:emp-1:2026-02-28"}),
-        )),
-    ]));
+    let transport: Box<dyn Transport> =
+        Box::new(ScriptedTransport::new(vec![Err(TransportError::Timeout)]));
     let mut reg = Registry::new();
     reg.register(Box::new(TulorekisteriAdapter::new(transport)));
     let broker = Broker::new(home.path(), vault_for(SVC_TULOREKISTERI), reg);
@@ -808,11 +783,6 @@ fn tulorekisteri_409_is_recovered_not_double_reported() {
         broker.submit("payroll", "report:emp-1", &env).unwrap(),
         RemoteOutcome::Unknown
     );
-    // Deliberate retry recovers the duplicate.
-    assert_eq!(
-        broker.submit("payroll", "report:emp-1", &env).unwrap(),
-        RemoteOutcome::RecoveredAlreadyProcessed {
-            receipt: "IR-DUP".into()
-        }
-    );
+    let error = broker.submit("payroll", "report:emp-1", &env).unwrap_err();
+    assert_eq!(error.error_code(), "OUTBOX_DISPATCH_BLOCKED");
 }

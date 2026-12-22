@@ -179,28 +179,20 @@ fn ytd_is_attributed_to_the_payment_dates_tax_year() {
 // --- M4: one employee's payment times out; the rest succeed -----------------
 
 #[test]
-fn partial_payment_failure_at_scale_parks_one_and_recovers() {
+fn partial_payment_timeout_parks_one_and_fences_manual_and_automatic_redrive() {
     let home = home_with_employees(3);
     let engine = ProcessEngine::open(home.path());
-    // emp-2's payment times out (Unknown); emp-1/emp-3 pay + report fine. On the
-    // deliberate retry, emp-2's payment meets a 409 the adapter recovers (no double
-    // payment), then its report + the monthly report complete.
+    // emp-2's payment times out (Unknown); emp-1 and emp-3 are paid and reported.
     let broker = broker_with(
         home.path(),
         vec![
             ok(200, json!({"receipt": "P1"})), // emp-1 pay
             Err(TransportError::Timeout),      // emp-2 pay → Unknown
             ok(200, json!({"receipt": "P3"})), // emp-3 pay
-            ok(
-                409,
-                json!({"receipt": "P2-DUP", "idempotency_key": "pay:emp-2:2026-02-27"}),
-            ), // emp-2 retry → recovered
         ],
         vec![
-            ok(200, json!({"receipt": "R1"})),   // emp-1 report
-            ok(200, json!({"receipt": "R3"})),   // emp-3 report
-            ok(200, json!({"receipt": "R2"})),   // emp-2 report (after retry)
-            ok(200, json!({"receipt": "ERIL"})), // erillisilmoitus
+            ok(200, json!({"receipt": "R1"})), // emp-1 report
+            ok(200, json!({"receipt": "R3"})), // emp-3 report
         ],
     );
 
@@ -224,16 +216,26 @@ fn partial_payment_failure_at_scale_parks_one_and_recovers() {
     // The monthly report waits for the whole batch.
     assert_eq!(effect(&after, "erillisilmoitus"), EffectStatus::Planned);
 
-    // Deliberate, per-employee recovery.
-    let recovered = engine
-        .handle_payment_failure(&run_id, "emp-2", &broker)
+    for view in [
+        engine
+            .handle_payment_failure(&run_id, "emp-2", &broker)
+            .unwrap(),
+        engine.resume_run_payroll(&run_id, &broker).unwrap(),
+    ] {
+        assert_eq!(view.status, RunStatus::NeedsAttention);
+        let payment = view.effects.iter().find(|e| e.key == "pay:emp-2").unwrap();
+        assert_eq!(
+            payment.error_code.as_deref(),
+            Some("OUTBOX_DISPATCH_BLOCKED")
+        );
+        assert_eq!(effect(&view, "report:emp-2"), EffectStatus::Planned);
+        assert_eq!(effect(&view, "erillisilmoitus"), EffectStatus::Planned);
+    }
+    let entry = broker
+        .outbox_entry(SVC_PANKKI_MAKSU, "pay:emp-2:2026-02-27")
+        .unwrap()
         .unwrap();
-    assert_eq!(recovered.status, RunStatus::Completed);
-    assert_eq!(effect(&recovered, "pay:emp-2"), EffectStatus::Succeeded);
-    assert_eq!(
-        effect(&recovered, "erillisilmoitus"),
-        EffectStatus::Succeeded
-    );
+    assert_eq!(entry.attempts.len(), 1);
 
     // Exactly three vouchers — emp-2 was not double-sealed by the retry.
     let ledger = Ledger::open(home.path()).unwrap();
@@ -248,14 +250,14 @@ fn partial_payment_failure_at_scale_parks_one_and_recovers() {
 // --- Recovery: resume re-drives a parked employee + monthly report ----------
 
 #[test]
-fn resume_redrives_a_parked_employee_and_completes() {
+fn resume_redrives_a_definitively_rejected_employee_and_completes() {
     let home = home_with_employees(2);
     let engine = ProcessEngine::open(home.path());
     let approve_broker = broker_with(
         home.path(),
         vec![
             ok(200, json!({"receipt": "P1"})),
-            Err(TransportError::Timeout), // emp-2 pay → parked
+            ok(400, json!({"message": "payment rejected"})), // emp-2 pay → parked
         ],
         vec![ok(200, json!({"receipt": "R1"}))],
     );
@@ -272,10 +274,7 @@ fn resume_redrives_a_parked_employee_and_completes() {
     // reconciles the whole run without the operator naming the employee.
     let resume_broker = broker_with(
         home.path(),
-        vec![ok(
-            409,
-            json!({"receipt": "P2-DUP", "idempotency_key": "pay:emp-2:2026-02-27"}),
-        )],
+        vec![ok(200, json!({"receipt": "P2"}))],
         vec![
             ok(200, json!({"receipt": "R2"})),
             ok(200, json!({"receipt": "ERIL"})),

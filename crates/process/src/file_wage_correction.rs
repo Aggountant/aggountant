@@ -657,13 +657,11 @@ impl ProcessEngine {
             status_timestamp: None,
         };
         let envelope = wage_correction_envelope(&request, false).map_err(store)?;
-        let outcome = broker
-            .submit(
-                "process:file-wage-correction",
-                &plan.preview.delivery_id,
-                &envelope,
-            )
-            .map_err(store)?;
+        let outcome = broker.submit(
+            "process:file-wage-correction",
+            &plan.preview.delivery_id,
+            &envelope,
+        )?;
         record_outcome(&journal, EFFECT, outcome, false)?;
         self.wage_report_status(run_id)
     }

@@ -19,7 +19,7 @@ use crate::adapter::{
 };
 use crate::envelope::{Envelope, Provenance, RemoteOutcome};
 use crate::error::{AdapterError, BrokerError};
-use crate::outbox::{AttemptOutcome, Outbox};
+use crate::outbox::{AttemptOutcome, Outbox, OutboxEntry, Resolution};
 use crate::vault::Vault;
 
 /// The outcome of one targeted **pull** (`email-pull` / `kauppatili-pull`, RF2). Unlike
@@ -270,20 +270,66 @@ impl Broker {
         service: &str,
         effect_key: &str,
     ) -> Result<Option<crate::outbox::OutboxEntry>, BrokerError> {
-        Outbox::open(&self.home)?.load(service, effect_key)
+        match Outbox::inspect(&self.home)? {
+            Some(outbox) => outbox.load(service, effect_key),
+            None => Ok(None),
+        }
     }
 
-    /// Submit `envelope` for `effect_key`. Idempotent on a terminal success; a
-    /// timeout yields [`RemoteOutcome::Unknown`] with **no** blind retry; a
-    /// retryable transport failure retries within the [`RetryPolicy`], every attempt
-    /// reusing the same `sent_hash`; the adapter's `RecoveredAlreadyProcessed` (its
-    /// already-submitted interpretation) passes straight through as a terminal
-    /// success.
+    /// Inspect pending VAT sends for a period. First and replacement returns use
+    /// different effect keys but share the same envelope natural key.
+    pub fn pending_vat_submissions(
+        home: &Path,
+        natural_key: &str,
+    ) -> Result<Vec<OutboxEntry>, BrokerError> {
+        let Some(outbox) = Outbox::inspect(home)? else {
+            return Ok(Vec::new());
+        };
+        pending_vat_submissions(&outbox, natural_key)
+    }
+
+    /// Persist the workflow's conclusion from authority evidence. The caller
+    /// supplies the observed attempt number: the conclusion never clears a later
+    /// attempt. This does not change receipts or send anything.
+    pub fn record_resolution(
+        &self,
+        service: &str,
+        effect_key: &str,
+        resolution: Resolution,
+    ) -> Result<(), BrokerError> {
+        Outbox::open(&self.home)?.record_resolution(service, effect_key, resolution)
+    }
+
+    /// Submit `envelope` for `effect_key`, or replay its terminal success. An
+    /// unresolved send bars another dispatch. Only definite transport failures
+    /// retry within a call, under [`RetryPolicy`].
     pub fn submit(
         &self,
         actor: &str,
         effect_key: &str,
         envelope: &Envelope,
+    ) -> Result<RemoteOutcome, BrokerError> {
+        self.submit_inner(actor, effect_key, envelope, false)
+    }
+
+    /// Deliberately retry the same effect and bytes after reconciliation confirmed
+    /// absence. A missing confirmation or a more recent uncertain attempt still
+    /// bars dispatch.
+    pub fn submit_after_verified_absence(
+        &self,
+        actor: &str,
+        effect_key: &str,
+        envelope: &Envelope,
+    ) -> Result<RemoteOutcome, BrokerError> {
+        self.submit_inner(actor, effect_key, envelope, true)
+    }
+
+    fn submit_inner(
+        &self,
+        actor: &str,
+        effect_key: &str,
+        envelope: &Envelope,
+        retry_after_absence: bool,
     ) -> Result<RemoteOutcome, BrokerError> {
         // Kind guard first: a pull/read adapter must never reach the submit path, and
         // the refusal must happen before ANY outbox write (no `in_flight` row for an
@@ -292,12 +338,7 @@ impl Broker {
         let outbox = Outbox::open(&self.home)?;
         let sent_hash = envelope.sent_hash()?;
 
-        // O-24 idempotency: a terminal success short-circuits a re-submit (the same
-        // effect never fires twice). `Unknown` is intentionally NOT short-circuited.
-        // The replay is bound to the effect's identity: an entry recorded for a
-        // *different* `natural_key`, or a success over *different* sent bytes, is a
-        // key collision, not a replay — refuse it loudly rather than assert a
-        // payload was delivered that never was.
+        // Bind both replay and retry to the original effect and payload.
         let existing = outbox.load(&envelope.service, effect_key)?;
         if let Some(entry) = &existing {
             if entry.natural_key != envelope.natural_key {
@@ -308,10 +349,8 @@ impl Broker {
             }
             // Every attempt of an effect must reuse the same sent bytes. A resubmit
             // after an `Unknown` (or any prior attempt) that changed the payload is a
-            // key collision, not a replay — the authority would see different bytes
-            // under the same key, defeating the already-processed recovery the
-            // `Unknown` path leans on. All attempts share one hash, so checking the
-            // first is sufficient.
+            // key collision, not a replay. All attempts share one hash, so checking
+            // the first is sufficient.
             if let Some(first) = entry.attempts.first() {
                 if first.sent_hash != sent_hash {
                     return Err(BrokerError::IdempotencyMismatch(format!(
@@ -324,6 +363,39 @@ impl Broker {
             if let Some(success) = entry.terminal_success() {
                 return Ok(replay(&success.outcome));
             }
+        }
+
+        let pending = if envelope.service == crate::SVC_VERO_FILE_VAT_RETURN {
+            !pending_vat_submissions(&outbox, &envelope.natural_key)?.is_empty()
+        } else {
+            existing
+                .as_ref()
+                .and_then(OutboxEntry::pending_attempt)
+                .is_some()
+        };
+        if pending {
+            return Err(BrokerError::DispatchBlocked(format!(
+                "an earlier {} submission for {effect_key} may have arrived; check its \
+                 outcome with the recipient before sending again",
+                envelope.service
+            )));
+        }
+        match (
+            existing.as_ref().and_then(|entry| entry.resolution),
+            retry_after_absence,
+        ) {
+            (Some(Resolution::RecordedFiling(_)), _) => {
+                return Err(BrokerError::DispatchBlocked(format!(
+                    "filing for {effect_key} was already recorded; do not send it again"
+                )))
+            }
+            (Some(Resolution::ConfirmedAbsent(_)), false) | (None, true) => {
+                return Err(BrokerError::DispatchBlocked(format!(
+                    "retry for {effect_key} requires recorded confirmation of absence and an \
+                     explicit retry"
+                )))
+            }
+            _ => {}
         }
 
         let cred = self
@@ -450,6 +522,17 @@ impl Broker {
             }
         }
     }
+}
+
+fn pending_vat_submissions(
+    outbox: &Outbox,
+    natural_key: &str,
+) -> Result<Vec<OutboxEntry>, BrokerError> {
+    Ok(outbox
+        .entries_for(crate::SVC_VERO_FILE_VAT_RETURN, natural_key)?
+        .into_iter()
+        .filter(|entry| entry.pending_attempt().is_some())
+        .collect())
 }
 
 /// The Broker's next move after recording an attempt.

@@ -178,6 +178,15 @@ Hyväksynnän toisto ei lähetä uudelleen, ja aggountant kieltäytyy uudesta
 saman kauden ALV-ilmoitusajosta (`VAT_FILING_UNRESOLVED`), koska se voisi
 tuottaa kaksoisilmoituksen.
 
+Jos varmuuskopiosta puuttuu alkuperäinen ajo mutta lähetysloki on tallella,
+`file-vat status --period …` näyttää tilan `outcome_unknown`. Lähetysloki estää
+uuden lähetyksen, mutta `file-vat reconcile` tarvitsee alkuperäisen ajon.
+Palauta ajo, jos se on saatavilla. Muuten selvitä lopputulos OmaVerosta tai
+Verohallinnolta. Kun oikea ilmoitus on perillä, kirjaa se komennolla
+`file-vat complete-manual` (korvaavalle ilmoitukselle myös `--replacement`)
+ja liitä näyttö Verohallinnon tilasta. Jos aiempi ilmoitus ei mennyt perille,
+hoida ilmoitus Verohallinnon kanssa ennen kirjaamista.
+
 ## ALV-ilmoitus keskeytyi lähetettäessä
 
 **Mitä todennäköisesti tapahtui.** Kone kaatui tai istunto päättyi, kun
@@ -226,7 +235,9 @@ myöhemmin uudelleen.
 
 **Älä** aloita uutta ilmoitusajoa tai ilmoita käsin, ennen kuin tila on
 kertonut, mitä tapahtui. Tuntematon vastaus ei ole syy ilmoittaa uudelleen.
-`file-vat retry` koskee vain maksuvaihetta, ei ilmoitusta.
+`file-vat retry` koskee vain maksuvaihetta, ei ilmoitusta. Sekään ei lähetä
+maksua uudelleen, jos edellisen lähetyksen lopputulos on epävarma. Tarkista
+silloin maksu pankista.
 
 ## Tulorekisteri hylkäsi ilmoituksen
 

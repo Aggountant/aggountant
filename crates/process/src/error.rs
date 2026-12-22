@@ -47,6 +47,9 @@ pub enum ProcessError {
     /// send it again until the Tax Administration has answered.
     #[error("VAT_FILING_UNRESOLVED: {0}")]
     VatFilingUnresolved(String),
+    /// A prior send may already have reached the recipient.
+    #[error("OUTBOX_DISPATCH_BLOCKED: {0}")]
+    OutboxDispatchBlocked(String),
     /// A VAT payment approval or retry on a route that has no bank payment
     /// adapter (the direct Vero.fi route). Refused before anything is recorded;
     /// the user pays the tax, and `file-vat user-pays` records that.
@@ -141,6 +144,17 @@ pub enum ProcessError {
     TaxPayments { code: &'static str, message: String },
 }
 
+impl From<aggountant_broker::BrokerError> for ProcessError {
+    fn from(error: aggountant_broker::BrokerError) -> Self {
+        match error {
+            aggountant_broker::BrokerError::DispatchBlocked(detail) => {
+                Self::OutboxDispatchBlocked(detail)
+            }
+            other => Self::Store(other.to_string()),
+        }
+    }
+}
+
 impl ProcessError {
     pub fn error_code(&self) -> &'static str {
         match self {
@@ -154,6 +168,7 @@ impl ProcessError {
             ProcessError::VatStatusUnknown(_) => "VAT_STATUS_UNKNOWN",
             ProcessError::VatFilingNotFileable(_) => "VAT_FILING_NOT_FILEABLE",
             ProcessError::VatFilingUnresolved(_) => "VAT_FILING_UNRESOLVED",
+            ProcessError::OutboxDispatchBlocked(_) => "OUTBOX_DISPATCH_BLOCKED",
             ProcessError::VatPaymentRouteUnavailable(_) => "VAT_PAYMENT_ROUTE_UNAVAILABLE",
             ProcessError::VatAccountsUnreconciled(_) => "VAT_ACCOUNTS_UNRECONCILED",
             ProcessError::VatReconciliationAckMismatch(_) => "VAT_RECONCILIATION_ACK_MISMATCH",

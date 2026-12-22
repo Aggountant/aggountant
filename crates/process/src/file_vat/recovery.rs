@@ -53,6 +53,7 @@ use jiff::civil::Date as CivilDate;
 use serde::Serialize;
 
 use aggountant_broker::{
+    outbox::{OutboxEntry, Resolution},
     AttemptOutcome, Broker, FileVatReceipt, FileVatReturn, FiledVatReturn, VatValueDifference,
     SVC_VERO_FILE_VAT_RETURN,
 };
@@ -62,8 +63,8 @@ use aggountant_model::PeriodId;
 
 use super::{
     approved_filing_request, assert_filing_gate_approved_and_bound, filed_vat_return_envelope,
-    filing_landed, filing_outcome_may_be_accepted, map_adapter, map_broker, rebuild_filing_env,
-    FileVatState, EFFECT_SUBMIT_FILING, EFFECT_SUBMIT_PAYMENT,
+    filing_landed, filing_natural_key, filing_outcome_may_be_accepted, map_adapter, map_broker,
+    rebuild_filing_env, FileVatState, EFFECT_SUBMIT_FILING, EFFECT_SUBMIT_PAYMENT,
 };
 use crate::journal::{EventPayload, Journal, JournalEvent};
 use crate::{fold, Clock, EffectStatus, Fold, ProcessEngine, ProcessError, RunView, SystemClock};
@@ -135,7 +136,26 @@ pub(super) enum Unresolved {
     Interrupted,
 }
 
+pub(super) fn orphaned_filing_message(period: &PeriodId) -> String {
+    format!(
+        "The outbox records a VAT return for {period} that may have been accepted, but \
+         there is no unresolved Run to reconcile. Do not send it again. Restore the original \
+         Run from backup if available. Otherwise check the outcome in OmaVero or with the Tax \
+         Administration. Once the outcome is confirmed and the correct return is on file, \
+         record it with `file-vat complete-manual` (add `--replacement` for a replacement) \
+         and supply remote status evidence. If it was not accepted, settle the filing with \
+         the Tax Administration before recording it manually."
+    )
+}
+
 impl ProcessEngine {
+    pub(super) fn pending_vat_submissions(
+        &self,
+        period: &PeriodId,
+    ) -> Result<Vec<OutboxEntry>, ProcessError> {
+        Broker::pending_vat_submissions(&self.home, &filing_natural_key(period)).map_err(map_broker)
+    }
+
     /// Refuse to file `period` while an earlier filing for it may have been
     /// accepted: a Run whose filing outcome is unknown (this Run included), or
     /// another Run whose dispatch was interrupted before its outcome reached the
@@ -146,7 +166,13 @@ impl ProcessEngine {
         own_run: Option<&str>,
     ) -> Result<(), ProcessError> {
         let Some((run_id, why)) = self.unresolved_filing(period, own_run)? else {
-            return Ok(());
+            return if self.pending_vat_submissions(period)?.is_empty() {
+                Ok(())
+            } else {
+                Err(ProcessError::VatFilingUnresolved(orphaned_filing_message(
+                    period,
+                )))
+            };
         };
         let message = match why {
             Unresolved::OutcomeUnknown => format!(
@@ -204,11 +230,19 @@ impl ProcessEngine {
         Ok(None)
     }
 
-    pub(super) fn period_has_unresolved_filing(
-        &self,
-        period: &PeriodId,
-    ) -> Result<bool, ProcessError> {
-        Ok(self.unresolved_filing(period, None)?.is_some())
+    /// Reconcile needs the original Run, including its approved request. Check
+    /// this before requiring authority credentials or taking a lease.
+    pub fn ensure_file_vat_reconcile_run(&self, run_id: &str) -> Result<(), ProcessError> {
+        self.open_journal(run_id)
+            .map(|_| ())
+            .map_err(|error| match error {
+                ProcessError::RunNotFound(_) => ProcessError::RunNotFound(format!(
+                    "{run_id}; an outbox entry alone cannot be reconciled. Use `file-vat status \
+                 --period <period>` for next steps, or restore the original Run from backup. \
+                 Do not resend a return that may have been accepted"
+                )),
+                other => other,
+            })
     }
 
     /// Ask the Tax Administration about a Vero filing parked after a rejection or
@@ -231,6 +265,7 @@ impl ProcessEngine {
         broker: &Broker,
         clock: &dyn Clock,
     ) -> Result<FileVatReconcile, ProcessError> {
+        self.ensure_file_vat_reconcile_run(run_id)?;
         let _lease = self.acquire_lease(run_id)?;
         let journal = self.open_journal(run_id)?;
         let events = journal.read_all()?;
@@ -239,7 +274,7 @@ impl ProcessEngine {
         let filing = f.effect(EFFECT_SUBMIT_FILING).map(|effect| effect.status);
         if !matches!(
             filing,
-            Some(EffectStatus::Rejected | EffectStatus::Executing)
+            Some(EffectStatus::Rejected | EffectStatus::Executing | EffectStatus::Succeeded)
         ) {
             return Err(ProcessError::InvalidAnswer(
                 "submit-filing is neither parked for reconciliation nor interrupted".into(),
@@ -256,12 +291,8 @@ impl ProcessEngine {
             .map_err(|e| ProcessError::JournalCorrupt(format!("bad period: {e}")))?;
         let vat_filed = filing_landed(&Ledger::open(&self.home)?, &period, &state)?;
 
-        let route = if filing == Some(EffectStatus::Rejected) {
-            Route::Parked {
-                outcome_unknown: latest_filing_rejection(&events)
-                    .is_some_and(|code| filing_outcome_may_be_accepted(&code)),
-            }
-        } else if vat_filed {
+        let succeeded = filing == Some(EffectStatus::Succeeded);
+        let route = if vat_filed {
             // The filing that followed the ones this Run started from is the Run's
             // own only when it carries the Run's request. `complete-manual` or
             // another Run may have filed the period while this Run was unresolved;
@@ -271,8 +302,14 @@ impl ProcessEngine {
                 .into_iter()
                 .nth(state.replaces_filings())
                 .ok_or_else(|| ProcessError::Store("the landed VAT filing is missing".into()))?;
-            if slot.sent_hash.as_deref() == Some(state.filing_sent_hash.as_str()) {
+            if slot.run_id.as_deref() == Some(run_id)
+                && slot.sent_hash.as_deref() == Some(state.filing_sent_hash.as_str())
+            {
                 Route::FiscalLanded
+            } else if succeeded {
+                return Err(ProcessError::InvalidAnswer(
+                    "this completed Run does not own the recorded VAT filing".into(),
+                ));
             } else {
                 Route::Superseded(match slot.manual {
                     Some(manual) => format!(
@@ -284,6 +321,15 @@ impl ProcessEngine {
                         slot.run_id.as_deref().unwrap_or("(unknown)")
                     ),
                 })
+            }
+        } else if succeeded {
+            return Err(ProcessError::InvalidAnswer(
+                "this completed Run has no fiscal filing to reconcile".into(),
+            ));
+        } else if filing == Some(EffectStatus::Rejected) {
+            Route::Parked {
+                outcome_unknown: latest_filing_rejection(&events)
+                    .is_some_and(|code| filing_outcome_may_be_accepted(&code)),
             }
         } else {
             match self.interrupted_dispatch(broker, &events, &period, &state)? {
@@ -304,10 +350,27 @@ impl ProcessEngine {
             // The fiscal filing landed and the Run stopped before journalling it: the
             // books already hold the filing, so only the Run catches up.
             Route::FiscalLanded => {
-                journal.append(EventPayload::EffectReconciled {
-                    effect_key: EFFECT_SUBMIT_FILING.into(),
-                    note: format!("fiscal shows period {period} vat_filed (fiscal wins)"),
-                })?;
+                let outbox_key = state.filing_outbox_key();
+                if let Some(attempt) = pending_filing_attempt(broker, &period, &state, &outbox_key)?
+                {
+                    broker
+                        .record_resolution(
+                            SVC_VERO_FILE_VAT_RETURN,
+                            &outbox_key,
+                            Resolution::RecordedFiling(attempt),
+                        )
+                        .map_err(map_broker)?;
+                } else if succeeded {
+                    return Err(ProcessError::InvalidAnswer(
+                        "this completed Run has no unresolved outbox attempt".into(),
+                    ));
+                }
+                if !succeeded {
+                    journal.append(EventPayload::EffectReconciled {
+                        effect_key: EFFECT_SUBMIT_FILING.into(),
+                        note: format!("fiscal shows period {period} vat_filed (fiscal wins)"),
+                    })?;
+                }
                 adopted(
                     "The filing had already been recorded in the books before the Run was \
                      interrupted; the Run now records it too. Nothing was sent."
@@ -413,6 +476,16 @@ impl ProcessEngine {
         differences: &mut Vec<VatValueDifference>,
     ) -> Result<ReconcileStep, ProcessError> {
         let expected = approved_filing_request(state)?;
+        let outbox_key = state.filing_outbox_key();
+        let pending_attempt = pending_filing_attempt(broker, period, state, &outbox_key)?;
+        let record_resolution = |resolution: fn(u32) -> Resolution| {
+            if let Some(attempt) = pending_attempt {
+                broker
+                    .record_resolution(SVC_VERO_FILE_VAT_RETURN, &outbox_key, resolution(attempt))
+                    .map_err(map_broker)?;
+            }
+            Ok::<_, ProcessError>(())
+        };
         let envelope = filed_vat_return_envelope(&expected, format!("reconcile:{}", state.period))?;
         // A failed or unreadable read returns here, before anything is recorded.
         let body = broker.fetch(&envelope).map_err(map_broker)?;
@@ -459,6 +532,7 @@ impl ProcessEngine {
                 // A reconciliation response carries no FileVATReturn receipt fields;
                 // never invent them. The approved payload hash is still audited.
                 self.record_filing(period, run_id, state, None)?;
+                record_resolution(Resolution::RecordedFiling)?;
                 journal.append(EventPayload::EffectReconciled {
                     effect_key: EFFECT_SUBMIT_FILING.into(),
                     note: "GetFiledVATReturn semantically matches approved FileVATReturn bytes"
@@ -522,6 +596,7 @@ impl ProcessEngine {
                 match not_found_streak(&checks) {
                     NotFoundStreak::Conclusive { first, last } => {
                         let (first, last) = (finnish_minute(first), finnish_minute(last));
+                        record_resolution(Resolution::ConfirmedAbsent)?;
                         close_as_not_filed(
                             journal,
                             &format!(
@@ -654,6 +729,31 @@ impl ProcessEngine {
             .map(|attempt| parse_instant(&attempt.provenance.ts))
             .transpose()
     }
+}
+
+/// Bind a resolution to the pending attempt covered by this Run's approval.
+fn pending_filing_attempt(
+    broker: &Broker,
+    period: &PeriodId,
+    state: &FileVatState,
+    outbox_key: &str,
+) -> Result<Option<u32>, ProcessError> {
+    let entry = broker
+        .outbox_entry(SVC_VERO_FILE_VAT_RETURN, outbox_key)
+        .map_err(map_broker)?;
+    let Some(attempt) = entry.as_ref().and_then(OutboxEntry::pending_attempt) else {
+        return Ok(None);
+    };
+    let sent_hash = rebuild_filing_env(period, &state.filing_body)
+        .sent_hash()
+        .map_err(map_broker)?;
+    if attempt.sent_hash != sent_hash {
+        return Err(ProcessError::JournalCorrupt(format!(
+            "the pending outbox attempt for {period} sent different bytes than this Run approved; \
+             compare the filing in OmaVero"
+        )));
+    }
+    Ok(Some(attempt.attempt))
 }
 
 /// The message for an interrupted Run that sent nothing while the authority shows

@@ -182,6 +182,15 @@ Repeating the approval does not send again, and aggountant refuses a new VAT
 filing run for the same period (`VAT_FILING_UNRESOLVED`), because it could
 produce a duplicate return.
 
+If a restored home has the outbox but not the original run,
+`file-vat status --period …` reports `outcome_unknown`. The outbox blocks
+another send, but `file-vat reconcile` needs the original run. Restore it if
+available. Otherwise, check the outcome in OmaVero or with the Tax
+Administration. Once the correct return is on file, record it with
+`file-vat complete-manual` (add `--replacement` for a replacement) and supply
+remote status evidence. If the earlier return did not get through, settle the
+filing with the Tax Administration before recording it.
+
 ## A VAT filing was interrupted while sending
 
 **What probably happened.** The computer crashed or the session ended while
@@ -231,7 +240,8 @@ If the query fails (`VAT_STATUS_UNKNOWN`), nothing changes. Ask again later.
 
 **Do not** start a new filing run or file by hand before the status has said
 what happened. An unknown answer is not a reason to file again.
-`file-vat retry` applies only to the payment step, not to the return.
+`file-vat retry` applies only to the payment step, not to the return. It does
+not resend an uncertain payment: check with the bank first.
 
 ## Tulorekisteri rejected the report
 

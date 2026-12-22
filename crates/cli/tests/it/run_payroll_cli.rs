@@ -1,6 +1,6 @@
 //! S4 done-criterion: the `run-payroll` Run runs **end to end via the CLI**,
 //! including the partial-failure path (one employee's payment times out, the rest
-//! succeed, `NeedsAttention` surfaces, `handle-payment-failure` recovers). The
+//! succeed, `NeedsAttention` surfaces, `handle-payment-failure` cannot resend). The
 //! authority transport is supplied through `$AGGOUNTANT_BROKER_SCRIPT` (v1 ships no live
 //! adapter). Also exercises the F7 `employee` master-data commands.
 
@@ -109,13 +109,13 @@ fn run_payroll_end_to_end_with_partial_failure_via_cli() {
     let after: Value = serde_json::from_str(&stdout).unwrap();
     assert_eq!(after["status"], "needs_attention");
 
-    // Recover: emp-2's payment meets a 409 (idempotent), then its report + the
-    // monthly report complete → Completed.
+    // A user asking to retry is not evidence that the payment did not arrive.
+    // Even with a scripted success available, the outbox keeps it parked.
     let retry_script = home.join("retry.json");
     std::fs::write(
         &retry_script,
         r#"{
-          "pankki-maksu": [{"status": 409, "body": {"receipt": "P2-DUP", "idempotency_key": "pay:emp-2:2026-02-27"}}],
+          "pankki-maksu": [{"status": 200, "body": {"receipt": "P2"}}],
           "tulorekisteri": [{"status": 200, "body": {"receipt": "R2"}}, {"status": 200, "body": {"receipt": "ERIL"}}]
         }"#,
     )
@@ -134,8 +134,15 @@ fn run_payroll_end_to_end_with_partial_failure_via_cli() {
         "",
     );
     assert_eq!(code, 0, "{err}");
-    let recovered: Value = serde_json::from_str(&stdout).unwrap();
-    assert_eq!(recovered["status"], "completed");
+    let refused: Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(refused["status"], "needs_attention");
+    let payment = refused["effects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|effect| effect["key"] == "pay:emp-2")
+        .unwrap();
+    assert_eq!(payment["error_code"], "OUTBOX_DISPATCH_BLOCKED");
 
     // Two payroll vouchers sealed; the chain verifies.
     let (code, stdout, _) = run(home, None, &["voucher", "verify"], "");

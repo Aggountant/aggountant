@@ -147,10 +147,8 @@ fn an_ambiguous_unknowns_cause_survives_an_outbox_reopen() {
     );
 }
 
-// --- End to end: crash mid-send, then a deliberate retry recovers via 409 ----
-
 #[test]
-fn crash_mid_send_then_retry_recovers_no_double_effect() {
+fn crash_mid_send_fences_dispatch_after_restart() {
     let home = tempfile::tempdir().unwrap();
     let env = filing_envelope("nk:1");
 
@@ -167,42 +165,18 @@ fn crash_mid_send_then_retry_recovers_no_double_effect() {
         );
     }
 
-    // Restart: the request actually landed at the authority. A deliberate retry meets
-    // its 409 and recovers — no double filing, same sent_hash throughout.
-    let broker = submit_broker(
-        home.path(),
-        Box::new(ScriptedTransport::new(vec![Ok(RawResponse::new(
-            409,
-            json!({"receipt": "R-recovered", "idempotency_key": "nk:1"}),
-        ))])),
-    );
-    let recovered = broker.submit("agent", "file", &env).unwrap();
-    assert_eq!(
-        recovered,
-        RemoteOutcome::RecoveredAlreadyProcessed {
-            receipt: "R-recovered".into()
-        }
-    );
-
+    let broker = submit_broker(home.path(), Box::new(PanicOnDispatch));
+    let error = broker.submit("agent", "file", &env).unwrap_err();
+    assert_eq!(error.error_code(), "OUTBOX_DISPATCH_BLOCKED");
     let entry = broker
         .outbox_entry(SVC_SYNTHETIC_SUBMIT, "file")
         .unwrap()
         .unwrap();
-    // Two attempts: the crashed intent (Unknown, cause CRASH_UNRESOLVED) and the
-    // recovering retry.
-    assert_eq!(entry.attempts.len(), 2);
+    assert_eq!(entry.attempts.len(), 1);
     assert!(matches!(
         &entry.attempts[0].outcome,
         AttemptOutcome::Unknown { code, .. } if code == "CRASH_UNRESOLVED"
     ));
-    assert!(matches!(
-        entry.attempts[1].outcome,
-        AttemptOutcome::RecoveredAlreadyProcessed { .. }
-    ));
-    assert_eq!(
-        entry.attempts[0].sent_hash, entry.attempts[1].sent_hash,
-        "the deliberate retry reuses the crashed attempt's sent_hash"
-    );
 }
 
 // --- A deliberate retry after Unknown must reuse the ORIGINAL payload --------
@@ -270,13 +244,39 @@ fn a_deliberate_retry_after_unknowns_gets_the_full_retry_budget() {
         broker.submit("agent", "file", &env).unwrap(),
         RemoteOutcome::Unknown
     );
+    use aggountant_broker::outbox::Resolution::ConfirmedAbsent;
+    broker
+        .record_resolution(SVC_SYNTHETIC_SUBMIT, "file", ConfirmedAbsent(1))
+        .unwrap();
     assert_eq!(
-        broker.submit("agent", "file", &env).unwrap(),
+        broker
+            .submit("agent", "file", &env)
+            .unwrap_err()
+            .error_code(),
+        "OUTBOX_DISPATCH_BLOCKED"
+    );
+    assert_eq!(
+        broker
+            .submit_after_verified_absence("agent", "file", &env)
+            .unwrap(),
         RemoteOutcome::Unknown
     );
-    // The third call retries the 503 within its own budget and delivers.
+    // The old answer cannot clear the new timeout. A fresh confirmation permits
+    // the third call, which retries the refused connection within its own budget.
     assert_eq!(
-        broker.submit("agent", "file", &env).unwrap(),
+        broker
+            .submit_after_verified_absence("agent", "file", &env)
+            .unwrap_err()
+            .error_code(),
+        "OUTBOX_DISPATCH_BLOCKED"
+    );
+    broker
+        .record_resolution(SVC_SYNTHETIC_SUBMIT, "file", ConfirmedAbsent(2))
+        .unwrap();
+    assert_eq!(
+        broker
+            .submit_after_verified_absence("agent", "file", &env)
+            .unwrap(),
         RemoteOutcome::Delivered {
             receipt: "R-ok".into()
         }

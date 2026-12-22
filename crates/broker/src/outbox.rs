@@ -6,9 +6,9 @@
 //! - **Per-attempt provenance is never overwritten** (`candidate.md §3`): a retry
 //!   appends a new attempt row; it does not mutate the previous one, so the trail
 //!   keeps the full send history and each attempt's `sent_hash`.
-//! - **Idempotency replay** (O-24 idempotency): a terminal *success* short-circuits
-//!   a re-submit, but an `Unknown` does **not** — it deliberately leaves the door
-//!   open for a driver-initiated retry that reuses the same `sent_hash`.
+//! - A terminal success can be replayed. An unknown attempt bars another dispatch
+//!   until recorded authority evidence settles it. Settlement does not rewrite the
+//!   original outcome or provenance.
 //!
 //! ## Crash-safety: the pre-dispatch intent (`outbox-sqlite-crash-safe`)
 //! Each attempt is a **two-phase** durable write around the network call:
@@ -22,10 +22,7 @@
 //! A crash anywhere in the dispatch→resolve window leaves a durable `in_flight`
 //! row. On restart [`Outbox::load`] reports that unresolved intent as
 //! [`AttemptOutcome::Unknown`]: the send *may* have reached the authority, so
-//! at-most-once forbids a blind retry, while a **deliberate** retry stays open (it
-//! reuses the same `sent_hash` and meets the authority's idempotency `409`). This is
-//! exactly the `Unknown`-then-recover path the M3 gate proved, now durable across a
-//! crash *mid-send*, not only across a timeout.
+//! the broker refuses a new dispatch just as it would after a timeout.
 //!
 //! Durability rests on SQLite `synchronous=FULL` + WAL: `begin_attempt`'s commit
 //! reaches the WAL before the adapter call, so the intent survives a **process
@@ -48,7 +45,7 @@ use std::fs;
 use std::path::Path;
 use std::sync::Mutex;
 
-use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
+use rusqlite::{params, Connection, OpenFlags, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 
 use crate::envelope::Provenance;
@@ -67,8 +64,7 @@ pub enum AttemptOutcome {
     },
     /// No *definitive* answer — the outcome is ambiguous (a socket timeout, an
     /// ambiguous proxy `5xx`, an unverifiable `409`, or a crash-recovered in-flight
-    /// intent). Recorded, but **not** a terminal success — a later deliberate submit
-    /// may retry. `code`/`detail` carry the *cause*, so an operator triaging a parked
+    /// intent). `code`/`detail` carry the *cause*, so an operator triaging a parked
     /// `Unknown` in the outbox can tell a socket timeout (`TIMEOUT`) from a proxy
     /// `5xx` (`HTTP_503`) from an unverifiable `409` (`HTTP_409`) from a crashed
     /// send (`CRASH_UNRESOLVED`) — the whole point of
@@ -112,9 +108,51 @@ pub struct OutboxEntry {
     pub effect_key: String,
     pub natural_key: String,
     pub attempts: Vec<Attempt>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolution: Option<Resolution>,
+}
+
+/// The workflow's conclusion from authority evidence, covering only attempts
+/// already made at the time of the check.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "through_attempt", rename_all = "snake_case")]
+pub enum Resolution {
+    ConfirmedAbsent(u32),
+    RecordedFiling(u32),
+}
+
+impl Resolution {
+    fn through_attempt(self) -> u32 {
+        match self {
+            Self::ConfirmedAbsent(attempt) | Self::RecordedFiling(attempt) => attempt,
+        }
+    }
 }
 
 impl OutboxEntry {
+    /// Whether this effect has an attempt that may have arrived without a
+    /// definitive answer. A later definitive failure cannot settle an earlier one.
+    pub fn pending_attempt(&self) -> Option<&Attempt> {
+        if self.terminal_success().is_some() {
+            return None;
+        }
+        let settled = self
+            .resolution
+            .map(Resolution::through_attempt)
+            .unwrap_or(0);
+        self.attempts.iter().rev().find(|attempt| {
+            attempt.attempt > settled
+                && match &attempt.outcome {
+                    AttemptOutcome::Unknown { .. } => true,
+                    AttemptOutcome::Failed { code, .. } => {
+                        self.service == crate::SVC_VERO_FILE_VAT_RETURN
+                            && vat_filing_outcome_may_be_accepted(code)
+                    }
+                    _ => false,
+                }
+        })
+    }
+
     /// The receipt of a terminal-success attempt, if the entry has one.
     pub fn terminal_success(&self) -> Option<&Attempt> {
         self.attempts
@@ -128,6 +166,11 @@ impl OutboxEntry {
     pub fn next_attempt_no(&self) -> u32 {
         self.attempts.iter().map(|a| a.attempt).max().unwrap_or(0) + 1
     }
+}
+
+/// Older Vero adapters labelled some receiptless responses as rejections.
+pub fn vat_filing_outcome_may_be_accepted(code: &str) -> bool {
+    code == "OUTCOME_UNKNOWN" || code.starts_with("MALFORMED") || code.starts_with("HTTP_2")
 }
 
 /// The SQLite-backed, crash-safe outbox rooted under `<home>/integration/outbox`.
@@ -196,12 +239,105 @@ impl Outbox {
                     REFERENCES outbox_entries(service, effect_key),
                 -- A resolved row has an outcome; an in-flight intent never does.
                 CHECK((status = 'resolved') = (outcome_json IS NOT NULL))
+             );
+             CREATE TABLE IF NOT EXISTS outbox_resolutions(
+                service     TEXT NOT NULL,
+                effect_key  TEXT NOT NULL,
+                through_attempt INTEGER NOT NULL,
+                absent      INTEGER NOT NULL CHECK(absent IN (0, 1)),
+                PRIMARY KEY(service, effect_key),
+                FOREIGN KEY(service, effect_key, through_attempt)
+                    REFERENCES outbox_attempts(service, effect_key, attempt)
              );",
         )
         .map_err(sql_err)?;
         Ok(Outbox {
             conn: Mutex::new(conn),
         })
+    }
+
+    /// Inspect an existing outbox without initializing one or changing its schema.
+    pub(crate) fn inspect(home: &Path) -> Result<Option<Self>, BrokerError> {
+        let path = home.join("integration/outbox/outbox.db");
+        match fs::metadata(&path) {
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(io_err(error)),
+        }
+        let flags = OpenFlags::SQLITE_OPEN_READ_ONLY;
+        let conn = if path
+            .with_file_name("outbox.db-wal")
+            .try_exists()
+            .map_err(io_err)?
+        {
+            // A crash can leave committed attempts in the WAL. Never use an
+            // immutable read in that case: it would miss those attempts.
+            Connection::open_with_flags(path, flags)
+        } else {
+            // For a quiescent single-user home SQLite need not create WAL/SHM
+            // sidecars just to inspect the checkpointed database. Submit never
+            // uses this inspection path; it checks again on its live connection.
+            let path = std::path::absolute(path).map_err(io_err)?;
+            let mut uri = reqwest::Url::from_file_path(path)
+                .map_err(|()| BrokerError::OutboxUnavailable("invalid outbox path".into()))?;
+            uri.query_pairs_mut().append_pair("immutable", "1");
+            Connection::open_with_flags(uri.as_str(), flags | OpenFlags::SQLITE_OPEN_URI)
+        }
+        .map_err(sql_err)?;
+        Ok(Some(Self {
+            conn: Mutex::new(conn),
+        }))
+    }
+
+    pub(crate) fn entries_for(
+        &self,
+        service: &str,
+        natural_key: &str,
+    ) -> Result<Vec<OutboxEntry>, BrokerError> {
+        let keys =
+            {
+                let conn = self.conn.lock().expect("outbox mutex");
+                let mut stmt = conn.prepare(
+                "SELECT effect_key FROM outbox_entries WHERE service = ?1 AND natural_key = ?2
+                 ORDER BY effect_key",
+            ).map_err(sql_err)?;
+                let rows = stmt
+                    .query_map(params![service, natural_key], |r| r.get::<_, String>(0))
+                    .map_err(sql_err)?;
+                rows.collect::<Result<Vec<_>, _>>().map_err(sql_err)?
+            };
+        keys.into_iter()
+            .map(|key| {
+                self.load(service, &key)?.ok_or_else(|| {
+                    BrokerError::OutboxUnavailable(format!("missing entry {service}/{key}"))
+                })
+            })
+            .collect()
+    }
+
+    pub(crate) fn record_resolution(
+        &self,
+        service: &str,
+        effect_key: &str,
+        resolution: Resolution,
+    ) -> Result<(), BrokerError> {
+        let conn = self.conn.lock().expect("outbox mutex");
+        conn.execute(
+            "INSERT INTO outbox_resolutions(service, effect_key, through_attempt, absent)
+             VALUES(?1, ?2, ?3, ?4)
+             ON CONFLICT(service, effect_key) DO UPDATE SET
+                 through_attempt = excluded.through_attempt, absent = excluded.absent
+             WHERE excluded.through_attempt > through_attempt
+                OR (excluded.through_attempt = through_attempt AND excluded.absent = 0)",
+            params![
+                service,
+                effect_key,
+                resolution.through_attempt(),
+                matches!(resolution, Resolution::ConfirmedAbsent(_))
+            ],
+        )
+        .map_err(sql_err)?;
+        Ok(())
     }
 
     /// Load the entry for `(service, effect_key)`, or `None` if none exists yet. An
@@ -295,11 +431,39 @@ impl Outbox {
                 provenance,
             });
         }
+        // Homes written by older binaries have no reconciliation records.
+        let has_resolutions: bool = conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name = 'outbox_resolutions')",
+                [],
+                |r| r.get(0),
+            )
+            .map_err(sql_err)?;
+        let resolution = if has_resolutions {
+            conn.query_row(
+                "SELECT through_attempt, absent FROM outbox_resolutions
+                 WHERE service = ?1 AND effect_key = ?2",
+                params![service, effect_key],
+                |r| {
+                    let attempt = r.get(0)?;
+                    Ok(if r.get(1)? {
+                        Resolution::ConfirmedAbsent(attempt)
+                    } else {
+                        Resolution::RecordedFiling(attempt)
+                    })
+                },
+            )
+            .optional()
+            .map_err(sql_err)?
+        } else {
+            None
+        };
         Ok(Some(OutboxEntry {
             service: service.to_string(),
             effect_key: effect_key.to_string(),
             natural_key,
             attempts,
+            resolution,
         }))
     }
 

@@ -23,9 +23,9 @@
 //!
 //! ## The M4 invariants at the Run level
 //! - A `pay`/`report` submit `Unknown` (timeout) parks **that employee's** effect in
-//!   `NeedsAttention` — no blind retry — while the other employees complete;
-//!   `handle_payment_failure(employee)` is the deliberate per-employee retry (the
-//!   outbox + the authority's `409` recovery make it safe).
+//!   `NeedsAttention` — the outbox refuses to resend it — while the other employees
+//!   complete; `handle_payment_failure(employee)` can re-drive a definitively
+//!   failed send.
 //! - **PII never enters the process store.** The run state persists only non-PII
 //!   (amounts, tulolaji, bound `sent_hash`es). The `pay`/`report` effects **re-read
 //!   the employee's PII through the Ledger** and rebuild the envelope, requiring its
@@ -502,9 +502,9 @@ impl ProcessEngine {
     }
 
     /// Deliberately re-drive a parked employee chain (`HandlePaymentFailure`): the
-    /// only retry, never automatic. Safe because the bank/Tulorekisteri submits are
-    /// idempotent (outbox + `409` recovery). Continues the employee from wherever it
-    /// parked, then runs the monthly report if the whole batch is now done.
+    /// bank or report effect must not have an unresolved outbox attempt; a human
+    /// asking to re-drive is not evidence that the earlier request did not arrive.
+    /// Continues the employee's chain and sends the monthly report if all are done.
     pub fn handle_payment_failure(
         &self,
         run_id: &str,
@@ -523,8 +523,8 @@ impl ProcessEngine {
         }
         // Recover any employee whose chain is not fully done — a Rejected effect
         // (Unknown/parked) OR an Executing/Planned one (a crash mid-chain). This is
-        // what makes a crash mid-batch recoverable per-employee; the re-drive is
-        // idempotent (outbox/409 + idempotent seal/YTD).
+        // what makes a crash mid-batch recoverable per employee. An uncertain send
+        // remains parked; a stored success replays without another request.
         let incomplete = [
             k_record(employee_id),
             k_pay(employee_id),
@@ -549,8 +549,8 @@ impl ProcessEngine {
     /// batch to the durable state: if the `ApproveRun` gate was lost after the batch
     /// was finalized, re-open it; if the batch was already approved, re-drive **every**
     /// employee whose chain is incomplete (Planned/Executing/Rejected) and then the
-    /// monthly report. Every step is idempotent (outbox/409 + idempotent seal/YTD), so
-    /// resume is safe to run repeatedly. Mirrors `close-period`/`file-vat` resume.
+    /// monthly report. Recorded successes are replayed; uncertain submits stay
+    /// parked. Resume is safe to run repeatedly.
     pub fn resume_run_payroll(
         &self,
         run_id: &str,
@@ -816,8 +816,8 @@ impl ProcessEngine {
     }
 
     /// The run-level monthly report: fire the työnantajan erillisilmoitus once every
-    /// employee is paid + reported. Idempotent (a re-drive after a parked
-    /// erillisilmoitus retries it).
+    /// employee is paid + reported. A re-drive can retry a definite rejection,
+    /// but an uncertain send stays parked.
     fn maybe_run_erillisilmoitus(
         &self,
         journal: &Journal,
@@ -867,7 +867,8 @@ impl ProcessEngine {
     }
 
     /// Map a Broker submit outcome to the effect's terminal event. `Unknown` →
-    /// Rejected(`OUTCOME_UNKNOWN`) (parked, retryable). Returns `true` on success.
+    /// Rejected(`OUTCOME_UNKNOWN`) (parked, reconcile before another send). Returns
+    /// `true` on success.
     fn record_submit_outcome(
         &self,
         journal: &Journal,

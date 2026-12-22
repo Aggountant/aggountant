@@ -185,14 +185,33 @@ impl FileVatState {
     /// every new dispatch, and the Ledger refuses a replacement of a filing that
     /// has already been replaced.
     fn filing_outbox_key(&self) -> String {
-        match self.replaces_filings() {
-            0 => format!("{EFFECT_SUBMIT_FILING}:{}", self.period),
-            n => format!(
-                "{EFFECT_SUBMIT_FILING}:{}:replaces-{n}:{}",
-                self.period,
+        let replaces = self.replaces_filings();
+        let prefix = filing_slot_key(&self.period, replaces);
+        if replaces == 0 {
+            prefix
+        } else {
+            format!(
+                "{prefix}{}",
                 self.filing_sent_hash.get(..16).unwrap_or_default()
-            ),
+            )
         }
+    }
+}
+
+fn is_filing_slot(effect_key: &str, period: &PeriodId, replaces: usize) -> bool {
+    let key = filing_slot_key(&period.to_string(), replaces);
+    if replaces == 0 {
+        effect_key == key
+    } else {
+        effect_key.starts_with(&key)
+    }
+}
+
+fn filing_slot_key(period: &str, replaces: usize) -> String {
+    if replaces == 0 {
+        format!("{EFFECT_SUBMIT_FILING}:{period}")
+    } else {
+        format!("{EFFECT_SUBMIT_FILING}:{period}:replaces-{replaces}:")
     }
 }
 
@@ -514,15 +533,37 @@ impl ProcessEngine {
         if let Some(reference) = remote_status_evidence_ref {
             validate_evidence_ref(reference)?;
         }
-        if self.period_has_unresolved_filing(period)? && remote_status_evidence_ref.is_none() {
+        let pending = self.pending_vat_submissions(period)?;
+        if remote_status_evidence_ref.is_none()
+            && (!pending.is_empty() || self.unresolved_filing(period, None)?.is_some())
+        {
             return Err(ProcessError::InvalidAnswer(
                 "OUTCOME_UNKNOWN: manual filing is refused until remote status resolution evidence is supplied".into(),
             ));
         }
         let ledger = Ledger::open(&self.home)?;
+        let filings = ledger.vat_filings(period)?;
+        // If a prior call wrote the fiscal record but stopped before settling
+        // the outbox, the same evidence finishes it without recording another
+        // return. Require both the exact manual evidence and the matching slot.
+        let repair = filings.last().and_then(|filing| {
+            let index = filings.len() - 1;
+            let manual = filing.manual.as_ref()?;
+            (replacement == (index != 0)
+                && remote_status_evidence_ref.is_some()
+                && manual.channel == channel
+                && manual.evidence_ref == evidence_ref
+                && manual.remote_status_evidence_ref.as_deref() == remote_status_evidence_ref
+                && pending
+                    .iter()
+                    .any(|entry| is_filing_slot(&entry.effect_key, period, index)))
+            .then_some(index)
+        });
+        let replaces = repair.unwrap_or(if replacement { filings.len() } else { 0 });
         const MANUAL_ACTOR: &str = "process:file-vat-manual";
-        let period_view = if replacement {
-            let replaces = ledger.vat_filings(period)?.len();
+        let period_view = if repair.is_some() {
+            ledger.period_view(period)?
+        } else if replacement {
             let authority =
                 ledger.acquire_replacement_authority(period, "manual-file-vat", replaces)?;
             ledger.replace_vat_filing(
@@ -546,6 +587,23 @@ impl ProcessEngine {
                 MANUAL_ACTOR,
             )?
         };
+        if !pending.is_empty() {
+            let broker = Broker::new(&self.home, Default::default(), Default::default());
+            for entry in pending
+                .into_iter()
+                .filter(|entry| is_filing_slot(&entry.effect_key, period, replaces))
+            {
+                if let Some(attempt) = entry.pending_attempt() {
+                    broker
+                        .record_resolution(
+                            SVC_VERO_FILE_VAT_RETURN,
+                            &entry.effect_key,
+                            aggountant_broker::outbox::Resolution::RecordedFiling(attempt.attempt),
+                        )
+                        .map_err(map_broker)?;
+                }
+            }
+        }
         let manual_filing = ledger.manual_vat_filing_evidence(period)?.ok_or_else(|| {
             ProcessError::Store("manual VAT filing evidence missing after commit".into())
         })?;
@@ -1087,7 +1145,9 @@ impl ProcessEngine {
         self.show(run_id)
     }
 
-    /// Deliberately re-drive a parked payment submit. Vero filing must use
+    /// Deliberately re-drive a definitively failed payment submit. The Broker
+    /// refuses an uncertain payment; check its outcome with the bank first.
+    /// Vero filing must use
     /// `reconcile_file_vat` and is never blindly re-submitted.
     pub fn retry_file_vat_submit(
         &self,
@@ -1282,6 +1342,9 @@ impl ProcessEngine {
         // First returns for the same period share an entry in this outbox.
         // A restored copy may not have the original's entry.
         let outbox_key = state.filing_outbox_key();
+        let entry = broker
+            .outbox_entry(SVC_VERO_FILE_VAT_RETURN, &outbox_key)
+            .map_err(map_broker)?;
         if f.effect(EFFECT_SUBMIT_FILING)
             .is_none_or(|effect| effect.status == EffectStatus::Planned)
         {
@@ -1302,12 +1365,9 @@ impl ProcessEngine {
             // the first. A Run re-filing after an earlier attempt was closed as not
             // filed can only send the same bytes; refuse here rather than leave the
             // effect executing behind a refused submit.
-            let earlier = broker
-                .outbox_entry(SVC_VERO_FILE_VAT_RETURN, &outbox_key)
-                .map_err(map_broker)?
-                .and_then(|entry| entry.attempts.first().map(|a| a.sent_hash.clone()));
+            let earlier = entry.as_ref().and_then(|entry| entry.attempts.first());
             let sent_hash = env.sent_hash().map_err(map_broker)?;
-            if earlier.is_some_and(|hash| hash != sent_hash) {
+            if earlier.is_some_and(|attempt| attempt.sent_hash != sent_hash) {
                 return Err(ProcessError::VatFilingUnresolved(format!(
                     "an earlier filing attempt for {period} sent a different FileVATReturn \
                      request, and aggountant can re-send a period only with the same request. \
@@ -1324,9 +1384,15 @@ impl ProcessEngine {
         if seam == Seam::CrashBeforeFilingDispatch {
             return Ok(());
         }
-        let outcome = broker
-            .submit(ACTOR, &outbox_key, &env)
-            .map_err(map_broker)?;
+        let outcome = if matches!(
+            entry.and_then(|entry| entry.resolution),
+            Some(aggountant_broker::outbox::Resolution::ConfirmedAbsent(_))
+        ) {
+            broker.submit_after_verified_absence(ACTOR, &outbox_key, &env)
+        } else {
+            broker.submit(ACTOR, &outbox_key, &env)
+        }
+        .map_err(map_broker)?;
         if seam == Seam::CrashAfterFilingDispatch {
             return Ok(());
         }
@@ -1523,9 +1589,17 @@ impl ProcessEngine {
             effect_key: EFFECT_SUBMIT_PAYMENT.to_string(),
         })?;
         let env = rebuild_payment_env(period, &state.payment_body);
-        let outcome = broker
-            .submit(ACTOR, &payment_outbox_key(period), &env)
-            .map_err(map_broker)?;
+        let outcome = match broker.submit(ACTOR, &payment_outbox_key(period), &env) {
+            Ok(outcome) => outcome,
+            Err(error @ aggountant_broker::BrokerError::DispatchBlocked(_)) => {
+                journal.append(EventPayload::EffectRejected {
+                    effect_key: EFFECT_SUBMIT_PAYMENT.to_string(),
+                    error_code: error.error_code().to_string(),
+                })?;
+                return Err(map_broker(error));
+            }
+            Err(error) => return Err(map_broker(error)),
+        };
         match outcome {
             RemoteOutcome::Delivered { receipt }
             | RemoteOutcome::RecoveredAlreadyProcessed { receipt } => {
@@ -2042,9 +2116,7 @@ fn hash_framed(hash: &mut Sha256, bytes: &[u8]) {
 /// possibly accepted as well, which only asks for remote-status evidence. Every
 /// other code is a rejection the authority stated. Both `file-vat status` and the
 /// `complete-manual` guard read a filing through this.
-pub(crate) fn filing_outcome_may_be_accepted(code: &str) -> bool {
-    code == "OUTCOME_UNKNOWN" || code.starts_with("MALFORMED") || code.starts_with("HTTP_2")
-}
+pub(crate) use aggountant_broker::outbox::vat_filing_outcome_may_be_accepted as filing_outcome_may_be_accepted;
 
 fn validate_evidence_ref(reference: &str) -> Result<(), ProcessError> {
     let valid = !reference.is_empty()
@@ -2183,11 +2255,15 @@ fn filed_vat_return_envelope(
     ))
 }
 
+fn filing_natural_key(period: &PeriodId) -> String {
+    format!("file:{period}")
+}
+
 fn rebuild_filing_env(period: &PeriodId, body: &serde_json::Value) -> Envelope {
     Envelope::new(
         SVC_VERO_FILE_VAT_RETURN,
         "FileVATReturn/v2",
-        format!("file:{period}"),
+        filing_natural_key(period),
         body.clone(),
     )
 }
@@ -2484,8 +2560,8 @@ fn map_domain(e: aggountant_domain::DomainError) -> ProcessError {
     }))
 }
 
-fn map_broker(e: aggountant_broker::BrokerError) -> ProcessError {
-    ProcessError::Store(format!("{}: {e}", e.error_code()))
+fn map_broker(e: BrokerError) -> ProcessError {
+    e.into()
 }
 
 fn map_adapter(e: aggountant_broker::AdapterError) -> ProcessError {

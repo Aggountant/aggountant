@@ -13,7 +13,7 @@
 //! - **retry** — [`RetryPolicy`] (retry *retryable transport* only; never a timeout).
 //! - **prov** — per-attempt [`Provenance`] (`sent_hash`, attempt no, semantics).
 //! - **assurance** — [`DeliverySemantics`] declared per adapter, recorded per send.
-//! - **idempotency** — outbox terminal-success replay; `Unknown` is *not* replayed.
+//! - **idempotency** — outbox terminal-success replay and a dispatch fence on unknown outcomes.
 //! - **redaction** — caller-declared [`RedactionPolicy`] the Broker enforces.
 //!
 //! ## The adapter-vs-Broker split (M3)
