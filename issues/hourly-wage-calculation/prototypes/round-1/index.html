@@ -1,0 +1,510 @@
+<!doctype html>
+<html lang="fi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Palkkalaskelma · kierros 1</title>
+<style>
+/* ---- The payslip: Pääkirja tokens (site/src/styles/ledger.css) ---- */
+:root {
+  color-scheme: light;
+  --paper: #f5f1e6; --card: #fffdf7; --ink: #1f2a33; --soft: #55606a;
+  --edge: #d8d0bb; --margin: #b4493c; --tint: #f3eee0;
+  --serif: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Charter, "Bitstream Charter", Cambria, Georgia, serif;
+  --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --paper: #161c21; --card: #1c242a; --ink: #e4ddcd; --soft: #a4aaa9;
+  --edge: #3d4a54; --margin: #d0705f; --tint: #232d34;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --paper: #161c21; --card: #1c242a; --ink: #e4ddcd; --soft: #a4aaa9;
+    --edge: #3d4a54; --margin: #d0705f; --tint: #232d34;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--paper); color: var(--ink); font: 16px/1.5 var(--serif); -webkit-text-size-adjust: 100%; }
+
+.sheet { position: relative; width: 210mm; max-width: 100%; min-height: 297mm; margin: 0 auto; padding: 14mm 16mm 12mm 22mm;
+  background: var(--card); border: 1px solid var(--edge); font-size: 15px; line-height: 1.45; }
+.sheet::before { content: ""; position: absolute; top: 0; bottom: 0; left: 14mm; border-left: 1.5px solid var(--margin); }
+.sheet :is(h1, h2, p, dl, dd, table) { margin: 0; }
+.sheet h1, .sheet h2 { font-weight: 400; }
+.sheet h2 { font-size: 19px; line-height: 1.25; padding-bottom: 4px; border-bottom: 1.5px solid var(--ink); }
+.sheet section { margin-top: 22px; }
+.soft { color: var(--soft); }
+.num { font-variant-numeric: tabular-nums lining-nums; white-space: nowrap; }
+.b { display: inline-block; }
+
+.sheet table { width: 100%; border-collapse: collapse; }
+.sheet th, .sheet td { text-align: left; font-weight: 400; vertical-align: baseline; padding: 5px 0; border-bottom: 1px dotted var(--edge); }
+.sheet thead th { font: 600 12.5px/1.3 var(--sans); color: var(--soft); vertical-align: bottom; border-bottom: 1px solid var(--ink); }
+.sheet .r { width: 1%; text-align: right; padding-left: 14px; font-variant-numeric: tabular-nums lining-nums; white-space: nowrap; }
+.sheet tr.sum :is(th, td) { font-weight: 700; border-bottom: 1px solid var(--ink); }
+.sheet tr.net :is(th, td) { font-weight: 700; font-size: 19px; border-bottom: 4px double var(--ink); padding: 8px 0 6px; }
+.sheet tr.net .r { padding-left: 14px; }
+.basis { display: block; color: var(--soft); font-size: 13.5px; }
+
+.head { display: flex; justify-content: space-between; align-items: baseline; gap: 20px; }
+.head .doc { font-size: 19px; }
+.notice { border: 1px solid var(--ink); padding: 9px 13px; margin-top: 18px; }
+.notice b { display: block; }
+
+.facts { display: grid; grid-template-columns: 1fr 1fr; gap: 0 28px; }
+.facts > div { display: grid; grid-template-columns: 8.6em 1fr; gap: 10px; padding: 4px 0; border-bottom: 1px dotted var(--edge); font-size: 14px; }
+.facts dt { color: var(--soft); }
+.sheet .foot { margin-top: 14px; font-size: 13.5px; color: var(--soft); }
+
+/* 1. Maksu */
+.pay { margin-top: 26px; }
+.pay h1 { font-size: 21px; }
+.pay .big { font-size: 68px; line-height: 1.1; letter-spacing: -.02em; }
+.why td p { font-size: 13.5px; color: var(--soft); max-width: 40em; }
+.why th { font-weight: 600; }
+.year { display: grid; grid-template-columns: repeat(5, auto); justify-content: space-between; gap: 6px 16px; padding-top: 8px; }
+.year dt { font-size: 13px; color: var(--soft); }
+.year dd { font-size: 16px; }
+
+/* 2. Laskelma */
+.form { margin-top: 14px; border-top: 1.5px solid var(--ink); }
+.ledger .no { width: 2em; color: var(--soft); font-variant-numeric: tabular-nums; }
+.ledger .f { color: var(--soft); font-size: 14px; padding-left: 14px; }
+.ledger .grp th { font-size: 17px; padding-top: 15px; border-bottom: 1px solid var(--ink); }
+.ledger tbody:first-of-type .grp th { padding-top: 9px; }
+.ledger .f2 { display: none; }
+.ledger .year-col { width: 7.6em; color: var(--soft); }
+.ledger tr:is(.sum, .net) .year-col { font-weight: 400; }
+.ledger tr.net .year-col { font-size: 15px; }
+
+/* 3. Tunnit */
+.lead { display: flex; justify-content: space-between; align-items: end; gap: 24px; margin-top: 20px; }
+.lead h1 { font-size: 34px; line-height: 1.15; }
+.lead .to { text-align: right; }
+.lead .to b { display: block; font-size: 34px; line-height: 1.15; font-weight: 400; }
+.cal { table-layout: fixed; margin-top: 12px !important; border: 1px solid var(--ink); }
+.sheet .cal th { text-align: center; padding: 4px 0; }
+.sheet .cal td { height: 43px; padding: 3px 5px; vertical-align: top; border: 1px solid var(--edge); font-size: 12px; line-height: 1.15; color: var(--soft); }
+.cal td .h { display: block; text-align: right; font-size: 18px; color: var(--ink); font-weight: 600; }
+.cal td .x { display: block; text-align: right; font-size: 11.5px; color: var(--ink); }
+.sheet .cal td.on { background: var(--tint); box-shadow: inset 0 0 0 1px var(--ink); }
+
+/* Phone: the sheet is the page */
+@media screen and (max-width: 640px) {
+  .sheet { width: 100%; min-height: 0; padding: 20px 16px 26px 24px; border-width: 1px 0; }
+  .sheet::before { left: 11px; }
+  .facts { grid-template-columns: 1fr; }
+  .pay .big { font-size: 56px; }
+  .year { grid-template-columns: 1fr; gap: 0; padding-top: 0; }
+  .year div { display: flex; justify-content: space-between; padding: 5px 0; border-bottom: 1px dotted var(--edge); }
+  .year dt { font-size: 15px; }
+  .ledger .f, .ledger thead .f, .ledger .no { display: none; }
+  .ledger .f2 { display: block; }
+  .ledger .year-col { width: 5.9em; font-size: 13.5px; }
+  .ledger tr.net .year-col { font-size: 13.5px; }
+  .sheet .r { padding-left: 8px; }
+  .lead { display: block; }
+  .lead h1 { font-size: 28px; }
+  .lead .to { text-align: left; margin-top: 8px; }
+  .lead .to b { font-size: 28px; }
+  .sheet .cal td { height: 48px; padding: 3px; }
+  .cal td .x { font-size: 11px; letter-spacing: -.02em; }
+  .who td, .who th { font-size: 14px; }
+}
+
+/* One A4 page, black on white, whatever the screen theme is */
+@page { size: A4; margin: 12mm 14mm 11mm 12mm; }
+@media print {
+  :root, :root[data-theme], :root:not([data-theme="light"]) {
+    color-scheme: light;
+    --paper: #fff; --card: #fff; --ink: #000; --soft: #333; --edge: #888; --margin: #000; --tint: #fff;
+  }
+  html, body { background: #fff; }
+  .sheet { width: auto; min-height: 0; margin: 0; padding: 0 1px 0 8mm; border: 0; font-size: 10.6pt; }
+  .sheet::before { left: 2mm; border-left-width: .75pt; }
+  .sheet { font-size: 9.6pt; line-height: 1.32; }
+  .sheet section { margin-top: 13px; }
+  .sheet h2 { font-size: 12pt; padding-bottom: 2px; }
+  .sheet :is(th, td) { padding-top: 2.5px; padding-bottom: 2.5px; }
+  .sheet tr.net :is(th, td) { font-size: 12.5pt; padding: 4px 0 3px; }
+  .sheet tr.net .r { padding-left: 14px; }
+  .sheet .ledger .grp th { font-size: 11pt; padding-top: 9px; }
+  .basis, .why td p, .sheet .foot, .year dt, .facts > div, .ledger .f { font-size: 8.6pt; }
+  .sheet .foot { margin-top: 8px; }
+  .facts > div { padding: 2px 0; }
+  .year { padding-top: 4px; }
+  .year dd { font-size: 10pt; }
+  .notice { margin-top: 11px; padding: 5px 10px; }
+  .pay { margin-top: 12px; }
+  .pay .big { font-size: 38pt; }
+  .lead { margin-top: 10px; }
+  .lead h1, .lead .to b { font-size: 20pt; }
+  .cal { margin-top: 7px !important; }
+  .sheet .cal th { padding: 1px 0; }
+  .sheet .cal td { height: 30px; padding: 1px 4px; font-size: 7.5pt; }
+  .cal td .h { font-size: 11pt; line-height: 1; margin-top: -8px; }
+  .cal td .x { font-size: 7.5pt; }
+  /* Maksu and Laskelma have room to spare; Tunnit needs the tight setting above. */
+  :is(.maksu, .laskelma).sheet { font-size: 10.2pt; line-height: 1.32; }
+  :is(.maksu, .laskelma) section { margin-top: 13px; }
+  .maksu .basis { display: inline; margin-left: 8px; }
+  :is(.maksu, .laskelma) :is(th, td) { padding-top: 2.8px; padding-bottom: 2.8px; }
+  :is(.maksu, .laskelma) :is(.basis, .why td p, .foot, .year dt, .facts > div, .f) { font-size: 9pt; }
+  .sheet tr, .notice, .facts > div { break-inside: avoid; }
+  .harness, .proto-picker { display: none !important; }
+}
+
+/* ---- Harness: not part of the payslip ---- */
+.harness { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; max-width: 210mm; margin: 0 auto; padding: 12px 0; font: 14px/1.3 var(--sans); }
+.harness label { display: flex; align-items: center; gap: 8px; }
+.harness :is(select, button) { font: inherit; min-height: 36px; max-width: 100%; padding: 6px 10px; color: var(--ink); background: var(--card); border: 1px solid var(--edge); border-radius: 0; }
+.harness :is(select, button):focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+#stage { padding-bottom: 96px; }
+@media screen and (max-width: 640px) {
+  .harness { padding: 10px 12px; }
+  .harness label:first-child { width: 100%; }
+  .harness label:first-child select { flex: 1; min-width: 0; }
+}
+@media print { #stage { padding: 0; } }
+
+/* ---- Picker (PICKER.md, verbatim) ---- */
+.proto-picker {
+  position: fixed;
+  bottom: 24px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 2147483647;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  border-radius: 999px;
+  background: rgba(10, 10, 10, 0.82);
+  -webkit-backdrop-filter: blur(12px) saturate(1.4);
+  backdrop-filter: blur(12px) saturate(1.4);
+  box-shadow:
+    0 0 0 1px rgba(255, 255, 255, 0.08) inset,
+    0 8px 24px rgba(0, 0, 0, 0.24),
+    0 2px 6px rgba(0, 0, 0, 0.12);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-size: 13px;
+  line-height: 1;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.proto-picker-highlight {
+  position: absolute;
+  top: 4px;
+  left: 0;
+  height: 28px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  will-change: transform;
+}
+
+/* The slide is enabled only after first paint (data-ready), so load doesn't animate. */
+.proto-picker[data-ready] .proto-picker-highlight {
+  transition:
+    transform 250ms cubic-bezier(0.23, 1, 0.32, 1),
+    width 250ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .proto-picker[data-ready] .proto-picker-highlight { transition: none; }
+}
+
+.proto-picker-item {
+  position: relative; /* sits above the highlight */
+  display: flex;
+  align-items: center;
+  height: 28px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.55);
+  font: inherit;
+  cursor: pointer;
+  transition: color 150ms ease-out;
+}
+
+.proto-picker-item:hover {
+  color: rgba(255, 255, 255, 0.85);
+}
+
+.proto-picker-item:active {
+  transform: scale(0.97);
+}
+
+.proto-picker-item:focus-visible {
+  outline: 2px solid rgba(255, 255, 255, 0.4);
+  outline-offset: 2px;
+}
+
+.proto-picker-item[data-active] {
+  color: #fff;
+}
+
+.proto-picker-divider {
+  width: 1px;
+  height: 16px;
+  margin: 0 4px;
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.proto-picker-replay {
+  padding: 0 10px;
+  font-size: 14px;
+}
+
+.proto-picker[data-position="top"] {
+  bottom: auto;
+  top: 24px;
+}
+</style>
+</head>
+<body>
+<div class="harness" role="group" aria-label="Prototyypin asetukset">
+  <label>Tilanne <select id="scenario"></select></label>
+  <label>Teema <select id="theme"><option value="">Laitteen mukaan</option><option value="light">Vaalea</option><option value="dark">Tumma</option></select></label>
+  <button type="button" id="print">Tulosta</button>
+</div>
+<main id="stage"></main>
+<nav class="proto-picker" aria-label="Prototype variants">
+  <span class="proto-picker-highlight" aria-hidden="true"></span>
+  <button class="proto-picker-item" data-active aria-current="true">Maksu</button>
+  <button class="proto-picker-item">Laskelma</button>
+  <button class="proto-picker-item">Tunnit</button>
+</nav>
+<script>
+/* Synthetic data. compute() stands in for the CLI: the templates below only
+   place figures and never calculate. Money is in cents, percentages in
+   hundredths of a percent. */
+const employer = { name: 'Esimerkki Oy', id: '1234567-1', address: 'Esimerkkikatu 1, 00000 Esimerkkilä', contact: 'palkat@esimerkki.example', pension: 'Eläkeyhtiö Esimerkki' };
+const aino = { name: 'Aino Mallikas', no: '1', started: '1.12.2026' };
+const veikko = { name: 'Veikko Malliranta', no: '2', started: '1.12.2026', ended: '29.1.2027' };
+const RATE = 2500;
+const base = h => ({ name: 'Tuntipalkka', hours: h, pct: null });
+const sunday = h => ({ name: 'Sunnuntaityön lisä', hours: h, pct: 10000 });
+const all = (days, h, extra) => days.map(d => ({ d, h, extra }));
+
+const cases = [
+  { label: 'Joulukuun palkka, 100 % lisä', person: aino, month: [2026, 12], period: '1.–31.12.2026', monthIn: 'joulukuussa 2026', paid: '8.1.2027',
+    lines: [base(20), sunday(20)], days: all([6, 13, 20, 27], 5, true), prior: [] },
+  { label: 'Sama ilman lisää', person: aino, month: [2026, 12], period: '1.–31.12.2026', monthIn: 'joulukuussa 2026', paid: '8.1.2027',
+    lines: [base(20)], days: all([2, 9, 16, 22], 5), prior: [] },
+  { label: 'Verokortin tuloraja ylittyy', person: aino, month: [2027, 11], period: '1.–30.11.2027', monthIn: 'marraskuussa 2027', paid: '8.12.2027',
+    lines: [base(20), sunday(20)], days: all([7, 14, 21, 28], 5, true),
+    prior: [100000, 175000, 212500, 190000, 225000, 175000, 270000, 290000, 285000, 272500, 265000] },
+  { label: 'Viimeinen palkka ja lomakorvaus', person: veikko, month: [2027, 1], period: '1.–29.1.2027', monthIn: 'tammikuussa 2027', paid: '29.1.2027',
+    lines: [base(15), sunday(15), { name: 'Lomakorvaus', holiday: { pct: 900, parts: [100000, 75000] } }], days: all([10, 17, 24], 5, true), prior: [100000] },
+  { label: 'Kesäkuun maksu, vuosi kertynyt', person: aino, month: [2027, 5], period: '1.–31.5.2027', monthIn: 'toukokuussa 2027', paid: '8.6.2027',
+    lines: [base(62), sunday(8)], days: [...all([3, 5, 11, 13, 17, 19, 21, 25, 27], 6), ...all([9, 23], 4, true)].sort((a, b) => a.d - b.d),
+    prior: [100000, 175000, 212500, 190000, 225000] },
+];
+const card = { basic: 1250, extra: 3500, ceiling: 2500000, valid: '1.1.–31.12.2027' };
+
+const part = (amount, pct) => Math.round(amount * pct / 10000);
+function deduct(gross, used) {
+  const under = Math.max(0, Math.min(gross, card.ceiling - used));
+  const tax = [{ pct: card.basic, base: under }, { pct: card.extra, base: gross - under }].filter(t => t.base > 0).map(t => ({ ...t, amount: part(t.base, t.pct) }));
+  const taxSum = tax.reduce((s, t) => s + t.amount, 0), tyel = part(gross, 730), tvm = part(gross, 74);
+  return { tax, taxSum, tyel, tvm, total: taxSum + tyel + tvm, net: gross - taxSum - tyel - tvm };
+}
+function compute(c) {
+  const lines = c.lines.map(l => ({ ...l, amount: l.holiday ? part(l.holiday.parts.reduce((a, b) => a + b, 0), l.holiday.pct) : l.pct ? part(l.hours * RATE, l.pct) : l.hours * RATE }));
+  const gross = lines.reduce((s, l) => s + l.amount, 0);
+  const ytd = { gross: 0, taxSum: 0, tyel: 0, tvm: 0, net: 0, count: c.prior.length + 1 };
+  const add = (g, d) => { ytd.gross += g; for (const k of ['taxSum', 'tyel', 'tvm', 'net']) ytd[k] += d[k]; };
+  c.prior.forEach(g => add(g, deduct(g, ytd.gross)));
+  const usedBefore = ytd.gross, d = deduct(gross, usedBefore);
+  add(gross, d);
+  const er = [
+    { name: 'Työnantajan sairausvakuutusmaksu', pct: 187, to: 'tax' },
+    { name: 'Työnantajan työeläkemaksu', pct: 1710, est: true, to: 'pension' },
+    { name: 'Työnantajan työttömyysvakuutusmaksu', pct: 26, est: true, to: 'fund' },
+    { name: 'Työtapaturmavakuutus', pct: 70, est: true, to: 'accident' },
+  ].map(e => ({ ...e, amount: part(gross, e.pct) }));
+  const erSum = er.reduce((s, e) => s + e.amount, 0);
+  return { ...c, lines, gross, ...d, ytd, usedBefore, left: Math.max(0, card.ceiling - ytd.gross), over: d.tax.some(t => t.pct === card.extra), er, erSum, cost: gross + erSum, hours: c.lines[0].hours };
+}
+
+/* ---- Formatting ---- */
+const NB = ' ';
+const eur = c => (c < 0 ? '−' : '') + String(Math.floor(Math.abs(c) / 100)).replace(/\B(?=(\d{3})+$)/g, NB) + ',' + String(Math.abs(c) % 100).padStart(2, '0');
+const minus = c => eur(-c);
+const pct = (p, min = 0) => { let s = (p / 100).toFixed(2); while (s.split('.')[1]?.length > min && s.endsWith('0')) s = s.slice(0, -1); return s.replace(/\.$/, '').replace('.', ',') + NB + '%'; };
+const n = s => `<span class="num">${s}</span>`;
+const formula = l => l.holiday
+  ? `${pct(l.holiday.pct)} × (${l.holiday.parts.map(eur).join(' + ')}${NB}€)`
+  : `${l.hours}${NB}t × ${eur(RATE)}${NB}€${l.pct ? ` × ${pct(l.pct)}` : ''}`;
+const holidayNote = c => `palkasta ajalta ${c.person.started}–${c.person.ended}`;
+const taxName = t => t.pct === card.extra ? 'lisäprosentti' : 'perusprosentti';
+
+/* ---- Parts every direction shares, so the facts are the same ---- */
+const notice = c => [
+  c.over ? `<div class="notice"><b>Verokorttisi tuloraja ylittyi tässä maksussa.</b> Ylittävästä osasta pidätetään lisäprosentti ${n(pct(card.extra))}, myös seuraavissa maksuissa. Jos prosentti on liian suuri, voit hakea uuden verokortin OmaVerosta ja antaa sen työnantajalle.</div>` : '',
+  c.person.ended ? `<div class="notice"><b>Tämä on viimeinen palkkasi.</b> Työsuhde päättyi ${n(c.person.ended)}. Mukana on lomakorvaus, koska et pitänyt lomaa työsuhteen aikana.</div>` : '',
+].join('');
+const fact = (k, v) => `<div><dt>${k}</dt><dd>${v}</dd></div>`;
+const parties = c => fact('Työnantaja', `${employer.name}, ${n(employer.id)}<br>${employer.address}`)
+  + fact('Työntekijä', `${c.person.name}<br>työntekijänumero ${c.person.no}`)
+  + fact('Palkkakausi', n(c.period)) + fact('Maksupäivä', n(c.paid));
+const restFacts = c => fact('Työsuhde', n(c.person.ended ? `${c.person.started}–${c.person.ended}` : `${c.person.started} alkaen`)) + fact('Eläkevakuutus', employer.pension)
+  + fact('Verokortti', `${n(pct(card.basic))}, tulorajan yli ${n(pct(card.extra))}<br>${n(card.valid)}`)
+  + fact('Tuloraja', `${n(eur(card.ceiling) + NB + '€')}<br>jäljellä ${n(eur(c.left) + NB + '€')}`);
+const foot = () => `<p class="foot">Vuosi luetaan maksupäivän mukaan. Säilytä laskelma: tarkista siitä palkkasi, verotuksesi ja työeläkeotteesi. Jos jokin ei täsmää, kysy: ${employer.contact}.</p>`;
+const yearList = c => `<dl class="year num">${[['Bruttopalkka', c.ytd.gross], ['Ennakonpidätys', c.ytd.taxSum], ['Työeläkemaksu', c.ytd.tyel], ['Työttömyysvak.maksu', c.ytd.tvm], ['Maksettu sinulle', c.ytd.net]].map(([k, v]) => `<div><dt>${k}</dt><dd>${eur(v)}${NB}€</dd></div>`).join('')}</dl>`;
+const yearTitle = c => `Vuonna 2027 yhteensä, ${c.ytd.count === 1 ? 'ensimmäinen maksu' : `${c.ytd.count} maksua`}`;
+
+/* ---- 1. Maksu: the answer first, deductions in words ---- */
+function maksu(c) {
+  const row = (name, amount, text) => `<tr><td><b>${name}</b><p>${text}</p></td><td class="r">${amount}</td></tr>`;
+  const tax = c.tax.length > 1
+    ? c.tax.map(t => `${n(pct(t.pct))} × ${n(eur(t.base) + NB + '€')} = ${n(eur(t.amount) + NB + '€')}`).join(' ja ') + '. Ensimmäinen osa mahtui tulorajaan, toinen ylitti sen.'
+    : `Verokorttisi ${taxName(c.tax[0])}, ${n(pct(c.tax[0].pct))} palkasta.`;
+  return `<article class="sheet maksu">
+  <div class="head"><span class="doc">${employer.name}</span><span class="doc">Palkkalaskelma</span></div>
+  <div class="pay"><h1>${c.person.name}, sinulle maksetaan ${n(c.paid)}</h1><p class="big num">${eur(c.net)}${NB}€</p><p>Työstä ajalta ${n(c.period)}. Palkka ${n(eur(c.gross) + NB + '€')}, vähennykset ${n(eur(c.total) + NB + '€')}.</p></div>
+  ${notice(c)}
+  <section><h2>Mistä palkka tulee</h2><table><tbody>
+    ${c.lines.map(l => `<tr><td>${l.name}<span class="basis">${formula(l)}${l.holiday ? ', ' + holidayNote(c) : ''}</span></td><td class="r">${eur(l.amount)}</td></tr>`).join('')}
+    <tr class="sum"><th scope="row">Palkka ennen vähennyksiä</th><td class="r">${eur(c.gross)}</td></tr></tbody></table></section>
+  <section><h2>Mitä palkasta vähennetään ja miksi</h2><table class="why"><tbody>
+    ${row('Ennakonpidätys', minus(c.taxSum), `Vero, jonka työnantaja maksaa puolestasi Verohallinnolle. ${tax} Sisältää sairausvakuutuksen sairaanhoito- ja päivärahamaksun.`)}
+    ${row('Työeläkemaksu', minus(c.tyel), `Sinun osuutesi työeläkevakuutuksesta, ${n(pct(730, 2))} palkasta. Työnantaja maksaa oman osuutensa päälle.`)}
+    ${row('Työttömyysvakuutusmaksu', minus(c.tvm), `Sinun osuutesi työttömyysturvan rahoituksesta, ${n(pct(74))} palkasta. Menee Työllisyysrahastolle.`)}
+    <tr class="net"><th scope="row">Sinulle maksetaan</th><td class="r">${eur(c.net)}${NB}€</td></tr></tbody></table></section>
+  <section><h2>${yearTitle(c)}</h2>${yearList(c)}</section>
+  <section><h2>Laskelman tiedot</h2><dl class="facts">${parties(c)}${restFacts(c)}</dl></section>
+  ${foot()}</article>`;
+}
+
+/* ---- 2. Laskelma: one ledger, formula and year beside every figure ---- */
+function laskelma(c) {
+  let i = 0;
+  const line = (name, f, amount, year = '') => `<tr><td class="no">${++i}</td><td>${name}<span class="basis f2">${f}</span></td><td class="f">${f}</td><td class="r">${amount}</td><td class="r year-col">${year}</td></tr>`;
+  const sum = (name, f, amount, year = '', cls = 'sum') => `<tr class="${cls}"><td class="no"></td><th scope="row">${name}</th><td class="f">${f}</td><td class="r">${amount}</td><td class="r year-col">${year}</td></tr>`;
+  const group = t => `<tr class="grp"><th class="no"></th><th colspan="4" scope="rowgroup">${t}</th></tr>`;
+  const of = (p, b, min) => `${n(pct(p, min))} × ${n(eur(b))}`;
+  const pay = c.lines.map(l => line(l.name, `${formula(l)}${l.holiday ? '<br>' + holidayNote(c) : ''}`, eur(l.amount))).join('');
+  const taxes = c.tax.map((t, k) => line(`Ennakonpidätys, ${taxName(t)}`, of(t.pct, t.base), minus(t.amount), k === c.tax.length - 1 ? minus(c.ytd.taxSum) : '')).join('');
+  return `<article class="sheet laskelma">
+  <div class="head"><h1 class="doc">Palkkalaskelma</h1><span class="num">${c.paid}</span></div>
+  <dl class="facts form">${parties(c)}</dl>
+  ${notice(c)}
+  <section><table class="ledger"><thead><tr><th class="no"></th><th scope="col">Erä</th><th scope="col" class="f">Laskentaperuste</th><th scope="col" class="r">Nyt, €</th><th scope="col" class="r year-col">Vuonna<br>2027, €</th></tr></thead>
+  <tbody>${group('Ansiot')}${pay}${sum('Bruttopalkka', '', eur(c.gross), eur(c.ytd.gross))}</tbody>
+  <tbody>${group('Vähennykset')}${taxes}${line('Työntekijän työeläkemaksu', of(730, c.gross, 2), minus(c.tyel), minus(c.ytd.tyel))}${line('Työntekijän työttömyysvakuutusmaksu', of(74, c.gross), minus(c.tvm), minus(c.ytd.tvm))}${sum('Vähennykset yhteensä', '', minus(c.total), minus(c.ytd.gross - c.ytd.net))}${sum('Maksetaan', '', eur(c.net), eur(c.ytd.net), 'net')}</tbody>
+  <tbody>${group('Työnantaja maksaa palkan lisäksi')}${c.er.map(e => line(e.name + (e.est ? ' (arvio)' : ''), of(e.pct, c.gross, 2), eur(e.amount))).join('')}${sum('Kustannus työnantajalle (arvio)', '', eur(c.cost))}</tbody></table></section>
+  <p class="foot">Ennakonpidätys sisältää sairausvakuutuksen sairaanhoito- ja päivärahamaksun. Työnantajan maksut eivät vähennä palkkaasi. Arviot tarkentuvat vakuutuslaskuilla.</p>
+  <section><dl class="facts form">${restFacts(c)}</dl></section>
+  ${foot()}</article>`;
+}
+
+/* ---- 3. Tunnit: the month first, then who receives the money ---- */
+function calendar(c) {
+  const [y, m] = c.month, first = (new Date(Date.UTC(y, m - 1, 1)).getUTCDay() + 6) % 7, len = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  const cells = [...Array(first).fill(null), ...Array.from({ length: len }, (_, k) => k + 1)];
+  while (cells.length % 7) cells.push(null);
+  const cell = d => { const w = c.days.find(x => x.d === d); return d === null ? '<td></td>' : `<td${w ? ' class="on"' : ''}>${d}.${w ? `<span class="h">${w.h}${NB}t</span>${w.extra ? '<span class="x">+100' + NB + '%</span>' : ''}` : ''}</td>`; };
+  let rows = ''; for (let k = 0; k < cells.length; k += 7) rows += `<tr>${cells.slice(k, k + 7).map(cell).join('')}</tr>`;
+  return `<table class="cal num" aria-label="Työtunnit päivittäin"><thead><tr>${['ma', 'ti', 'ke', 'to', 'pe', 'la', 'su'].map(d => `<th scope="col">${d}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table>`;
+}
+function tunnit(c) {
+  const er = k => c.er.find(e => e.to === k).amount;
+  const who = (name, f, own, theirs) => `<tr><td>${name}<span class="basis">${f}</span></td><td class="r">${own === null ? '' : eur(own)}</td><td class="r">${theirs === null ? '' : eur(theirs)}</td></tr>`;
+  const tax = c.tax.map(t => `${n(pct(t.pct))} × ${n(eur(t.base))}`).join(' + ');
+  return `<article class="sheet tunnit">
+  <div class="head"><span class="doc">${employer.name}</span><span class="doc">Palkkalaskelma</span></div>
+  <div class="lead"><h1>Teit ${c.hours} tuntia<br>${c.monthIn}</h1><p class="to">${c.person.name}, sinulle maksetaan ${n(c.paid)}<b class="num">${eur(c.net)}${NB}€</b></p></div>
+  ${calendar(c)}
+  ${notice(c)}
+  <section><h2>Tunneista palkaksi</h2><table><tbody>${c.lines.map(l => `<tr><td>${l.name} <span class="soft b">${formula(l)}</span>${l.holiday ? `<span class="basis">${holidayNote(c)}</span>` : ''}</td><td class="r">${eur(l.amount)}</td></tr>`).join('')}
+  <tr class="sum"><th scope="row">Bruttopalkka</th><td class="r">${eur(c.gross)}</td></tr></tbody></table></section>
+  <section><h2>Kenelle raha menee</h2><table class="who"><thead><tr><th scope="col">Saaja</th><th scope="col" class="r">Palkastasi, €</th><th scope="col" class="r">Työnantaja<br>lisäksi, €</th></tr></thead><tbody>
+  ${who('Verohallinto', `ennakonpidätys ${tax}; sisältää sairausvakuutusmaksusi`, c.taxSum, er('tax'))}
+  ${who(employer.pension, `työeläkemaksu ${n(pct(730, 2))}`, c.tyel, er('pension'))}
+  ${who('Työllisyysrahasto', `työttömyysvakuutusmaksu ${n(pct(74))}`, c.tvm, er('fund'))}
+  ${who('Tapaturmavakuutus', 'työnantaja maksaa kokonaan', null, er('accident'))}
+  <tr class="net"><th scope="row">Sinulle</th><td class="r">${eur(c.net)}</td><td class="r"></td></tr></tbody></table>
+  <p class="foot" style="margin-top:6px">Työnantajan vakuutusmaksut ovat arvioita. Ne eivät vähennä palkkaasi.</p></section>
+  <section><h2>${yearTitle(c)}</h2>${yearList(c)}</section>
+  <section><dl class="facts">${parties(c)}${restFacts(c)}</dl></section>
+  ${foot()}</article>`;
+}
+
+/* ---- Harness ---- */
+const params = new URLSearchParams(location.search);
+const scenario = document.getElementById('scenario'), theme = document.getElementById('theme');
+cases.forEach((c, i) => scenario.add(new Option(`${i + 1}. ${c.label}`, i)));
+scenario.selectedIndex = Math.min(cases.length, Math.max(1, parseInt(params.get('s'), 10) || 1)) - 1;
+theme.value = ['light', 'dark'].includes(params.get('theme')) ? params.get('theme') : '';
+const applyTheme = () => { theme.value ? document.documentElement.dataset.theme = theme.value : delete document.documentElement.dataset.theme; };
+const keep = (k, v) => { const u = new URL(location); v ? u.searchParams.set(k, v) : u.searchParams.delete(k); history.replaceState(null, '', u); };
+applyTheme();
+scenario.addEventListener('change', () => { keep('s', scenario.selectedIndex + 1); mount(current); });
+theme.addEventListener('change', () => { keep('theme', theme.value); applyTheme(); });
+document.getElementById('print').addEventListener('click', () => window.print());
+const variants = [maksu, laskelma, tunnit].map(render => () => render(compute(cases[scenario.selectedIndex])));
+
+/* ---- Picker wiring (PICKER.md, verbatim) ---- */
+// `variants` is an array of render functions, one per variant, in picker order.
+const stage = document.getElementById('stage');
+const picker = document.querySelector('.proto-picker');
+const highlight = picker.querySelector('.proto-picker-highlight');
+const items = [...picker.querySelectorAll('.proto-picker-item:not(.proto-picker-replay)')];
+const replay = picker.querySelector('.proto-picker-replay');
+let current = 0;
+
+function moveHighlight() {
+  const el = items[current];
+  highlight.style.width = el.offsetWidth + 'px';
+  highlight.style.transform = `translateX(${el.offsetLeft}px)`;
+}
+
+function mount(i) {
+  stage.innerHTML = '';
+  // Clear first, render next frame, so entrance animations re-run.
+  requestAnimationFrame(() => { stage.innerHTML = variants[i](); });
+}
+
+function setActive(i) {
+  if (i < 0 || i >= variants.length) return;
+  current = i;
+  items.forEach((el, j) => {
+    el.toggleAttribute('data-active', j === i);
+    if (j === i) el.setAttribute('aria-current', 'true');
+    else el.removeAttribute('aria-current');
+  });
+  moveHighlight();
+  const url = new URL(location);
+  url.searchParams.set('v', i + 1);
+  history.replaceState(null, '', url);
+  mount(i);
+}
+
+items.forEach((el, i) => el.addEventListener('click', () => setActive(i)));
+replay?.addEventListener('click', () => mount(current));
+window.addEventListener('resize', moveHighlight);
+
+document.addEventListener('keydown', (e) => {
+  if (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || e.target.isContentEditable) return;
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  const num = parseInt(e.key, 10);
+  if (num >= 1 && num <= variants.length) setActive(num - 1);
+  else if (e.key === 'ArrowRight') setActive((current + 1) % variants.length);
+  else if (e.key === 'ArrowLeft') setActive((current - 1 + variants.length) % variants.length);
+  else if (e.key === 'r' || e.key === 'R') mount(current);
+});
+
+setActive((parseInt(new URLSearchParams(location.search).get('v'), 10) || 1) - 1);
+// Enable the slide only after first paint, so load doesn't animate.
+requestAnimationFrame(() => requestAnimationFrame(() => picker.setAttribute('data-ready', '')));
+</script>
+</body>
+</html>
