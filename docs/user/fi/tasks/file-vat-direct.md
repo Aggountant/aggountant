@@ -132,8 +132,31 @@ ajon tilassa `not_filed` ja syyn koodin hylätyn `reconcile`-efektin kentässä
 eivät täsmää. Tilassa `not_filed` oleva ajo on päättynyt eikä estä uutta.
 Ohjelma ei yritä uudelleen. Kun syy on korjattu, agentti aloittaa uuden ajon.
 
-Ajo odottaa hyväksyntää `ApproveFiling`; hylkäys on `--answer reject`. Kun
-ilmoitus on annettu, ajo on tilassa `completed`. Kun veroa on maksettavaa,
+Ohjelma lukee kauden tilan Verohallinnolta uudelleen hyväksynnän jälkeen,
+ennen lähetystä. Korvaavan ilmoituksen voi lähettää vain, jos sekä kauden
+tila että voimassa oleva ilmoitus vastaavat yhä esikatselua. Jos jompikumpi
+on muuttunut, hylkää ajo valinnalla `--answer reject` ja tarkista tilanne
+OmaVerosta. Ota käsittelyviive huomioon ja selvitä aiempien lähetysten tulos
+ennen uutta esikatselua. Tee uusi esikatselu vain, jos korvaava ilmoitus
+vielä tarvitaan. Jos kauden tila kertoo, että ensimmäinen ilmoitus on jo annettu, hylkää ajo
+ja tarkista tilanne OmaVerosta.
+
+Jos luku epäonnistuu, mitään ei lähetetä. `run show`, `run list` ja
+`run resume` näyttävät tilan `needs_attention` ja kentässä `next_command`
+komennon, jolla saman ajon voi hyväksyä uudelleen tai hylätä. Sama pätee
+keskeytyksen jälkeen, jos hyväksyntä kirjattiin mutta `submit-filing` on yhä
+tilassa `planned`. `run resume` ei lähetä ilmoitusta. Jos esikatselu on yhä
+ajan tasalla, käytä `approve-filing`-komentoa uudelleen samalla
+ajotunnuksella. Jos et halua jatkaa, hylkää ajo.
+
+Tarkistus ei takaa, ettei ilmoitusta voi lähettää kahdesti. Verohallinnon
+käsittely vie aikaa: ilmoitus näkyy OmaVerossa yleensä noin puolen
+vuorokauden kuluttua. Rajapinnan tilapalvelun viivettä ei ole testattu.
+Jos alkuperäisestä kirjanpitokodista on voitu lähettää ilmoitus, älä hyväksy
+sitä palautetussa kopiossa. Tarkista ensin OmaVero, ota käsittelyviive
+huomioon äläkä lähetä, jos lopputulos on vielä epäselvä.
+
+Kun ilmoitus on annettu, ajo on tilassa `completed`. Kun veroa on maksettavaa,
 `submit-payment`-efekti on `skipped` ja sen kentässä `payment` ovat `state`
 `left_to_user`, `amount`, `payee_iban`, `reference` ja `due_date`: käyttäjä maksaa veron,
 eikä mikään väitä sitä maksetuksi. Ajo, jonka aiempi versio jätti odottamaan

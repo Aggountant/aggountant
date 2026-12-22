@@ -35,11 +35,13 @@ pub enum ProcessError {
     /// bind to figures the ledger itself can reproduce, not unverified input.
     #[error("VAT_FIGURES_MISMATCH: {0}")]
     VatFiguresMismatch(String),
-    /// `file-vat status` could not read the authority's view of a filed return
-    /// (network, credential, readiness or response failure). This never means
-    /// "not filed": the stored receipt still proves the filing.
+    /// A VAT status read failed (network, credential, readiness or response failure).
+    /// This does not tell us whether the authority already has a return.
     #[error("VAT_STATUS_UNKNOWN: {0}")]
     VatStatusUnknown(String),
+    /// The pre-dispatch status read refused the approved proposal; it was not sent.
+    #[error("VAT_FILING_NOT_FILEABLE: {0}")]
+    VatFilingNotFileable(String),
     /// A VAT return for the period may already have been accepted (an earlier
     /// filing's outcome is unknown, or its dispatch was interrupted), so nothing may
     /// send it again until the Tax Administration has answered.
@@ -150,6 +152,7 @@ impl ProcessError {
             ProcessError::JournalCorrupt(_) => "JOURNAL_CORRUPT",
             ProcessError::VatFiguresMismatch(_) => "VAT_FIGURES_MISMATCH",
             ProcessError::VatStatusUnknown(_) => "VAT_STATUS_UNKNOWN",
+            ProcessError::VatFilingNotFileable(_) => "VAT_FILING_NOT_FILEABLE",
             ProcessError::VatFilingUnresolved(_) => "VAT_FILING_UNRESOLVED",
             ProcessError::VatPaymentRouteUnavailable(_) => "VAT_PAYMENT_ROUTE_UNAVAILABLE",
             ProcessError::VatAccountsUnreconciled(_) => "VAT_ACCOUNTS_UNRECONCILED",

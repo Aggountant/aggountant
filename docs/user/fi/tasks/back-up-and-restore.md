@@ -82,10 +82,18 @@ selvitetty ja [ennen jokaista päivitystä](upgrade.md).
    (esimerkiksi OmaVero tai Tulorekisteri) avulla. Tee näin, vaikka
    palautettu ajo odottaisi yhä hyväksyntää. Älä hyväksy lähetystä vain siksi,
    että kopiossa hyväksyntä vielä puuttuu. `file-vat status` voi näyttää
-   vanhassa kopiossa `not_filed` kysymättä asiaa viranomaiselta. Älä lähetä
-   tarkistukseksi äläkä päättele ilmoituksen puuttuvan vain siksi, ettei se
-   vielä näy palvelussa. Jos ilmoitus on vastaanotettu tai tulos jää
-   epäselväksi, älä lähetä sitä uudelleen.
+   vanhassa kopiossa `not_filed` kysymättä asiaa viranomaiselta.
+
+   Suora ALV-ilmoitus tarkistaa kauden tilan uudelleen ennen lähetystä. Jos
+   ensimmäinen ilmoitus jo näkyy, ohjelma ei lähetä sitä uudelleen. Korvaavan
+   ilmoituksen yhteydessä kauden tilan ja voimassa olevan ilmoituksen on
+   vastattava esikatselua. Tarkistus ei takaa, ettei ilmoitusta
+   voi lähettää kahdesti: käsittely vie aikaa, ja ilmoitus näkyy OmaVerossa
+   yleensä noin puolen vuorokauden kuluttua. Rajapinnan tilapalvelun viivettä
+   ei ole testattu. Jos alkuperäisestä kirjanpitokodista on voitu lähettää
+   ilmoitus, älä hyväksy sitä palautetussa kopiossa. Tarkista ensin OmaVero
+   ja ota käsittelyviive huomioon. Älä lähetä tarkistukseksi. Jos ilmoitus
+   on vastaanotettu tai lopputulos on vielä epäselvä, älä lähetä uudelleen.
 
    Palauta uusin ehjä kopio, jossa lähetyksen tiedot ovat mukana, jos sellainen
    on. Muuten aggountant ei voi palauttaa lähetyksen tietoja vanhasta
