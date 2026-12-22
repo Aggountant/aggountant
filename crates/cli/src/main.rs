@@ -3336,24 +3336,10 @@ fn human_line(command: &Command, value: &Value) -> String {
                 None => line,
             }
         }
-        Command::RunPayroll { .. } => {
-            let mut line = format!(
-                "run-payroll {} — {} [{}]",
-                value["run_id"], value["status"], value["period"]
-            );
-            for effect in value["effects"].as_array().into_iter().flatten() {
-                if let Some(code) = effect["error_code"].as_str() {
-                    line.push_str(&format!(
-                        "\n{}: {code}",
-                        effect["key"].as_str().unwrap_or("effect")
-                    ));
-                    if let Some(hint) = explain::hint(code) {
-                        line.push_str(&format!(" — {hint}"));
-                    }
-                }
-            }
-            line
-        }
+        Command::RunPayroll { .. } => format!(
+            "run-payroll {} — {} [{}]",
+            value["run_id"], value["status"], value["period"]
+        ),
         Command::CaptureReceipt { cmd } => match cmd {
             CaptureReceiptCmd::Record { dry_run: true, .. } => {
                 let mut out = format!(

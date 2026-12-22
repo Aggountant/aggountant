@@ -54,7 +54,11 @@ pub(crate) enum EmployeeCmd {
         #[arg(long)]
         discard: bool,
     },
-    /// Open the private form in a person's terminal (not an agent command).
+    /// Open the payee form on the alternate screen.
+    ///
+    /// Run directly rather than capturing output, to keep HETU and IBAN out
+    /// of agent conversations by accident. The register is not encrypted.
+    /// Esc or Ctrl-C keeps valid draft changes, not entered HETU or IBAN.
     Edit {
         id: Option<String>,
         /// Form language (otherwise selected from the locale).
@@ -62,6 +66,9 @@ pub(crate) enum EmployeeCmd {
         lang: Option<Language>,
     },
     /// Show a masked employee record or draft. --tax-year includes derived YTD gross.
+    ///
+    /// Use --reveal directly rather than capturing output, to keep HETU and
+    /// IBAN out of agent conversations by accident. The register is not encrypted.
     Show {
         #[arg(required_unless_present = "employee", conflicts_with = "employee")]
         id: Option<String>,
@@ -70,11 +77,12 @@ pub(crate) enum EmployeeCmd {
         employee: Option<String>,
         #[arg(long)]
         tax_year: Option<i32>,
-        /// Temporarily show HETU and IBAN on a person's alternate screen.
+        /// Temporarily show HETU and IBAN on the alternate screen (no --json or redirection).
         #[arg(long)]
         reveal: bool,
     },
-    /// List registered ids and draft ids. An id may be a name.
+    /// List registered and draft ids, masking ids that contain a valid HETU or IBAN.
+    /// To inspect a masked legacy id, open `employee edit` without an id.
     List,
 }
 
@@ -104,12 +112,12 @@ pub(crate) fn run(cmd: &EmployeeCmd, cli: &Cli) -> Result<Value, CliError> {
         EmployeeCmd::Edit { .. } => terminal_required(
             cli.json,
             "EDIT_NEEDS_TERMINAL",
-            "employee edit needs terminal stdin and stdout and does not accept --json. Prepare an employee draft and hand the edit command to the person; do not ask for HETU or IBAN in chat.",
+            "employee edit needs terminal stdin and stdout and does not accept --json. To keep HETU and IBAN out of chat and command output, prepare a draft and give the person the edit command to run directly.",
         )?,
         EmployeeCmd::Show { reveal: true, .. } => terminal_required(
             cli.json,
             "REVEAL_NEEDS_TERMINAL",
-            "employee show --reveal needs terminal stdin and stdout and does not accept --json",
+            "employee show --reveal needs terminal stdin and stdout and does not accept --json. Run it directly rather than capturing its output.",
         )?,
         _ => {}
     }
@@ -126,25 +134,28 @@ pub(crate) fn run(cmd: &EmployeeCmd, cli: &Cli) -> Result<Value, CliError> {
     match cmd {
         EmployeeCmd::Add => {
             let state: EmployeeState = sensitive_stdin("employee record")?;
-            if draft::sensitive_text(&state.employee_id) {
-                return Err(CliError::user(
-                    "INVALID_EMPLOYEE_ID",
-                    "an employee id must not contain a HETU, IBAN or control character",
-                ));
+            if let Err(invalid) = draft::validate_id(&state.employee_id) {
+                if lookup(&ledger, &state.employee_id)?.is_none() {
+                    return Err(invalid);
+                }
             }
             ledger.upsert_employee(&state)?;
-            Ok(json!({ "employee_id": safe_id_output(&state.employee_id), "stored": true }))
+            Ok(json!({ "employee_id": id_output(&state.employee_id), "stored": true }))
         }
         EmployeeCmd::Draft { id, discard } => {
-            draft::validate_id(id)?;
+            let record = lookup(&ledger, id)?;
+            if record.is_none() {
+                draft::validate_id(id)?;
+            }
             if *discard {
-                return Ok(json!({"employee_id": id, "discarded": drafts.discard(id)?}));
+                return Ok(json!({"employee_id": id_output(id), "discarded": drafts.discard(id)?}));
             }
             let draft: Draft = sensitive_stdin("draft without HETU or IBAN")?;
             draft.validate()?;
-            let form = load_form(&ledger, id, Some(draft.clone()))?;
+            let form = form_with_record(&ledger, id, record, Some(draft.clone()))?;
+            form.check_draft_facts()?;
             drafts.write(id, &draft)?;
-            Ok(json!({"employee_id": id, "draft": draft_view(&draft, &form)}))
+            Ok(json!({"employee_id": id_output(id), "draft": draft_view(&draft, &form)}))
         }
         EmployeeCmd::Edit { id, lang } => {
             #[cfg(unix)]
@@ -173,8 +184,12 @@ pub(crate) fn run(cmd: &EmployeeCmd, cli: &Cli) -> Result<Value, CliError> {
                 .as_deref()
                 .or(employee.as_deref())
                 .expect("clap requires an id");
-            let draft = drafts.read(id)?;
             let record = lookup(&ledger, id)?;
+            let draft = if record.is_some() || draft::validate_id(id).is_ok() {
+                drafts.read(id)?
+            } else {
+                None
+            };
             let Some(mut out) = record.as_ref().map(masked).or_else(|| {
                 draft.as_ref().map(|_| {
                     json!({
@@ -217,10 +232,14 @@ pub(crate) fn run(cmd: &EmployeeCmd, cli: &Cli) -> Result<Value, CliError> {
             }
             Ok(out)
         }
-        EmployeeCmd::List => Ok(json!({
-            "employees": ledger.list_employees()?.iter().map(|id| safe_id_output(id)).collect::<Vec<_>>(),
-            "drafts": drafts.ids()?
-        })),
+        EmployeeCmd::List => {
+            let registered = ledger.list_employees()?;
+            let draft_ids = drafts.ids(&registered)?;
+            Ok(json!({
+                "employees": output_ids(&registered),
+                "drafts": output_ids(&draft_ids),
+            }))
+        }
     }
 }
 
@@ -270,10 +289,14 @@ fn load_form(ledger: &Ledger, id: &str, draft: Option<Draft>) -> Result<Form, Cl
 fn draft_view(draft: &Draft, form: &Form) -> Value {
     let mut value = json!(draft);
     value["missing"] = json!(form.missing());
-    value["next_command"] = json!(format!(
-        "aggountant employee edit -- '{}'",
-        form.id.replace('\'', "'\\''")
-    ));
+    value["next_command"] = json!(if draft::redact_id(&form.id) {
+        "aggountant employee edit".into()
+    } else {
+        format!(
+            "aggountant employee edit -- '{}'",
+            form.id.replace('\'', "'\\''")
+        )
+    });
     value
 }
 
@@ -310,7 +333,7 @@ fn masked(record: &EmployeeState) -> Value {
         .as_ref()
         .filter(|card| card.validate().is_ok());
     let mut value = json!({
-        "employee_id": safe_id_output(&record.employee_id),
+        "employee_id": id_output(&record.employee_id),
         "name": safe_id_output(&record.name),
         "hetu": mask_hetu(&record.hetu),
         "iban": record.iban.as_deref().map(mask_iban),
@@ -335,6 +358,18 @@ fn safe_id_output(value: &str) -> &str {
     }
 }
 
+fn id_output(id: &str) -> &str {
+    if draft::redact_id(id) {
+        "[redacted]"
+    } else {
+        id
+    }
+}
+
+fn output_ids(ids: &[String]) -> Vec<&str> {
+    ids.iter().map(|id| id_output(id)).collect()
+}
+
 #[cfg(unix)]
 fn exit_code(signal: Option<u8>) -> u8 {
     signal.map_or(0, |n| 128 + n)
@@ -350,12 +385,11 @@ fn edit(
 ) -> Result<Value, CliError> {
     use terminal::Completion;
 
-    if let Some(id) = id {
+    let mut options = ledger.list_employees()?;
+    if let Some(id) = id.filter(|id| !options.iter().any(|known| known == id)) {
         draft::validate_id(id)?;
     }
-    let mut options = ledger.list_employees()?;
-    options.extend(drafts.ids()?);
-    options.retain(|id| draft::validate_id(id).is_ok());
+    options.extend(drafts.ids(&options)?);
     options.sort();
     options.dedup();
     let outcome = terminal::edit(tty, id, &options, lang, |id| {
@@ -381,7 +415,7 @@ fn edit(
             out["line"] = json!(format!(
                 "{}: {} · {} · {}{}",
                 lang.text("Tallennettu", "Saved"),
-                id,
+                id_output(id),
                 out["hetu"].as_str().unwrap_or("–"),
                 out["iban"].as_str().unwrap_or("–"),
                 if clean {

@@ -61,8 +61,9 @@ report gives a health insurance contribution of €0.
    Choose *travel expenses only* if the payee receives no wages. In that case
    the IBAN and tax card can be blank. Check the details and the confirmer's
    name before you save. The form records the first relationship and part-owner
-   facts; use `claimant` for later changes. Ctrl-C leaves the register alone
-   and does not keep the entered identity code or IBAN in the draft.
+   facts; use `claimant` for later changes. Esc or Ctrl-C leaves the register
+   unchanged and keeps valid changes to the draft fields. The identity code
+   and IBAN you typed are not kept.
 
 <details>
 <summary>Commands the agent runs</summary>
@@ -81,9 +82,16 @@ aggountant employee list
 without a network connection.
 
 `aggountant employee show maija` masks the identity code and IBAN, including
-in JSON. `--reveal` works only in your own terminal, not through a pipe or in
-JSON mode. `employee add` still accepts JSON on stdin for automation. Payroll
-cannot proceed without an IBAN and tax card.
+in JSON. `--reveal` needs terminal input and output and does not accept
+`--json`. The same check on `employee edit` helps keep the values out of the
+agent's conversation and captured output by accident. It does not protect
+against a program running as you, and the register is not encrypted.
+
+`employee list` masks an old id if it contains a valid identity code or IBAN.
+To find that record yourself, run `employee edit` without an id on an
+unshared, unrecorded terminal; the picker displays the old id. Do not copy it
+into the agent conversation. `employee add` still accepts JSON on stdin for
+automation. Payroll cannot proceed without an IBAN and tax card.
 </details>
 
 ## Make a report

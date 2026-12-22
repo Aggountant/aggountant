@@ -404,7 +404,8 @@ pub(crate) const EMPLOYEE_ADD: &str = r#"INPUT (JSON on stdin)
   use employee edit. Personal data is kept only in the
   home's separate PII store (masterdata/pii.sqlite), which the home's
   .gitignore keeps out of git; it is not encrypted at rest in this version.
-  employee_id  stable id used by run-payroll and file-wage; never a HETU or IBAN.
+  employee_id  stable id used by run-payroll and file-wage. Use a short name
+               or identifier for new records, never a HETU or IBAN.
   name         the employee's name.
   hetu         Finnish personal identity code; checked when a payroll Run starts.
   iban         payment account; null or omitted if missing.
@@ -415,15 +416,15 @@ pub(crate) const EMPLOYEE_ADD: &str = r#"INPUT (JSON on stdin)
 
 Example JSON (input-shape demonstration only; fictional person):
 ```json
-{"employee_id":"employee-1","name":"Maija Meikäläinen","hetu":"131052-308T","iban":"FI2112345600000785","tax_card":{"withholding_pct":"20.00"}}
+{"employee_id":"employee-1","name":"Maija Meikäläinen","hetu":"070379-934E","iban":"FI8399999900054320","tax_card":{"withholding_pct":"20.00"}}
 ```
 Run it:
   aggountant --home ./accounting --json employee add < employee.json"#;
 
 pub(crate) const EMPLOYEE_DRAFT: &str = r#"INPUT (JSON on stdin)
   All fields are optional; unknown fields are refused. Never supply a HETU
-  or IBAN. The result gives the command for a person to finish the draft in
-  their own terminal. --discard deletes the draft and reads no input.
+  or IBAN. Give the returned edit command to the person to run directly,
+  without capturing the output. --discard deletes the draft and reads no input.
 
   name, confirmed_by    names (of the person and the facts' confirmer).
   paid                  wage or travel_only.

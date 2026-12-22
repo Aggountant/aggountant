@@ -29,8 +29,9 @@ so its rules are the ones whose violation produces silently wrong bookkeeping.
 - **Masterdata is split by data-protection class.** Reference data (chart of
   accounts, account kinds, content-hashed `chart_version`) is plaintext git,
   diffable and reviewable. Personal data (HETU, IBAN, tax cards, employee
-  identity) lives in a separate encrypted SQLite store so it stays erasable;
-  it never goes into git or the fiscal store. Artifacts are encrypted,
+  identity) lives in a separate, unencrypted SQLite store so it stays erasable;
+  it never goes into git or the fiscal store. Owner-only file permissions on
+  Unix do not keep out other programs running as the same user. Artifacts are encrypted,
   content-addressed files, not git and not SQLite blobs.
 - **Chart role metadata is frozen once a voucher is sealed against its
   `chart_version`.** A role change is a new chart edition; never reinterpret old

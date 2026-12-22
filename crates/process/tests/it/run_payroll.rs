@@ -373,6 +373,50 @@ fn payroll_parks_before_approval_if_tax_card_or_iban_is_missing() {
     }
 }
 
+#[test]
+fn a_payment_redrive_checks_the_account_again_after_recording_the_voucher() {
+    let home = tempfile::tempdir().unwrap();
+    let ledger = Ledger::init(home.path()).unwrap();
+    let id = "emp-20260101-001"; // a pre-form id that fails the new-id heuristic
+    let mut payee = employee(id);
+    payee.hetu = "070379-934E".into();
+    payee.iban = Some("FI8399999900054320".into());
+    ledger.upsert_employee(&payee).unwrap();
+    let engine = ProcessEngine::open(home.path());
+    let start = engine
+        .start_run_payroll(&intent(&[id]), &PolicySet::default())
+        .unwrap();
+    assert_eq!(start.status, RunStatus::AwaitingGate);
+    let first = broker_with(
+        home.path(),
+        vec![ok(400, json!({"error": "rejected"}))],
+        vec![],
+    );
+    let parked = engine
+        .answer_run_payroll(&start.run_id, "approve", &first)
+        .unwrap();
+    assert_eq!(
+        effect(&parked, &format!("record:{id}")),
+        EffectStatus::Succeeded
+    );
+    assert_eq!(
+        effect(&parked, &format!("pay:{id}")),
+        EffectStatus::Rejected
+    );
+
+    payee.iban = None;
+    ledger.upsert_employee(&payee).unwrap();
+    let broker = broker_with(home.path(), vec![], vec![]);
+    let stopped = engine
+        .handle_payment_failure(&start.run_id, id, &broker)
+        .unwrap();
+    let key = format!("pay:{id}");
+    let payment = stopped.effects.iter().find(|e| e.key == key).unwrap();
+    assert_eq!(payment.status, EffectStatus::Rejected);
+    assert_eq!(payment.error_code.as_deref(), Some("EMPLOYEE_IBAN_MISSING"));
+    assert_eq!(ledger.verify().unwrap().voucher_count, 1);
+}
+
 // --- PII isolation: no HETU/IBAN in the process store -----------------------
 
 #[test]

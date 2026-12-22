@@ -139,13 +139,14 @@ pub(crate) struct SqlitePiiStore {
 }
 
 impl SqlitePiiStore {
-    /// Open (creating if absent) the encrypted PII store. Unlike the fiscal DB, this
-    /// is created lazily on first `open` of a home — employees are added after
-    /// `init`, via `employee add`.
+    /// Open (creating if absent) the separate, unencrypted PII store.
     pub(crate) fn open(path: &Path) -> Result<Self, LedgerError> {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).map_err(|e| LedgerError::Store(e.to_string()))?;
         }
+        #[cfg(unix)]
+        restrict_permissions(path)
+            .map_err(|e| LedgerError::Store(format!("PII database permissions: {e}")))?;
         let mut conn = Connection::open(path)?;
         // Install the busy handler FIRST, before any lock-contending pragma (WAL
         // setup can contend), so concurrent opens wait rather than fail with an
@@ -220,6 +221,47 @@ impl SqlitePiiStore {
         tx.commit()?;
         Ok(())
     }
+}
+
+#[cfg(unix)]
+fn restrict_permissions(path: &Path) -> std::io::Result<()> {
+    use std::{
+        fs, io,
+        os::unix::fs::{OpenOptionsExt, PermissionsExt},
+    };
+
+    // Set the mode before SQLite can write any data. SQLite uses the main
+    // file's permissions for new WAL/SHM files; tighten old sidecars too.
+    // Do not open and close a second descriptor on an existing DB: POSIX
+    // would release any SQLite record locks this process holds on the inode.
+    match fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)
+    {
+        Ok(_) => (),
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => (),
+        Err(e) => return Err(e),
+    }
+    let private = |p: &Path| {
+        if fs::metadata(p)?.permissions().mode() & 0o777 == 0o600 {
+            Ok(())
+        } else {
+            fs::set_permissions(p, fs::Permissions::from_mode(0o600))
+        }
+    };
+    private(path)?;
+    for suffix in ["-wal", "-shm", "-journal"] {
+        let mut sidecar = path.as_os_str().to_os_string();
+        sidecar.push(suffix);
+        match private(Path::new(&sidecar)) {
+            Ok(()) => (),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => (),
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(())
 }
 
 fn write_employee(conn: &Connection, id: &str, sealed: &[u8]) -> Result<(), LedgerError> {
@@ -685,6 +727,46 @@ mod tests {
             }),
             payment: None,
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn create_and_reopen_use_owner_only_permissions() {
+        use std::{fs, os::unix::fs::PermissionsExt};
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("pii.sqlite");
+        let files = [
+            path.clone(),
+            dir.path().join("pii.sqlite-wal"),
+            dir.path().join("pii.sqlite-shm"),
+        ];
+        let check = || {
+            for file in &files {
+                assert_eq!(
+                    fs::metadata(file).unwrap().permissions().mode() & 0o777,
+                    0o600
+                );
+            }
+        };
+        let store = SqlitePiiStore::open(&path).unwrap();
+        store
+            .upsert(&EmployeeState {
+                hetu: "070379-934E".into(),
+                iban: None,
+                ..sample("owner-only")
+            })
+            .unwrap();
+        check();
+        for file in &files {
+            fs::set_permissions(file, fs::Permissions::from_mode(0o644)).unwrap();
+        }
+        let reopened = SqlitePiiStore::open(&path).unwrap();
+        check();
+        assert_eq!(
+            reopened.get("owner-only").unwrap().unwrap().hetu,
+            "070379-934E"
+        );
     }
 
     #[test]

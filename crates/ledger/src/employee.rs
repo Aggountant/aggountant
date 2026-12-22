@@ -20,7 +20,7 @@ use aggountant_model::Instant;
 
 use crate::{Ledger, LedgerError};
 
-/// One employee's master data (F7). Persisted only in the encrypted PII store.
+/// One employee's master data (F7). Persisted only in the unencrypted PII store.
 ///
 /// **Year-to-date gross earnings are deliberately NOT a field here.** They were once
 /// an embedded `ytd_gross: Money` scalar, but a scalar has no tax year (2027 payroll
@@ -34,9 +34,9 @@ use crate::{Ledger, LedgerError};
 #[serde(deny_unknown_fields)]
 pub struct EmployeeState {
     /// Stable identifier used as the run/effect key and the storage key. Do not
-    /// put a HETU or IBAN here; an id is not masked.
+    /// put a HETU or IBAN here; downstream operations use the id verbatim.
     pub employee_id: String,
-    /// Personal data — encrypted at rest, never in git.
+    /// Personal data — never in git.
     pub name: String,
     /// Finnish personal identity code (HETU) — PII. Validated on the Run's
     /// HETU-preflight, not here (a stored record may predate a rule change).
@@ -46,8 +46,8 @@ pub struct EmployeeState {
     /// Tax-card parameters the payslip is computed from (non-PII percentage).
     pub tax_card: Option<TaxCard>,
     /// A declaration made in the form, absent from older records. Keep legacy
-    /// complete records byte-shape compatible; old readers reject incomplete
-    /// records (null IBAN or tax card) and unknown declaration fields.
+    /// complete records byte-shape compatible; old readers reject every
+    /// form-saved record because `payment` is an unknown field.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub payment: Option<PaymentDeclaration>,
 }
