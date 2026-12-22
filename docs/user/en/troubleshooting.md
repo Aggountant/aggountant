@@ -17,8 +17,8 @@ Filing by hand or in an authority's web service does not require setting up
 direct filing to pass this check.
 
 Run the check while no other command is using the home. If SQLite journal files
-such as `-wal` are present, don't delete them. Close the other commands and
-try again. If the files remain, keep them and investigate recovery with a
+such as `-wal` are present, don't delete them. Wait for the other commands to
+finish, then try again. If the files remain, keep them and investigate recovery with a
 backup and a binary that matches the database. `doctor` does not write files,
 upgrade databases or contact authorities.
 
