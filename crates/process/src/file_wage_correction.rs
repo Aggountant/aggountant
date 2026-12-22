@@ -158,8 +158,8 @@ pub struct WageReportStatus {
     /// The valid report the register holds now. `None` when there is none
     /// (never accepted, or cancelled).
     pub current: Option<EmployerReportReceipt>,
-    /// The content of the report as last sent through aggountant. `false` in
-    /// `report_is_current` when a later e-service replacement changed it.
+    /// The latest locally proposed report. `report_is_current` is true only
+    /// when the current content is backed by acceptance of a local send.
     pub report: WageReport,
     pub report_is_current: bool,
     pub filings: Vec<WageFiling>,
@@ -313,7 +313,10 @@ impl ProcessEngine {
         // The content as last sent through aggountant, and whether an e-service
         // replacement has changed it since.
         let mut report = original.report;
-        let mut report_is_current = true;
+        let mut report_is_current = matches!(
+            &original_outcome,
+            EmployerRunOutcome::Accepted { receipt } if receipt.source == "api"
+        );
         for (filing, state) in &corrections {
             if matches!(filing.outcome, EmployerRunOutcome::Accepted { .. })
                 && filing.kind == WageFilingKind::Replacement
@@ -345,7 +348,10 @@ impl ProcessEngine {
         status.state = match (&original_outcome, &latest) {
             (EmployerRunOutcome::Pending, _) => WageReportState::Pending,
             (EmployerRunOutcome::Rejected { .. }, _) => WageReportState::Rejected,
-            (EmployerRunOutcome::OutcomeUnknown, _) => WageReportState::OutcomeUnknown,
+            (
+                EmployerRunOutcome::OutcomeUnknown | EmployerRunOutcome::ReportAlreadyOnFile { .. },
+                _,
+            ) => WageReportState::OutcomeUnknown,
             (EmployerRunOutcome::Accepted { .. }, _) if status.in_doubt().is_some() => {
                 WageReportState::CorrectionOutcomeUnknown
             }
@@ -424,7 +430,7 @@ impl ProcessEngine {
         let mut warnings = Vec::new();
         if !status.report_is_current {
             warnings.push(
-                "the report was last replaced in the e-service, so previous_report is not what the register holds now; compare with the e-service before approving".to_string(),
+                "previous_report is not verified against what the register holds now; compare with the e-service before approving".to_string(),
             );
         }
         if receipt.version.is_none() {

@@ -152,8 +152,10 @@ checksum of the preview you review into a private temporary file (made with
 and the agent deletes the file afterwards. Once Tulorekisteri has accepted
 the report, the output carries its receipt on the `submit-wage` effect, in
 `outcome.receipt.ir_delivery_id` and `outcome.receipt.ir_report_id`. If
-`outcome.state` is `outcome_unknown`, `outcome.next_command` names
-`file-wage reconcile`, which asks Tulorekisteri for the status.
+`outcome.state` is `outcome_unknown`, `outcome.next_command` may name
+`file-wage reconcile`, which asks Tulorekisteri for the status. If the answer
+says the report is already on file, see
+[The report is already in Tulorekisteri](../troubleshooting.md#the-report-is-already-in-tulorekisteri).
 
 `run show` shows the same receipt without a network connection.
 </details>

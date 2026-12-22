@@ -134,7 +134,12 @@ impl ProcessEngine {
             }
             EffectStatus::Rejected => {
                 let code = f.error_codes.get(&effect.key).cloned().unwrap_or_default();
-                if unknown(&code) {
+                if !vat && code == aggountant_broker::tulorekisteri::REPORT_ALREADY_ON_FILE {
+                    unsettled(
+                        None,
+                        aggountant_broker::tulorekisteri::COMPARE_REPORT_ON_FILE,
+                    )
+                } else if unknown(&code) {
                     unsettled(
                         Some(reconcile),
                         "sent without a definitive answer; it may have been received. Do not \

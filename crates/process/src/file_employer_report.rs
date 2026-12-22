@@ -25,7 +25,8 @@ use aggountant_broker::{
     tulorekisteri::{
         employer_envelope, ir_reference, parse_ir_reference, read_wage_profile, same_ir_reference,
         wage_profile_path, with_employer_report, write_wage_profile, EmployerReportProfile,
-        EmployerReportRequest, IR_REFERENCE_FORMS, SVC_EMPLOYER,
+        EmployerReportRequest, COMPARE_REPORT_ON_FILE, IR_REFERENCE_FORMS, REPORT_ALREADY_ON_FILE,
+        SVC_EMPLOYER,
     },
     tulorekisteri_xml::{payer_summary_record, record_hash},
     ytj::YtjLookup,
@@ -172,6 +173,11 @@ pub enum EmployerRunOutcome {
     Pending,
     /// Dispatch was journalled with no definitive answer. Never resent.
     OutcomeUnknown,
+    /// A matching payer reference exists, but the report's content is unverified.
+    ReportAlreadyOnFile {
+        error_code: &'static str,
+        message: &'static str,
+    },
     Rejected {
         error_code: String,
     },
@@ -223,11 +229,18 @@ pub struct EmployerMonthStatus {
     pub transcript: Option<TranscriptEvidence>,
 }
 
+impl EmployerRunOutcome {
+    fn is_unsettled(&self) -> bool {
+        matches!(
+            self,
+            Self::OutcomeUnknown | Self::ReportAlreadyOnFile { .. }
+        )
+    }
+}
+
 impl EmployerMonthStatus {
     fn in_doubt(&self) -> Option<&EmployerReportRun> {
-        self.runs
-            .iter()
-            .find(|r| r.outcome == EmployerRunOutcome::OutcomeUnknown)
+        self.runs.iter().find(|r| r.outcome.is_unsettled())
     }
     fn current_run(&self) -> Option<&EmployerReportRun> {
         self.runs
@@ -398,7 +411,7 @@ impl ProcessEngine {
     ) -> Result<EmployerMonthStatus, ProcessError> {
         let runs = self.employer_runs(month)?;
         let any = |p: fn(&EmployerRunOutcome) -> bool| runs.iter().any(|r| p(&r.outcome));
-        let state = if any(|o| *o == EmployerRunOutcome::OutcomeUnknown) {
+        let state = if any(EmployerRunOutcome::is_unsettled) {
             EmployerMonthState::OutcomeUnknown
         } else if any(|o| matches!(o, EmployerRunOutcome::Accepted { .. })) {
             EmployerMonthState::Accepted
@@ -444,7 +457,10 @@ impl ProcessEngine {
 
     /// Whether the month has a dispatched report without a definitive answer.
     pub fn employer_report_in_doubt(&self, month: ReportMonth) -> Result<bool, ProcessError> {
-        Ok(self.employer_report_status(month)?.in_doubt().is_some())
+        Ok(self
+            .employer_report_status(month)?
+            .in_doubt()
+            .is_some_and(|run| run.outcome == EmployerRunOutcome::OutcomeUnknown))
     }
 
     /// Build the report the inputs describe and check that the month allows it.
@@ -493,6 +509,9 @@ impl ProcessEngine {
 
         let status = self.employer_report_status(month)?;
         if let Some(run) = status.in_doubt() {
+            if let EmployerRunOutcome::ReportAlreadyOnFile { message, .. } = run.outcome {
+                return Err(refused(REPORT_ALREADY_ON_FILE, message));
+            }
             return Err(refused(
                 "EMPLOYER_REPORT_OUTCOME_UNKNOWN",
                 format!("{} was sent without a definitive answer; run `file-wage employer-report status --month {month}` and never send again before it is settled", run.run_id),
@@ -544,7 +563,13 @@ impl ProcessEngine {
                 )
             }
         };
-        let previous_report = current.and_then(|r| r.report.as_ref());
+        let previous_report = current.and_then(|r| match &r.outcome {
+            EmployerRunOutcome::Accepted { receipt } if receipt.source == "api" => {
+                r.report.as_ref()
+            }
+            // Manual references identify the report on file, not its contents.
+            _ => None,
+        });
         // The previous version's pension insurances: from the report aggountant
         // sent, or, for a report given outside aggountant, as the caller stated
         // them. Neither transcript 630 nor record 312 carries them, and the
@@ -773,7 +798,14 @@ impl ProcessEngine {
             &preview.delivery_id,
             &envelope,
         )?;
-        record_outcome(&journal, EFFECT, outcome, false)?;
+        record_new_report_send(
+            &journal,
+            EFFECT,
+            outcome,
+            broker,
+            SVC_EMPLOYER,
+            &preview.delivery_id,
+        )?;
         self.employer_report_status(preview.month)
     }
 
@@ -790,6 +822,9 @@ impl ProcessEngine {
         let Some(run) = status.in_doubt() else {
             return Ok(status);
         };
+        if matches!(run.outcome, EmployerRunOutcome::ReportAlreadyOnFile { .. }) {
+            return Ok(status);
+        }
         let run_id = run.run_id.clone();
         let _lease = self.acquire_lease(&run_id)?;
         let state = self.read_employer_state(&run_id)?;
@@ -807,6 +842,10 @@ impl ProcessEngine {
             .outbox_entry(SVC_EMPLOYER, &delivery_id)
             .map_err(store)?
         {
+            if has_duplicate_feedback(&entry) {
+                record_report_on_file(&journal, EFFECT)?;
+                return self.employer_report_status(month);
+            }
             if let Some(success) = entry.terminal_success() {
                 if let AttemptOutcome::Delivered { receipt }
                 | AttemptOutcome::RecoveredAlreadyProcessed { receipt } = &success.outcome
@@ -829,7 +868,7 @@ impl ProcessEngine {
             status_timestamp: Some(now),
         };
         let envelope = employer_envelope(&request, true).map_err(|e| store(e.to_string()))?;
-        match broker.fetch(&envelope) {
+        match broker.fetch_once(&envelope) {
             Ok(body) => {
                 let field = |k: &str| body.get(k).and_then(|v| v.as_str()).unwrap_or_default();
                 let version = body.get("version").and_then(|v| v.as_u64()).unwrap_or(0);
@@ -845,6 +884,9 @@ impl ProcessEngine {
                     ));
                 }
                 record_outcome(&journal, EFFECT, RemoteOutcome::Delivered { receipt }, true)?;
+            }
+            Err(BrokerError::Fetch { code, .. }) if code == REPORT_ALREADY_ON_FILE => {
+                record_report_on_file(&journal, EFFECT)?;
             }
             Err(BrokerError::Fetch { code, message }) if code == "TULOREKISTERI_REJECTED" => {
                 record_outcome(
@@ -1066,6 +1108,14 @@ pub(crate) fn classify(
                 };
             }
             EventPayload::EffectExecuting { .. } => outcome = EmployerRunOutcome::OutcomeUnknown,
+            EventPayload::EffectRejected { error_code, .. }
+                if error_code == REPORT_ALREADY_ON_FILE =>
+            {
+                outcome = EmployerRunOutcome::ReportAlreadyOnFile {
+                    error_code: REPORT_ALREADY_ON_FILE,
+                    message: COMPARE_REPORT_ON_FILE,
+                }
+            }
             EventPayload::EffectRejected { error_code, .. } if error_code == UNKNOWN_CODE => {
                 outcome = EmployerRunOutcome::OutcomeUnknown
             }
@@ -1078,6 +1128,44 @@ pub(crate) fn classify(
         }
     }
     outcome
+}
+
+/// Keep the attempted delivery fenced: a duplicate identifies a payer's
+/// reference, not the contents of the report on file or an accepted attempt.
+pub(crate) fn has_duplicate_feedback(entry: &aggountant_broker::OutboxEntry) -> bool {
+    entry.pending_attempt().is_some_and(|a| {
+        matches!(&a.outcome, AttemptOutcome::Unknown { code, .. } if code == REPORT_ALREADY_ON_FILE)
+    })
+}
+
+pub(crate) fn record_report_on_file(journal: &Journal, effect: &str) -> Result<(), ProcessError> {
+    journal.append(EventPayload::EffectRejected {
+        effect_key: effect.into(),
+        error_code: REPORT_ALREADY_ON_FILE.into(),
+    })?;
+    Ok(())
+}
+
+/// The broker retains the ambiguity cause in the outbox. Surface the one that
+/// requires e-service evidence instead of a status query in the Run too.
+pub(crate) fn record_new_report_send(
+    journal: &Journal,
+    effect: &str,
+    outcome: RemoteOutcome,
+    broker: &Broker,
+    service: &str,
+    delivery_id: &str,
+) -> Result<(), ProcessError> {
+    if matches!(outcome, RemoteOutcome::Unknown)
+        && broker
+            .outbox_entry(service, delivery_id)
+            .map_err(store)?
+            .as_ref()
+            .is_some_and(has_duplicate_feedback)
+    {
+        return record_report_on_file(journal, effect);
+    }
+    record_outcome(journal, effect, outcome, false)
 }
 
 /// Journal the answer to one Incomes Register send on effect `effect`.

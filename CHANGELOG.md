@@ -319,6 +319,11 @@ While the version is 0.x, a minor version bump may contain breaking changes.
   workplaces. No store migration, but an older build cannot read foreign
   places or new workplace entries with a named place (including
   `regular_other` and `tracked_site`). Do not downgrade after recording either.
+- If the Incomes Register already has the reference of a new earnings payment
+  report or employer's separate report (`RDV0031`), aggountant stops rather
+  than treating it as an ordinary rejection. Compare the report in the
+  e-service and record its references with `complete-manual` if it matches.
+  The duplicate response itself does not verify the report's contents.
 - An uncertain send in the outbox blocks another dispatch of the same effect,
   even if the run journal was lost. VAT status reports `outcome_unknown` and
   explains how to verify and record a filing if the run cannot be restored.

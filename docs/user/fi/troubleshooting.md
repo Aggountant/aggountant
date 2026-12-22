@@ -244,15 +244,41 @@ kertonut, mitä tapahtui. Tuntematon vastaus ei ole syy ilmoittaa uudelleen.
 maksua uudelleen, jos edellisen lähetyksen lopputulos on epävarma. Tarkista
 silloin maksu pankista.
 
+## Ilmoitus on jo Tulorekisterissä
+
+**Varmuuskopion palautuksen jälkeen** tarkista Tulorekisterin asiointipalvelusta,
+mitkä palkkatieto- ja erillisilmoitukset ovat jo perillä, ennen kuin hyväksyt
+lähetyksiä. Palautetusta yrityskodista voivat puuttua myöhemmät lähetykset ja
+niiden kuittaukset.
+
+**Jos saat koodin `RDV0031` tai tiedon, että ilmoitus on jo rekisterissä,**
+Tulorekisteriin on jo lähetetty ilmoitus samalla maksajan ilmoitusviitteellä.
+Koodi ei kerro, vastaako rekisterissä oleva ilmoitus hyväksyttyä esikatselua.
+Älä lähetä uudelleen, tee uutta ilmoitusta asiointipalvelussa tai vaihda
+ilmoituksen tunnistetta (`source_reference`).
+
+Avaa ilmoitus asiointipalvelussa ja vertaa sen sisältöä esikatseluun. Jos
+voimassa oleva ilmoitus vastaa sitä, anna agentille asiointipalvelun viitteet
+kirjattaviksi `complete-manual`-komennolla: palkkatietoilmoituksesta aineisto-
+ja ilmoitusviite, erillisilmoituksesta kuukausi ja ilmoitusviite sekä versio,
+jos se on tiedossa. Jos et löydä ilmoitusta tai et voi varmistaa sisältöä,
+jätä ajo odottamaan. Jos ilmoitusta pitää muuttaa, selvitä ensin oikea
+ilmoitus ja käytä korvaavan ilmoituksen tai mitätöinnin menettelyä, älä uutta
+alkuperäistä ilmoitusta.
+
 ## Tulorekisteri hylkäsi ilmoituksen
 
 **Mitä todennäköisesti tapahtui.** Tulorekisteri on käsitellyt ilmoituksen ja
 hylännyt sen. Ajo jää huomiota vaativaan tilaan. Ohjelma ei näytä
 Tulorekisterin virhetekstiä, koska siinä voi olla henkilötunnus.
 
-**Tarkista.** Katso tarkka virhe Tulorekisterin asiointipalvelusta.
+**Tarkista.** Katso tarkka virhe Tulorekisterin asiointipalvelusta. Tarkista
+ennen uutta lähetystä, ettei ilmoitus ole jo perillä. Jos sama viite on jo
+käytössä, toimi kohdan [Ilmoitus on jo Tulorekisterissä](#ilmoitus-on-jo-tulorekisterissä)
+mukaan.
 
-**Tee näin.** Toimi sen mukaan, mikä ilmoitus hylättiin:
+**Tee näin.** Kun tiedät, ettei kyse ole jo perillä olevasta ilmoituksesta,
+toimi sen mukaan, mikä ilmoitus hylättiin:
 
 - Matkakorvausilmoitus: anna ilmoitus Tulorekisterin asiointipalvelussa ja
   kerro agentille palvelun antamat aineiston ja ilmoituksen tunnisteet

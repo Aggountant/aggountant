@@ -865,10 +865,19 @@ impl ExpectedItem {
         }
     }
 }
+/// A matching new-report reference is already on file, not proof of its content.
+pub const REPORT_ALREADY_ON_FILE: &str = "RDV0031";
+pub const COMPARE_REPORT_ON_FILE: &str = "A report with this reference is already on file. Its content has not been verified. Compare it in the Incomes Register e-service; do not send another report or change the reference. If it matches, record the e-service references with complete-manual.";
+
 fn unknown(code: &str) -> AdapterError {
+    let detail = if code == REPORT_ALREADY_ON_FILE {
+        COMPARE_REPORT_ON_FILE
+    } else {
+        "no definitive matching Tulorekisteri feedback; reconcile, never resend"
+    };
     AdapterError::AmbiguousDelivery {
         code: code.into(),
-        detail: "no definitive matching Tulorekisteri feedback; reconcile, never resend".into(),
+        detail: detail.into(),
     }
 }
 fn child<'a, 'i>(node: Node<'a, 'i>, name: &str) -> Option<Node<'a, 'i>> {
@@ -967,9 +976,43 @@ pub fn interpret_status(
     if codes.contains(&"DDVS0280") {
         return Err(unknown("DDVS0280"));
     }
-    match value(status, "DeliveryDataStatus") {
+    let delivery_status = value(status, "DeliveryDataStatus");
+    let has_group = |name| status.children().any(|n| n.has_tag_name(name));
+    // Error codes 2026: RDV0031 is a report already sent with this payer's
+    // reference, not RDV0030 (duplicates within this delivery) or DDVS0280
+    // (a reused delivery reference). Processing feedback §2.4 optionally echoes
+    // ReportId as ItemId. With one report in the matching delivery the sole
+    // rejected item is unambiguous even without an echo, but not with a wrong one.
+    if codes.contains(&REPORT_ALREADY_ON_FILE) {
+        let duplicate = matches!(delivery_status, Some("4" | "5"))
+            && codes == [REPORT_ALREADY_ON_FILE]
+            && !["ValidItems", "DeliveryErrors", "MessageErrors"]
+                .into_iter()
+                .any(has_group)
+            && expected.item_id.as_deref().is_some_and(|id| {
+                child(status, "InvalidItems")
+                    .and_then(|items| {
+                        let item = child(items, "Item")?;
+                        (items.children().filter(Node::is_element).count() == 1).then_some(item)
+                    })
+                    .filter(|item| {
+                        !item.children().any(|n| n.has_tag_name("ItemId"))
+                            || value(*item, "ItemId") == Some(id)
+                    })
+                    .and_then(|item| child(item, "ItemErrors"))
+                    .and_then(|errors| child(errors, "ErrorInfo"))
+                    .and_then(|info| value(info, "ErrorCode"))
+                    == Some(REPORT_ALREADY_ON_FILE)
+            });
+        return Err(unknown(if duplicate {
+            REPORT_ALREADY_ON_FILE
+        } else {
+            "CONTRADICTORY_FEEDBACK"
+        }));
+    }
+    match delivery_status {
         Some("3") => {
-            if !codes.is_empty() || child(status, "InvalidItems").is_some() {
+            if !codes.is_empty() || has_group("InvalidItems") {
                 return Err(unknown("CONTRADICTORY_FEEDBACK"));
             }
             let valid = child(status, "ValidItems").ok_or_else(|| unknown("VALID_ITEMS"))?;
@@ -1007,6 +1050,7 @@ pub fn interpret_status(
                 body: json!({"delivery_id":expected.delivery_id,"report_id":item_id,"ir_delivery_id":delivery,"ir_report_id":remote,"version":version}),
             })
         }
+        Some("4" | "5") if has_group("ValidItems") => Err(unknown("CONTRADICTORY_FEEDBACK")),
         Some("4" | "5") => Err(AdapterError::Rejected {
             code: "TULOREKISTERI_REJECTED".into(),
             message: "authority rejected the matching delivery; inspect feedback in the e-service"
@@ -1219,6 +1263,45 @@ mod tests {
             let outbox=std::fs::read(h.path().join("integration/outbox/outbox.db")).unwrap(); let outbox=String::from_utf8_lossy(&outbox); for secret in ["PII must not escape", "010101A123N", "PRIVATE KEY"] { assert!(!outbox.contains(secret)); }
         }
     }
+    fn duplicate_item(report_id: &str) -> String {
+        format!("<InvalidItems><Item><ItemId>{report_id}</ItemId><ItemErrors><ErrorInfo><ErrorCode>RDV0031</ErrorCode><ErrorMessage>private feedback</ErrorMessage></ErrorInfo></ItemErrors></Item></InvalidItems>")
+    }
+
+    #[test]
+    fn duplicate_is_scoped_to_the_matching_failed_new_item() {
+        let expected = ExpectedItem::wage(&report());
+        let duplicate = duplicate_item(&report().report_id());
+        let interpret =
+            |status: &str, groups: &str| interpret_status(&feedback(status, groups), &expected);
+        assert!(matches!(interpret("4", &duplicate),
+            Err(AdapterError::AmbiguousDelivery { code, detail }) if code == REPORT_ALREADY_ON_FILE && detail == COMPARE_REPORT_ON_FILE));
+        let no_echo = duplicate.replace(&format!("<ItemId>{}</ItemId>", report().report_id()), "");
+        assert!(matches!(interpret("5", &no_echo),
+            Err(AdapterError::AmbiguousDelivery { code, .. }) if code == REPORT_ALREADY_ON_FILE));
+        for (status, groups) in [
+            ("3", duplicate.clone()),
+            ("2", duplicate.clone()),
+            ("4", duplicate_item("some-other-report")),
+            ("4", format!("{duplicate}<ValidItems/>")),
+            ("4", format!("{duplicate}{duplicate}")),
+            (
+                "4",
+                duplicate.replace(
+                    "</ItemErrors>",
+                    "<ErrorInfo><ErrorCode>RDV0030</ErrorCode></ErrorInfo></ItemErrors>",
+                ),
+            ),
+            ("4", duplicate.replace("InvalidItems", "DeliveryErrors")),
+        ] {
+            assert!(matches!(interpret(status, &groups),
+                Err(AdapterError::AmbiguousDelivery { code, .. }) if code == "CONTRADICTORY_FEEDBACK"));
+        }
+        assert!(
+            matches!(interpret("4", &duplicate.replace("RDV0031", "RDV0030")),
+            Err(AdapterError::Rejected { code, .. }) if code == "TULOREKISTERI_REJECTED")
+        );
+    }
+
     #[test]
     fn malformed_pending_and_mismatching_feedback_never_accepts() {
         for body in [
@@ -1734,6 +1817,10 @@ mod tests {
     fn employer_feedback_must_match_action_and_version() {
         let new = employer_request(EmployerReportAction::New);
         let exp = |r: &EmployerReportRequest| ExpectedItem::employer(&r.report, r.timestamp);
+        assert!(
+            matches!(interpret_status(&employer_feedback(&new, "4", &duplicate_item(&new.report.report_id())), &exp(&new)),
+            Err(AdapterError::AmbiguousDelivery { code, .. }) if code == REPORT_ALREADY_ON_FILE)
+        );
         let accepted = |r: &EmployerReportRequest, item: &str| {
             interpret_status(&employer_feedback(r, "3", item), &exp(r))
         };

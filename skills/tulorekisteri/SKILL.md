@@ -120,8 +120,17 @@ kertoo, mitä seuraavaksi. Jos tila ei selviä, kysy myöhemmin uudelleen tai py
 käyttäjää katsomaan asiointipalvelusta. Ohjelma ei näytä Tulorekisterin virhetekstejä,
 koska niissä voi olla henkilötunnus; tarkan virheen näkee asiointipalvelusta.
 
-Hylätty matkakorvausilmoitus hoidetaan asiointipalvelussa. Selvitä ensin, onko aiempi
-lähetys jo rekisterissä, ettei samasta maksusta synny kahta ilmoitusta.
+Varmuuskopion palautuksen jälkeen tarkista asiointipalvelusta, mitkä ilmoitukset
+ovat jo perillä, ennen kuin pyydät lähetyksille hyväksyntää. `RDV0031` tai
+`report_already_on_file` tarkoittaa, että maksajan ilmoitusviite on jo käytössä.
+Älä lähetä uudelleen, vaihda viitettä tai tee uutta alkuperäistä ilmoitusta
+asiointipalvelussa. Pyydä käyttäjää vertaamaan voimassa olevaa ilmoitusta
+esikatseluun. Jos se vastaa esikatselua, kirjaa viitteet `complete-manual`-komennolla.
+Jos sisältöä ei voi varmistaa, jätä ajo odottamaan; tarvittava muutos tehdään
+korvaavana ilmoituksena tai mitätöintinä.
+
+Muuten hylätty matkakorvausilmoitus hoidetaan asiointipalvelussa. Selvitä ensin,
+onko aiempi lähetys jo rekisterissä, ettei samasta maksusta synny kahta ilmoitusta.
 Asiointipalvelussa annettu ilmoitus, jota aggountant ei saanut perille, kirjataan
 viitteineen `complete-manual`-komennolla. Jo hyväksytylle ilmoitukselle komento
 kieltäytyy (`WAGE_REPORT_ALREADY_ACCEPTED`) eikä kirjaa mitään: hyväksytty ilmoitus

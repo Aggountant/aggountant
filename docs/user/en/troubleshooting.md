@@ -247,6 +247,26 @@ what happened. An unknown answer is not a reason to file again.
 `file-vat retry` applies only to the payment step, not to the return. It does
 not resend an uncertain payment: check with the bank first.
 
+## The report is already in Tulorekisteri
+
+**After restoring a backup**, check the Tulorekisteri e-service for earnings
+payment reports and employer's separate reports before approving any sends.
+The restored company home may be missing later submissions and receipts.
+
+**If you see `RDV0031` or a message that the report is on file,** a report with
+that payer's report reference has already been submitted. The code does not
+say whether the report on file matches the approved preview. Do not send it
+again, file a new original in the e-service, or change `source_reference`.
+
+Open the report in the e-service and compare it with the preview. If the
+report in force matches, give the agent the e-service references to record
+with `complete-manual`: for an earnings payment report, the delivery and
+report references; for an employer's separate report, the month, the report
+reference and the version if known. If you cannot find the report or verify
+its contents, leave the run unsettled. If the report needs to change,
+identify the report first and use the replacement or cancellation procedure
+rather than filing a new original.
+
 ## Tulorekisteri rejected the report
 
 **What probably happened.** Tulorekisteri has processed the report and
@@ -254,9 +274,12 @@ rejected it. The run stays in a state that needs attention. The program does
 not show Tulorekisteri's error text, because it may contain a personal
 identity code.
 
-**Check.** See the exact error in Tulorekisteri's e-service.
+**Check.** See the exact error in Tulorekisteri's e-service. Before sending
+anything, check that the report is not already there. If the reference is
+already in use, follow [The report is already in Tulorekisteri](#the-report-is-already-in-tulorekisteri).
 
-**Do this.** What you do depends on which report was rejected:
+**Do this.** Once you know the rejection is not for a report that is already
+on file, what you do depends on which report was rejected:
 
 - A travel allowance report: file it in Tulorekisteri's e-service and give
   the agent the delivery and report identifiers the service gave you, as it

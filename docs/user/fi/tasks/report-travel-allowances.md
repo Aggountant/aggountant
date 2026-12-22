@@ -146,8 +146,10 @@ näkemäsi esikatselun tarkisteen talteen yksityiseen väliaikaistiedostoon
 agentti poistaa tiedoston sen jälkeen. Kun Tulorekisteri on hyväksynyt
 ilmoituksen, vastauksessa on sen kuittaus `submit-wage`-efektin kentissä
 `outcome.receipt.ir_delivery_id` ja `outcome.receipt.ir_report_id`. Jos
-`outcome.state` on `outcome_unknown`, `outcome.next_command` nimeää komennon
-`file-wage reconcile`, joka kysyy tilan Tulorekisteriltä.
+`outcome.state` on `outcome_unknown`, `outcome.next_command` voi nimetä
+komennon `file-wage reconcile`, joka kysyy tilan Tulorekisteriltä. Jos vastaus
+kertoo, että ilmoitus on jo rekisterissä, katso
+[Ilmoitus on jo Tulorekisterissä](../troubleshooting.md#ilmoitus-on-jo-tulorekisterissä).
 
 `run show` näyttää saman kuittauksen ilman verkkoyhteyttä.
 </details>
