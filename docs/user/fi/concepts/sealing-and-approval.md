@@ -23,15 +23,21 @@ Sinetöinti kirjaushetkellä on aggountantin valinta. Kun myös korjaus lisätä
 ketjuun omana tositteenaan, samasta ketjusta voi tarkistaa, mitä alun perin
 kirjattiin ja mitä korjattiin myöhemmin.
 
-[Kirjanpitolain 2 luvun 7 §:n 2 momentti](https://www.finlex.fi/fi/lainsaadanto/1997/1336)
-kieltää muuttamasta tai poistamasta kirjanpitoaineiston sisältöä, kun
-tilinpäätös on laadittu (esimerkiksi allekirjoitettu), aineistoon perustuva
-ALV-ilmoitus tai muu 2 luvun 6 §:ssä tarkoitettu ilmoitus on annettu tai
-aineistosta laadittu välitilinpäätös tai vastaava asiakirja on julkistettu tai
-annettu ulkopuolisen käyttöön. Ennen muutoskieltoa kirjauksen saa korjata
-sovellettavien määräaikojen rajoissa ilman korjausmerkintää tai erillistä
-korjaustositetta
-([Kirjanpitolautakunnan menetelmäohje 20.4.2021, kohta 3.1](https://kirjanpitolautakunta.fi/-/kirjanpitolautakunnan-yleisohje-kirjanpidon-menetelmista-ja-aineistoista-20.4.2021)).
+[Kirjanpitolain 2 luvun 7 §:n 2 momentti][kpl] kieltää muuttamasta tai
+poistamasta kirjanpitoaineiston sisältöä, kun tilinpäätös on laadittu,
+aineistoon perustuva ALV-ilmoitus tai muu 2 luvun 6 §:ssä tarkoitettu ilmoitus
+on annettu tai aineistosta laadittu välitilinpäätös tai vastaava asiakirja on
+julkistettu tai annettu ulkopuolisen käyttöön.
+[Kirjanpitolautakunnan 20.4.2021 antaman menetelmäohjeen kohdan 4.4.2][kila]
+mukaan tilinpäätös katsotaan tässä yhteydessä laadituksi, kun se on
+allekirjoitettu kirjanpitolain 3 luvun 7 §:n mukaisesti.
+
+[Menetelmäohjeen kohdan 3.1][kila] mukaan ennen muutoskiellon alkamista
+kirjauksen voi määräaikojen rajoissa korjata ilman korjausmerkintää tai
+erillistä korjaustositetta.
+
+[kpl]: https://www.finlex.fi/fi/lainsaadanto/1997/1336
+[kila]: https://kirjanpitolautakunta.fi/-/kirjanpitolautakunnan-yleisohje-kirjanpidon-menetelmista-ja-aineistoista-20.4.2021
 
 ## Virhe korjataan uudella tositteella
 

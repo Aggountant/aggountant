@@ -69,13 +69,21 @@ muistiinpanot ja kirjanpito eivät kulje eri tahtiin.
 
 ## Mikä on pysyvää
 
-Aggountant sinetöi tositteen kirjaushetkellä. Sinetöityä tositetta ei muokata eikä
-poisteta. Virhe korjataan uudella tositteella, joka viittaa alkuperäiseen, jotta
-sekä alkuperäinen kirjaus että korjaus jäävät samaan tositeketjuun. Sulku estää
-uudet kirjaukset kaudelle. Kun selität näitä rajoja käyttäjälle, kerro, että ne
-ovat aggountantin sääntöjä: kirjanpitolain muutoskielto ei ala kirjaushetkestä
-eikä pelkästä ohjelmassa tehdystä sulusta. Viranomaiselle lähetetty ilmoitus
-on annettu.
+Kolmea tekoa ei saa takaisin: tositteen sinetöintiä, kauden sulkemista ja
+ilmoituksen lähettämistä viranomaiselle. Aggountant sinetöi tositteen
+kirjaushetkellä. Sinetöityä tositetta ei muokata eikä poisteta, vaan virhe
+korjataan uudella tositteella, joka viittaa alkuperäiseen. Molemmat jäävät
+samaan tositeketjuun. Suljettu kausi lukitsee kirjauksensa.
+Viranomaiselle lähetetty ilmoitus on annettu.
+
+Kun selität, miksi kirjanpitoa ei voi muuttaa, erota ohjelman säännöt laista.
+Sinetöinti kirjaushetkellä ja kauden lukitseminen sulussa ovat aggountantin
+sääntöjä. Ennen lain muutoskiellon alkamista muutoksen estää ohjelma. Kerro,
+että myös kirjanpitolaki (2 luvun 7 §:n 2 momentti) kieltää aineiston sisällön
+muuttamisen ja poistamisen, kun tilinpäätös on allekirjoitettu, aineistoon
+perustuva ALV-ilmoitus tai muu 2 luvun 6 §:ssä tarkoitettu ilmoitus on annettu
+tai aineistosta laadittu välitilinpäätös tai vastaava asiakirja on julkistettu
+tai annettu ulkopuolisen käyttöön.
 
 Kirjanpitovelvollinen on käyttäjä, ja hän tietää sen, mitä aineistosta ei näe. Siksi
 hän hyväksyy nämä teot etukäteen, ja hyväksyy sen, minkä näkee: näytä ehdotus

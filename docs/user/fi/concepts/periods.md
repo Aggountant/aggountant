@@ -54,8 +54,8 @@ perua, eikä suljettua kautta avata uudelleen.
 Aggountant lukitsee kauden jo ennen ALV-ilmoitusta, jotta ilmoituksen luvut
 voi myöhemmin laskea samasta kirjanpidosta. Suljetun kauden puute tai virhe
 [korjataan seuraavalla avoimella kaudella](../tasks/correct-voucher.md).
-[Lain muutoskielto](sealing-and-approval.md#mitä-sinetöinti-on) ei ala
-pelkästä kauden sulusta.
+Pelkkä kauden sulku ei käynnistä lain muutoskieltoa. Muutoskiellon ehdot
+löydät kohdasta [Mitä sinetöinti on](sealing-and-approval.md#mitä-sinetöinti-on).
 
 ## Velvoitteet
 
