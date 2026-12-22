@@ -1,0 +1,16 @@
+# Outbox dispatch fence
+
+The broker refuses another dispatch when an earlier attempt under the same service and effect key may have reached its recipient. For direct VAT, it also checks the period across first and replacement effect keys. An interrupted intent is uncertain. A known receipt still replays without a send, and a definite transport failure can still retry inside the same call.
+
+The Esimerkki Oy regression copied a home after its VAT send became uncertain, then removed `process/` but kept the outbox. Before the fix a second approval sent a second request. Now status reports `outcome_unknown`, starting a run is refused, and an approval from another surviving run is refused. Reconcile needs the original run; without it, verify the filing with the Tax Administration and record the confirmed return with `complete-manual` and remote status evidence. No journal is reconstructed.
+
+VAT keeps the existing required authority checks. After conclusive absence the workflow records which attempts the evidence covers, and explicitly starts the same-byte retry; newer uncertainty is never covered by an older observation. An adopted or manually recorded return does not permit a retry. If recording stopped after the fiscal write, reconciliation or an exact repeat of manual completion can settle the outbox without recording a second return.
+
+`scripts/ci-local.sh` passed formatting, clippy, cargo-deny, stable and 1.89.0 builds and tests, and the bilingual user-guide checks. The focused review and independent retry review are recorded in [review.md](review.md) and [assessment.md](assessment.md). All requests in the tests used scripted or loopback transports; no live filings or payments were attempted.
+
+## Decisions for later review
+
+- Keep the existing service and effect identities for wage reports, wage corrections, employer reports, payroll and payments. The broker protects an already-recorded effect; it does not infer that differently identified Incomes Register deliveries are duplicates. These live report workflows reconcile with status reads, not another send.
+- The scripted payment and payroll adapters' ability to interpret a verified duplicate response does not itself justify asking for one by resending after an unknown outcome. Both manual and automatic re-drives park an uncertain send; definitive rejection, first dispatch after a crash before any attempt, and stored success replay remain possible.
+- Keep successful receipts and immutable attempt outcomes; store reconciliation separately, bounded to an attempt number. Old records with uncertain outcomes and no matching durable settlement fail closed. An old fiscal adoption with its original approval can be settled by `file-vat reconcile`. An old Run closed as not filed can repeat its authority checks with the same command and then retry, but old notes without an attempt bound are not themselves turned into retry authorization.
+- The dispatch fence and uncertainty classifier are shared in the broker; the process only supplies VAT's period identity, authority evidence and user instructions. The change reuses the existing outbox, authority replies and approval binding rather than adding remote duplicate detection, another run type or a generalized recovery engine.
