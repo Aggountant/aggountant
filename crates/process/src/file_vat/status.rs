@@ -21,15 +21,13 @@ use aggountant_broker::{Broker, FileVatReturn, FiledVatReturn, VatValueDifferenc
 use aggountant_ledger::{Ledger, ManualVatFilingEvidence, VatFilingReceipt, VatFilingRecord};
 use aggountant_model::PeriodId;
 
-use super::recovery::{
-    describe_differences, filed_elsewhere, judge, Dispatch, Finding, Reach, Unresolved,
-};
+use super::recovery::{describe_differences, filed_elsewhere, judge, Dispatch, Finding, Reach};
 use super::{
     approved_filing_request, filed_vat_return_envelope, voucher_source_fingerprint,
-    voucher_sources, FileVatState, EFFECT_SUBMIT_FILING,
+    voucher_sources, FileVatState, Unresolved, EFFECT_SUBMIT_FILING,
 };
 use crate::journal::EventPayload;
-use crate::{fold, EffectStatus, ProcessEngine, ProcessError};
+use crate::{EffectStatus, ProcessEngine, ProcessError};
 
 const NO_REFILE: &str = "The receipt proves the filing; do not file this period again.";
 
@@ -614,31 +612,21 @@ impl ProcessEngine {
         let period = period.to_string();
         let mut runs = Vec::new();
         for run_id in self.list()? {
-            let journal = match self.open_journal(&run_id) {
-                Ok(journal) => journal,
-                // A directory without a journal is not a Run.
-                Err(ProcessError::RunNotFound(_)) => continue,
-                Err(error) => return Err(error),
-            };
-            let events = journal.read_all()?;
-            let f = fold(&run_id, &events)?;
+            let f = self.read_run_fold(&run_id)?;
             if f.workflow != "file-vat" || f.period != period {
                 continue;
             }
             let Some(effect) = f.effect(EFFECT_SUBMIT_FILING) else {
                 continue;
             };
-            let rejected_code = events.iter().rev().find_map(|event| match &event.payload {
-                EventPayload::EffectRejected {
-                    effect_key,
-                    error_code,
-                } if effect_key == EFFECT_SUBMIT_FILING => Some(error_code.clone()),
-                _ => None,
-            });
             runs.push(FilingRun {
                 status: effect.status,
                 // A later success or retry supersedes an earlier rejection.
-                rejected_code: rejected_code.filter(|_| effect.status == EffectStatus::Rejected),
+                rejected_code: f
+                    .error_codes
+                    .get(EFFECT_SUBMIT_FILING)
+                    .cloned()
+                    .filter(|_| effect.status == EffectStatus::Rejected),
                 run_id,
             });
         }

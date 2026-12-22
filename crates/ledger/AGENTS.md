@@ -25,7 +25,10 @@ so its rules are the ones whose violation produces silently wrong bookkeeping.
 - **The data home must be on a local filesystem.** SQLite WAL locking and
   `fsync` guarantees do not hold on NFS, SMB, cloud-synced or network-mounted
   paths. Never back up by copying the database file while it is open; use
-  SQLite's backup API or copy a home nothing is using.
+  SQLite's backup API or copy a home nothing is using. `doctor` may inspect a
+  private temporary copy of an idle store and its journal outside the home,
+  checking file stamps before and after to catch incidental writes. This is
+  for read-only diagnosis, not a backup or a consistent live snapshot.
 - **Masterdata is split by data-protection class.** Reference data (chart of
   accounts, account kinds, content-hashed `chart_version`) is plaintext git,
   diffable and reviewable. Personal data (HETU, IBAN, tax cards, employee
