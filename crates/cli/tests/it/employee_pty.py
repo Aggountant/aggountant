@@ -243,7 +243,7 @@ def boundaries(home):
         r = call(home, "employee", "draft", "travel", "--json", data={"name": "Aino Esimerkki", key: HETU}, expected=1)
         assert HETU not in str(r), r
     for text in (HETU, HETU[:-1], HETU.replace("-", " "), HETU.replace("-", "–"),
-                 "FI83 9999 9900 0543 20", "FI83.9999.9900.0543.20"):
+                 "FI83 9999 9900 0543 20", "FI83.9999.9900.0543.20", "fi83_9999_9900_0543_20"):
         assert call(home, "employee", "draft", "travel", "--json", data={"name": text}, expected=1)["error_code"] == "INVALID_EMPLOYEE_DRAFT"
     initial = {"name": "Aino Esimerkki", "paid": "travel_only", "relationship": "board_member",
                "valid_from": "2026-01-01", "part_owner": False, "confirmed_by": "Sini Esimerkki"}
@@ -337,12 +337,13 @@ def legacy_ids(home):
     call(home, "init", "--json")
     visible = ("emp-20260101-001", "person@example:1", "emp-" + "x" * 140)
     hidden = (HETU, IBAN, "Legacy account GB81 TESX 9999 9900 0543 20",
-              "Legacy id " + HETU.replace("-", " "))
+              "Legacy id " + HETU.replace("-", " "), "fi83_9999_9900_0543_20")
     missing = "emp-20260101-002"
     record = {"name": "Aino Esimerkki", "hetu": HETU, "iban": IBAN,
               "tax_card": {"withholding_pct": "20.00"}}
-    assert call(home, "employee", "add", "--json", expected=1,
-                data=dict(record, employee_id=missing))["error_code"] == "INVALID_EMPLOYEE_ID"
+    for new_id in (missing, hidden[-1]):
+        assert call(home, "employee", "add", "--json", expected=1,
+                    data=dict(record, employee_id=new_id))["error_code"] == "INVALID_EMPLOYEE_ID"
     # Seed old-format rows, bypassing the current new-id guard but still
     # exercising the real CLI and ledger for every subsequent operation.
     with sqlite3.connect(home / "masterdata/pii.sqlite") as db:
