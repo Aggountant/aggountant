@@ -138,11 +138,35 @@ pub struct Outbox {
     conn: Mutex<Connection>,
 }
 
+/// The delivery ledger has no migrations and leaves SQLite's user version at zero.
+pub const OUTBOX_SCHEMA_VERSION: i32 = 0;
+
+const ENTRY_SQL: &str =
+    "SELECT natural_key FROM outbox_entries WHERE service = ?1 AND effect_key = ?2";
+const ATTEMPTS_SQL: &str = "SELECT attempt, sent_hash, status, outcome_json, provenance_json
+                 FROM outbox_attempts
+                 WHERE service = ?1 AND effect_key = ?2
+                 ORDER BY attempt";
+
 impl Outbox {
+    /// Location of the delivery ledger (no I/O).
+    pub fn path(home: &Path) -> std::path::PathBuf {
+        home.join("integration").join("outbox").join("outbox.db")
+    }
+
+    /// Check that the normal entry and attempt queries can run without opening
+    /// the writable outbox or reading private delivery data.
+    pub fn check_snapshot(conn: &Connection) -> Result<(), BrokerError> {
+        conn.prepare(ENTRY_SQL).map_err(sql_err)?;
+        conn.prepare(ATTEMPTS_SQL).map_err(sql_err)?;
+        Ok(())
+    }
+
     /// Open (creating if absent) the outbox database under `<home>/integration/outbox`.
     pub fn open(home: &Path) -> Result<Self, BrokerError> {
-        let dir = home.join("integration").join("outbox");
-        fs::create_dir_all(&dir).map_err(io_err)?;
+        let path = Self::path(home);
+        let dir = path.parent().expect("outbox directory");
+        fs::create_dir_all(dir).map_err(io_err)?;
         // Sent hashes can be dictionary-verifiable PII. Keep the delivery ledger
         // and its WAL private even in homes predating this integration channel.
         // Preserve operator rules, adding the exclusion last so it takes priority.
@@ -165,7 +189,7 @@ impl Outbox {
             .map_err(io_err)?;
             file.sync_all().map_err(io_err)?;
         }
-        let conn = Connection::open(dir.join("outbox.db")).map_err(sql_err)?;
+        let conn = Connection::open(path).map_err(sql_err)?;
         // `synchronous=FULL` is what makes the pre-dispatch intent crash-safe: the
         // `begin_attempt` commit reaches disk before the adapter is ever called.
         conn.execute_batch(
@@ -214,25 +238,14 @@ impl Outbox {
     ) -> Result<Option<OutboxEntry>, BrokerError> {
         let conn = self.conn.lock().expect("outbox mutex");
         let natural_key: Option<String> = conn
-            .query_row(
-                "SELECT natural_key FROM outbox_entries WHERE service = ?1 AND effect_key = ?2",
-                params![service, effect_key],
-                |r| r.get(0),
-            )
+            .query_row(ENTRY_SQL, params![service, effect_key], |r| r.get(0))
             .optional()
             .map_err(sql_err)?;
         let Some(natural_key) = natural_key else {
             return Ok(None);
         };
 
-        let mut stmt = conn
-            .prepare(
-                "SELECT attempt, sent_hash, status, outcome_json, provenance_json
-                 FROM outbox_attempts
-                 WHERE service = ?1 AND effect_key = ?2
-                 ORDER BY attempt",
-            )
-            .map_err(sql_err)?;
+        let mut stmt = conn.prepare(ATTEMPTS_SQL).map_err(sql_err)?;
         let rows = stmt
             .query_map(params![service, effect_key], |r| {
                 Ok((
