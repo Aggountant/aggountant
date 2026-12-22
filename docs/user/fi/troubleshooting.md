@@ -7,6 +7,28 @@ Useimmat virheet ovat tarkoituksellisia pysäytyksiä: aggountant kieltäytyy
 tekemästä jotain, mikä tekisi kirjanpidosta väärän. Kieltäytyminen jättää
 kirjanpidon ennalleen.
 
+## Et tiedä, mistä vika johtuu
+
+Pyydä agenttia ajamaan `aggountant doctor`. Se kertoo, mikä kirjanpitokoti
+valittiin ja miksi. Se tarkistaa tietokannat ja niiden versiot, tositeketjun,
+tilikartan ja ALV-roolit sekä oletuskohteeseen asennetut skillit. Se ilmoittaa
+keskeneräisistä ajoista ja ajojen lokeissa näkyvistä epävarmoista ilmoituksista.
+Jos suora viranomaisilmoittaminen on käytössä, se tarkistaa myös asetukset ja
+varmenteet paikallisesti. Paperilla tai verkkopalvelussa ilmoittavan yrityksen ei
+tarvitse ottaa suoraa ilmoittamista käyttöön tätä tarkistusta varten.
+
+Aja tarkistus, kun mikään muu komento ei käytä kotia. Jos SQLite-tietokannan
+lokitiedostoja (esimerkiksi `-wal`) jää näkyviin, älä poista niitä. Sulje muut
+komennot ja yritä uudelleen. Jos ongelma jatkuu, säilytä tiedostot ja selvitä
+palautus varmuuskopion ja tietokantaan sopivan ohjelmaversion avulla.
+`doctor` ei kirjoita, päivitä tietokantoja eikä ota yhteyttä viranomaisiin.
+
+Tuloste näyttää ongelmat ensin ja kertoo, mitä tehdä seuraavaksi. Agentille
+`aggountant doctor --json` antaa jokaisen tarkistuksen tilan ja yhteenvedon:
+paluukoodi on 1, jos jokin tarkistus epäonnistui, muuten 0, myös pelkillä
+varoituksilla. Edeltävän tarkistuksen vuoksi tekemättä jäänyt tarkistus näkyy
+omalla `skipped`-tilallaan, ei onnistumisena.
+
 ## Ajo keskeytyi
 
 **Mitä todennäköisesti tapahtui.** Kone kaatui, yhteys katkesi tai agentin
