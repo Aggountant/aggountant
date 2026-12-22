@@ -903,8 +903,9 @@ Run it:
 
 pub(crate) const CLAIMANT_PLACE_ADD: &str = r#"INPUT (JSON on stdin)
   All fields except replaces are required; unknown fields are refused. The
-  person must be in the personal-data register (`employee add`). A place is never edited: record
-  a corrected place under a new id and correct the entries that name it.
+  person must be in the personal-data register (`employee add`). A place is
+  never edited: record a corrected place under a new id and correct the entries
+  that name it.
   employee_id   the person the place belongs to.
   place_id      1-64 characters of a-z, 0-9 and '-'; unique for the person.
   kind          company_premises, group_company_premises (a company in the
@@ -993,6 +994,7 @@ pub(crate) const CLAIMANT_CORRECT: &str = r#"INPUT (JSON on stdin)
   evidence_hash  optional.
   replacement    the corrected fact, same shape and kind as in `claimant add`:
                  {"valid_from":"...","valid_to":"...","fact":{...}}
+                 Leave out the derived workplace_municipality from history.
   retract        true to remove the fact without a replacement.
   Give exactly one of replacement and retract.
 

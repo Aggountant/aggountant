@@ -39,9 +39,8 @@ fn refused(home: &Path, args: &[&str], stdin: &Value) -> String {
     error["error_code"].as_str().unwrap().to_string()
 }
 
-/// A home with Maija: an employee whose regular workplace is the Helsinki
-/// office, with her home and a customer site in Tampere registered.
-fn claimant_home() -> tempfile::TempDir {
+/// An employee with her home, office and a customer site registered.
+fn claimant_with_places() -> tempfile::TempDir {
     let dir = common::initialized_home();
     let home = dir.path();
     ok(
@@ -63,18 +62,25 @@ fn claimant_home() -> tempfile::TempDir {
                     "municipality": municipality, "confirmed_by": "Maija Meikäläinen"}),
         );
     }
-    for fact in [
-        json!({"kind": "relationship", "relationship": "employee"}),
-        json!({"kind": "workplace", "role": "regular_primary", "place_id": "office",
-               "basis": "works_there_regularly"}),
-    ] {
-        ok(
-            home,
-            &["claimant", "add"],
-            &json!({"employee_id": "maija", "valid_from": "2020-01-01", "fact": fact,
-                    "confirmed_by": "Maija Meikäläinen"}),
-        );
-    }
+    ok(
+        home,
+        &["claimant", "add"],
+        &json!({"employee_id": "maija", "valid_from": "2020-01-01",
+        "fact": {"kind": "relationship", "relationship": "employee"}, "confirmed_by": "Maija Meikäläinen"}),
+    );
+    dir
+}
+
+/// The ordinary fixture also has the Helsinki office as the primary workplace.
+fn claimant_home() -> tempfile::TempDir {
+    let dir = claimant_with_places();
+    ok(
+        dir.path(),
+        &["claimant", "add"],
+        &json!({"employee_id": "maija", "valid_from": "2020-01-01",
+        "fact": {"kind": "workplace", "role": "regular_primary", "place_id": "office", "basis": "works_there_regularly"},
+        "confirmed_by": "Maija Meikäläinen"}),
+    );
     dir
 }
 
@@ -229,7 +235,7 @@ fn a_single_trip_claim_is_built_shown_and_discarded() {
 
 #[test]
 fn a_legacy_bilingual_secondary_cannot_earn_allowances_or_clear_draft_review() {
-    let dir = claimant_home();
+    let dir = claimant_with_places();
     let home = dir.path();
     let mut branch = json!({"employee_id": "maija", "place_id": "branch", "kind": "company_premises",
         "label": "Branch", "location": "Esimerkkikatu 2", "municipality": "Helsinkki", "confirmed_by": "tester"});
@@ -241,31 +247,34 @@ fn a_legacy_bilingual_secondary_cannot_earn_allowances_or_clear_draft_review() {
     ok(home, &["claimant", "place", "add"], &branch);
     let secondary = json!({"kind": "workplace", "role": "secondary", "place_id": "branch",
         "basis": "premises_in_another_municipality", "basis_explanation": null});
-    let new_fact = json!({"employee_id": "maija", "valid_from": "2020-01-01",
-        "fact": secondary, "confirmed_by": "tester"});
-    assert_eq!(
-        refused(home, &["claimant", "add"], &new_fact),
-        "SECONDARY_WORKPLACE_INVALID"
-    );
-
-    // Seed a fact the old build accepted, with the old JSON shape. The next CLI
-    // process reopens this home; no migration or rewriting of the entry occurs.
-    let legacy =
-        json!({"valid_from": "2020-01-01", "valid_to": null, "fact": secondary}).to_string();
+    // Seed assertions the old build accepted, with neither code stored.
     let conn = rusqlite::Connection::open(home.join("masterdata/pii.sqlite")).unwrap();
     let version = |conn: &rusqlite::Connection| {
         conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
             .unwrap()
     };
     let old_version = version(&conn);
-    conn.execute(
-        "INSERT INTO claimant_fact (employee_id, kind, action, entry, recorded_at, confirmed_by)
-         SELECT 'maija', 'workplace', 'assert', ?1, recorded_at, 'tester'
-           FROM claimant_place WHERE place_id = 'branch'",
-        [&legacy],
-    )
-    .unwrap();
-    let legacy_id = conn.last_insert_rowid();
+    let insert_legacy = |fact: &Value| {
+        let raw = json!({"valid_from": "2020-01-01", "valid_to": null, "fact": fact}).to_string();
+        conn.execute(
+            "INSERT INTO claimant_fact (employee_id, kind, action, entry, recorded_at, confirmed_by)
+             SELECT 'maija', 'workplace', 'assert', ?1, recorded_at, 'tester'
+               FROM claimant_place WHERE place_id = 'branch'",
+            [&raw],
+        ).unwrap();
+        (conn.last_insert_rowid(), raw)
+    };
+    insert_legacy(
+        &json!({"kind": "workplace", "role": "regular_primary", "place_id": "office",
+        "basis": "works_there_regularly", "basis_explanation": null}),
+    );
+    let new_fact = json!({"employee_id": "maija", "valid_from": "2020-01-01",
+        "fact": secondary, "confirmed_by": "tester"});
+    assert_eq!(
+        refused(home, &["claimant", "add"], &new_fact),
+        "SECONDARY_WORKPLACE_INVALID"
+    );
+    let (legacy_id, legacy) = insert_legacy(&secondary);
     drop(conn);
 
     for places in [
@@ -301,6 +310,21 @@ fn a_legacy_bilingual_secondary_cannot_earn_allowances_or_clear_draft_review() {
     );
     assert_eq!(with_receipt["ready_for_approval"], false);
     assert_eq!(with_receipt["totals"]["receipts"], "12.40");
+    let lodging_receipt = attach(home, "Synthetic lodging receipt for disputed trip");
+    let mut lodging = line(&lodging_receipt, "2026-03-10", "75.00", Some("t1"));
+    lodging["cost_kind"] = json!("lodging");
+    let with_lodging = ok(
+        home,
+        &["claim", "line", "add", "--claim", claim_id],
+        &lodging,
+    );
+    assert!(with_lodging["refusals"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|finding| finding["code"] == "LINE_TRIP_COSTS_NOT_TAX_FREE"
+            && finding["line_id"] == "l2"));
+    assert_eq!(with_lodging["ready_for_approval"], false);
 
     let correction = ok(
         home,
