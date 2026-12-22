@@ -6,6 +6,45 @@ Find what you noticed below. If there is an error code on screen, see also
 Most errors are deliberate stops: aggountant refuses to do something that
 would make the books wrong. A refusal leaves the books as they were.
 
+## You don't know what's wrong
+
+Ask the agent to run `aggountant doctor`. It shows which company home was
+selected and why. It checks the databases and their versions, the voucher
+chain, the chart and its VAT roles, and the skills at the default installation
+location. If it finds no aggountant skills there, it warns rather than passing
+that check. For a custom `skill install --target` directory, use
+`aggountant doctor --skill-target <DIR>`; other locations are not searched.
+It flags open runs and uncertain filings in the run journals. If
+you use direct filing, it also checks the local settings and certificates.
+Filing by hand or in an authority's web service does not require setting up
+direct filing to pass this check.
+
+Run the check while no other command is using the home. An empty SQLite WAL
+or a leftover `-shm` file is not a problem. With a non-empty WAL or a rollback
+journal, `doctor` checks the database using a private temporary copy outside
+the home. If it cannot safely check a database, the check fails. If the home
+was in use, wait for the other command to finish and run `doctor` again.
+Don't delete the original journal files. `doctor` does not change the home or skill installation,
+upgrade databases or contact authorities.
+
+The report puts problems first and tells you what to do next. For agents,
+`aggountant doctor --json` returns each check and a summary: the exit code is
+1 if any check failed, otherwise 0. Both formats count all four statuses:
+`ok` (passed), `warn` (needs attention), `fail` (the check found a problem or
+could not verify the data), and `skipped` (a prerequisite prevented the check
+from running). If a run journal shows an uncertain VAT filing and the books
+cannot be consulted, the warning still says not to resend.
+
+| Check IDs | What they check |
+|---|---|
+| `home.resolution`, `home.initialized` | Which home was selected and whether it is initialized |
+| `skill.sync` | Whether the installed skills match this binary |
+| `store.fiscal`, `store.pii`, `store.outbox` | Fiscal, personal-data and delivery databases |
+| `store.artifacts` | Whether the attachment directory can be opened (not whether attachments are complete) |
+| `ledger.voucher_chain`, `ledger.chart_vat_roles` | Voucher chain, active chart of accounts and VAT roles |
+| `process.open_runs`, `process.unknown_filings` | Unfinished runs, unreadable journals and uncertain filing outcomes |
+| `authority.vero_fi`, `authority.tulorekisteri` | Local readiness for direct filing to Vero and the Incomes Register |
+
 ## A run was interrupted
 
 **What probably happened.** The computer crashed, the connection dropped or

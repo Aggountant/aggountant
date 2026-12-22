@@ -416,8 +416,38 @@ pub struct Ledger {
     pii: SqlitePiiStore,
 }
 
-/// The path of the encrypted PII store within a company home.
-fn pii_path(home: &Path) -> std::path::PathBuf {
+/// Narrow fiscal reader for diagnostics, with no migrations, write API, or
+/// dependency on the artifact, masterdata or PII stores.
+pub struct FiscalInspection(SqliteFiscalStore);
+
+impl FiscalInspection {
+    /// Use a connection that the caller has opened without write access or
+    /// SQLite recovery. The caller is responsible for a consistent snapshot.
+    pub fn from_connection(conn: rusqlite::Connection) -> Result<Self, LedgerError> {
+        if !conn.is_readonly("main")? {
+            return Err(LedgerError::Store(
+                "diagnostic connection must be read-only".into(),
+            ));
+        }
+        Ok(Self(SqliteFiscalStore::from_connection(conn)))
+    }
+
+    pub fn verify(&self) -> Result<VerifyReport, LedgerError> {
+        Ledger::verify_snapshot(self.0.verification_snapshot()?)
+    }
+
+    pub fn vat_filing_count(&self, period: &PeriodId) -> Result<usize, LedgerError> {
+        Ok(self.0.period_filings(&period.to_string())?.len())
+    }
+}
+
+/// The path of the fiscal database within a company home (no I/O).
+pub fn fiscal_path(home: &Path) -> std::path::PathBuf {
+    home.join("fiscal.sqlite")
+}
+
+/// The path of the encrypted PII store within a company home (no I/O).
+pub fn pii_path(home: &Path) -> std::path::PathBuf {
     home.join("masterdata").join("pii.sqlite")
 }
 
@@ -466,7 +496,7 @@ impl Ledger {
         // artifact state (no partial-home litter on refusal).
         let masterdata = GitMasterDataRefStore::init(&home.join("masterdata"))?;
         write_home_gitignore(home);
-        let fiscal = SqliteFiscalStore::open(&home.join("fiscal.sqlite"))?;
+        let fiscal = SqliteFiscalStore::open(&fiscal_path(home))?;
         let artifact = FsArtifactStore::open(&home.join("artifacts"))?;
         let pii = SqlitePiiStore::open(&pii_path(home))?;
         Ok(Ledger {
@@ -497,7 +527,7 @@ impl Ledger {
     /// racing on the fiscal file.
     pub fn open(home: &Path) -> Result<Ledger, LedgerError> {
         std::fs::create_dir_all(home).map_err(|e| LedgerError::Store(e.to_string()))?;
-        let fiscal = SqliteFiscalStore::open(&home.join("fiscal.sqlite"))?;
+        let fiscal = SqliteFiscalStore::open(&fiscal_path(home))?;
         let artifact = FsArtifactStore::open(&home.join("artifacts"))?;
         let masterdata = GitMasterDataRefStore::open(&home.join("masterdata"))?;
         let pii = SqlitePiiStore::open(&pii_path(home))?;
@@ -507,6 +537,16 @@ impl Ledger {
             masterdata,
             pii,
         })
+    }
+
+    /// Verify that the PII store's tables can be read without loading any rows.
+    pub fn check_pii_snapshot(conn: &rusqlite::Connection) -> Result<(), LedgerError> {
+        SqlitePiiStore::check_snapshot(conn)
+    }
+
+    /// Validate the active chart and VAT roles using the ordinary masterdata reader.
+    pub fn check_masterdata(home: &Path) -> Result<(), LedgerError> {
+        GitMasterDataRefStore::open(&home.join("masterdata")).map(|_| ())
     }
 
     // --- F7 employee master-data (PII-isolated, encrypted store) ----------
@@ -2437,8 +2477,10 @@ impl Ledger {
     /// with the relational row; the stored `chain_head` matches the final
     /// voucher; and the append-only rejection log's own hash chain is intact.
     pub fn verify(&self) -> Result<VerifyReport, LedgerError> {
-        let snapshot = self.fiscal.verification_snapshot()?;
+        Self::verify_snapshot(self.fiscal.verification_snapshot()?)
+    }
 
+    fn verify_snapshot(snapshot: store::FiscalSnapshot) -> Result<VerifyReport, LedgerError> {
         let mut prev = Hash::zero();
         for (i, v) in snapshot.vouchers.iter().enumerate() {
             let expected_number = (i as u64) + 1;

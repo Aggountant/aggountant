@@ -11,6 +11,15 @@ While the version is 0.x, a minor version bump may contain breaking changes.
 
 ### Added
 
+- **`aggountant doctor` checks the installation and company home offline.**
+  It reports the selected home, store schema and integrity, voucher chain,
+  chart and VAT roles, installed skills, unfinished runs, uncertain filings,
+  and local readiness for enabled direct filing channels. `--json` gives a
+  per-check status and counts of `ok`, `warn`, `fail` and `skipped`. A database
+  that cannot be checked safely fails the diagnosis (exit 1). A journalled
+  unknown filing still warns not to resend if the books cannot be read. Doctor
+  never changes the home or installed skills, migrates stores or contacts an
+  authority.
 - **A bank import can rule out an account marked by a mistaken import.**
   An account counts as an imported bank account once the import has sealed
   a voucher with its bank leg on it, and that mark never clears, so a
@@ -239,6 +248,12 @@ While the version is 0.x, a minor version bump may contain breaking changes.
 
 ### Changed
 
+- **Run discovery skips empty directories left by refused commands.** A
+  directory with Run state but no journal is still reported as unreadable. `run list`,
+  `file-vat status` and the VAT dispatch guard now report run inventory errors
+  (such as a dangling link or a non-UTF-8 run directory name) instead of
+  silently ignoring those entries. A Run with a readable directory entry but
+  a corrupt journal still appears with an error in `run list`.
 - **`report statements --json` nests the report as an object.** Without
   `--output`, the `--json` summary now carries a native-json report as a
   nested object in `report` instead of an escaped string in `content`, so a

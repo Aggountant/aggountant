@@ -143,8 +143,14 @@ impl Journal {
         }
     }
 
-    pub fn exists(&self) -> bool {
-        self.events_dir.exists()
+    pub fn exists(&self) -> Result<bool, ProcessError> {
+        // Only absence means there is no Run. A dangling symlink or an
+        // inaccessible journal must not pass a filing guard as absent.
+        match fs::symlink_metadata(&self.events_dir) {
+            Ok(_) => Ok(true),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(e) => Err(ProcessError::Store(e.to_string())),
+        }
     }
 
     /// Append one event, chained onto the current head. Durable before return
@@ -215,14 +221,20 @@ impl Journal {
 
     /// Read and integrity-check the whole journal in seq order (the `fold` input).
     pub fn read_all(&self) -> Result<Vec<JournalEvent>, ProcessError> {
-        if !self.events_dir.exists() {
+        if !self.exists()? {
             return Ok(Vec::new());
         }
-        let mut files: Vec<PathBuf> = fs::read_dir(&self.events_dir)
-            .map_err(|e| ProcessError::Store(e.to_string()))?
-            .filter_map(|e| e.ok().map(|e| e.path()))
-            .filter(|p| p.extension().is_some_and(|x| x == "json"))
-            .collect();
+        let mut files = Vec::new();
+        for entry in
+            fs::read_dir(&self.events_dir).map_err(|e| ProcessError::Store(e.to_string()))?
+        {
+            let path = entry
+                .map_err(|e| ProcessError::Store(e.to_string()))?
+                .path();
+            if path.extension().is_some_and(|x| x == "json") {
+                files.push(path);
+            }
+        }
         files.sort();
 
         let mut out: Vec<JournalEvent> = Vec::new();

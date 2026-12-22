@@ -72,15 +72,24 @@ impl ProcessEngine {
         effects: &mut [EffectView],
     ) -> Result<(), ProcessError> {
         for effect in effects {
-            effect.outcome = self.authority_outcome(f, effect)?;
+            effect.outcome = self.authority_outcome(f, effect, false)?;
         }
         Ok(())
+    }
+
+    pub(crate) fn journal_authority_outcome(
+        &self,
+        f: &Fold,
+        effect: &EffectView,
+    ) -> Result<Option<AuthorityOutcome>, ProcessError> {
+        self.authority_outcome(f, effect, true)
     }
 
     fn authority_outcome(
         &self,
         f: &Fold,
         effect: &EffectView,
+        journal_only: bool,
     ) -> Result<Option<AuthorityOutcome>, ProcessError> {
         let run_id = &f.run_id;
         let (reconcile, unknown): (String, fn(&str) -> bool) =
@@ -118,10 +127,12 @@ impl ProcessEngine {
             })
         };
         Ok(match effect.status {
+            EffectStatus::Succeeded if vat && journal_only => None,
             EffectStatus::Succeeded if vat => Some(self.vat_accepted(f)?),
             EffectStatus::Succeeded => {
                 let note = f.notes.get(&effect.key).map(String::as_str).unwrap_or("");
                 match incomes_register_receipt(note) {
+                    Some(_) if journal_only => None,
                     Some(receipt) => Some(self.incomes_register_accepted(f, receipt)?),
                     // An acceptance without readable references settles nothing; the
                     // employer's report reads such a Run the same way.

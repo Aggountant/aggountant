@@ -137,15 +137,22 @@ pub fn profile_path(accounting_home: &Path) -> PathBuf {
 }
 
 pub fn read_vero_profile(accounting_home: &Path) -> Result<VeroFilingProfile, String> {
+    load_vero_profile(accounting_home)?
+        .ok_or_else(|| format!("{} is missing", profile_path(accounting_home).display()))
+}
+
+/// Read the optional company profile without conflating absence with a bad file.
+pub fn load_vero_profile(accounting_home: &Path) -> Result<Option<VeroFilingProfile>, String> {
     let path = profile_path(accounting_home);
-    let bytes = fs::read(&path).map_err(|error| match error.kind() {
-        std::io::ErrorKind::NotFound => format!("{} is missing", path.display()),
-        _ => format!("{} could not be read", path.display()),
-    })?;
+    let bytes = match fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err(format!("{} could not be read", path.display())),
+    };
     let profile: VeroFilingProfile = serde_json::from_slice(&bytes)
         .map_err(|_| format!("{} is not a valid Vero filing profile", path.display()))?;
     profile.validate()?;
-    Ok(profile)
+    Ok(Some(profile))
 }
 
 pub fn write_vero_profile(

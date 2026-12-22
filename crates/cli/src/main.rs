@@ -53,6 +53,7 @@ mod bank_import;
 mod claim;
 mod claim_draft;
 mod claimant;
+mod doctor;
 mod explain;
 mod export;
 mod home;
@@ -84,11 +85,11 @@ const VERO_TRANSPORT_HELP: &str = vero_transport_help!();
 struct Cli {
     /// Data home (fiscal + masterdata + artifacts). Precedence: --home,
     /// $AGGOUNTANT_HOME, config-file `home`, nearest .aggountant marker, ./accounting.
-    /// Only `init` creates a home; other commands refuse a path that holds none
-    /// (HOME_NOT_INITIALIZED, naming the path and how it was chosen).
+    /// Only `init` creates a home. `doctor` reports an uninitialized home as a failed
+    /// check; commands that require an initialized home refuse it (HOME_NOT_INITIALIZED).
     #[arg(long, global = true)]
     home: Option<PathBuf>,
-    /// Emit structured JSON (default output is a concise human line).
+    /// Emit structured JSON instead of human-readable output.
     #[arg(long, global = true)]
     json: bool,
     #[command(subcommand)]
@@ -97,6 +98,15 @@ struct Cli {
 
 #[derive(Subcommand, Debug)]
 enum Command {
+    /// Check the installation and company home offline, without changing either.
+    ///
+    /// Shows each check and what to do about problems. Exits 1 for any failed
+    /// check and 0 if there are no failures. Run while no other command is using the home.
+    Doctor {
+        /// Check skills in DIR instead of the default `skill install` target.
+        #[arg(long, value_name = "DIR")]
+        skill_target: Option<PathBuf>,
+    },
     /// Tulorekisteri: tax-free travel earnings report (offline preview/start, explicit approval, reconcile-only recovery), its corrections (`file-wage correction`: replacement or cancellation) and the monthly employer's separate report (`file-wage employer-report`).
     FileWage {
         #[command(subcommand)]
@@ -1542,8 +1552,12 @@ fn home_path(cli: &Cli) -> Result<PathBuf, CliError> {
 /// and the PII store are not required: an empty `artifacts/` does not survive
 /// a git checkout or some copies, and recreating either inside a real home is
 /// what opening has always done.
+fn home_has_reference_data(home: &Path) -> bool {
+    home.join("masterdata").join("reference").is_dir()
+}
+
 fn home_is_initialized(home: &Path) -> bool {
-    home.join("fiscal.sqlite").is_file() && home.join("masterdata").join("reference").is_dir()
+    aggountant_ledger::fiscal_path(home).is_file() && home_has_reference_data(home)
 }
 
 fn existing_home(cli: &Cli) -> Result<PathBuf, CliError> {
@@ -1649,6 +1663,7 @@ fn draft_to_json(draft: &VoucherDraft) -> Value {
 
 fn run(cli: &Cli) -> Result<Value, CliError> {
     match &cli.command {
+        Command::Doctor { skill_target } => doctor::run(cli, skill_target.as_deref()),
         Command::FileWage { cmd } => wage::execute(cmd, &existing_home(cli)?),
         Command::Claim { cmd } => claim::run(cmd, &existing_home(cli)?),
         Command::Tulorekisteri { cmd } => tulorekisteri::execute(cmd, &existing_home(cli)?),
@@ -3127,6 +3142,7 @@ open obligation {}: {}",
 /// A short human line for non-`--json` mode (best-effort; JSON is the contract).
 fn human_line(command: &Command, value: &Value) -> String {
     match command {
+        Command::Doctor { .. } => doctor::human(value),
         Command::Claim { cmd } => claim::human_line(cmd, value),
         Command::Config { cmd } => match cmd {
             ConfigCmd::Path => value["config_path"].as_str().unwrap_or("?").to_string(),
@@ -3698,6 +3714,11 @@ fn main() -> ExitCode {
                 write_stdout_line(&output)
             };
             match write_result {
+                Ok(())
+                    if matches!(cli.command, Command::Doctor { .. }) && doctor::failed(&value) =>
+                {
+                    failure_exit(ErrorClass::CallerActionable)
+                }
                 Ok(()) => ExitCode::SUCCESS,
                 Err(error) => {
                     let error = CliError::system(

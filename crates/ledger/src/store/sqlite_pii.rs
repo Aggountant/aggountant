@@ -137,6 +137,12 @@ pub(crate) struct SqlitePiiStore {
 }
 
 impl SqlitePiiStore {
+    pub(crate) fn check_snapshot(conn: &Connection) -> Result<(), LedgerError> {
+        // Prepare, don't read, so diagnostics never load the contents of a PII row.
+        conn.prepare("SELECT 1 FROM employee, ytd_earnings, claimant_place, claimant_fact")?;
+        Ok(())
+    }
+
     /// Open (creating if absent) the encrypted PII store. Unlike the fiscal DB, this
     /// is created lazily on first `open` of a home — employees are added after
     /// `init`, via `employee add`.

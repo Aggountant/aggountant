@@ -356,9 +356,13 @@ impl SqliteFiscalStore {
         // reference vouchers). Must be set outside a transaction — `apply` has
         // committed and returned by now.
         conn.pragma_update(None, "foreign_keys", true)?;
-        Ok(SqliteFiscalStore {
+        Ok(Self::from_connection(conn))
+    }
+
+    pub(crate) fn from_connection(conn: Connection) -> Self {
+        Self {
             conn: Mutex::new(conn),
-        })
+        }
     }
 }
 

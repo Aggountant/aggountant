@@ -7,6 +7,49 @@ Useimmat virheet ovat tarkoituksellisia pysäytyksiä: aggountant kieltäytyy
 tekemästä jotain, mikä tekisi kirjanpidosta väärän. Kieltäytyminen jättää
 kirjanpidon ennalleen.
 
+## Et tiedä, mistä vika johtuu
+
+Pyydä agenttia ajamaan `aggountant doctor`. Se kertoo, mikä kirjanpitokoti
+valittiin ja miksi. Se tarkistaa tietokannat ja niiden versiot, tositeketjun,
+tilikartan ja ALV-roolit sekä oletuskohteeseen asennetut skillit. Jos siellä ei
+ole aggountant-skillejä, tarkistus antaa varoituksen. Jos asensit skillit muualle
+komennolla `skill install --target`, anna sama hakemisto komennolle
+`aggountant doctor --skill-target <DIR>`. Muita hakemistoja ei etsitä.
+Tarkistus kertoo myös keskeneräisistä ajoista ja ajojen lokeissa näkyvistä
+epävarmoista ilmoituksista.
+Jos suora viranomaisilmoittaminen on käytössä, se tarkistaa myös asetukset ja
+varmenteet paikallisesti. Paperilla tai verkkopalvelussa ilmoittavan yrityksen ei
+tarvitse ottaa suoraa ilmoittamista käyttöön tätä tarkistusta varten.
+
+Aja tarkistus, kun mikään muu komento ei käytä kirjanpitokotia. Tyhjä SQLite-tietokannan
+`-wal`-tiedosto tai jäljelle jäänyt `-shm`-tiedosto ei ole ongelma. Jos `-wal`
+ei ole tyhjä tai tietokannalla on `-journal`-tiedosto, `doctor` tarkistaa
+tietokannan yksityisestä tilapäiskopiosta kirjanpitokodin ulkopuolella. Jos
+tietokantaa ei voi tarkistaa turvallisesti, tarkistus epäonnistuu. Jos koti oli
+käytössä, odota toisen komennon päättymistä ja aja `doctor` uudelleen.
+Älä poista alkuperäisiä lokitiedostoja.
+`doctor` ei muuta kirjanpitokotia eikä asennettuja skillejä, päivitä tietokantoja
+tai ota yhteyttä viranomaisiin.
+
+Tuloste näyttää ongelmat ensin ja kertoo, mitä tehdä seuraavaksi. Agentille
+`aggountant doctor --json` antaa jokaisen tarkistuksen tilan ja yhteenvedon:
+paluukoodi on 1, jos jokin tarkistus epäonnistui, muuten 0. Molemmat
+esitysmuodot laskevat yhteen kaikki neljä tilaa: `ok` (tarkistus onnistui),
+`warn` (vaatii huomiota), `fail` (tarkistus löysi ongelman tai tietoja ei voitu
+varmistaa) ja `skipped` (edellytys ei täyttynyt, joten tarkistusta ei tehty).
+Jos ajon loki kertoo epävarmasta ALV-ilmoituksesta eikä kirjanpitoa voi
+lukea, varoitus kehottaa silti olemaan lähettämättä ilmoitusta uudelleen.
+
+| Tarkistusten tunnisteet | Mitä ne tarkistavat |
+|---|---|
+| `home.resolution`, `home.initialized` | Mikä kirjanpitokoti valittiin ja onko se alustettu |
+| `skill.sync` | Vastaavatko asennetut skillit tätä ohjelmaversiota |
+| `store.fiscal`, `store.pii`, `store.outbox` | Kirjanpidon, henkilötietojen ja lähtevien ilmoitusten tietokannat |
+| `store.artifacts` | Saako liitehakemiston avattua (ei sitä, ovatko kaikki liitteet tallessa) |
+| `ledger.voucher_chain`, `ledger.chart_vat_roles` | Tositeketju, käytössä oleva tilikartta ja ALV-roolit |
+| `process.open_runs`, `process.unknown_filings` | Keskeneräiset ajot, lukukelvottomat ajolokit ja ilmoitukset, joiden lopputulos on epävarma |
+| `authority.vero_fi`, `authority.tulorekisteri` | Paikalliset valmiudet lähettää ilmoituksia suoraan Verohallintoon ja Tulorekisteriin |
+
 ## Ajo keskeytyi
 
 **Mitä todennäköisesti tapahtui.** Kone kaatui, yhteys katkesi tai agentin

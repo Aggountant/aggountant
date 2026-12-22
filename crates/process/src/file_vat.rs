@@ -169,6 +169,10 @@ impl FileVatState {
             .map_or(0, |replacement| replacement.replaces_filings)
     }
 
+    fn filing_is_recorded(&self, count: usize) -> bool {
+        count > self.replaces_filings()
+    }
+
     /// The Run's FileVATReturn outbox key. A first return is keyed by the period,
     /// so two Runs filing it dedupe. A replacement is a different payload and gets
     /// its own key (the filing it replaces and the request it sends), so the
@@ -1920,7 +1924,22 @@ fn filing_landed(
     period: &PeriodId,
     state: &FileVatState,
 ) -> Result<bool, ProcessError> {
-    Ok(ledger.vat_filings(period)?.len() > state.replaces_filings())
+    Ok(state.filing_is_recorded(ledger.vat_filings(period)?.len()))
+}
+
+impl ProcessEngine {
+    /// A later book entry settles a VAT Run even if the original journal still
+    /// says it was in doubt (for example after `complete-manual`).
+    pub(crate) fn diagnostic_vat_filing_is_recorded(
+        &self,
+        run: &Fold,
+        fiscal: &aggountant_ledger::FiscalInspection,
+    ) -> Result<bool, ProcessError> {
+        let period = PeriodId::parse(&run.period)
+            .map_err(|error| ProcessError::JournalCorrupt(error.to_string()))?;
+        let state = self.read_file_vat_state(&run.run_id)?;
+        Ok(state.filing_is_recorded(fiscal.vat_filing_count(&period)?))
+    }
 }
 
 /// Refuse a period that is not sealed, then derive its filing: only a sealed
@@ -2017,16 +2036,30 @@ fn hash_framed(hash: &mut Sha256, bytes: &[u8]) {
     hash.update(bytes);
 }
 
-/// Whether a journalled filing rejection leaves open that the authority accepted
-/// the return. `OUTCOME_UNKNOWN` is the code a Run journals today for a timeout,
-/// a 5xx or a 2xx without a readable receipt. Runs journalled before a 2xx was
-/// classified as unknown carry `MALFORMED: …` or `HTTP_2xx: …` for that answer,
-/// so those count too. `MALFORMED` is still journalled today for a 400 whose body
-/// is not a structured error and for a request that could not be built; the
-/// prefix cannot tell those from an older receiptless 200, so they are treated as
-/// possibly accepted as well, which only asks for remote-status evidence. Every
-/// other code is a rejection the authority stated. Both `file-vat status` and the
-/// `complete-manual` guard read a filing through this.
+/// Why a filing may need to be resolved before another can be sent.
+pub(crate) enum Unresolved {
+    OutcomeUnknown,
+    Interrupted,
+}
+
+pub(crate) fn unresolved_dispatch(
+    status: EffectStatus,
+    rejected_code: Option<&str>,
+) -> Option<Unresolved> {
+    match status {
+        EffectStatus::Rejected if rejected_code.is_some_and(filing_outcome_may_be_accepted) => {
+            Some(Unresolved::OutcomeUnknown)
+        }
+        EffectStatus::Executing | EffectStatus::Succeeded => Some(Unresolved::Interrupted),
+        _ => None,
+    }
+}
+
+/// `OUTCOME_UNKNOWN` is the modern code for a timeout, a 5xx or a 2xx without
+/// a readable receipt. Older Runs used `MALFORMED` or `HTTP_2xx` for an
+/// unreadable receipt. `MALFORMED` can also mean an unstructured 400 or a
+/// request that could not be built; require status evidence because the code
+/// alone can't distinguish those from a receiptless 2xx.
 pub(crate) fn filing_outcome_may_be_accepted(code: &str) -> bool {
     code == "OUTCOME_UNKNOWN" || code.starts_with("MALFORMED") || code.starts_with("HTTP_2")
 }

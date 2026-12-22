@@ -312,6 +312,16 @@ impl RunListEntry {
     }
 }
 
+/// Offline counts from Run journals, with no receipt, payload or identifier data.
+#[derive(Debug, Default)]
+pub struct RunDiagnostics {
+    pub open: usize,
+    pub unreadable: usize,
+    pub unknown_filings: usize,
+    pub unclassified_filings: usize,
+    pub filings_need_fiscal: bool,
+}
+
 /// The derived fields of a readable [`RunListEntry`].
 #[derive(Debug, Clone, Serialize)]
 pub struct RunSummary {
@@ -947,12 +957,15 @@ impl ProcessEngine {
     /// `run show` — the derived view of the Run (no lease; a pure read), with the
     /// authority's recorded answer on each filing effect.
     pub fn show(&self, run_id: &str) -> Result<RunView, ProcessError> {
-        let journal = self.open_journal(run_id)?;
-        let f = fold(run_id, &journal.read_all()?)?;
+        let f = self.read_run_fold(run_id)?;
         let mut view = f.to_view();
         self.authority_outcomes(&f, &mut view.effects)?;
         self.file_vat_payments(&f, &mut view.effects)?;
         Ok(view)
+    }
+
+    fn read_run_fold(&self, run_id: &str) -> Result<Fold, ProcessError> {
+        fold(run_id, &self.open_journal(run_id)?.read_all()?)
     }
 
     /// The raw journal events (`journal show <run-id>`).
@@ -962,16 +975,37 @@ impl ProcessEngine {
 
     /// `run list` — the ids of all known runs.
     pub fn list(&self) -> Result<Vec<String>, ProcessError> {
-        let root = self.process_root();
-        if !root.exists() {
-            return Ok(Vec::new());
+        let entries = match fs::read_dir(self.process_root()) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                // A missing root is normal; a dangling link hiding the root isn't.
+                match fs::symlink_metadata(self.process_root()) {
+                    Err(missing) if missing.kind() == std::io::ErrorKind::NotFound => {
+                        return Ok(Vec::new());
+                    }
+                    _ => return Err(ProcessError::Store(e.to_string())),
+                }
+            }
+            Err(e) => return Err(ProcessError::Store(e.to_string())),
+        };
+        let mut ids = Vec::new();
+        for entry in entries {
+            let entry = entry.map_err(|e| ProcessError::Store(e.to_string()))?;
+            if fs::metadata(entry.path())
+                .map_err(|e| ProcessError::Store(e.to_string()))?
+                .is_dir()
+            {
+                let run_id = entry.file_name().into_string().map_err(|_| {
+                    ProcessError::Store("Run directory name is not valid UTF-8".into())
+                })?;
+                match self.open_journal(&run_id) {
+                    Ok(_) | Err(ProcessError::JournalCorrupt(_)) => ids.push(run_id),
+                    // A directory left by a refused lease is not a Run.
+                    Err(ProcessError::RunNotFound(_)) => {}
+                    Err(error) => return Err(error),
+                }
+            }
         }
-        let mut ids: Vec<String> = fs::read_dir(&root)
-            .map_err(|e| ProcessError::Store(e.to_string()))?
-            .filter_map(|e| e.ok())
-            .filter(|e| e.path().is_dir())
-            .filter_map(|e| e.file_name().into_string().ok())
-            .collect();
         ids.sort();
         Ok(ids)
     }
@@ -984,28 +1018,71 @@ impl ProcessEngine {
         Ok(self
             .list()?
             .into_iter()
-            .map(|run_id| {
-                let folded = self
-                    .open_journal(&run_id)
-                    .and_then(|journal| journal.read_all())
-                    .and_then(|events| fold(&run_id, &events));
-                match folded {
-                    Ok(f) => RunListEntry {
-                        run_id,
-                        summary: Some(f.summary()),
-                        error: None,
-                    },
-                    Err(e) => RunListEntry {
-                        run_id,
-                        summary: None,
-                        error: Some(RunListError {
-                            error_code: e.error_code(),
-                            message: e.to_string(),
-                        }),
-                    },
-                }
+            .map(|run_id| match self.read_run_fold(&run_id) {
+                Ok(f) => RunListEntry {
+                    run_id,
+                    summary: Some(f.summary()),
+                    error: None,
+                },
+                Err(e) => RunListEntry {
+                    run_id,
+                    summary: None,
+                    error: Some(RunListError {
+                        error_code: e.error_code(),
+                        message: e.to_string(),
+                    }),
+                },
             })
             .collect())
+    }
+
+    /// Inspect local journals with the same fold and filing classification as
+    /// `run show`. An entry in the verified books may already settle an uncertain
+    /// VAT Run. Nothing is written and no authority is contacted.
+    pub fn run_diagnostics(
+        &self,
+        fiscal: Option<&aggountant_ledger::FiscalInspection>,
+    ) -> Result<RunDiagnostics, ProcessError> {
+        let mut diagnostics = RunDiagnostics::default();
+        for run_id in self.list()? {
+            let Ok(run) = self.read_run_fold(&run_id) else {
+                diagnostics.unreadable += 1;
+                continue;
+            };
+            diagnostics.open += usize::from(!run.status().is_terminal());
+            for effect in &run.effects {
+                if run.workflow == "file-vat" && effect.key == file_vat::EFFECT_SUBMIT_FILING {
+                    let code = run.error_codes.get(&effect.key).map(String::as_str);
+                    if file_vat::unresolved_dispatch(effect.status, code).is_none() {
+                        continue;
+                    }
+                    match fiscal.map(|fiscal| self.diagnostic_vat_filing_is_recorded(&run, fiscal))
+                    {
+                        Some(Ok(true)) => {}
+                        Some(Ok(false)) => diagnostics.unknown_filings += 1,
+                        Some(Err(_)) => diagnostics.unclassified_filings += 1,
+                        None => {
+                            diagnostics.filings_need_fiscal = true;
+                            // A success note needs the books to confirm it was
+                            // recorded. An unknown rejection or interrupted send
+                            // already warrants a warning on journal evidence alone.
+                            if effect.status != EffectStatus::Succeeded {
+                                diagnostics.unknown_filings += 1;
+                            }
+                        }
+                    }
+                } else {
+                    match self.journal_authority_outcome(&run, effect) {
+                        Ok(Some(AuthorityOutcome::OutcomeUnknown { .. })) => {
+                            diagnostics.unknown_filings += 1;
+                        }
+                        Ok(_) => {}
+                        Err(_) => diagnostics.unclassified_filings += 1,
+                    }
+                }
+            }
+        }
+        Ok(diagnostics)
     }
 
     /// `run migrate` — record a workflow-version migration so the Run resumes
@@ -1230,10 +1307,26 @@ impl ProcessEngine {
     fn open_journal(&self, run_id: &str) -> Result<journal::Journal, ProcessError> {
         let dir = self.run_dir(run_id);
         let journal = journal::Journal::new(&dir);
-        if !journal.exists() {
-            return Err(ProcessError::RunNotFound(run_id.to_string()));
+        if journal.exists()? {
+            return Ok(journal);
         }
-        Ok(journal)
+        // A refused lease can leave an empty directory. Other files are
+        // evidence of Run state, not permission to assume no dispatch happened.
+        match fs::read_dir(dir) {
+            Ok(entries) => {
+                for entry in entries {
+                    let entry = entry.map_err(|e| ProcessError::Store(e.to_string()))?;
+                    if entry.file_name() != "lease" {
+                        return Err(ProcessError::JournalCorrupt(format!(
+                            "Run {run_id} has state files but no journal"
+                        )));
+                    }
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(ProcessError::Store(e.to_string())),
+        }
+        Err(ProcessError::RunNotFound(run_id.to_string()))
     }
 
     /// Acquire the run's exclusive lease (`candidate.md §4`, `RUN_LEASED`). A lease
@@ -1753,7 +1846,7 @@ mod run_list_tests {
         Ledger::init(home.path()).unwrap();
         let engine = ProcessEngine::open(home.path());
         write_run(&engine, "run-good", journal_for(RunStatus::Completed));
-        // A journal event that does not parse, and a Run directory with no journal.
+        // A journal event that does not parse, and a directory that is not a Run.
         let broken = engine.run_dir("run-broken").join("events");
         fs::create_dir_all(&broken).unwrap();
         fs::write(broken.join("00000001.json"), b"{ not json").unwrap();
@@ -1761,29 +1854,21 @@ mod run_list_tests {
 
         let entries = engine.list_entries().unwrap();
         let ids: Vec<&str> = entries.iter().map(|e| e.run_id.as_str()).collect();
-        assert_eq!(ids, ["run-broken", "run-empty", "run-good"]);
-        for entry in &entries[..2] {
-            let shown = engine.show(&entry.run_id).unwrap_err();
-            let error = entry.error.as_ref().expect("an unreadable Run");
-            assert_eq!(error.error_code, shown.error_code());
-            assert_eq!(error.message, shown.to_string());
-            assert!(entry.summary.is_none());
-            assert!(entry.is_open());
-        }
-        assert_eq!(
-            entries[0].error.as_ref().unwrap().error_code,
-            "JOURNAL_CORRUPT"
-        );
-        assert_eq!(
-            entries[1].error.as_ref().unwrap().error_code,
-            "RUN_NOT_FOUND"
-        );
-        assert!(!entries[2].is_open());
+        assert_eq!(ids, ["run-broken", "run-good"]);
+        let entry = &entries[0];
+        let shown = engine.show(&entry.run_id).unwrap_err();
+        let error = entry.error.as_ref().expect("an unreadable Run");
+        assert_eq!(error.error_code, "JOURNAL_CORRUPT");
+        assert_eq!(error.error_code, shown.error_code());
+        assert_eq!(error.message, shown.to_string());
+        assert!(entry.summary.is_none());
+        assert!(entry.is_open());
+        assert!(!entries[1].is_open());
 
         let json = serde_json::to_value(&entries).unwrap();
-        assert_eq!(json[2]["status"], "completed");
-        assert_eq!(json[2]["open_gate_id"], serde_json::Value::Null);
-        assert!(json[2].get("error").is_none());
+        assert_eq!(json[1]["status"], "completed");
+        assert_eq!(json[1]["open_gate_id"], serde_json::Value::Null);
+        assert!(json[1].get("error").is_none());
         assert!(json[0].get("status").is_none());
         assert_eq!(json[0]["error"]["error_code"], "JOURNAL_CORRUPT");
     }
