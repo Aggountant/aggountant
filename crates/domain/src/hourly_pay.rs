@@ -792,7 +792,7 @@ fn vouchers(
             draft: VoucherDraft::new(
                 input.earnings_end,
                 earned.end(),
-                format!("Hourly wage accrual {}", input.pay_reference),
+                format!("Tuntipalkan jaksotus {}", input.pay_reference),
                 expense,
                 None,
             )?,
@@ -805,7 +805,7 @@ fn vouchers(
         draft: VoucherDraft::new(
             input.payment_date,
             input.payment_date,
-            format!("Hourly wage {}", input.pay_reference),
+            format!("Tuntipalkka {}", input.pay_reference),
             expense,
             None,
         )?,
