@@ -25,7 +25,10 @@ use rustix::{
     termios::{self, OptionalActions, Termios},
 };
 use signal_hook::{
-    consts::signal::{SIGHUP, SIGINT, SIGQUIT, SIGTERM, SIGTSTP},
+    consts::signal::{
+        SIGABRT, SIGALRM, SIGHUP, SIGINT, SIGPROF, SIGQUIT, SIGTERM, SIGTSTP, SIGUSR1, SIGUSR2,
+        SIGVTALRM, SIGXCPU, SIGXFSZ,
+    },
     low_level, SigId,
 };
 
@@ -62,7 +65,12 @@ impl Terminal {
             raw: false,
         };
         // Catch before raw mode and keep the handlers until after cleanup.
-        for sig in [SIGINT, SIGTERM, SIGHUP, SIGQUIT, SIGTSTP] {
+        // Externally delivered signals can request an orderly exit. This is
+        // not recovery from abort(), synchronous faults, SIGSTOP or SIGKILL.
+        for sig in [
+            SIGINT, SIGTERM, SIGHUP, SIGQUIT, SIGTSTP, SIGUSR1, SIGUSR2, SIGALRM, SIGVTALRM,
+            SIGPROF, SIGXCPU, SIGXFSZ, SIGABRT,
+        ] {
             term.hooks.push(signal_hook::flag::register_usize(
                 sig,
                 term.signalled.clone(),
@@ -546,14 +554,24 @@ fn select_person(
     ids: &[String],
     l: Language,
 ) -> io::Result<Selected> {
-    let mut entries: Vec<(&str, String)> = if let Some(id) = id {
-        ids.iter()
-            .min_by_key(|known| distance(id, known))
-            .into_iter()
-            .map(|id| (id.as_str(), format!("{} {id}", l.text("Avaa", "Open"))))
-            .collect()
+    let mut entries: Vec<(&str, String)> = if id.is_some() {
+        Vec::new()
     } else {
-        ids.iter().map(|id| (id.as_str(), id.clone())).collect()
+        ids.iter()
+            .map(|id| {
+                // The picker is on the alternate screen: this is where a
+                // person can identify a legacy id that list cannot print.
+                let mut label = String::new();
+                for c in id.chars() {
+                    if super::draft::unsafe_display_char(c) {
+                        label.extend(c.escape_unicode());
+                    } else {
+                        label.push(c);
+                    }
+                }
+                (id.as_str(), label)
+            })
+            .collect()
     };
     let new = entries.len();
     let new_label = id.map_or_else(
@@ -690,22 +708,6 @@ fn enter_id(term: &mut Terminal, painter: &mut Painter, l: Language) -> io::Resu
             Input::Idle => {}
         }
     }
-}
-
-fn distance(a: &str, b: &str) -> usize {
-    let mut row: Vec<_> = (0..=b.chars().count()).collect();
-    for (i, a) in a.chars().enumerate() {
-        let mut diagonal = row[0];
-        row[0] = i + 1;
-        for (j, b) in b.chars().enumerate() {
-            let before = row[j + 1];
-            row[j + 1] = (diagonal + usize::from(a != b))
-                .min(row[j] + 1)
-                .min(before + 1);
-            diagonal = before;
-        }
-    }
-    *row.last().expect("at least column zero")
 }
 
 pub(super) fn reveal(

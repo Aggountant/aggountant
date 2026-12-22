@@ -318,6 +318,10 @@ impl Form {
             Hetu if FinnishPersonId::new(v).is_err() => {
                 l.text("Tarkista henkilötunnus.", "Check the identity code.")
             }
+            Iban if v.starts_with("FI") && v.len() != 18 => l.text(
+                "Suomen IBANissa on 18 merkkiä.",
+                "A Finnish IBAN has 18 characters.",
+            ),
             Iban if aggountant_model::Iban::new(v).is_err() => {
                 l.text("Tarkista tilinumero.", "Check the IBAN.")
             }

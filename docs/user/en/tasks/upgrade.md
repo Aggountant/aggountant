@@ -16,6 +16,9 @@ progress.
   to the older version. The project's
   [changelog](https://github.com/aggountant/aggountant/blob/main/CHANGELOG.md)
   says for each version whether this happens and which commands changed.
+- Do not go back to a build without `employee edit` after saving with the
+  form. Such a build cannot read any form-saved payee, even one with an IBAN
+  and tax card, because the form also saves a payment declaration.
 
 ## How to do it
 
