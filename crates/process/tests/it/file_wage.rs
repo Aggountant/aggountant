@@ -1,5 +1,8 @@
 use aggountant_broker::{
-    tulorekisteri::{COMPARE_REPORT_ON_FILE, REPORT_ALREADY_ON_FILE, SVC_STATUS, SVC_WAGE},
+    tulorekisteri::{
+        interpret_status, ExpectedItem, COMPARE_REPORT_ON_FILE, COMPARE_WAGE_DELIVERY,
+        DELIVERY_REFERENCE_REUSED, REPORT_ALREADY_ON_FILE, SVC_STATUS, SVC_WAGE,
+    },
     *,
 };
 use aggountant_domain::{TaxCard, WageReport};
@@ -39,6 +42,8 @@ struct Mock {
     unknown: bool,
     reject_status: bool,
     duplicate_on_status: Option<bool>,
+    reused_delivery: bool,
+    earlier_delivery_at: Option<Instant>,
     calls: Arc<AtomicUsize>,
 }
 impl RequestResponse for Mock {
@@ -59,7 +64,11 @@ impl RequestResponse for Mock {
     fn assurance(&self) -> DeliverySemantics {
         DeliverySemantics::AtMostOnce
     }
-    fn call(&self, _: &Envelope, _: &CredentialHandle) -> Result<AdapterResponse, AdapterError> {
+    fn call(
+        &self,
+        envelope: &Envelope,
+        _: &CredentialHandle,
+    ) -> Result<AdapterResponse, AdapterError> {
         self.calls.fetch_add(1, Ordering::SeqCst);
         if self.duplicate_on_status == Some(self.status) {
             return Err(AdapterError::AmbiguousDelivery {
@@ -73,8 +82,42 @@ impl RequestResponse for Mock {
                 message: "safe structured rejection".into(),
             });
         }
+        if self.reused_delivery && !self.status {
+            return Err(AdapterError::AmbiguousDelivery {
+                code: DELIVERY_REFERENCE_REUSED.into(),
+                detail: "delivery reference already used".into(),
+            });
+        }
         if self.unknown && !self.status {
             return Err(AdapterError::Timeout("test timeout".into()));
+        }
+        if let Some(at) = self.earlier_delivery_at.filter(|_| self.status) {
+            let proposal: WageReport =
+                serde_json::from_value(envelope.body["report"].clone()).unwrap();
+            let proposed_at = envelope.body["delivery_timestamp"]
+                .as_str()
+                .unwrap()
+                .parse()
+                .unwrap();
+            let actors = [
+                "DeliveryDataOwner",
+                "DeliveryDataCreator",
+                "DeliveryDataSender",
+            ]
+            .map(|name| format!("<{name}><Type>1</Type><Code>1234567-1</Code></{name}>"))
+            .join("");
+            let xml = format!(concat!(
+                "<soap:Envelope xmlns:soap=\"http://schemas.xmlsoap.org/soap/envelope/\"><soap:Body>",
+                "<ir:StatusResponseFromIR xmlns:ir=\"http://www.tulorekisteri.fi/2017/1/StatusResponseFromIR\">",
+                "<DeliveryData><Timestamp>{}</Timestamp><DeliveryDataType>100</DeliveryDataType>",
+                "<DeliveryId>{}</DeliveryId><ProductionEnvironment>true</ProductionEnvironment>{}</DeliveryData>",
+                "<StatusResponse><DeliveryDataStatus>3</DeliveryDataStatus>",
+                "<IRDeliveryId>11111111222233334444555555555555</IRDeliveryId>",
+                "<ValidItems><Item><ItemId>{}</ItemId><IRItemId>22222222222233334444555555555555</IRItemId>",
+                "<ItemVersion>1</ItemVersion></Item></ValidItems></StatusResponse>",
+                "</ir:StatusResponseFromIR></soap:Body></soap:Envelope>"),
+                at, report().delivery_id(), actors, report().report_id());
+            return interpret_status(&xml, &ExpectedItem::wage_status(&proposal, proposed_at));
         }
         Ok(AdapterResponse::Accepted {
             receipt: "11111111222233334444555555555555/22222222222233334444555555555555/1".into(),
@@ -98,6 +141,16 @@ fn scripted_broker(
     reject_status: bool,
     duplicate_on_status: Option<bool>,
 ) -> (Broker, Arc<AtomicUsize>, Arc<AtomicUsize>) {
+    wage_broker(h, unknown, reject_status, duplicate_on_status, false, None)
+}
+fn wage_broker(
+    h: &std::path::Path,
+    unknown: bool,
+    reject_status: bool,
+    duplicate_on_status: Option<bool>,
+    reused_delivery: bool,
+    earlier_delivery_at: Option<Instant>,
+) -> (Broker, Arc<AtomicUsize>, Arc<AtomicUsize>) {
     let mut v = Vault::new();
     let mut r = Registry::new();
     let send = Arc::new(AtomicUsize::new(0));
@@ -108,6 +161,8 @@ fn scripted_broker(
             unknown,
             reject_status,
             duplicate_on_status,
+            reused_delivery,
+            earlier_delivery_at,
             calls,
         };
         v.set(a.service(), "test");
@@ -179,6 +234,154 @@ fn restored_home_parks_duplicate_wage_report_until_manual_evidence() {
 }
 
 #[test]
+fn restored_home_cannot_adopt_an_earlier_wage_delivery() {
+    let mut r = report();
+    r.lines.truncate(1);
+    assert_eq!(r.lines[0].amount().to_string(), "120.00");
+    let original = home();
+    let e = ProcessEngine::open(original.path());
+    let p = e.preview_wage(&r, time()).unwrap();
+    let first = e.start_wage(&r, time()).unwrap();
+    let (b, first_sends, _) = broker(original.path(), false);
+    assert_eq!(
+        e.approve_wage(&first.run_id, &p.record_hash, &b)
+            .unwrap()
+            .status,
+        RunStatus::Completed
+    );
+
+    for (same_content, same_timestamp, duplicate_reply, crash) in [
+        (false, false, true, false),
+        (false, false, true, true),
+        (false, false, false, false),
+        (true, false, true, false),
+        (true, true, true, false),
+    ] {
+        let restored = home();
+        let e = ProcessEngine::open(restored.path());
+        let mut candidate = r.clone();
+        if !same_content {
+            candidate.lines[0] = serde_json::from_value(
+                json!({"income_type":"311","amount":"96.00","kilometers":160}),
+            )
+            .unwrap();
+        }
+        let at = if same_timestamp {
+            time()
+        } else {
+            "2026-10-25T13:00:00Z".parse().unwrap()
+        };
+        let preview = e.preview_wage(&candidate, at).unwrap();
+        assert_eq!(preview.delivery_id, p.delivery_id);
+        assert_eq!(preview.report_id, p.report_id);
+        assert_eq!(
+            preview.record_hash == p.record_hash,
+            same_content && same_timestamp
+        );
+        let run = e.start_wage(&candidate, at).unwrap();
+        let (b, sends, reads) = wage_broker(
+            restored.path(),
+            true,
+            false,
+            None,
+            duplicate_reply,
+            Some(time()),
+        );
+        let sent = e
+            .approve_wage(&run.run_id, &preview.record_hash, &b)
+            .unwrap();
+        assert_eq!(sent.status, RunStatus::NeedsAttention);
+        let entry = b.outbox_entry(SVC_WAGE, &p.delivery_id).unwrap().unwrap();
+        let expected_code = if duplicate_reply {
+            DELIVERY_REFERENCE_REUSED
+        } else {
+            "TIMEOUT"
+        };
+        assert!(matches!(&entry.pending_attempt().unwrap().outcome,
+            AttemptOutcome::Unknown { code, .. } if code == expected_code));
+        if crash {
+            remove_tail_event(restored.path(), &run.run_id);
+        }
+        // The mock status answer names the original accepted delivery and report.
+        let held = e.reconcile_wage(&run.run_id, &b, at).unwrap();
+        assert_eq!(reads.load(Ordering::SeqCst), 1);
+        if same_timestamp {
+            assert_eq!(held.status, RunStatus::Completed);
+            let current = e.wage_report_status(&run.run_id).unwrap();
+            assert!(current.report_is_current);
+            assert_eq!(current.current.unwrap().source, "api");
+            assert_eq!(sends.load(Ordering::SeqCst), 1);
+            continue;
+        }
+        assert_eq!(
+            held.status,
+            RunStatus::NeedsAttention,
+            "duplicate_reply={duplicate_reply}, crash={crash}"
+        );
+        assert!(matches!(&held.effects[0].outcome,
+            Some(aggountant_process::AuthorityOutcome::OutcomeUnknown { next_command: None, message }) if message == COMPARE_WAGE_DELIVERY));
+        e.reconcile_wage(&run.run_id, &b, at).unwrap();
+        assert_eq!(reads.load(Ordering::SeqCst), 1);
+        let status = e.wage_report_status(&run.run_id).unwrap();
+        assert_eq!(
+            status.state,
+            aggountant_process::WageReportState::OutcomeUnknown
+        );
+        assert!(status.current.is_none());
+        let completed = e
+            .complete_wage_manual(
+                &run.run_id,
+                "11111111222233334444555555555555",
+                "22222222222233334444555555555555",
+            )
+            .unwrap();
+        assert_eq!(completed.status, RunStatus::Completed);
+        let status = e.wage_report_status(&run.run_id).unwrap();
+        assert_eq!(status.current.unwrap().source, "e_service");
+        assert!(!status.report_is_current);
+        e.approve_wage(&run.run_id, &preview.record_hash, &b)
+            .unwrap();
+        assert!(b
+            .outbox_entry(SVC_WAGE, &p.delivery_id)
+            .unwrap()
+            .unwrap()
+            .pending_attempt()
+            .is_some());
+        assert_eq!(sends.load(Ordering::SeqCst), 1);
+    }
+    assert_eq!(first_sends.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn retained_outbox_refuses_changed_wage_bytes_before_recording_a_dispatch() {
+    let h = home();
+    let e = ProcessEngine::open(h.path());
+    let original = report();
+    let p = e.preview_wage(&original, time()).unwrap();
+    let first = e.start_wage(&original, time()).unwrap();
+    let (b, sends, reads) = broker(h.path(), false);
+    e.approve_wage(&first.run_id, &p.record_hash, &b).unwrap();
+    // Restore only the run directory to before the original proposal; keep the
+    // later outbox, as when restoring process state separately from integration.
+    std::fs::remove_dir_all(h.path().join("process/runs").join(&first.run_id)).unwrap();
+
+    let mut changed = original;
+    changed.joint_owner = false;
+    let p = e.preview_wage(&changed, time()).unwrap();
+    let run = e.start_wage(&changed, time()).unwrap();
+    assert_eq!(run.run_id, first.run_id);
+    let err = e.approve_wage(&run.run_id, &p.record_hash, &b).unwrap_err();
+    assert!(err
+        .to_string()
+        .contains("retained delivery attempt used different bytes"));
+    assert_eq!(e.show(&run.run_id).unwrap().status, RunStatus::AwaitingGate);
+    assert!(e.reconcile_wage(&run.run_id, &b, time()).is_err());
+    assert!(e.wage_report_status(&run.run_id).unwrap().current.is_none());
+    assert_eq!(sends.load(Ordering::SeqCst), 1);
+    assert_eq!(reads.load(Ordering::SeqCst), 0);
+}
+
+#[test]
 fn offline_preview_start_and_approve_once_with_pii_isolation() {
     let h = home();
     let e = ProcessEngine::open(h.path());
@@ -228,7 +431,7 @@ fn unknown_is_reconcile_only_across_restart_and_reapproval() {
     let r = report();
     let p = e.preview_wage(&r, time()).unwrap();
     let run = e.start_wage(&r, time()).unwrap();
-    let (b, send, read) = broker(h.path(), true);
+    let (b, send, read) = wage_broker(h.path(), true, false, None, false, Some(time()));
     assert_eq!(
         e.approve_wage(&run.run_id, &p.record_hash, &b)
             .unwrap()
@@ -304,25 +507,25 @@ fn crash_after_broker_success_recovers_without_network() {
     let run = e.start_wage(&r, time()).unwrap();
     let (b, send, read) = broker(h.path(), false);
     e.approve_wage(&run.run_id, &p.record_hash, &b).unwrap();
-    // Crash before the final journal append: retain outbox success, remove ONLY
-    // the tail event in this disposable home, leaving a valid hash chain.
-    let dir = h
-        .path()
-        .join("process/runs")
-        .join(&run.run_id)
-        .join("events");
-    let mut files = std::fs::read_dir(dir)
-        .unwrap()
-        .map(|e| e.unwrap().path())
-        .collect::<Vec<_>>();
-    files.sort();
-    std::fs::remove_file(files.last().unwrap()).unwrap();
+    remove_tail_event(h.path(), &run.run_id);
     assert_eq!(
         e.reconcile_wage(&run.run_id, &b, time()).unwrap().status,
         RunStatus::Completed
     );
     assert_eq!(send.load(Ordering::SeqCst), 1);
     assert_eq!(read.load(Ordering::SeqCst), 0);
+}
+
+// Model a crash before the last append: preserve the outbox and the preceding
+// journal events, leaving a valid hash chain in this disposable home.
+fn remove_tail_event(home: &std::path::Path, run_id: &str) {
+    let dir = home.join("process/runs").join(run_id).join("events");
+    let mut files = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .collect::<Vec<_>>();
+    files.sort();
+    std::fs::remove_file(files.last().unwrap()).unwrap();
 }
 
 #[test]

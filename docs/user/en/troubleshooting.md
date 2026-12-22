@@ -255,8 +255,11 @@ The restored company home may be missing later submissions and receipts.
 
 **If you see `RDV0031` or a message that the report is on file,** a report with
 that payer's report reference has already been submitted. The code does not
-say whether the report on file matches the approved preview. Do not send it
-again, file a new original in the e-service, or change `source_reference`.
+say whether the report on file matches the approved preview. For an earnings
+payment report, the status can also fail to identify the approved delivery
+if the register returns a different or unusable delivery creation timestamp.
+In either case, do not send it again, file a new original in the e-service,
+or change `source_reference`.
 
 Open the report in the e-service and compare it with the preview. If the
 report in force matches, give the agent the e-service references to record

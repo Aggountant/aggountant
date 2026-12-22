@@ -10,7 +10,10 @@ use crate::{
     ProcessEngine, ProcessError, RunView,
 };
 use aggountant_broker::{
-    tulorekisteri::{wage_envelope, WageRequest, REPORT_ALREADY_ON_FILE, SVC_WAGE},
+    tulorekisteri::{
+        wage_envelope, wage_status_envelope, WageRequest, DELIVERY_REFERENCE_REUSED,
+        REPORT_ALREADY_ON_FILE, SVC_WAGE, WAGE_DELIVERY_UNVERIFIED,
+    },
     tulorekisteri_xml::{record_hash, wage_record},
     Broker, RemoteOutcome,
 };
@@ -225,14 +228,11 @@ impl ProcessEngine {
         else {
             return Ok(None);
         };
-        let envelope = wage_envelope(
-            &WageRequest {
-                report: state.report,
-                hetu: hetu.to_string(),
-                timestamp: state.timestamp,
-            },
-            false,
-        )
+        let envelope = wage_envelope(&WageRequest {
+            report: state.report,
+            hetu: hetu.to_string(),
+            timestamp: state.timestamp,
+        })
         .map_err(|_| invalid("invalid wage request"))?;
         Ok(Some(
             envelope.sent_hash().map_err(stored)? == first.sent_hash,
@@ -287,6 +287,19 @@ impl ProcessEngine {
                 "approval must name the exact preview record_hash; report or PII changed",
             ));
         }
+        let envelope = wage_envelope(&request).map_err(|_| invalid("invalid wage request"))?;
+        let delivery_id = state.report.delivery_id();
+        // If a restore did retain the outbox, do not journal a dispatch that
+        // Broker will refuse for different bytes: reconcile could then mistake
+        // the retained attempt (and its receipt) for this approval.
+        if let Some(first) = broker
+            .outbox_entry(SVC_WAGE, &delivery_id)?
+            .and_then(|entry| entry.attempts.into_iter().next())
+        {
+            if first.sent_hash != envelope.sent_hash()? {
+                return Err(invalid("a retained delivery attempt used different bytes; check the Incomes Register e-service before taking further action"));
+            }
+        }
         let journal = Journal::new(&self.run_dir(run_id));
         if !events
             .iter()
@@ -300,9 +313,6 @@ impl ProcessEngine {
         journal.append(EventPayload::EffectExecuting {
             effect_key: EFFECT.into(),
         })?;
-        let envelope =
-            wage_envelope(&request, false).map_err(|_| invalid("invalid wage request"))?;
-        let delivery_id = state.report.delivery_id();
         let outcome = broker.submit("process:file-wage", &delivery_id, &envelope)?;
         record_new_report_send(&journal, EFFECT, outcome, broker, SVC_WAGE, &delivery_id)?;
         self.show(run_id)
@@ -343,7 +353,10 @@ impl ProcessEngine {
         }) {
             return self.show(run_id);
         }
-        if has_report_on_file(&events) {
+        if events.iter().any(|e| {
+            matches!(&e.payload, EventPayload::EffectRejected { error_code, .. }
+                if matches!(error_code.as_str(), REPORT_ALREADY_ON_FILE | WAGE_DELIVERY_UNVERIFIED))
+        }) {
             return self.show(run_id);
         }
         // If dispatch succeeded before a process crash, the existing terminal outbox
@@ -370,13 +383,8 @@ impl ProcessEngine {
         }
         // A status query contains no employee identity. It remains possible after
         // employee PII correction/erasure, including across a process restart.
-        let request = WageRequest {
-            report: state.report.clone(),
-            timestamp: now,
-            hetu: String::new(),
-        };
-        let envelope =
-            wage_envelope(&request, true).map_err(|_| invalid("invalid wage status request"))?;
+        let envelope = wage_status_envelope(&state.report, state.timestamp, now)
+            .map_err(|_| invalid("invalid wage status request"))?;
         // Read once so a later transport failure cannot mask duplicate feedback.
         let body = match broker.fetch_once(&envelope) {
             Ok(body) => body,
@@ -384,6 +392,18 @@ impl ProcessEngine {
                 if code == REPORT_ALREADY_ON_FILE =>
             {
                 record_report_on_file(&Journal::new(&self.run_dir(run_id)), EFFECT)?;
+                return self.show(run_id);
+            }
+            Err(aggountant_broker::BrokerError::Fetch { code, .. })
+                if matches!(
+                    code.as_str(),
+                    WAGE_DELIVERY_UNVERIFIED | DELIVERY_REFERENCE_REUSED
+                ) =>
+            {
+                Journal::new(&self.run_dir(run_id)).append(EventPayload::EffectRejected {
+                    effect_key: EFFECT.into(),
+                    error_code: WAGE_DELIVERY_UNVERIFIED.into(),
+                })?;
                 return self.show(run_id);
             }
             Err(aggountant_broker::BrokerError::Fetch { code, message })
@@ -471,12 +491,6 @@ impl ProcessEngine {
         self.show(run_id)
     }
 }
-pub(crate) fn has_report_on_file(events: &[crate::JournalEvent]) -> bool {
-    events.iter().any(|e| {
-        matches!(&e.payload, EventPayload::EffectRejected { error_code, .. } if error_code == REPORT_ALREADY_ON_FILE)
-    })
-}
-
 fn store(e: std::io::Error) -> ProcessError {
     ProcessError::Store(e.to_string())
 }

@@ -456,14 +456,10 @@ pub struct WageRequest {
     pub hetu: String,
     pub timestamp: Instant,
 }
-pub fn wage_envelope(request: &WageRequest, status: bool) -> Result<Envelope, AdapterError> {
+pub fn wage_envelope(request: &WageRequest) -> Result<Envelope, AdapterError> {
     Ok(Envelope::new(
-        if status { SVC_STATUS } else { SVC_WAGE },
-        if status {
-            "GetDeliveryDataStatus"
-        } else {
-            "SendWageReport"
-        },
+        SVC_WAGE,
+        "SendWageReport",
         request.report.delivery_id(),
         serde_json::to_value(request)
             .map_err(|_| AdapterError::Malformed("invalid wage request".into()))?,
@@ -472,6 +468,34 @@ pub fn wage_envelope(request: &WageRequest, status: bool) -> Result<Envelope, Ad
         secret_fields: vec!["hetu".into()],
     }))
 }
+/// The status query's creation time is independent of the approved delivery's.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WageStatusRequest {
+    report: WageReport,
+    delivery_timestamp: Instant,
+    query_timestamp: Instant,
+}
+
+pub fn wage_status_envelope(
+    report: &WageReport,
+    delivery_timestamp: Instant,
+    query_timestamp: Instant,
+) -> Result<Envelope, AdapterError> {
+    let request = WageStatusRequest {
+        report: report.clone(),
+        delivery_timestamp,
+        query_timestamp,
+    };
+    Ok(Envelope::new(
+        SVC_STATUS,
+        "GetDeliveryDataStatus",
+        report.delivery_id(),
+        serde_json::to_value(request)
+            .map_err(|_| AdapterError::Malformed("invalid wage status request".into()))?,
+    ))
+}
+
 /// One correction (replacement or cancellation) of an accepted travel report, as
 /// sent at `timestamp`. `hetu` is needed only to send a replacement; it is empty
 /// for a cancellation and for every status query. For a status query
@@ -623,7 +647,7 @@ impl TulorekisteriAdapter {
     ) -> Result<(String, ExpectedItem, Endpoint), AdapterError> {
         let mismatch = || AdapterError::Malformed("Tulorekisteri target identity mismatch".into());
         match self.op {
-            Op::Wage | Op::WageStatus => {
+            Op::Wage => {
                 let req: WageRequest = serde_json::from_value(envelope.body.clone())
                     .map_err(|_| AdapterError::Malformed("invalid wage request".into()))?;
                 if req.report.business_id != self.profile.business_id
@@ -632,18 +656,25 @@ impl TulorekisteriAdapter {
                     return Err(mismatch());
                 }
                 let expected = ExpectedItem::wage(&req.report);
-                Ok(if self.op.is_status() {
-                    let record = status_record(
-                        DELIVERY_TYPE_WAGE,
-                        &expected.delivery_id,
-                        &expected.business_id,
-                        req.timestamp,
-                    );
-                    (record, expected, STATUS_ENDPOINT)
-                } else {
-                    let record = wage_record(&req.report, &req.hetu, req.timestamp)?;
-                    (record, expected, WAGE_ENDPOINT)
-                })
+                let record = wage_record(&req.report, &req.hetu, req.timestamp)?;
+                Ok((record, expected, WAGE_ENDPOINT))
+            }
+            Op::WageStatus => {
+                let req: WageStatusRequest = serde_json::from_value(envelope.body.clone())
+                    .map_err(|_| AdapterError::Malformed("invalid wage status request".into()))?;
+                let expected = ExpectedItem::wage_status(&req.report, req.delivery_timestamp);
+                if expected.business_id != self.profile.business_id.as_str()
+                    || envelope.natural_key != expected.delivery_id
+                {
+                    return Err(mismatch());
+                }
+                let record = status_record(
+                    DELIVERY_TYPE_WAGE,
+                    &expected.delivery_id,
+                    &expected.business_id,
+                    req.query_timestamp,
+                );
+                Ok((record, expected, STATUS_ENDPOINT))
             }
             Op::WageCorrection | Op::WageCorrectionStatus => {
                 let malformed =
@@ -806,6 +837,9 @@ pub struct ExpectedItem {
     /// Incomes Register report reference the item must carry (replacements).
     pub ir_item_id: Option<String>,
     pub version: VersionRule,
+    /// Original wage status looks up a reusable delivery reference; correlate
+    /// terminal feedback with the creation timestamp of the approved record too.
+    delivery_timestamp: Option<Instant>,
 }
 impl ExpectedItem {
     pub fn wage(report: &WageReport) -> Self {
@@ -816,8 +850,17 @@ impl ExpectedItem {
             item_id: Some(report.report_id()),
             ir_item_id: None,
             version: VersionRule::Exactly(1),
+            delivery_timestamp: None,
         }
     }
+
+    pub fn wage_status(report: &WageReport, timestamp: Instant) -> Self {
+        Self {
+            delivery_timestamp: Some(timestamp),
+            ..Self::wage(report)
+        }
+    }
+
     /// A replacement keeps the register's report reference and becomes the
     /// corrected version + 1. A cancellation answers the same way: the feedback
     /// item carries the report reference and the version of the "Cancelled" report
@@ -837,6 +880,7 @@ impl ExpectedItem {
                 .corrects_version
                 .map(|v| VersionRule::Exactly(v + 1))
                 .unwrap_or(VersionRule::AtLeast(2)),
+            delivery_timestamp: None,
         }
     }
     /// A new report becomes version 1. A replacement keeps the register's report
@@ -862,18 +906,22 @@ impl ExpectedItem {
             item_id,
             ir_item_id,
             version,
+            delivery_timestamp: None,
         }
     }
 }
 /// A matching new-report reference is already on file, not proof of its content.
 pub const REPORT_ALREADY_ON_FILE: &str = "RDV0031";
+pub const DELIVERY_REFERENCE_REUSED: &str = "DDVS0280";
+pub const WAGE_DELIVERY_UNVERIFIED: &str = "WAGE_DELIVERY_UNVERIFIED";
+pub const COMPARE_WAGE_DELIVERY: &str = "The status does not identify this approved delivery. Compare the report in the Incomes Register e-service; do not send another report or change the reference. If it matches, record the e-service references with complete-manual.";
 pub const COMPARE_REPORT_ON_FILE: &str = "A report with this reference is already on file. Its content has not been verified. Compare it in the Incomes Register e-service; do not send another report or change the reference. If it matches, record the e-service references with complete-manual.";
 
 fn unknown(code: &str) -> AdapterError {
-    let detail = if code == REPORT_ALREADY_ON_FILE {
-        COMPARE_REPORT_ON_FILE
-    } else {
-        "no definitive matching Tulorekisteri feedback; reconcile, never resend"
+    let detail = match code {
+        REPORT_ALREADY_ON_FILE => COMPARE_REPORT_ON_FILE,
+        WAGE_DELIVERY_UNVERIFIED => COMPARE_WAGE_DELIVERY,
+        _ => "no definitive matching Tulorekisteri feedback; reconcile, never resend",
     };
     AdapterError::AmbiguousDelivery {
         code: code.into(),
@@ -973,8 +1021,8 @@ pub fn interpret_status(
         .filter(|n| n.has_tag_name("ErrorCode"))
         .filter_map(|n| n.text())
         .collect();
-    if codes.contains(&"DDVS0280") {
-        return Err(unknown("DDVS0280"));
+    if codes.contains(&DELIVERY_REFERENCE_REUSED) {
+        return Err(unknown(DELIVERY_REFERENCE_REUSED));
     }
     let delivery_status = value(status, "DeliveryDataStatus");
     let has_group = |name| status.children().any(|n| n.has_tag_name(name));
@@ -1010,6 +1058,18 @@ pub fn interpret_status(
             "CONTRADICTORY_FEEDBACK"
         }));
     }
+    // Processing feedback §2.1 echoes the delivered record's creation time,
+    // not the query time or IRResponseTimestamp (§2.2). This is only needed for
+    // lookup by the original wage's reusable ID, not for feedback to the send.
+    let verify_delivery_timestamp = || {
+        if expected.delivery_timestamp.is_some_and(|want| {
+            value(delivery, "Timestamp").and_then(|at| at.parse().ok()) != Some(want)
+        }) {
+            Err(unknown(WAGE_DELIVERY_UNVERIFIED))
+        } else {
+            Ok(())
+        }
+    };
     match delivery_status {
         Some("3") => {
             if !codes.is_empty() || has_group("InvalidItems") {
@@ -1045,17 +1105,22 @@ pub fn interpret_status(
             let delivery = value(status, "IRDeliveryId")
                 .filter(|s| ir_reference(s))
                 .ok_or_else(|| unknown("DELIVERY_REFERENCE"))?;
+            verify_delivery_timestamp()?;
             Ok(AdapterResponse::Accepted {
                 receipt: format!("{delivery}/{remote}/{version}"),
                 body: json!({"delivery_id":expected.delivery_id,"report_id":item_id,"ir_delivery_id":delivery,"ir_report_id":remote,"version":version}),
             })
         }
         Some("4" | "5") if has_group("ValidItems") => Err(unknown("CONTRADICTORY_FEEDBACK")),
-        Some("4" | "5") => Err(AdapterError::Rejected {
-            code: "TULOREKISTERI_REJECTED".into(),
-            message: "authority rejected the matching delivery; inspect feedback in the e-service"
-                .into(),
-        }),
+        Some("4" | "5") => {
+            verify_delivery_timestamp()?;
+            Err(AdapterError::Rejected {
+                code: "TULOREKISTERI_REJECTED".into(),
+                message:
+                    "authority rejected the matching delivery; inspect feedback in the e-service"
+                        .into(),
+            })
+        }
         _ => Err(unknown("PENDING_OR_UNKNOWN")),
     }
 }
@@ -1174,7 +1239,7 @@ mod tests {
         .iter()
         .map(|n| format!("<{n}><Type>1</Type><Code>1234567-1</Code></{n}>"))
         .collect::<String>();
-        soap(&format!("<ir:StatusResponseFromIR xmlns:ir=\"{RESPONSE_NS}\"><DeliveryData><DeliveryDataType>100</DeliveryDataType><DeliveryId>{}</DeliveryId><ProductionEnvironment>true</ProductionEnvironment>{actors}</DeliveryData><StatusResponse><DeliveryDataStatus>{status}</DeliveryDataStatus><IRDeliveryId>11111111222233334444555555555555</IRDeliveryId>{extra}</StatusResponse></ir:StatusResponseFromIR>",r.delivery_id()))
+        soap(&format!("<ir:StatusResponseFromIR xmlns:ir=\"{RESPONSE_NS}\"><DeliveryData><Timestamp>{}</Timestamp><DeliveryDataType>100</DeliveryDataType><DeliveryId>{}</DeliveryId><ProductionEnvironment>true</ProductionEnvironment>{actors}</DeliveryData><StatusResponse><DeliveryDataStatus>{status}</DeliveryDataStatus><IRDeliveryId>11111111222233334444555555555555</IRDeliveryId>{extra}</StatusResponse></ir:StatusResponseFromIR>",time(),r.delivery_id()))
     }
     fn accepted() -> String {
         feedback("3",&format!("<ValidItems><Item><ItemId>{}</ItemId><IRItemId>22222222222233334444555555555555</IRItemId><ItemVersion>1</ItemVersion></Item></ValidItems>",report().report_id()))
@@ -1223,10 +1288,13 @@ mod tests {
         let b = broker(h.path(), &m, Duration::from_secs(2));
         let r = request();
         assert!(b
-            .submit("test", "effect", &wage_envelope(&r, false).unwrap())
+            .submit("test", "effect", &wage_envelope(&r).unwrap())
             .unwrap()
             .is_terminal_success());
-        let status = b.fetch(&wage_envelope(&r, true).unwrap()).unwrap();
+        let queried_at: Instant = "2026-10-25T13:00:00Z".parse().unwrap();
+        let status = b
+            .fetch(&wage_status_envelope(&r.report, r.timestamp, queried_at).unwrap())
+            .unwrap();
         assert_eq!(status["version"], 1);
         let requests = m.requests();
         assert_eq!(requests.len(), 2);
@@ -1244,6 +1312,10 @@ mod tests {
             let s = std::str::from_utf8(&q.body).unwrap();
             assert!(s.contains("<ds:Signature"));
             assert!(s.contains(if i == 0 { WAGE_NS } else { STATUS_NS }));
+            assert!(s.contains(&format!(
+                "<Timestamp>{}</Timestamp>",
+                if i == 0 { r.timestamp } else { queried_at }
+            )));
         }
     }
     #[test]
@@ -1256,13 +1328,46 @@ mod tests {
             (accepted(),503,Duration::ZERO,false),
         ] {
             let m=mock(body,http,delay);let h=tempfile::tempdir().unwrap();let b=broker(h.path(),&m,Duration::from_millis(100));
-            let r=request();let outcome=b.submit("test","effect",&wage_envelope(&r,false).unwrap()).unwrap();
+            let r=request();let outcome=b.submit("test","effect",&wage_envelope(&r).unwrap()).unwrap();
             if rejected { assert!(matches!(outcome,RemoteOutcome::Rejected{..})); } else { assert_eq!(outcome,RemoteOutcome::Unknown); }
             assert_eq!(m.requests().iter().filter(|q|q.path.ends_with("WageReportService.svc")).count(),1);
-            assert!(b.fetch(&wage_envelope(&r,true).unwrap()).is_ok());
+            assert!(b.fetch(&wage_status_envelope(&r.report,r.timestamp,r.timestamp).unwrap()).is_ok());
             let outbox=std::fs::read(h.path().join("integration/outbox/outbox.db")).unwrap(); let outbox=String::from_utf8_lossy(&outbox); for secret in ["PII must not escape", "010101A123N", "PRIVATE KEY"] { assert!(!outbox.contains(secret)); }
         }
     }
+    #[test]
+    fn original_wage_lookup_requires_the_delivery_creation_instant() {
+        let expected = ExpectedItem::wage_status(&report(), time());
+        let sent = format!("<Timestamp>{}</Timestamp>", time());
+        let accepted = accepted();
+        assert!(interpret_status(
+            &accepted.replace(&sent, "<Timestamp>2026-10-25T14:00:00+02:00</Timestamp>"),
+            &expected,
+        )
+        .is_ok());
+        for echo in [
+            "",
+            "<Timestamp>not-a-time</Timestamp>",
+            "<Timestamp>2026-10-25T12:00:00.001Z</Timestamp>",
+            "<Timestamp>2026-10-25T12:00:00Z</Timestamp><Timestamp>2026-10-25T12:00:00Z</Timestamp>",
+        ] {
+            for feedback in [&accepted, &feedback("4", "")] {
+                let other = feedback.replace(&sent, echo).replace(
+                    "<StatusResponse>",
+                    "<StatusResponse><IRResponseTimestamp>2026-10-25T12:00:00Z</IRResponseTimestamp>",
+                );
+                assert!(matches!(interpret_status(&other, &expected),
+                    Err(AdapterError::AmbiguousDelivery { code, detail })
+                    if code == WAGE_DELIVERY_UNVERIFIED && detail == COMPARE_WAGE_DELIVERY));
+            }
+        }
+        assert!(matches!(interpret_status(&feedback("4", ""), &expected),
+            Err(AdapterError::Rejected { code, .. }) if code == "TULOREKISTERI_REJECTED"));
+        assert!(
+            interpret_status(&accepted.replace(&sent, ""), &ExpectedItem::wage(&report())).is_ok()
+        );
+    }
+
     fn duplicate_item(report_id: &str) -> String {
         format!("<InvalidItems><Item><ItemId>{report_id}</ItemId><ItemErrors><ErrorInfo><ErrorCode>RDV0031</ErrorCode><ErrorMessage>private feedback</ErrorMessage></ErrorInfo></ItemErrors></Item></InvalidItems>")
     }
@@ -1813,6 +1918,32 @@ mod tests {
         // A status envelope without a query time, or a send envelope with one, is refused offline.
         assert!(b.fetch(&employer_envelope(&r, true).unwrap()).is_err());
     }
+    #[test]
+    fn earlier_employer_delivery_cannot_match_a_changed_proposal() {
+        let old = employer_request(EmployerReportAction::New);
+        let xml = employer_feedback(
+            &old,
+            "3",
+            &employer_item(&old.report.report_id(), IR_REPORT, 1),
+        );
+        assert!(
+            interpret_status(&xml, &ExpectedItem::employer(&old.report, old.timestamp)).is_ok()
+        );
+
+        let mut changed = old.report.clone();
+        changed.contact_name =
+            aggountant_model::FilingContactName::parse("Different Fictional Contact").unwrap();
+        assert_eq!(changed.report_id(), old.report.report_id());
+        for expected in [
+            ExpectedItem::employer(&changed, old.timestamp),
+            ExpectedItem::employer(&old.report, "2026-11-02T09:00:00Z".parse().unwrap()),
+        ] {
+            assert_ne!(expected.delivery_id, old.report.delivery_id(old.timestamp));
+            assert!(matches!(interpret_status(&xml, &expected),
+                Err(AdapterError::AmbiguousDelivery { code, .. }) if code == "DELIVERY_IDENTITY"));
+        }
+    }
+
     #[test]
     fn employer_feedback_must_match_action_and_version() {
         let new = employer_request(EmployerReportAction::New);

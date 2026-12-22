@@ -319,6 +319,9 @@ While the version is 0.x, a minor version bump may contain breaking changes.
   workplaces. No store migration, but an older build cannot read foreign
   places or new workplace entries with a named place (including
   `regular_other` and `tracked_site`). Do not downgrade after recording either.
+- Earnings payment status recovery now checks the delivery creation timestamp.
+  If it cannot identify the approved delivery, aggountant leaves the run open
+  for e-service comparison instead of recording an API acceptance.
 - If the Incomes Register already has the reference of a new earnings payment
   report or employer's separate report (`RDV0031`), aggountant stops rather
   than treating it as an ordinary rejection. Compare the report in the

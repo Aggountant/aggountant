@@ -26,7 +26,7 @@ use aggountant_broker::{
         employer_envelope, ir_reference, parse_ir_reference, read_wage_profile, same_ir_reference,
         wage_profile_path, with_employer_report, write_wage_profile, EmployerReportProfile,
         EmployerReportRequest, COMPARE_REPORT_ON_FILE, IR_REFERENCE_FORMS, REPORT_ALREADY_ON_FILE,
-        SVC_EMPLOYER,
+        SVC_EMPLOYER, WAGE_DELIVERY_UNVERIFIED,
     },
     tulorekisteri_xml::{payer_summary_record, record_hash},
     ytj::YtjLookup,
@@ -1116,7 +1116,9 @@ pub(crate) fn classify(
                     message: COMPARE_REPORT_ON_FILE,
                 }
             }
-            EventPayload::EffectRejected { error_code, .. } if error_code == UNKNOWN_CODE => {
+            EventPayload::EffectRejected { error_code, .. }
+                if matches!(error_code.as_str(), UNKNOWN_CODE | WAGE_DELIVERY_UNVERIFIED) =>
+            {
                 outcome = EmployerRunOutcome::OutcomeUnknown
             }
             EventPayload::EffectRejected { error_code, .. } => {

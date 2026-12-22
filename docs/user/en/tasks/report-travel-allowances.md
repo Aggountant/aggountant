@@ -146,15 +146,18 @@ end up in shell history and in the conversation. So the agent captures the
 checksum of the preview you review into a private temporary file (made with
 `mktemp`, outside the home) and shows you the preview without it.
 
-`file-wage start` gets the same timestamp as the preview.
+`file-wage start` gets the same timestamp as the preview. Use a fresh timestamp
+for a new preview; do not reuse an earlier delivery's timestamp for changed content.
 
 `file-wage approve` reads the checksum from the file (`--record-hash-file`),
 and the agent deletes the file afterwards. Once Tulorekisteri has accepted
 the report, the output carries its receipt on the `submit-wage` effect, in
 `outcome.receipt.ir_delivery_id` and `outcome.receipt.ir_report_id`. If
 `outcome.state` is `outcome_unknown`, `outcome.next_command` may name
-`file-wage reconcile`, which asks Tulorekisteri for the status. If the answer
-says the report is already on file, see
+`file-wage reconcile`, which asks Tulorekisteri for the status. It checks the
+creation timestamp of the delivery the register found, not the time of the
+status query. If the answer cannot identify the approved delivery or says
+that the report is already on file, see
 [The report is already in Tulorekisteri](../troubleshooting.md#the-report-is-already-in-tulorekisteri).
 
 `run show` shows the same receipt without a network connection.

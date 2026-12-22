@@ -139,6 +139,13 @@ impl ProcessEngine {
                         None,
                         aggountant_broker::tulorekisteri::COMPARE_REPORT_ON_FILE,
                     )
+                } else if f.workflow == "file-wage"
+                    && code == aggountant_broker::tulorekisteri::WAGE_DELIVERY_UNVERIFIED
+                {
+                    unsettled(
+                        None,
+                        aggountant_broker::tulorekisteri::COMPARE_WAGE_DELIVERY,
+                    )
                 } else if unknown(&code) {
                     unsettled(
                         Some(reconcile),
