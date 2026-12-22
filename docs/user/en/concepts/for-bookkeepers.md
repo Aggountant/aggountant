@@ -18,10 +18,10 @@ records it produces to prepare the financial statements.
 - A voucher has a document date (the date of the receipt or invoice) and a
   separate posting date. For a transaction recorded from the bank statement,
   the posting date is the bank's booking date.
-
-[act]: https://www.finlex.fi/fi/lainsaadanto/1997/1336
 - [A month is closed](periods.md) with an approval, and nothing can be
   recorded in a closed month. Corrections go into the next open period.
+
+[act]: https://www.finlex.fi/fi/lainsaadanto/1997/1336
 
 ## Attachments and retention
 
