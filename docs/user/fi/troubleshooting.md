@@ -24,16 +24,31 @@ tarvitse ottaa suoraa ilmoittamista käyttöön tätä tarkistusta varten.
 Aja tarkistus, kun mikään muu komento ei käytä kirjanpitokotia. Tyhjä SQLite-tietokannan
 `-wal`-tiedosto tai jäljelle jäänyt `-shm`-tiedosto ei ole ongelma. Jos `-wal`
 ei ole tyhjä tai tietokannalla on `-journal`-tiedosto, `doctor` tarkistaa
-tietokannan yksityisestä tilapäiskopiosta kirjanpitokodin ulkopuolella. Jos turvallinen
-tarkistus ei onnistu, komento kertoo siitä. Älä poista alkuperäisiä lokitiedostoja.
+tietokannan yksityisestä tilapäiskopiosta kirjanpitokodin ulkopuolella. Jos
+tietokantaa ei voi tarkistaa turvallisesti, tarkistus epäonnistuu. Jos koti oli
+käytössä, odota toisen komennon päättymistä ja aja `doctor` uudelleen.
+Älä poista alkuperäisiä lokitiedostoja.
 `doctor` ei muuta kirjanpitokotia eikä asennettuja skillejä, päivitä tietokantoja
 tai ota yhteyttä viranomaisiin.
 
 Tuloste näyttää ongelmat ensin ja kertoo, mitä tehdä seuraavaksi. Agentille
 `aggountant doctor --json` antaa jokaisen tarkistuksen tilan ja yhteenvedon:
-paluukoodi on 1, jos jokin tarkistus epäonnistui, muuten 0, myös pelkillä
-varoituksilla. Edeltävän tarkistuksen vuoksi tekemättä jäänyt tarkistus näkyy
-omalla `skipped`-tilallaan, ei onnistumisena.
+paluukoodi on 1, jos jokin tarkistus epäonnistui, muuten 0. Molemmat
+esitysmuodot laskevat yhteen kaikki neljä tilaa: `ok` (tarkistus onnistui),
+`warn` (vaatii huomiota), `fail` (tarkistus löysi ongelman tai tietoja ei voitu
+varmistaa) ja `skipped` (edellytys ei täyttynyt, joten tarkistusta ei tehty).
+Jos ajon loki kertoo epävarmasta ALV-ilmoituksesta eikä kirjanpitoa voi
+lukea, varoitus kehottaa silti olemaan lähettämättä ilmoitusta uudelleen.
+
+| Tarkistusten tunnisteet | Mitä ne tarkistavat |
+|---|---|
+| `home.resolution`, `home.initialized` | Mikä kirjanpitokoti valittiin ja onko se alustettu |
+| `skill.sync` | Vastaavatko asennetut skillit tätä ohjelmaversiota |
+| `store.fiscal`, `store.pii`, `store.outbox` | Kirjanpidon, henkilötietojen ja lähtevien ilmoitusten tietokannat |
+| `store.artifacts` | Saako liitehakemiston avattua (ei sitä, ovatko kaikki liitteet tallessa) |
+| `ledger.voucher_chain`, `ledger.chart_vat_roles` | Tositeketju, käytössä oleva tilikartta ja ALV-roolit |
+| `process.open_runs`, `process.unknown_filings` | Keskeneräiset ajot, lukukelvottomat ajolokit ja ilmoitukset, joiden lopputulos on epävarma |
+| `authority.vero_fi`, `authority.tulorekisteri` | Paikalliset valmiudet lähettää ilmoituksia suoraan Verohallintoon ja Tulorekisteriin |
 
 ## Ajo keskeytyi
 
