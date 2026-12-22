@@ -1,14 +1,15 @@
 ---
 created: 2026-11-11
-updated: 2026-11-11
+updated: 2026-12-22
 type: task
 reporter: jari
-status: open
+status: done
 priority: normal
 preparation: ready
 lane: home-backup
 lane_seq: 1
 collision: [docs/user]
+closed: 2026-12-22
 ---
 
 # Back up and restore the company home's state outside git
@@ -26,5 +27,11 @@ under their own explicit policy. Runtime databases are not moved into git.
 
 ## Acceptance Criteria
 
-- [ ] The user guide (fi and en) lists exactly what a backup must include and what it must not.
-- [ ] A test restores a home with a pending outbox entry and the filing is still fenced.
+- [x] The user guide (fi and en) lists exactly what a backup must include and what it must not.
+- [x] A test restores a home with a pending outbox entry and the filing is still fenced.
+
+## Resolution
+
+### 2026-12-22T06:33:56Z · @issuectl
+
+Documented the complete company-home backup, separate secret and source handling, and the limits of older copies. The CLI regression verifies that a restored unknown VAT attempt is still fenced and can be reconciled without a resend. The focused review, local CI and guide check passed.
