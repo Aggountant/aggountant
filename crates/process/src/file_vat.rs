@@ -1279,8 +1279,8 @@ impl ProcessEngine {
         self.assert_current_filing_proposal(&f, period, state)?;
         self.refuse_while_filing_unresolved(period, Some(run_id))?;
         let env = rebuild_filing_env(period, &state.filing_body);
-        // The outbox key is period-scoped so two Runs filing the *same* period
-        // dedupe (never a double filing), while different periods stay independent.
+        // First returns for the same period share an entry in this outbox.
+        // A restored copy may not have the original's entry.
         let outbox_key = state.filing_outbox_key();
         if f.effect(EFFECT_SUBMIT_FILING)
             .is_none_or(|effect| effect.status == EffectStatus::Planned)

@@ -557,8 +557,10 @@ fn first_return_refuses_every_non_fileable_or_unreadable_period_answer() {
         std::fs::write(&script, script_body.to_string()).unwrap();
         let (code, _, err) = run(home, Some(&script), &approve, "");
         assert_eq!(code, exit, "{response}: {err}");
+        let error: Value = serde_json::from_str(&err).unwrap();
+        let message = error["message"].as_str().unwrap();
         assert!(
-            err.contains(expected_code) && err.contains("nothing was sent"),
+            message.contains(expected_code) && message.contains("nothing was sent"),
             "{response}: {err}"
         );
         assert_first_return_not_attempted(home, &run_id);
@@ -1116,6 +1118,11 @@ fn an_approved_replacement_stops_if_the_authority_no_longer_confirms_the_preview
         json!("Being Processed");
     let mut expired = current.clone();
     expired["vero-vat-periods"][0]["body"]["FilingPeriod"][0]["Status"] = json!("Expired");
+    let mut pending = current.clone();
+    pending["vero-filed-vat-return"][0]["body"]["Status"] = json!("Being Processed");
+    let mut already_replaced = current.clone();
+    already_replaced["vero-filed-vat-return"][0]["body"]["VATOnDomesticSales"]["HighVATRate"] =
+        json!(2575.50);
     let mut read_failure = current.clone();
     // If the broker retried this read automatically, it would succeed and send.
     read_failure["vero-filed-vat-return"] =
@@ -1133,6 +1140,18 @@ fn an_approved_replacement_stops_if_the_authority_no_longer_confirms_the_preview
         (new_status, 1, "changed from", "new replacement preview"),
         (expired, 1, "Expired", "new replacement preview"),
         (
+            pending,
+            1,
+            "VERO_VAT_RETURN_NOT_PROCESSED",
+            "once the return in force is processed",
+        ),
+        (
+            already_replaced,
+            1,
+            "VAT_REPLACEMENT_CHANGES_NOTHING",
+            "check `aggountant file-vat status",
+        ),
+        (
             read_failure,
             2,
             "GetFiledVATReturn read failed",
@@ -1147,8 +1166,10 @@ fn an_approved_replacement_stops_if_the_authority_no_longer_confirms_the_preview
             "",
         );
         assert_eq!(code, exit, "{err}");
+        let error: Value = serde_json::from_str(&err).unwrap();
+        let message = error["message"].as_str().unwrap();
         for text in [detail, guidance, "nothing was sent", "--answer reject"] {
-            assert!(err.contains(text), "missing {text}: {err}");
+            assert!(message.contains(text), "missing {text}: {err}");
         }
         assert_eq!(file_snapshot(&outbox), before);
         let (code, stdout, err) = run(home, None, &["run", "show", "--run-id", run_id], "");
