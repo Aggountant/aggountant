@@ -141,9 +141,11 @@ the cause is fixed, the agent starts a new run.
 After `ApproveFiling`, the program checks the Tax Administration's period
 status once more before sending, and for a replacement it also checks that the
 return in force is still the one shown in the preview. If the read fails,
-nothing is sent; try `approve-filing` again with the same run ID, without
-creating a new preview. If the authority shows the period is already filed or
-the replacement would overwrite a different return, stop the run with
+nothing is sent. Retry `approve-filing` with the same run ID, without creating
+a new preview. You can also do this after an interruption if `run show` lists
+an approved gate and `submit-filing` is still `planned`. If the authority
+shows the period is already filed or the replacement would overwrite a
+different return, stop the run with
 `--answer reject` and check OmaVero. A filing sent moments ago may not yet be
 visible in the Tax Administration's status service.
 

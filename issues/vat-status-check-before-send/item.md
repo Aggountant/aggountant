@@ -2,12 +2,13 @@
 created: 2026-12-22
 updated: 2026-12-22
 type: bug
-status: open
+status: fixed
 priority: high
 preparation: ready
 lane: vat-filing
 lane_seq: 1
 collision: [crates/process/src/file_vat.rs]
+closed: 2026-12-22
 ---
 
 # Check the authority's period status again right before a VAT return is sent
@@ -20,10 +21,16 @@ collision: [crates/process/src/file_vat.rs]
 
 Immediately before the first dispatch, after approval and before the intent is written to the outbox, read the authority's state again. If the period is no longer fileable, or the return being replaced is no longer the one that was previewed, send nothing and say what to do. If the state cannot be read, send nothing; the approval can be retried.
 
-## Acceptance criteria
+## Acceptance Criteria
 
-- [ ] A home copied while the gate is open refuses to send after the original has filed.
-- [ ] A first return and a replacement are both covered.
-- [ ] A failed read leaves no dispatch attempt, and a retry works.
-- [ ] One extra status read per dispatch; no polling or waiting.
-- [ ] The guide states the remaining limit: a filing sent moments ago may not yet be visible to the authority's status service.
+- [x] A home copied while the gate is open refuses to send after the original has filed.
+- [x] A first return and a replacement are both covered.
+- [x] A failed read leaves no dispatch attempt, and a retry works.
+- [x] One extra period status read per first dispatch, plus one return read for a replacement; no polling or waiting.
+- [x] The guide states the remaining limit: a filing sent moments ago may not yet be visible to the authority's status service.
+
+## Resolution
+
+### 2026-12-22T07:10:05Z · @issuectl
+
+The shared first-dispatch guard now rechecks the authority for first and replacement returns and leaves failed reads retryable without an outbox attempt. The restored-home, replacement, timeout, and crash tests and the local CI gates passed. See result.md for the documented visibility limit, back-up guide handoff, and Incomes Register observations.
