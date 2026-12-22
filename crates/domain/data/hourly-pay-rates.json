@@ -1,0 +1,30 @@
+{
+  "withholding_without_card": {
+    "percent": "60", "status": "confirmed",
+    "source": "https://www.finlex.fi/fi/lainsaadanto/saadoskokoelma/2024/673", "issued_on": "2024-11-28", "verified_on": "2026-12-22"
+  },
+  "editions": [
+    {
+      "valid_from": "2026-01-01", "valid_to": "2026-12-31",
+      "employee_tyel": {"percent": "7.30", "status": "confirmed", "source": "https://www.finlex.fi/fi/lainsaadanto/saadoskokoelma/2025/1020", "issued_on": "2025-11-17", "verified_on": "2026-12-22"},
+      "employer_health": {"percent": "1.91", "status": "confirmed", "source": "https://www.finlex.fi/fi/lainsaadanto/2025/1026", "issued_on": "2025-11-20", "verified_on": "2026-12-22"},
+      "daily_allowance": {"percent": "0.88", "status": "confirmed", "source": "https://www.finlex.fi/fi/lainsaadanto/2025/1026", "issued_on": "2025-11-20", "verified_on": "2026-12-22"},
+      "employee_unemployment": {"percent": "0.89", "status": "confirmed", "source": "https://www.finlex.fi/fi/lainsaadanto/saadoskokoelma/2025/1111", "issued_on": "2025-12-05", "verified_on": "2026-12-22"},
+      "employer_unemployment": {"percent": "0.31", "status": "confirmed", "source": "https://www.finlex.fi/fi/lainsaadanto/saadoskokoelma/2025/1111", "issued_on": "2025-12-05", "verified_on": "2026-12-22"},
+      "unemployment_lower_bracket_ceiling": "2509500", "unemployment_billing_floor": "1500",
+      "unemployment_billing_floor_source": "https://www.tyollisyysrahasto.fi/tyottomyysvakuusmaksut/tyottomyysvakuutusmaksun-maksaminen/",
+      "daily_allowance_income_threshold": "17255"
+    },
+    {
+      "valid_from": "2027-01-01", "valid_to": "2027-12-31",
+      "employee_tyel": {"percent": "7.30", "status": "confirmed", "source": "https://www.finlex.fi/fi/lainsaadanto/2026/1054", "issued_on": "2026-11-19", "verified_on": "2026-12-22"},
+      "employer_health": {"percent": "1.87", "status": "confirmed", "source": "https://www.finlex.fi/fi/lainsaadanto/2026/1044", "issued_on": "2026-11-19", "verified_on": "2026-12-22"},
+      "daily_allowance": {"percent": "0.82", "status": "confirmed", "source": "https://www.finlex.fi/fi/lainsaadanto/2026/1044", "issued_on": "2026-11-19", "verified_on": "2026-12-22"},
+      "employee_unemployment": {"percent": "0.74", "status": "confirmed", "source": "https://www.finlex.fi/fi/lainsaadanto/saadoskokoelma/2026/1232", "issued_on": "2026-12-11", "verified_on": "2026-12-22"},
+      "employer_unemployment": {"percent": "0.26", "status": "confirmed", "source": "https://www.finlex.fi/fi/lainsaadanto/saadoskokoelma/2026/1232", "issued_on": "2026-12-11", "verified_on": "2026-12-22"},
+      "unemployment_lower_bracket_ceiling": "2568000", "unemployment_billing_floor": "1600",
+      "unemployment_billing_floor_source": "https://www.tyollisyysrahasto.fi/tyottomyysvakuusmaksut/tyottomyysvakuutusmaksun-maksaminen/",
+      "daily_allowance_income_threshold": "17870"
+    }
+  ]
+}

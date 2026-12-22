@@ -11,9 +11,25 @@ use aggountant_broker::{
     Broker, PankkiMaksuAdapter, RawResponse, Registry, ScriptedTransport, Transport,
     TransportError, TulorekisteriAdapter, Vault, SVC_PANKKI_MAKSU, SVC_TULOREKISTERI,
 };
-use aggountant_domain::{PayrollIntent, PolicySet, TaxCard};
+use aggountant_domain::{DomainError, PayrollIntent, PolicySet, ResolvedRates, TaxCard};
 use aggountant_ledger::{EmployeeState, Ledger};
-use aggountant_process::{EffectStatus, ProcessEngine, RunStatus};
+use aggountant_model::Date;
+use rust_decimal::Decimal;
+
+use crate::{EffectStatus, ProcessEngine, RunStatus};
+
+// Synthetic rates only for exercising the legacy persisted-run lifecycle. None enter production.
+pub(super) fn resolve_rates(date: Date) -> Result<ResolvedRates, DomainError> {
+    assert_eq!(date.year(), 2026);
+    Ok(ResolvedRates {
+        rates_version: "test-only".into(),
+        tyel_employee_pct: Decimal::new(715, 2),
+        tyel_employer_pct: Decimal::new(1738, 2),
+        sava_employer_pct: Decimal::new(153, 2),
+        unemployment_employee_pct: Decimal::new(59, 2),
+        unemployment_employer_pct: Decimal::new(20, 2),
+    })
+}
 
 type Steps = Vec<Result<RawResponse, TransportError>>;
 
@@ -79,7 +95,7 @@ fn intent_dated(ids: &[&str], payment_date: &str) -> PayrollIntent {
     .unwrap()
 }
 
-fn effect(run: &aggountant_process::RunView, key: &str) -> EffectStatus {
+fn effect(run: &crate::RunView, key: &str) -> EffectStatus {
     run.effects
         .iter()
         .find(|e| e.key == key)

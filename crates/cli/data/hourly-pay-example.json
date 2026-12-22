@@ -1,0 +1,31 @@
+{
+  "payment_date": "2027-01-08",
+  "earnings_start": "2026-12-13",
+  "earnings_end": "2026-12-31",
+  "employee_label": "Example employee",
+  "pay_reference": "example-2027-01",
+  "age_at_earnings_start": 32,
+  "age_at_payment": 32,
+  "employment": "finnish_tyel_employee",
+  "other_pay_cases": [],
+  "lines": [{"hours": "20", "hourly_eur": "25.00", "sunday": {"hours": "20", "percent": "100"}}],
+  "tax_card": {
+    "status": "valid", "valid_from": "2027-01-01", "valid_to": "2027-12-31",
+    "basic_percent": "12.5", "additional_percent": "35", "income_ceiling_eur": "25000.00",
+    "earnings_already_counted_eur": "0.00"
+  },
+  "tyel_total_percent": "25.20",
+  "accident_insurance_percent": "0.50",
+  "daily_allowance_applies": true,
+  "only_payment_in_month": true,
+  "estimated_annual_unemployment_payroll": "12000.00",
+  "year_totals_before": {
+    "year": 2027, "gross_eur": "0.00", "withholding_eur": "0.00", "tyel_eur": "0.00",
+    "unemployment_eur": "0.00", "net_eur": "0.00", "payments": 0
+  },
+  "accounts": {
+    "wages": "5000", "pension_expense": "5400", "other_employer_expense": "5500",
+    "accrual": "2760", "net_payable": "2790", "withholding_payable": "2770",
+    "health_payable": "2780", "insurance_payable": "2740"
+  }
+}
