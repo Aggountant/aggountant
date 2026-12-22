@@ -182,10 +182,13 @@ impl Layout {
             }
         }
         if let Some(title) = title {
-            f.put(2, 0, &format!(" {title} "), w - 17, Style::Bold);
+            f.put(2, 0, &format!(" {title} "), w - 19, Style::Bold);
         }
         if let Some(right) = right {
-            f.put(w - 14, 0, &format!(" {right} "), 12, Style::Dim);
+            // Right-aligned; the title leaves room for the longest, "rekisterissä".
+            let right = format!(" {right} ");
+            let width = right.width().min(14);
+            f.put(w - 2 - width, 0, &right, width, Style::Dim);
         }
         f
     }
