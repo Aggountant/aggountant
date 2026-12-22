@@ -8,6 +8,24 @@ If so, a trip from home to that office earns no tax-free travel or lodging
 under the secondary-workplace rule. An existing entry must not let the same
 trip through after upgrade.
 
+## Product owner's decision, 2026-12-22
+
+Approved with cuts. Where the text below differs, this section wins.
+
+1. **Bundle the official list; accept Finnish and Swedish names.** Approved. The
+   municipality **code is stored** with the recorded workplace, next to the name
+   the user gave, and the comparison uses codes.
+2. **No structures or guidance for municipality mergers.** They are too rare. Ship
+   one current list, not dated editions; no trip-year comparison, no continuity
+   check across editions, no flags for partial transfers, and no separate error,
+   question or guide text for mergers. A changed workplace is recorded with the
+   ordinary dated corrections of the register.
+3. **A Finnish and a foreign workplace together work;** two foreign workplaces are
+   not compared, and the program says so. Approved.
+4. **Existing registers are not converted.** An old entry without a code is resolved
+   from its name when it is used. Finding unclear old entries in advance belongs to
+   `aggountant doctor` (`cli-doctor-command`).
+
 ## Decisions for approval
 
 1. **Ship the official list and keep accepting names.** Use Statistics Finland’s
