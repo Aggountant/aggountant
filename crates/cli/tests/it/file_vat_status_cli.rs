@@ -323,6 +323,21 @@ fn restoring_an_unknown_filing_still_refuses_a_new_run_and_allows_reconciliation
     assert_eq!(status["status"], "not_filed");
     assert_eq!(status["authority_checked"], false);
 
+    let (code, diagnostics, err) = run(restored, None, &["doctor"], "");
+    assert_eq!(code, 0, "{err}\n{diagnostics}");
+    let filing_check = diagnostics["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|check| check["id"] == "process.unknown_filings")
+        .unwrap();
+    assert_eq!(filing_check["status"], "warn", "{diagnostics}");
+    assert!(filing_check["fix_suggestion"]
+        .as_str()
+        .unwrap()
+        .contains("Do not resend"));
+    assert!(!diagnostics.to_string().contains(&run_id));
+
     // A second Run would receive a receipt if it were allowed to send.
     let again = fixture.path().join("again-script.json");
     std::fs::write(
@@ -361,4 +376,34 @@ fn restoring_an_unknown_filing_still_refuses_a_new_run_and_allows_reconciliation
     let after = filing_attempts(restored);
     assert_eq!(after.len(), 1, "a restored filing must not be sent again");
     assert_eq!(after[0].outcome, attempts[0].outcome);
+
+    // An operator resolves the uncertain attempt and records the manual filing.
+    // The existing Run journal remains parked; the fiscal entry settles it.
+    let (code, _, err) = run(
+        restored,
+        None,
+        &[
+            "file-vat",
+            "complete-manual",
+            "--period",
+            "2026-Q1",
+            "--channel",
+            "omavero",
+            "--evidence-ref",
+            "synthetic-receipt",
+            "--remote-status-evidence-ref",
+            "synthetic-status",
+        ],
+        "",
+    );
+    assert_eq!(code, 0, "{err}");
+    let (code, diagnostics, err) = run(restored, None, &["doctor"], "");
+    assert_eq!(code, 0, "{err}\n{diagnostics}");
+    let filing_check = diagnostics["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|check| check["id"] == "process.unknown_filings")
+        .unwrap();
+    assert_eq!(filing_check["status"], "ok", "{diagnostics}");
 }

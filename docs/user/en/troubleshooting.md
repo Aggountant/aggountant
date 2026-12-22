@@ -6,6 +6,27 @@ Find what you noticed below. If there is an error code on screen, see also
 Most errors are deliberate stops: aggountant refuses to do something that
 would make the books wrong. A refusal leaves the books as they were.
 
+## You don't know what's wrong
+
+Ask the agent to run `aggountant doctor`. It shows which company home was
+selected and why. It checks the databases and their versions, the voucher
+chain, the chart and its VAT roles, and the skills at the default installation
+location. It flags open runs and uncertain filings in the run journals. If
+you use direct filing, it also checks the local settings and certificates.
+Filing by hand or in an authority's web service does not require setting up
+direct filing to pass this check.
+
+Run the check while no other command is using the home. If SQLite journal files
+such as `-wal` are present, don't delete them. Close the other commands and
+try again. If the files remain, keep them and investigate recovery with a
+backup and a binary that matches the database. `doctor` does not write files,
+upgrade databases or contact authorities.
+
+The report puts problems first and tells you what to do next. For agents,
+`aggountant doctor --json` returns each check and a summary: the exit code is
+1 if any check failed, otherwise 0, including warnings alone. When an earlier
+failure prevents a check from running, it reports `skipped`, not success.
+
 ## A run was interrupted
 
 **What probably happened.** The computer crashed, the connection dropped or
