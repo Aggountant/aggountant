@@ -473,13 +473,13 @@ impl ClaimantStore for SqlitePiiStore {
         &self,
         fact: &NewFact,
         recorded_at: Instant,
-        validate: &dyn Fn(&ClaimantRows) -> Result<(), LedgerError>,
+        prepare: &dyn Fn(&ClaimantRows) -> Result<FactChange, LedgerError>,
     ) -> Result<ClaimantFact, LedgerError> {
         let mut conn = self.conn.lock().expect("pii store mutex");
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let rows = read_claimant_rows(&tx, &fact.employee_id)?;
-        validate(&rows)?;
-        let (action, entry, kind) = match &fact.change {
+        let change = prepare(&rows)?;
+        let (action, entry, kind) = match &change {
             FactChange::Assert(entry) => (
                 "assert",
                 Some(serde_json::to_string(entry).map_err(|e| corrupt("entry", e))?),
@@ -520,7 +520,7 @@ impl ClaimantStore for SqlitePiiStore {
         Ok(ClaimantFact {
             fact_id,
             employee_id: fact.employee_id.clone(),
-            change: fact.change.clone(),
+            change,
             recorded_at,
             confirmed_by: fact.confirmed_by.clone(),
             evidence_hash: fact.evidence_hash,
@@ -935,6 +935,7 @@ mod tests {
             change: FactChange::Assert(FactEntry {
                 valid_from: aggountant_model::Date::parse("2025-01-01").unwrap(),
                 valid_to: None,
+                workplace_municipality: None,
                 body: FactBody::Workplace {
                     place_id: Some("home".into()),
                     role: WorkplaceRole::RegularPrimary,
@@ -959,20 +960,22 @@ mod tests {
         store
             .append_claimant_place(&claimant_place("emp-1"), &|_| Ok(()))
             .unwrap();
+        let fact = claimant_fact("emp-1");
         let first = store
-            .append_claimant_fact(&claimant_fact("emp-1"), at, &|_| Ok(()))
+            .append_claimant_fact(&fact, at, &|_| Ok(fact.change.clone()))
             .unwrap();
         let mut correction = claimant_fact("emp-1");
         correction.supersedes = Some(aggountant_domain::workplace::Supersede {
             fact_id: first.fact_id,
             reason: "typo".into(),
         });
+        let prepare = |_: &ClaimantRows| Ok(correction.change.clone());
         store
-            .append_claimant_fact(&correction, at, &|_| Ok(()))
+            .append_claimant_fact(&correction, at, &prepare)
             .unwrap();
         // A second correction of the same row is refused by the schema too.
         assert!(store
-            .append_claimant_fact(&correction, at, &|_| Ok(()))
+            .append_claimant_fact(&correction, at, &prepare)
             .is_err());
         let rows = store.claimant_rows("emp-1").unwrap();
         assert_eq!(rows.places, vec![claimant_place("emp-1")]);
@@ -1009,7 +1012,9 @@ mod tests {
             .is_err());
         let at = Instant::from_unix(1_800_000_001, 0).unwrap();
         assert!(store
-            .append_claimant_fact(&claimant_fact("emp-1"), at, &refuse)
+            .append_claimant_fact(&claimant_fact("emp-1"), at, &|_| Err(LedgerError::Store(
+                "refused".into()
+            )))
             .is_err());
         let rows = store.claimant_rows("emp-1").unwrap();
         assert!(rows.places.is_empty() && rows.facts.is_empty());

@@ -306,7 +306,7 @@ pub(super) fn foreign_row(
 
 /// Whether `code` is an ISO 3166-1 alpha-2 code, or `XK` (Kosovo, which the
 /// decision lists and which has no official alpha-2 code).
-pub(super) fn is_country_code(code: &str) -> bool {
+pub(crate) fn is_country_code(code: &str) -> bool {
     code == "XK" || ISO_3166_ALPHA2.binary_search(&code).is_ok()
 }
 

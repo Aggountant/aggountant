@@ -62,7 +62,10 @@ sealed voucher and can only be undone by a correction voucher.
   amounts are never carried over from another year. A new edition ships test
   vectors, including a trip across the year boundary (that day gets the lower
   of the two years' amounts) and spot checks and the row count of its foreign
-  table.
+  table. Refresh the single Statistics Finland municipality list at the same
+  time: join the Finnish and Swedish classifications by code and update the
+  bundled attribution, retrieval date and row-count test. Keep it offline so
+  workplace checks are reproducible without a service.
 - **Situations the decision and the guidance do not settle are refused,** with
   their own code, not computed by the nearest rule. Adding a computation for
   one needs a source or a product-owner decision recorded in the issue.

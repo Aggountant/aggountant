@@ -47,6 +47,7 @@ use crate::DomainError;
 
 pub use crate::workplace::Workplace;
 
+pub(crate) use rates::is_country_code;
 pub use rates::{reads_on_this_thread as rate_table_reads_on_this_thread, Decision};
 
 // ---------------------------------------------------------------------------

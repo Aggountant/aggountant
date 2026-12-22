@@ -15,7 +15,7 @@ pub(crate) mod migrations;
 pub(crate) mod sqlite_fiscal;
 pub(crate) mod sqlite_pii;
 
-use aggountant_domain::workplace::{ClaimantFact, NewFact, Place};
+use aggountant_domain::workplace::{ClaimantFact, FactChange, NewFact, Place};
 use aggountant_model::{
     Account, AccountId, Date, FiscalCalendar, FiscalYear, Hash, Instant, Money, PeriodId,
     VoucherBody,
@@ -611,12 +611,12 @@ pub(crate) trait ClaimantStore {
         place: &Place,
         validate: &dyn Fn(&ClaimantRows) -> Result<(), LedgerError>,
     ) -> Result<(), LedgerError>;
-    /// Validate and append one fact row, returning it with its `fact_id`.
+    /// Validate and prepare the change against the locked register, then append.
     fn append_claimant_fact(
         &self,
         fact: &NewFact,
         recorded_at: Instant,
-        validate: &dyn Fn(&ClaimantRows) -> Result<(), LedgerError>,
+        prepare: &dyn Fn(&ClaimantRows) -> Result<FactChange, LedgerError>,
     ) -> Result<ClaimantFact, LedgerError>;
 }
 

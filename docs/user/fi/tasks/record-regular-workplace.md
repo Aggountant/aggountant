@@ -51,6 +51,14 @@ mitään.
    Hallituksen jäsen, joka ei muuten työskentele yhtiössä, kirjataan niin,
    ettei hänellä ole varsinaista työpaikkaa.
 
+Käytä kunnan virallista suomen- tai ruotsinkielistä nimeä, esimerkiksi Helsinki
+tai Helsingfors, älä postitoimipaikkaa. Kirjainkoolla tai nimen ympärillä olevilla
+välilyönneillä ei ole väliä. Jos ohjelma ei tunnista nimeä, tarkista kunta
+kululaskun tekijältä ja korjaa paikka sekä siihen viittaavat tiedot ennen
+laskentaa. Vahvista ulkomaisen paikan maa ja paikkakunta (esim. `SE:Stockholm`).
+Suomalainen ja ulkomainen työpaikka läpäisevät sijaintitarkistuksen. Ohjelma ei vertaa
+kahta ulkomaista työpaikkaa. Kyse on ohjelman rajasta, ei verotuspäätöksestä.
+
 Kun tiedot ovat rekisterissä, agentti näkee jokaisen matkan kohteesta, onko se
 varsinainen työpaikka (ei verovapaita korvauksia lainkaan), toissijainen
 työpaikka (vain matka- ja majoituskulut, ei päivärahaa eikä matkaa

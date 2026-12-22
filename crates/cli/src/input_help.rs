@@ -902,8 +902,8 @@ Run it:
   aggountant --home ./accounting --json knowledge company retire bank-fees-practice < retire.json"#;
 
 pub(crate) const CLAIMANT_PLACE_ADD: &str = r#"INPUT (JSON on stdin)
-  Every field is required; unknown fields are refused. The person must be in
-  the personal-data register (`employee add`). A place is never edited: record
+  All fields except replaces are required; unknown fields are refused. The
+  person must be in the personal-data register (`employee add`). A place is never edited: record
   a corrected place under a new id and correct the entries that name it.
   employee_id   the person the place belongs to.
   place_id      1-64 characters of a-z, 0-9 and '-'; unique for the person.
@@ -912,8 +912,11 @@ pub(crate) const CLAIMANT_PLACE_ADD: &str = r#"INPUT (JSON on stdin)
                 venue (fair, training or meeting venue) or other.
   label         a name the user recognises.
   location      the address distances are measured from.
-  municipality  the municipality (kunta); a secondary workplace must be in
-                another municipality than the primary regular workplace.
+  municipality  the official Finnish or Swedish municipality name (case and
+                surrounding whitespace do not matter), e.g. Helsinki or
+                Helsingfors. Unknown names are refused: check the municipality,
+                not the postal district. For a place abroad use COUNTRY:Locality,
+                e.g. SE:Stockholm. Åland uses its municipality names.
   replaces      optional, the id of a place this one corrects (same place,
                 corrected details). The old place can then no longer be named:
                 correct the entries that name it to name the new place.
@@ -966,6 +969,10 @@ pub(crate) const CLAIMANT_ADD: &str = r#"INPUT (JSON on stdin)
        Register's "osakasasemassa maksajaan").
   An entry that contradicts another one in force on overlapping dates is
   refused (CLAIMANT_FACT_CONFLICT): correct the existing entry instead.
+  Workplace facts return the resolved municipality code or foreign country.
+  A secondary and primary workplace cannot be in the same municipality. A
+  Finnish and a foreign workplace pass this location check; the program does
+  not compare two foreign workplaces or determine their tax treatment.
 
 Example JSON (input-shape demonstration only):
 ```json
@@ -1013,7 +1020,9 @@ pub(crate) const CLAIMANT_SNAPSHOT: &str = r#"INPUT (JSON on stdin)
   workplace and a registered special site are both destinations (split the
   trip). Refused: CLAIMANT_RELATIONSHIP_UNKNOWN, REGULAR_WORKPLACE_UNKNOWN,
   TRIP_TO_HOME (the home listed as a destination; list the places the trip
-  went to for work), PLACE_REPLACED.
+  went to for work), PLACE_REPLACED, MUNICIPALITY_UNKNOWN (check the named
+  place), SECONDARY_WORKPLACE_INVALID, FOREIGN_WORKPLACES_NOT_COMPARED (a
+  program limit, not a tax judgement).
 
 Example JSON (input-shape demonstration only):
 ```json

@@ -45,6 +45,11 @@ kululaskussa, ja juuri niistä tarkastaja kysyy.
   `CLAIMANT_RELATIONSHIP_UNKNOWN`, kirjaa tieto ensin `claimant`-komennoilla käyttäjän
   vahvistamana, kuten oppaan sivu "Kirjaa varsinainen työpaikka" kertoo. Kysy sitä vain
   kululaskun tekijältä, ei rutiinina muilta.
+- **Työpaikan kunta.** Varmista käyttäjältä virallinen suomen- tai ruotsinkielinen
+  kunnan nimi, ei postitoimipaikkaa. Jos ohjelma ei tunnista vanhaa nimeä, korjaa
+  käyttäjän vahvistama paikka ja siihen viittaavat tiedot ennen laskentaa; älä kierrä
+  kieltäytymistä jättämällä paikka pois. Pyydä ulkomaisesta paikasta nimenomaisesti
+  maa ja paikkakunta. Kahden ulkomaisen työpaikan vertailuraja ei ole verotuspäätös.
 - **Ajot kalenterista.** Voit ehdottaa ajoja kalenterista tai sähköpostista, mutta ajo
   kirjataan vasta, kun käyttäjä vahvistaa sen. Silloin lähteeksi tulee
   `confirmed_reconstruction`. Vahvistamaton ehdotus ei ole fakta, eikä sitä tallenneta.
