@@ -3013,6 +3013,7 @@ fn run_list_human(value: &Value) -> String {
         "PERIOD".to_string(),
         "STATUS".to_string(),
         "OPEN GATE".to_string(),
+        "NEXT COMMAND".to_string(),
     ]];
     for entry in entries {
         let status = match entry["error"]["error_code"].as_str() {
@@ -3025,9 +3026,10 @@ fn run_list_human(value: &Value) -> String {
             field(entry, "period"),
             status,
             field(entry, "open_gate_id"),
+            entry["next_command"].as_str().unwrap_or("").to_string(),
         ]);
     }
-    let mut widths = [0usize; 5];
+    let mut widths = [0usize; 6];
     for row in &rows {
         for (width, cell) in widths.iter_mut().zip(row) {
             *width = (*width).max(cell.chars().count());
@@ -3293,13 +3295,17 @@ fn human_line(command: &Command, value: &Value) -> String {
                 );
                 if let Some(gate) = value.get("open_gate") {
                     line.push_str(&format!(
-                        "\ngate {} (bound {})\n{}\n{}\nnext: {}",
+                        "\ngate {} (bound {})\n{}",
                         gate["gate_id"].as_str().unwrap_or("?"),
                         gate["bound"],
                         close_period_content_human(&gate["content"]),
-                        value["message"].as_str().unwrap_or(""),
-                        value["next_command"].as_str().unwrap_or("-")
                     ));
+                }
+                if let Some(message) = value["message"].as_str() {
+                    line.push_str(&format!("\n{message}"));
+                }
+                if let Some(next) = value["next_command"].as_str() {
+                    line.push_str(&format!("\nnext: {next}"));
                 }
                 line
             }

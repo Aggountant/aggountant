@@ -77,6 +77,13 @@ pub(crate) fn stopped_before_filing(f: &Fold) -> bool {
         && filing_never_began(f)
 }
 
+/// Approval is recorded but dispatch has not begun: explicitly re-approve or reject.
+pub(crate) fn approved_filing_pending(f: &Fold) -> bool {
+    f.workflow == "file-vat"
+        && f.gate_approved(GATE_APPROVE_FILING)
+        && f.effect(EFFECT_SUBMIT_FILING).map(|e| e.status) == Some(EffectStatus::Planned)
+}
+
 /// The journal shows nothing after the reconcile: no gate was opened, and the
 /// filing and payment effects are still planned (or not yet planned). This is
 /// what proves that no filing of the Run can have left the machine. The outbox
@@ -919,8 +926,9 @@ impl ProcessEngine {
     /// the reconcile is rejected with `VAT_INTERRUPTED_BEFORE_FILING`, and the Run
     /// reads `not_filed`. Such a Run has no approved request, so nothing of it can
     /// have been sent. If its journal shows any later step, resume refuses and
-    /// names `file-vat status`. Every other `file-vat` Run is returned unchanged:
-    /// its recovery is `file-vat reconcile` or `file-vat status`.
+    /// names `file-vat status`. Other Runs are returned unchanged. An approved
+    /// proposal not yet attempted points to `approve-filing`; `run resume` does
+    /// not dispatch it.
     ///
     /// The caller holds the Run's lease, so a `file-vat start` still running is
     /// not settled under it. The workflow version is not checked: settling runs
@@ -989,9 +997,7 @@ impl ProcessEngine {
         })?;
         // A refused pre-dispatch read leaves an approved proposal, not an
         // attempt. While still Planned, the user can retry or withdraw it.
-        let approved_pending = gate_id == GATE_APPROVE_FILING
-            && gate.answered.as_deref() == Some("approve")
-            && f.effect(EFFECT_SUBMIT_FILING).map(|e| e.status) == Some(EffectStatus::Planned);
+        let approved_pending = gate_id == GATE_APPROVE_FILING && approved_filing_pending(&f);
         if gate.answered.is_some() && !approved_pending {
             return Err(ProcessError::GateNotOpen(format!(
                 "gate {gate_id} already answered"
@@ -1060,8 +1066,8 @@ impl ProcessEngine {
         }
 
         // Crash seam: the operator approved the gate but the process died before the
-        // downstream submit ran (gate answered, effect still Planned). `resume_file_vat`
-        // must forward-drive it — otherwise the Run wedges behind an answered gate.
+        // downstream submit ran (gate answered, effect still Planned). The CLI
+        // requires explicit re-approval to continue from this state.
         if seam == Seam::CrashAfterGateAnswer {
             return Ok(fold(run_id, &journal.read_all()?)?.to_view());
         }
@@ -2317,10 +2323,18 @@ fn check_authority_before_filing(
         let PreflightFailure { code, detail } = failure;
         let approve = format!("aggountant file-vat approve-filing --run-id {run_id} --answer");
         match code {
+            "VAT_REPLACEMENT_BASE_CHANGED" | "VERO_VAT_PERIOD_NOT_FILEABLE"
+                if replacement.is_some() =>
+            {
+                ProcessError::VatFilingNotFileable(format!(
+                    "{code}: {detail}; nothing was sent. Reject this Run (`{approve} reject`), \
+                     check OmaVero and start a new replacement preview with \
+                     `aggountant file-vat replace` if a replacement is still needed and fileable"
+                ))
+            }
             "VERO_VAT_PERIOD_MISSING"
             | "VERO_VAT_PERIOD_NOT_FILEABLE"
-            | "VAT_REPLACEMENT_CHANGES_NOTHING"
-            | "VAT_REPLACEMENT_BASE_CHANGED" => {
+            | "VAT_REPLACEMENT_CHANGES_NOTHING" => {
                 let manual = if replacement.is_some() {
                     "aggountant file-vat complete-manual --replacement"
                 } else {
@@ -2343,7 +2357,7 @@ fn check_authority_before_filing(
         }
     };
     let fetch_once = |env: &Envelope| broker.fetch_once(env);
-    read_fileable_vero_period(
+    let fresh_period = read_fileable_vero_period(
         period,
         &request.business_id,
         fetch_once,
@@ -2351,6 +2365,15 @@ fn check_authority_before_filing(
     )
     .map_err(refuse)?;
     if let Some(replacement) = replacement {
+        if fresh_period["Status"] != state.vero_period["Status"] {
+            return Err(refuse(PreflightFailure {
+                code: "VAT_REPLACEMENT_BASE_CHANGED",
+                detail: format!(
+                    "the status of {period} changed from {} to {} since preview",
+                    state.vero_period["Status"], fresh_period["Status"]
+                ),
+            }));
+        }
         let (filed, _) = read_replaced_return(&request, period, fetch_once).map_err(refuse)?;
         if filed != replacement.prior_filed_return {
             return Err(refuse(PreflightFailure {

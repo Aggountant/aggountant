@@ -501,6 +501,71 @@ fn approving_a_restored_open_gate_does_not_send_an_already_filed_return() {
 }
 
 #[test]
+fn first_return_refuses_every_non_fileable_or_unreadable_period_answer() {
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    let script = home.join("vero.json");
+    let run_id = open_q1_gate(home, &script);
+    let approve = ["file-vat", "approve-filing", "--run-id", &run_id];
+    let happy: Value = serde_json::from_str(&happy_script()).unwrap();
+    let row = &happy["vero-vat-periods"][0]["body"]["FilingPeriod"][0];
+    let with_status = |status: Value| {
+        let mut row = row.clone();
+        row["Status"] = status;
+        json!({"status": 200, "body": {"FilingPeriod": [row]}})
+    };
+    for (response, exit, expected_code) in [
+        (
+            with_status(json!("Filed")),
+            1,
+            "VERO_VAT_PERIOD_NOT_FILEABLE",
+        ),
+        (
+            with_status(json!("Processed")),
+            1,
+            "VERO_VAT_PERIOD_NOT_FILEABLE",
+        ),
+        (
+            with_status(json!("Being Processed")),
+            1,
+            "VERO_VAT_PERIOD_NOT_FILEABLE",
+        ),
+        (
+            with_status(json!("Expired")),
+            1,
+            "VERO_VAT_PERIOD_NOT_FILEABLE",
+        ),
+        (
+            with_status(json!("Unknown future status")),
+            1,
+            "VERO_VAT_PERIOD_NOT_FILEABLE",
+        ),
+        (
+            json!({"status": 200, "body": {"FilingPeriod": []}}),
+            1,
+            "VERO_VAT_PERIOD_MISSING",
+        ),
+        (
+            with_status(json!(null)),
+            2,
+            "GetVATPeriods response is incomplete",
+        ),
+        (json!({"timeout": true}), 2, "VAT_STATUS_UNKNOWN"),
+    ] {
+        let mut script_body = happy.clone();
+        script_body["vero-vat-periods"][0] = response.clone();
+        std::fs::write(&script, script_body.to_string()).unwrap();
+        let (code, _, err) = run(home, Some(&script), &approve, "");
+        assert_eq!(code, exit, "{response}: {err}");
+        assert!(
+            err.contains(expected_code) && err.contains("nothing was sent"),
+            "{response}: {err}"
+        );
+        assert_first_return_not_attempted(home, &run_id);
+    }
+}
+
+#[test]
 fn an_unreadable_period_status_can_retry_the_same_approval() {
     let home = tempfile::tempdir().unwrap();
     let home = home.path();
@@ -520,7 +585,42 @@ fn an_unreadable_period_status_can_retry_the_same_approval() {
     );
     assert_first_return_not_attempted(home, &run_id);
 
-    std::fs::write(&script, happy_script()).unwrap();
+    let next =
+        format!("aggountant file-vat approve-filing --run-id {run_id} --answer '<approve|reject>'");
+    let before = file_snapshot(&home.join("process"));
+    for verb in ["show", "resume", "list"] {
+        let mut args = vec!["run", verb];
+        if verb == "list" {
+            args.push("--open");
+        } else {
+            args.extend(["--run-id", &run_id]);
+        }
+        let (code, stdout, err) = run(home, None, &args, "");
+        assert_eq!(code, 0, "{verb}: {err}");
+        let value: Value = serde_json::from_str(&stdout).unwrap();
+        let entry = if verb == "list" {
+            &value["entries"][0]
+        } else {
+            &value
+        };
+        assert_eq!(entry["run_id"], run_id);
+        assert_eq!(entry["status"], "needs_attention");
+        assert_eq!(entry["next_command"], next);
+        assert!(entry["message"].as_str().unwrap().contains("check OmaVero"));
+        let text = bin().arg("--home").arg(home).args(&args).output().unwrap();
+        assert!(text.status.success(), "{verb}: {:?}", text.stderr);
+        let stdout = String::from_utf8(text.stdout).unwrap();
+        assert!(
+            stdout.contains("needs_attention") && stdout.contains(&next),
+            "{stdout}"
+        );
+    }
+    assert_eq!(file_snapshot(&home.join("process")), before);
+    assert_first_return_not_attempted(home, &run_id);
+
+    let mut unfiled: Value = serde_json::from_str(&happy_script()).unwrap();
+    unfiled["vero-vat-periods"][0]["body"]["FilingPeriod"][0]["Status"] = json!("Unfiled");
+    std::fs::write(&script, unfiled.to_string()).unwrap();
     let (code, stdout, err) = run(home, Some(&script), &approve, "");
     assert_eq!(code, 0, "{err}");
     assert!(stdout.contains("VERO-R1"), "{stdout}");
@@ -988,7 +1088,7 @@ fn a_filed_return_is_replaced_end_to_end_via_cli() {
 }
 
 #[test]
-fn an_approved_replacement_cannot_overwrite_a_different_return_in_force() {
+fn an_approved_replacement_stops_if_the_authority_no_longer_confirms_the_preview() {
     let home = tempfile::tempdir().unwrap();
     let home = home.path();
     file_q1(home);
@@ -1006,25 +1106,62 @@ fn an_approved_replacement_cannot_overwrite_a_different_return_in_force() {
     let started: Value = serde_json::from_str(&stdout).unwrap();
     let run_id = started["run_id"].as_str().unwrap();
 
-    // Keep the amounts the same: a change to the submission date alone makes
-    // this a different authority snapshot, not the one the operator previewed.
-    let mut changed: Value = serde_json::from_str(&replacement_script()).unwrap();
-    changed["vero-filed-vat-return"][0]["body"]["SubmittedDate"] = json!("2026-06-01");
-    std::fs::write(&script, changed.to_string()).unwrap();
+    let current: Value = serde_json::from_str(&replacement_script()).unwrap();
+    let mut new_return = current.clone();
+    // Same amounts, but a different submitted return.
+    new_return["vero-filed-vat-return"][0]["body"]["SubmittedDate"] = json!("2026-06-01");
+    let mut new_status = current.clone();
+    // The old return still reads Processed while the period's status changes.
+    new_status["vero-vat-periods"][0]["body"]["FilingPeriod"][0]["Status"] =
+        json!("Being Processed");
+    let mut expired = current.clone();
+    expired["vero-vat-periods"][0]["body"]["FilingPeriod"][0]["Status"] = json!("Expired");
+    let mut read_failure = current.clone();
+    // If the broker retried this read automatically, it would succeed and send.
+    read_failure["vero-filed-vat-return"] =
+        json!([{"timeout": true}, current["vero-filed-vat-return"][0]]);
+
     let outbox = home.join("integration/outbox");
     let before = file_snapshot(&outbox);
-    let (code, _, err) = run(
-        home,
-        Some(&script),
-        &["file-vat", "approve-filing", "--run-id", run_id],
-        "",
-    );
-    assert_eq!(code, 1, "{err}");
-    assert!(
-        err.contains("VAT_REPLACEMENT_BASE_CHANGED") && err.contains("nothing was sent"),
-        "{err}"
-    );
-    assert_eq!(file_snapshot(&outbox), before);
+    for (response, exit, detail, guidance) in [
+        (
+            new_return,
+            1,
+            "different return is already filed",
+            "new replacement preview",
+        ),
+        (new_status, 1, "changed from", "new replacement preview"),
+        (expired, 1, "Expired", "new replacement preview"),
+        (
+            read_failure,
+            2,
+            "GetFiledVATReturn read failed",
+            "Retry the same approval",
+        ),
+    ] {
+        std::fs::write(&script, response.to_string()).unwrap();
+        let (code, _, err) = run(
+            home,
+            Some(&script),
+            &["file-vat", "approve-filing", "--run-id", run_id],
+            "",
+        );
+        assert_eq!(code, exit, "{err}");
+        for text in [detail, guidance, "nothing was sent", "--answer reject"] {
+            assert!(err.contains(text), "missing {text}: {err}");
+        }
+        assert_eq!(file_snapshot(&outbox), before);
+        let (code, stdout, err) = run(home, None, &["run", "show", "--run-id", run_id], "");
+        assert_eq!(code, 0, "{err}");
+        let view: Value = serde_json::from_str(&stdout).unwrap();
+        let filing = view["effects"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|effect| effect["key"] == "submit-filing")
+            .unwrap();
+        assert_eq!(filing["status"], "planned");
+    }
 }
 
 #[test]

@@ -320,9 +320,14 @@ While the version is 0.x, a minor version bump may contain breaking changes.
   places or new workplace entries with a named place (including
   `regular_other` and `tracked_site`). Do not downgrade after recording either.
 - Direct VAT filing checks the Tax Administration again after approval, before
-  sending. A restored or old approval cannot send a first return the authority
-  already shows, or replace a different return from the one previewed. If the
-  status read fails, nothing is sent and the same approval can be retried.
+  sending. It refuses a visible duplicate or a replacement whose period status
+  or return in force has changed since preview. This is not a double-send
+  guarantee: returns usually show in OmaVero about half a day later, and the
+  API status service's lag has not been tested. If the original may have filed,
+  do not approve in a restored copy: check OmaVero and allow for processing.
+  After a failed read or an interruption before any dispatch attempt, the CLI
+  shows `needs_attention` and points to approving again or rejecting, rather
+  than sending from `run resume`.
 - **Breaking: VAT return fields are shown by the Tax Administration's codes.**
   The numbers aggountant showed for the VAT return fields from 310 upwards
   were not the Tax Administration's: it showed sales of goods to other EU
