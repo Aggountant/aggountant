@@ -5,8 +5,8 @@ store readability and schema versions, the voucher chain, active chart and VAT
 roles, the selected skill installation, unfinished runs and uncertain filings,
 and the local readiness of enabled Vero.fi and Incomes Register channels. The
 human report puts problems first. JSON carries a stable ID, status, message and
-fix suggestion for each check; an earlier failure can leave a dependent check
-`skipped`. A failed check exits 1. No check calls an authority or the normal
+fix suggestion for each check. Text and JSON both count `ok`, `warn`, `fail`
+and `skipped`; a skipped dependency is not a pass. A failed check exits 1. No check calls an authority or the normal
 write-capable store openers, and there is no `--fix`.
 
 ## Decisions for later review
@@ -26,15 +26,17 @@ write-capable store openers, and there is no `--fix`.
   private copy outside the home; the actual inspectors still get read-only
   connections. The copy has the database and its relevant side file, not SHM.
   File identity and timestamps are checked for changes during inspection; this
-  is not a live backup, and the home must be idle. If a copy cannot be made
-  safely or interpreted, doctor warns and skips checks that depend on the store
-  rather than calling it healthy or broken. Schema and integrity failures still
-  fail. Multi-database rollback journals are not replayed because their
+  is not a live backup, and the home must be idle. If a store cannot be safely
+  checked, it fails and dependent checks skip. That severity describes the
+  diagnosis, not necessarily corruption. Retry with the home idle; if the
+  temporary directory is the problem, make it writable and keep it outside
+  the home. Multi-database rollback journals are not replayed because their
   super-journal can name paths outside the copy. A damaged WAL header is not
   silently ignored. SQLite still decides which frames are recoverable; a
   successful check is not proof against lost writes or arbitrary disk damage.
-  The private directory is removed on normal exit; a process killed mid-check
-  can leave the private directory behind.
+  The private directory is removed on normal exit. A synthetic SIGINT during
+  copying left a private snapshot behind; tracked in
+  [the interrupt-cleanup issue](../immoderately-lacking-hall/item.md).
 - The selected home is the only filesystem location shown (with the user home
   prefix shortened to `~`). Diagnostics do not copy private filenames from
   other stores, identifiers, raw errors, credential paths, or certificate and
@@ -47,11 +49,25 @@ write-capable store openers, and there is no `--fix`.
   to the bundle.
 - The command reuses home resolution, the ledger verifier and masterdata
   reader, Run journal folding and filing outcome classification, the installer
-  bundle, and the authority readiness evaluators. A VAT filing recorded in the
-  verified books can settle a journal that still shows doubt. The shared
-  SQLite diagnostic opener sits in the CLI rather than adding a crate or a
-  new writable store mode. The ordered function list is the extension point;
-  there is no plugin framework.
+  bundle, and the authority readiness evaluators. VAT diagnosis and dispatch
+  share the journal classification and the filing-count threshold. A later
+  entry in verified books can settle an uncertain journal. If the books are
+  unavailable, an unknown rejection or interrupted send remains a warning
+  with “Do not resend”; a success note alone cannot verify the fiscal entry.
+- `run list`, VAT status, the dispatch guard and doctor use the same Run
+  discovery rule: an empty or lease-only directory is not a Run. A corrupt
+  journal, or Run state without a journal, stays visible in `run list`;
+  unreadable inventory fails closed rather than hiding possible filings. Lease-before-journal creation itself
+  remains in [its own issue](../run-lease-before-journal-check/item.md) because
+  the lease is also used to create Runs, and many workflow verbs share it.
+- Keep the shared SQLite snapshot opener in the CLI and the read-only
+  inspection entry points in Ledger and Outbox for this PR. No new crate or
+  writable store mode. Revisit placement and the `rusqlite` types in those
+  entry points if a second caller needs this reader. The ordered check list
+  is the only extension point; there is no plugin framework.
+- The artifact check verifies directory access, not completeness. The
+  [missing-artifacts issue](../markedly-earsplitting-foot/item.md) records a
+  reproduced gap after a synthetic attachment was removed.
 
 ## Why outbox side files remain
 
@@ -82,13 +98,45 @@ absent default and installed explicit skill targets, old fiscal and PII
 versions, an uninitialized home, broken chain and chart data, warning-only
 output, and redaction. The VAT status test follows an uncertain filing through
 a later documented manual filing and checks that doctor no longer flags it as
-unknown.
+unknown. Before the manual filing, it also tests that corrupt and missing
+fiscal files cannot suppress the journal warning. Other regressions check
+unverifiable PII and outbox stores, a real refused reconcile that leaves no
+Run to list, and a dangling entry or non-UTF-8 name that stops `run list`,
+`file-vat status` and dispatch before a filing attempt reaches the outbox.
+A partial restore that keeps VAT Run state but loses its journal is reported
+as corrupt and also refuses a fresh filing.
 
-`scripts/ci-local.sh` passed on Linux: formatting, Clippy, cargo-deny, stable
-and Rust 1.89.0 builds and tests, the bilingual guide and site checks, and the
-practice month. A Linux syscall trace of the 19 calls in the synthetic doctor
-suite found no write-capable opens, shared writable mappings, or filesystem
-mutations in the home or skill directory, and no network calls. The four calls
-that needed private copies wrote only inside their temporary directories.
-macOS and real authority systems were not exercised locally. See the
-[store-reading follow-up review and assessment](review-sqlite-snapshot.md).
+### Built binary: damaged WAL and unwritable `TMPDIR`
+
+Used an idle synthetic Esimerkki Oy home with a committed WAL-only change to
+its chain head, and ran both the text and JSON commands. In each case the home
+was unchanged (paths, file sizes, permissions, modification timestamps and
+SHA-256 hashes). A repeat under a syscall tracer recorded no network calls.
+The temporary directory in the last row was outside the home
+and confirmed unwritable by the non-root test user (mode 0555).
+
+| Case | Exit | `store.fiscal` | `ledger.voucher_chain` | Summary: ok / warn / fail / skipped |
+|---|---:|---|---|---|
+| Valid WAL, committed chain-head change (control) | 1 | `ok` | `fail` | 11 / 1 / 1 / 0 |
+| WAL header checksum byte flipped | 1 | `fail` | `skipped` | 10 / 1 / 1 / 1 |
+| WAL truncated to 10 bytes | 1 | `fail` | `skipped` | 10 / 1 / 1 / 1 |
+| Valid WAL, unwritable `TMPDIR` | 1 | `fail` | `skipped` | 10 / 1 / 1 / 1 |
+
+Both header failures advise keeping the WAL with the database and rerunning
+with the home idle. The unwritable directory failure advises a writable
+system temporary directory outside the home and rerunning doctor.
+
+### Gates and scope
+
+For the PR follow-up, `scripts/ci-local.sh` passed on Linux: formatting,
+Clippy, cargo-deny, stable and Rust 1.89.0 builds and tests, the bilingual guide
+and site checks, and the practice month. `bash scripts/check-user-guide.sh`
+also passed separately.
+
+The earlier store-reading review traced 19 doctor calls and found no
+write-capable opens, writable shared mappings, filesystem mutations in the
+home or skill directory, or network calls. The four calls that needed private
+copies wrote only inside their temporary directories. See the
+[store-reading review](review-sqlite-snapshot.md). Live concurrent writers,
+macOS, real authority systems and credentials, and end-to-end unknown
+Incomes Register outcomes were not exercised by this follow-up.
