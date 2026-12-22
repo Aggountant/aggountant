@@ -416,7 +416,9 @@ fn restoring_an_unknown_filing_still_refuses_a_new_run_and_allows_reconciliation
     let fiscal = unreadable.join("fiscal.sqlite");
     std::fs::write(&fiscal, b"not SQLite").unwrap();
     for fails in [1, 2] {
+        let before = super::doctor_cli::snapshot(&unreadable);
         let (code, diagnostics, err) = run(&unreadable, None, &["doctor"], "");
+        assert_eq!(super::doctor_cli::snapshot(&unreadable), before);
         assert_eq!(code, 1, "{diagnostics} {err}");
         assert_eq!(diagnostics["summary"]["fail"], fails);
         assert_eq!(diagnostics["summary"]["skipped"], 1);
@@ -457,6 +459,36 @@ fn restoring_an_unknown_filing_still_refuses_a_new_run_and_allows_reconciliation
     assert_eq!(code, 1, "{stderr}");
     assert!(stderr.contains("VAT_FILING_UNRESOLVED"), "{stderr}");
     assert!(stderr.contains(&run_id), "{stderr}");
+
+    // A partial restore that loses the journal but keeps Run state is not
+    // an empty lease directory. Report the damage and still refuse a new send.
+    let missing_journal = fixture.path().join("missing-journal");
+    copy_home(restored, &missing_journal);
+    std::fs::rename(
+        missing_journal
+            .join("process/runs")
+            .join(&run_id)
+            .join("events"),
+        fixture.path().join("missing-events"),
+    )
+    .unwrap();
+    let (code, listed, err) = run(&missing_journal, None, &["run", "list", "--open"], "");
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(listed["runs"], json!([run_id]));
+    assert_eq!(
+        listed["entries"][0]["error"]["error_code"],
+        "JOURNAL_CORRUPT"
+    );
+    let (code, report, err) = run(&missing_journal, None, &["doctor"], "");
+    assert_eq!(code, 1, "{report} {err}");
+    assert_eq!(report["summary"]["fail"], 1);
+    assert_eq!(report["summary"]["skipped"], 1);
+    for (args, input) in [(&STATUS[..], ""), (&["file-vat", "start"][..], INPUT)] {
+        let (code, _, err) = run(&missing_journal, Some(&again), args, input);
+        assert_ne!(code, 0, "{args:?}");
+        assert!(err.contains("JOURNAL_CORRUPT"), "{args:?}: {err}");
+    }
+    assert_eq!(filing_attempts(&missing_journal).len(), 1);
 
     let script = status_script(
         fixture.path(),
