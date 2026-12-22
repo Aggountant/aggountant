@@ -140,15 +140,18 @@ tarkiste jäisi komentohistoriaan ja keskusteluun. Siksi agentti ottaa
 näkemäsi esikatselun tarkisteen talteen yksityiseen väliaikaistiedostoon
 (`mktemp`, kodin ulkopuolella) ja näyttää esikatselun ilman sitä.
 
-`file-wage start` saa saman aikaleiman kuin esikatselu.
+`file-wage start` saa saman aikaleiman kuin esikatselu. Käytä uudessa
+esikatselussa uutta aikaleimaa; älä käytä aiemman aineiston aikaleimaa
+muuttuneelle sisällölle.
 
 `file-wage approve` lukee tarkisteen tiedostosta (`--record-hash-file`), ja
 agentti poistaa tiedoston sen jälkeen. Kun Tulorekisteri on hyväksynyt
 ilmoituksen, vastauksessa on sen kuittaus `submit-wage`-efektin kentissä
 `outcome.receipt.ir_delivery_id` ja `outcome.receipt.ir_report_id`. Jos
 `outcome.state` on `outcome_unknown`, `outcome.next_command` voi nimetä
-komennon `file-wage reconcile`, joka kysyy tilan Tulorekisteriltä. Jos vastaus
-kertoo, että ilmoitus on jo rekisterissä, katso
+komennon `file-wage reconcile`, joka kysyy tilan Tulorekisteriltä. Komento
+vertaa löytyneen aineiston muodostamisaikaa, ei tilakyselyn aikaa. Jos vastaus
+ei yksilöi hyväksyttyä aineistoa tai kertoo, että ilmoitus on jo rekisterissä, katso
 [Ilmoitus on jo Tulorekisterissä](../troubleshooting.md#ilmoitus-on-jo-tulorekisterissä).
 
 `run show` näyttää saman kuittauksen ilman verkkoyhteyttä.
