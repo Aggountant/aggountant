@@ -257,7 +257,7 @@ fn a_deliberate_retry_after_unknowns_gets_the_full_retry_budget() {
     );
     assert_eq!(
         broker
-            .submit_after_verified_absence("agent", "file", &env)
+            .submit_after_verified_absence("agent", "file", &env, 1)
             .unwrap(),
         RemoteOutcome::Unknown
     );
@@ -265,7 +265,7 @@ fn a_deliberate_retry_after_unknowns_gets_the_full_retry_budget() {
     // the third call, which retries the refused connection within its own budget.
     assert_eq!(
         broker
-            .submit_after_verified_absence("agent", "file", &env)
+            .submit_after_verified_absence("agent", "file", &env, 1)
             .unwrap_err()
             .error_code(),
         "OUTBOX_DISPATCH_BLOCKED"
@@ -275,7 +275,14 @@ fn a_deliberate_retry_after_unknowns_gets_the_full_retry_budget() {
         .unwrap();
     assert_eq!(
         broker
-            .submit_after_verified_absence("agent", "file", &env)
+            .submit_after_verified_absence("agent", "file", &env, 1)
+            .unwrap_err()
+            .error_code(),
+        "OUTBOX_DISPATCH_BLOCKED"
+    );
+    assert_eq!(
+        broker
+            .submit_after_verified_absence("agent", "file", &env, 2)
             .unwrap(),
         RemoteOutcome::Delivered {
             receipt: "R-ok".into()

@@ -113,7 +113,7 @@ fn an_unknown_send_fences_another_actor_even_with_the_same_bytes() {
     );
     for result in [
         broker.submit("another-run", "file", &env),
-        broker.submit_after_verified_absence("another-run", "file", &env),
+        broker.submit_after_verified_absence("another-run", "file", &env, 1),
     ] {
         let error = result.unwrap_err();
         assert_eq!(error.error_code(), "OUTBOX_DISPATCH_BLOCKED");

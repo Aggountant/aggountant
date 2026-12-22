@@ -21,9 +21,7 @@ use aggountant_broker::{Broker, FileVatReturn, FiledVatReturn, VatValueDifferenc
 use aggountant_ledger::{Ledger, ManualVatFilingEvidence, VatFilingReceipt, VatFilingRecord};
 use aggountant_model::PeriodId;
 
-use super::recovery::{
-    describe_differences, filed_elsewhere, judge, orphaned_filing_message, Dispatch, Finding, Reach,
-};
+use super::recovery::{describe_differences, filed_elsewhere, judge, Dispatch, Finding, Reach};
 use super::{
     approved_filing_request, filed_vat_return_envelope, voucher_source_fingerprint,
     voucher_sources, FileVatState, Unresolved, EFFECT_SUBMIT_FILING,
@@ -211,34 +209,12 @@ impl ProcessEngine {
         }
         let pending = self.pending_vat_submissions(period)?;
         if !pending.is_empty() {
-            for run_id in filings
-                .iter()
-                .rev()
-                .filter_map(|filing| filing.run_id.as_deref())
-            {
-                if runs.iter().any(|run| run.run_id == run_id) {
-                    let state = self.read_file_vat_state(run_id)?;
-                    if pending
-                        .iter()
-                        .any(|entry| entry.effect_key == state.filing_outbox_key())
-                    {
-                        return Ok(answer(
-                            FileVatFilingStatus::OutcomeUnknown,
-                            Some(run_id.to_string()),
-                            Some(reconcile_command(run_id)),
-                            "A filing is recorded in the books but its outbox attempt still \
-                             needs to be settled. Run `file-vat reconcile` to finish recording \
-                             the outcome. Do not send it again."
-                                .into(),
-                        ));
-                    }
-                }
-            }
+            let (run_id, message) = self.pending_vat_recovery_message(period, &pending)?;
             return Ok(answer(
                 FileVatFilingStatus::OutcomeUnknown,
-                None,
-                None,
-                orphaned_filing_message(period),
+                run_id.clone(),
+                run_id.as_deref().map(reconcile_command),
+                message,
             ));
         }
         if view.vat_filed {
