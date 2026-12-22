@@ -136,7 +136,9 @@ Ohjelma tarkistaa kauden tilan Verohallinnolta vielä kerran hyväksynnän
 jälkeen, ennen lähetystä. Korvaavaa ilmoitusta varten se tarkistaa myös, että
 voimassa on yhä esikatselussa näytetty ilmoitus. Jos tilan luku epäonnistuu,
 mitään ei lähetetä. Yritä `approve-filing`-komentoa uudelleen samalla
-ajotunnuksella ilman uutta esikatselua. Jos kausi on jo ilmoitettu tai
+ajotunnuksella ilman uutta esikatselua. Voit tehdä samoin keskeytyksen
+jälkeen, jos `run show` näyttää hyväksynnän annetuksi ja `submit-filing`-vaiheen
+tilana on yhä `planned`. Jos kausi on jo ilmoitettu tai
 korvaava ilmoitus korvaisi muun kuin esikatselussa näytetyn ilmoituksen,
 hylkää ajo valinnalla `--answer reject` ja tarkista tilanne OmaVerosta.
 Juuri lähetetty ilmoitus ei välttämättä vielä näy Verohallinnon tilapalvelussa.
