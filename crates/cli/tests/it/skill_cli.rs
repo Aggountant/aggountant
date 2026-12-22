@@ -22,7 +22,7 @@ fn list_exposes_bundled_skill_metadata_in_text_and_json() {
     let payload: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(payload["schema_version"], 1);
     assert_eq!(payload["skills"][0]["name"], "capture-receipt");
-    assert_eq!(payload["skills"].as_array().unwrap().len(), 8);
+    assert_eq!(payload["skills"].as_array().unwrap().len(), 9);
     assert_eq!(payload["skills"][1]["name"], "aggountant-init");
     assert_eq!(payload["skills"][2]["name"], "vero-fi");
     assert_eq!(payload["skills"][3]["name"], "tulorekisteri");
@@ -53,6 +53,11 @@ fn list_exposes_bundled_skill_metadata_in_text_and_json() {
     assert_eq!(
         payload["skills"][7]["requires"],
         serde_json::json!(["aggountant-init", "capture-receipt"])
+    );
+    assert_eq!(payload["skills"][8]["name"], "tuntipalkka");
+    assert_eq!(
+        payload["skills"][8]["requires"],
+        serde_json::json!(["aggountant-init"])
     );
     assert_eq!(
         payload["skills"][0]["cli_version"],
@@ -88,7 +93,7 @@ fn install_supports_an_explicit_runtime_root_and_all_by_default() {
     assert_eq!(output.status.code(), Some(0));
     assert!(output.stderr.is_empty());
     let payload: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(payload["count"], 8);
+    assert_eq!(payload["count"], 9);
     assert_eq!(payload["installed"][0]["action"], "created");
 
     let installed = target.path().join("capture-receipt").join("SKILL.md");
@@ -99,6 +104,10 @@ fn install_supports_an_explicit_runtime_root_and_all_by_default() {
     assert_eq!(
         std::fs::read(target.path().join("vero-fi/SKILL.md")).unwrap(),
         include_bytes!("../../../../skills/vero-fi/SKILL.md")
+    );
+    assert_eq!(
+        std::fs::read(target.path().join("tuntipalkka/SKILL.md")).unwrap(),
+        include_bytes!("../../../../skills/tuntipalkka/SKILL.md")
     );
 }
 
