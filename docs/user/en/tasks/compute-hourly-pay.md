@@ -51,9 +51,11 @@ counted under that card, not the whole year's total.
    days of payment. File the employer's separate report by the fifth of the
    following month. The calculation shows the dates and income type codes,
    including the health insurance contribution for the separate report. Add
-   the employee identity, pension policy and occupational class separately in
-   the e-service. If the employer is registered and had no payments in the
-   accrual month, check the separate report for that month too.
+   the employee identity and pension policy in the e-service. Confirm accident
+   insurance details and the occupational class or the applicable insurance
+   exception; a missing premium rate does not prove an exception. If the
+   employer is registered and had no payments in the accrual month, check the
+   separate report for that month too.
 4. Check the amount and reference in OmaVero and pay withholding and the
    employer health contribution by the 12th of the following month under the
    monthly tax period. Pay TyEL, unemployment and accident insurance on their
@@ -65,7 +67,8 @@ counted under that card, not the whole year's total.
 
 Payment dates in 2026 or 2027, one earnings month, cash pay of at least €100,
 ages 19–62 throughout earning and payment, ordinary Finnish TyEL coverage
-and one wage payment for the employer that month. The annual unemployment
+and ordinary Finnish tax withholding, and one wage payment for the employer
+that month. The annual unemployment
 payroll estimate must be above the billing threshold but within the ordinary
 lower bracket. For cases outside these limits (including a previous-year tax
 rate, missing card earnings counter, YEL, part-ownership, benefits in kind,

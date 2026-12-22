@@ -96,6 +96,20 @@ struct PayrollState {
     erillisilmoitus: Option<Erillisilmoitus>,
 }
 
+impl PayrollState {
+    fn confirmed_rates(&self) -> Result<aggountant_domain::ResolvedRates, ProcessError> {
+        let date = Date::parse(&self.payment_date)
+            .map_err(|e| ProcessError::JournalCorrupt(format!("bad payment_date: {e}")))?;
+        let rates = resolve_rates(date)
+            .ok()
+            .filter(|rates| rates.rates_version == self.rates_version);
+        rates.ok_or_else(|| ProcessError::PayrollRates(aggountant_domain::DomainError::PayrollRates(format!(
+            "legacy payroll rate version {} is not confirmed for {date}; inspect the run and reconcile any attempted effects before replacing it",
+            self.rates_version
+        ))))
+    }
+}
+
 /// One successfully-computed employee's non-PII plan.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct EmployeePlan {
@@ -419,21 +433,7 @@ impl ProcessEngine {
         }
 
         let mut state = self.read_payroll_state(run_id)?;
-        let rates = resolve_rates(
-            Date::parse(&state.payment_date)
-                .map_err(|e| ProcessError::JournalCorrupt(format!("bad payment_date: {e}")))?,
-        )
-        .map_err(ProcessError::PayrollRates)?;
-        // Pin the rate edition: if the bundled rate data changed while this run was
-        // parked, refuse rather than silently mix editions within one run (a
-        // determinism failure). The operator starts a fresh run under the new rates.
-        if rates.rates_version != state.rates_version {
-            return Err(ProcessError::WorkflowVersionMismatch(format!(
-                "statutory rates changed since this run started (run {}, binary {}) — \
-                 start a new payroll run under the current rates",
-                state.rates_version, rates.rates_version
-            )));
-        }
+        let rates = state.confirmed_rates()?;
         // The gross + tulolaji are re-read from the original intent sidecar: a
         // compute that failed on master data (e.g. EMPLOYEE_NOT_FOUND) never produced
         // a plan, so the intent is the only place its gross still lives.
@@ -477,6 +477,7 @@ impl ProcessEngine {
 
         let mut state = self.read_payroll_state(run_id)?;
         if answer == "approve" {
+            state.confirmed_rates()?;
             let recomputed = batch_hash(&state);
             if recomputed != gate.snapshot_hash {
                 return Err(ProcessError::JournalCorrupt(format!(
@@ -546,6 +547,7 @@ impl ProcessEngine {
         }
 
         let mut state = self.read_payroll_state(run_id)?;
+        state.confirmed_rates()?;
         self.drive_employee(&journal, run_id, employee_id, &mut state, broker)?;
         self.maybe_run_erillisilmoitus(&journal, run_id, &state, broker)?;
 
@@ -573,10 +575,17 @@ impl ProcessEngine {
             // No gate yet: a crash after the state was finalized but before GateOpened.
             // Re-open it if the batch is ready (idempotent — no-op if a compute parked).
             None => {
+                state.confirmed_rates()?;
                 self.finalize_batch_if_ready(&journal, run_id, &mut state)?;
             }
             // Approved: re-drive incomplete employees + the monthly report.
             Some(Some(a)) if a == "approve" => {
+                if f.effect(EFFECT_ERILLISILMOITUS).map(|e| e.status)
+                    == Some(EffectStatus::Succeeded)
+                {
+                    return Ok(f.to_view());
+                }
+                state.confirmed_rates()?;
                 let ids: Vec<String> = state
                     .employees
                     .iter()

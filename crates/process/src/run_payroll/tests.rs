@@ -103,6 +103,81 @@ fn effect(run: &crate::RunView, key: &str) -> EffectStatus {
         .status
 }
 
+#[test]
+fn a_bound_legacy_batch_cannot_approve_or_resume_with_retired_rates() {
+    use super::{batch_hash, EventPayload, GATE_APPROVE_RUN};
+
+    let home = home_with_employees(0);
+    let engine = ProcessEngine::open(home.path());
+    let intent = intent(&["emp-1"]);
+    let run_id = engine
+        .start_run_payroll(&intent, &PolicySet::default())
+        .unwrap()
+        .run_id;
+    let ledger = Ledger::open(home.path()).unwrap();
+    ledger.upsert_employee(&employee("emp-1")).unwrap();
+    let journal = engine.open_journal(&run_id).unwrap();
+    let mut state = engine.read_payroll_state(&run_id).unwrap();
+    let mut retired = resolve_rates(intent.payment_date).unwrap();
+    retired.rates_version = "retired-test-edition".into();
+    state.rates_version = retired.rates_version.clone();
+    engine
+        .run_compute(
+            &journal,
+            "emp-1",
+            &intent.employees[0],
+            &retired,
+            &ledger,
+            &mut state,
+        )
+        .unwrap();
+    engine.write_payroll_state(&run_id, &state).unwrap();
+    engine
+        .finalize_batch_if_ready(&journal, &run_id, &mut state)
+        .unwrap();
+    let broker = broker_with(home.path(), vec![], vec![]);
+
+    let events = journal.read_all().unwrap();
+    let folded = super::fold(&run_id, &events).unwrap();
+    assert_eq!(
+        folded.gate(GATE_APPROVE_RUN).unwrap().snapshot_hash,
+        batch_hash(&state)
+    );
+    assert_eq!(
+        engine
+            .answer_run_payroll(&run_id, "approve", &broker)
+            .unwrap_err()
+            .error_code(),
+        "PAYROLL_RATES"
+    );
+    assert_eq!(journal.read_all().unwrap().len(), events.len());
+
+    // Simulate that the earlier build already recorded approval before it stopped.
+    journal
+        .append(EventPayload::GateAnswered {
+            gate_id: GATE_APPROVE_RUN.into(),
+            answer: "approve".into(),
+        })
+        .unwrap();
+    let count = journal.read_all().unwrap().len();
+    assert_eq!(
+        engine
+            .resume_run_payroll(&run_id, &broker)
+            .unwrap_err()
+            .error_code(),
+        "PAYROLL_RATES"
+    );
+    assert_eq!(
+        engine
+            .handle_payment_failure(&run_id, "emp-1", &broker)
+            .unwrap_err()
+            .error_code(),
+        "PAYROLL_RATES"
+    );
+    assert_eq!(journal.read_all().unwrap().len(), count);
+    assert_eq!(ledger.verify().unwrap().voucher_count, 0);
+}
+
 // --- Happy path at scale ----------------------------------------------------
 
 #[test]

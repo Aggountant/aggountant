@@ -51,10 +51,11 @@ ei koko vuoden tuloja.
 3. Anna palkkatietoilmoitus Tulorekisteriin viiden kalenteripäivän kuluessa
    maksusta ja työnantajan erillisilmoitus seuraavan kuukauden viidenteen
    päivään mennessä. Laskelma näyttää määräpäivät ja tulolajit, myös
-   erillisilmoituksen sairausvakuutusmaksun. Lisää työntekijän henkilötiedot,
-   eläkevakuutus ja ammattiluokka erikseen asiointipalvelussa. Jos työnantaja
-   on työnantajarekisterissä eikä ansaintakuussa ollut maksuja, tarkista myös
-   sen kuukauden erillisilmoitus.
+   erillisilmoituksen sairausvakuutusmaksun. Lisää työntekijän henkilötiedot ja
+   eläkevakuutus asiointipalvelussa. Varmista tapaturmavakuutuksen tiedot ja
+   ammattiluokka tai soveltuva vakuuttamisen poikkeustieto, sillä puuttuva
+   maksuprosentti ei osoita poikkeusta. Jos työnantaja on työnantajarekisterissä
+   eikä ansaintakuussa ollut maksuja, tarkista myös sen kuukauden erillisilmoitus.
 4. Tarkista summa ja viite OmaVerosta ja maksa ennakonpidätys ja työnantajan
    sairausvakuutusmaksu kuukausiverokaudella seuraavan kuun 12. päivään mennessä.
    Maksa TyEL-, työttömyys- ja tapaturmavakuutukset laskujen eräpäivinä.
@@ -66,7 +67,7 @@ ei koko vuoden tuloja.
 
 Maksupäivä vuonna 2026 tai 2027, yksi ansaintakuukausi, rahapalkka vähintään
 100 €, ikä 19–62 vuotta ansainnasta maksuun, tavallinen suomalainen TyEL-vakuutus
-ja työnantajalla vain yksi palkanmaksu kyseisenä kuukautena. Arvioidun vuotuisen
+ja ennakonpidätys sekä työnantajalla vain yksi palkanmaksu kyseisenä kuukautena. Arvioidun vuotuisen
 palkkasumman pitää ylittää työttömyysvakuutuksen maksuvelvollisuuden alaraja,
 mutta pysyä alemmassa maksuluokassa. Hoida muut tilanteet palkanlaskentapalvelussa
 (esimerkiksi edellisen vuoden veroprosentti, puuttuva verokortin kertymä, YEL,
