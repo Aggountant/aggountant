@@ -85,11 +85,11 @@ const VERO_TRANSPORT_HELP: &str = vero_transport_help!();
 struct Cli {
     /// Data home (fiscal + masterdata + artifacts). Precedence: --home,
     /// $AGGOUNTANT_HOME, config-file `home`, nearest .aggountant marker, ./accounting.
-    /// Only `init` creates a home; other commands refuse a path that holds none
-    /// (HOME_NOT_INITIALIZED, naming the path and how it was chosen).
+    /// Only `init` creates a home. `doctor` reports an uninitialized home as a failed
+    /// check; commands that require an initialized home refuse it (HOME_NOT_INITIALIZED).
     #[arg(long, global = true)]
     home: Option<PathBuf>,
-    /// Emit structured JSON (default output is a concise human line).
+    /// Emit structured JSON instead of human-readable output.
     #[arg(long, global = true)]
     json: bool,
     #[command(subcommand)]
@@ -99,6 +99,9 @@ struct Cli {
 #[derive(Subcommand, Debug)]
 enum Command {
     /// Check the installation and company home offline, without changing either.
+    ///
+    /// Shows each check and what to do about problems. Exits 1 for any failed
+    /// check and 0 if there are no failures. Run while no other command is using the home.
     Doctor,
     /// Tulorekisteri: tax-free travel earnings report (offline preview/start, explicit approval, reconcile-only recovery), its corrections (`file-wage correction`: replacement or cancellation) and the monthly employer's separate report (`file-wage employer-report`).
     FileWage {

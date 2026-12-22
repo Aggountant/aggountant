@@ -18,8 +18,8 @@ varmenteet paikallisesti. Paperilla tai verkkopalvelussa ilmoittavan yrityksen e
 tarvitse ottaa suoraa ilmoittamista käyttöön tätä tarkistusta varten.
 
 Aja tarkistus, kun mikään muu komento ei käytä kotia. Jos SQLite-tietokannan
-lokitiedostoja (esimerkiksi `-wal`) jää näkyviin, älä poista niitä. Sulje muut
-komennot ja yritä uudelleen. Jos ongelma jatkuu, säilytä tiedostot ja selvitä
+lokitiedostoja (esimerkiksi `-wal`) jää näkyviin, älä poista niitä. Odota, että
+muut komennot päättyvät, ja yritä uudelleen. Jos ongelma jatkuu, säilytä tiedostot ja selvitä
 palautus varmuuskopion ja tietokantaan sopivan ohjelmaversion avulla.
 `doctor` ei kirjoita, päivitä tietokantoja eikä ota yhteyttä viranomaisiin.
 
