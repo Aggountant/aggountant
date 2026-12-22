@@ -17,14 +17,16 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 
 use aggountant_domain::{
-    compute_statements, kpa_policy, kpa_policy_version, tase_erittelyt, PolicySet,
-    StatementProvenance, StatementRow,
+    compute_derived_vat_filing, compute_statements, kpa_policy, kpa_policy_version, tase_erittelyt,
+    DomainError, PolicySet, StatementProvenance, StatementRow,
 };
 use aggountant_ledger::{Ledger, PeriodState};
 use aggountant_model::{Date, PeriodId};
 
+use crate::close_finding::wrong_sign_findings;
 use crate::close_year::map_domain;
-use crate::{Obligation, ProcessEngine, ProcessError, RunView, GATE_APPROVE_CLOSE};
+use crate::file_vat::derive_period_filing_figures;
+use crate::{CloseFinding, Obligation, ProcessEngine, ProcessError, RunView, GATE_APPROVE_CLOSE};
 
 /// The vouchers whose posting date falls in the period.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -85,6 +87,8 @@ pub struct ClosePeriodContent {
     /// The monthly report with the same figures and their vouchers (months only).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub report_command: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub blocking_findings: Vec<CloseFinding>,
 }
 
 impl ClosePeriodContent {
@@ -149,6 +153,38 @@ fn non_zero(rows: Vec<StatementRow>) -> Vec<StatementRow> {
     rows.into_iter()
         .filter(|row| row.amount != "0.00")
         .collect()
+}
+
+fn vat_finding(ledger: &Ledger, period: &PeriodId) -> Result<Option<CloseFinding>, ProcessError> {
+    // Use the filing period, not the posting-date slice: a later correction can
+    // belong to this return instead of to the return of its own posting month.
+    let vouchers = ledger.vat_period_vouchers(period)?;
+    let (reason, related_issue) =
+        match derive_period_filing_figures(ledger, period, &PolicySet::default(), &vouchers) {
+            Ok(figures) => match compute_derived_vat_filing(&figures) {
+                Ok(_) => return Ok(None),
+                // The ledger projection produces EUR totals. This refusal from
+                // the computation therefore means a negative total.
+                Err(err @ DomainError::VatCurrency(_)) => (
+                    format!(
+                        "{err} (sales VAT {} EUR, purchase VAT {} EUR)",
+                        figures.sales_vat.amount_str(),
+                        figures.purchase_vat.amount_str()
+                    ),
+                    Some("vat-negative-period-filing"),
+                ),
+                Err(err) => (err.to_string(), None),
+            },
+            Err(err) => (err.to_string(), None),
+        };
+    let reference = related_issue.map_or_else(String::new, |issue| format!(" (see {issue})"));
+    Ok(Some(CloseFinding::VatUncomputable {
+        message: format!(
+            "The VAT return for {period} cannot be computed yet: {reason}{reference}. \
+             The period cannot be sealed until its return can be computed."
+        ),
+        related_issue,
+    }))
 }
 
 impl ProcessEngine {
@@ -238,6 +274,23 @@ impl ProcessEngine {
         )
         .map_err(map_domain)?;
 
+        let vat_finding = vat_finding(ledger, period)?;
+        // Keep the existing snapshot bytes for finding-free gates opened by
+        // earlier builds. With a VAT refusal, do not claim a return can be made.
+        let mut locks = format!(
+            "Approving seals period {period}: nothing dated {first_date}..{last_date} \
+             can be recorded afterwards, a later correction goes to the next open period"
+        );
+        if vat_finding.is_none() {
+            locks.push_str(", and the period's VAT return is made from these figures");
+        }
+        locks.push('.');
+        let mut blocking_findings = Vec::from_iter(vat_finding);
+        // A payment of last year's invoice may have the opposite sign in the
+        // current year's movements without any opposite-side closing balance.
+        if opening_note.is_none() {
+            blocking_findings.extend(wrong_sign_findings(&balances));
+        }
         let numbers = in_period.iter().map(|v| v.number());
         let open_obligations = self.obligations().open_for_period(period)?;
         Ok(ClosePeriodContent {
@@ -272,14 +325,11 @@ impl ProcessEngine {
                 opening_note,
             },
             open_obligations,
-            locks: format!(
-                "Approving seals period {period}: nothing dated {first_date}..{last_date} \
-                 can be recorded afterwards, a later correction goes to the next open \
-                 period, and the period's VAT return is made from these figures."
-            ),
+            locks,
             report_command: period.is_month().then(|| {
                 format!("aggountant report statements --period {period} --company \"<company>\"")
             }),
+            blocking_findings,
         })
     }
 
@@ -326,10 +376,14 @@ impl ProcessEngine {
             next_command = Some(format!(
                 "aggountant run start close-period --period {period}"
             ));
+            let approval = if content.blocking_findings.is_empty() {
+                "The user approves or rejects there."
+            } else {
+                "Approval is blocked by the findings below. Resolve them before sealing the period."
+            };
             format!(
                 "Nothing changed. Starting the close moves {period} to Closing at once (no more \
-                 entries) and opens ApproveClose with this content; the user approves or \
-                 rejects there."
+                 entries) and opens ApproveClose with this content. {approval}"
             )
         } else {
             format!(
@@ -381,7 +435,20 @@ impl ProcessEngine {
             "aggountant run answer --run-id {} --gate {GATE_APPROVE_CLOSE} --answer '<approve|reject>'",
             run.run_id
         );
-        let (message, next_command) = if bound {
+        let reject = || {
+            format!(
+                "aggountant run answer --run-id {} --gate {GATE_APPROVE_CLOSE} --answer reject",
+                run.run_id
+            )
+        };
+        let (message, next_command) = if !content.blocking_findings.is_empty() {
+            (
+                "Approval is blocked by the findings below. Reject this close to reopen the \
+                 period, resolve the findings, then start a new close."
+                    .to_string(),
+                reject(),
+            )
+        } else if bound {
             (
                 format!(
                     "Show the user this content of {period} and answer after their decision, \
@@ -401,14 +468,11 @@ impl ProcessEngine {
             )
         } else {
             (
-                "The books changed after the gate opened, so approval is refused \
+                "The close content changed after the gate opened, so approval is refused \
                  (CLOSE_CONTENT_CHANGED). Reject this close and start a new one to approve the \
                  content shown here."
                     .to_string(),
-                format!(
-                    "aggountant run answer --run-id {} --gate {GATE_APPROVE_CLOSE} --answer reject",
-                    run.run_id
-                ),
+                reject(),
             )
         };
         Ok(ClosePeriodRunView {
@@ -433,19 +497,16 @@ mod tests {
     use crate::journal::{EventPayload, Journal};
     use crate::Seam;
 
-    /// A gate an older version opened bound only the period lock. Such a Run
-    /// still shows the rebuilt content (unbound) and can be approved.
-    #[test]
-    fn a_gate_opened_before_content_existed_still_closes() {
-        let home = tempfile::tempdir().unwrap();
-        Ledger::init(home.path()).unwrap();
-        let engine = ProcessEngine::open(home.path());
-        let july = PeriodId::parse("2026-07").unwrap();
-        let started = engine
-            .start_close_period_seam(&july, &PolicySet::default(), Seam::CrashAfterFiscalCommit)
-            .unwrap();
-        let run_id = started.run_id;
-        let ledger = Ledger::open(home.path()).unwrap();
+    fn open_legacy_gate(
+        engine: &ProcessEngine,
+        ledger: &Ledger,
+        period: &PeriodId,
+        content_hash: Option<&str>,
+    ) -> String {
+        let run_id = engine
+            .start_close_period_seam(period, &PolicySet::default(), Seam::CrashAfterFiscalCommit)
+            .unwrap()
+            .run_id;
         let journal = Journal::new(&engine.run_dir(&run_id));
         journal
             .append(EventPayload::EffectSucceeded {
@@ -457,9 +518,21 @@ mod tests {
             .append(EventPayload::GateOpened {
                 gate_id: GATE_APPROVE_CLOSE.to_string(),
                 gate_kind: "Approval".to_string(),
-                snapshot_hash: engine.snapshot_hash(&ledger, &july, None).unwrap(),
+                snapshot_hash: engine.snapshot_hash(ledger, period, content_hash).unwrap(),
             })
             .unwrap();
+        run_id
+    }
+
+    /// A gate an older version opened bound only the period lock. Such a Run
+    /// still shows the rebuilt content (unbound) and can be approved if clear.
+    #[test]
+    fn a_gate_opened_before_content_existed_still_closes() {
+        let home = tempfile::tempdir().unwrap();
+        let ledger = Ledger::init(home.path()).unwrap();
+        let engine = ProcessEngine::open(home.path());
+        let july = PeriodId::parse("2026-07").unwrap();
+        let run_id = open_legacy_gate(&engine, &ledger, &july, None);
 
         let view = engine
             .close_period_view(engine.show(&run_id).unwrap())
@@ -482,5 +555,85 @@ mod tests {
             .answer(&run_id, GATE_APPROVE_CLOSE, "approve")
             .unwrap();
         assert_eq!(done.status, crate::RunStatus::Completed);
+    }
+
+    #[test]
+    fn a_finding_free_content_bound_gate_from_an_older_build_still_closes() {
+        // `run preview` for this empty month before the close-finding change.
+        const LEGACY_CONTENT_HASH: &str =
+            "9832030a40bf243aff9b7c0c29c4c2bdf6438d87e910016478beeb95952a9974";
+        let home = tempfile::tempdir().unwrap();
+        let ledger = Ledger::init(home.path()).unwrap();
+        let engine = ProcessEngine::open(home.path());
+        let july = PeriodId::parse("2026-07").unwrap();
+        let run_id = open_legacy_gate(&engine, &ledger, &july, Some(LEGACY_CONTENT_HASH));
+        let view = engine
+            .close_period_view(engine.show(&run_id).unwrap())
+            .unwrap();
+        assert!(view.open_gate.unwrap().bound);
+        let done = engine
+            .answer(&run_id, GATE_APPROVE_CLOSE, "approve")
+            .unwrap();
+        assert_eq!(done.status, crate::RunStatus::Completed);
+    }
+
+    #[test]
+    fn earlier_gates_cannot_approve_newly_detected_findings() {
+        use aggountant_ledger::SealRequest;
+        use aggountant_model::{AccountId, Currency, Money, Posting, Side, VoucherDraft};
+
+        let home = tempfile::tempdir().unwrap();
+        let ledger = Ledger::init(home.path()).unwrap();
+        let engine = ProcessEngine::open(home.path());
+        let july = PeriodId::parse("2026-07").unwrap();
+        let date = july.last_date();
+        let postings = [("2700", Side::Debit), ("1910", Side::Credit)]
+            .into_iter()
+            .map(|(account, side)| Posting {
+                account: AccountId::new(account).unwrap(),
+                amount: Money::parse("10.00", Currency::new("EUR").unwrap()).unwrap(),
+                side,
+                vat_code: None,
+            })
+            .collect();
+        let draft =
+            VoucherDraft::new(date, date, "Supplier overpayment".into(), postings, None).unwrap();
+        ledger
+            .seal(
+                &draft,
+                &SealRequest {
+                    natural_key: "supplier-overpayment".into(),
+                    actor: "test".into(),
+                    policy_set: PolicySet::default(),
+                },
+            )
+            .unwrap();
+        let mut content = engine.close_period_content(&ledger, &july).unwrap();
+        assert_eq!(content.blocking_findings.len(), 1);
+        content.blocking_findings.clear();
+        let pre_findings_hash = content.content_hash();
+
+        // Cover both historical gate formats: lock only, and content with no findings.
+        for hash in [None, Some(pre_findings_hash.as_str())] {
+            let run_id = open_legacy_gate(&engine, &ledger, &july, hash);
+            let view = engine
+                .close_period_view(engine.show(&run_id).unwrap())
+                .unwrap();
+            let gate = view.open_gate.unwrap();
+            assert!(!gate.bound);
+            assert_eq!(gate.content.blocking_findings.len(), 1);
+            assert!(matches!(
+                engine.answer(&run_id, GATE_APPROVE_CLOSE, "approve"),
+                Err(ProcessError::CloseWrongSignBalance(_))
+            ));
+            assert_eq!(
+                ledger.period_view(&july).unwrap().state,
+                PeriodState::Closing
+            );
+            engine
+                .answer(&run_id, GATE_APPROVE_CLOSE, "reject")
+                .unwrap();
+            assert_eq!(ledger.period_view(&july).unwrap().state, PeriodState::Open);
+        }
     }
 }

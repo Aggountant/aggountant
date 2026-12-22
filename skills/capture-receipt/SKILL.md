@@ -267,8 +267,8 @@ kuitataan ilmoitusta lähetettäessä (`vero-fi`).
 
 ## Sulku
 
-Sulku lukitsee kauden kirjaukset pysyvästi, ja ALV-ilmoitus tehdään sen
-luvuista. Suljettava kausi on yrityksen ALV-kausi: neljännesvuosittain
+Sulku lukitsee kauden kirjaukset pysyvästi. Se ei tarkoita, että ALV-ilmoitus
+on valmis. Suljettava kausi on yrityksen ALV-kausi: neljännesvuosittain
 ilmoittava sulkee neljänneksen, eikä samana vuonna voi sulkea sekä kuukausia
 että neljänneksiä. Myöhemmin löytynyt virhe korjataan tositteella seuraavalle
 avoimelle kaudelle; jos virhe muuttaa suljetun kauden ALV:tä, `vero-fi` kertoo
@@ -281,12 +281,17 @@ täsmäytys on tehty, avoimia velvoitteita ei ole (avoin velvoite estää sulun)
 käyttäjä on päättänyt, mitä `TODO.md`:n avoimille kohdille tehdään.
 
 Hyväksyntäportti näyttää, mitä hyväksyntä lukitsee, ja sen tiiviste sitoo juuri
-sen sisällön. Näytä se käyttäjälle ja lisää siihen, mitä ohjelma ei kokoa
-porttiin: täsmääkö pankkitili tiliotteeseen, ALV-täsmäytyksen tila,
-selittyvätkö ostovelat ja mitä jää avoimeksi. Vastaa porttiin komennolla
-`aggountant run answer` vasta hänen vastauksensa jälkeen.
-Avoin kohta ei estä sulkua, jos käyttäjä päättää niin tietäen, että se jää pois
-tämän kauden luvuista ja ilmoituksesta. Hylkäys palauttaa kuukauden avoimeksi
+sen sisällön. Näytä käyttäjälle esikatselussa näkyvät hyväksynnän esteet ja
+selvitä ne ennen sulkua. Jos ALV-ilmoitusta ei voi laskea, kautta ei voi
+sulkea. Selvitä myös, mistä vastakkaiselle puolelle jäänyt saamis- tai
+velkatilin saldo johtuu. Esimerkiksi kahdesti maksetun ostolaskun liikamaksu
+siirretään ostoveloista saamisiin. Lisää se, mitä ohjelma ei kokoa porttiin:
+täsmääkö pankkitili tiliotteeseen, mikä on ALV-täsmäytyksen tila, selittyvätkö
+ostovelat ja mitä jää avoimeksi. Vastaa porttiin komennolla
+`aggountant run answer` vasta käyttäjän vastauksen jälkeen.
+Pelkkä avoin TODO-kohta ei estä sulkua, jos käyttäjä hyväksyy sen jäävän pois
+tämän kauden luvuista ja ilmoituksesta. Ohjelman ilmoittamaa hyväksynnän
+estettä käyttäjän päätös ei ohita. Hylkäys palauttaa kuukauden avoimeksi
 eikä poista mitään, joten se on oikea vastaus, kun kuukaudelle halutaan vielä
 kirjata. `aggountant period show` kertoo tilan ja suljettavaksi jääneen
 kuukauden ajon: siihen vastataan, uutta ei aloiteta.
