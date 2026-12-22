@@ -40,15 +40,14 @@ then, see
 
 ## Git and backups
 
-The home is worth keeping as a git repository. Git holds the chart of
-accounts, the company's knowledge, the state of the runs and the settings, so
-changes leave a history you can inspect.
+The home is worth keeping as a git repository. When you commit files such as
+the chart of accounts and the company's instructions, you get a history of
+changes you can inspect.
 
-Git is still not a backup of your books, because the home's `.gitignore`
-keeps the most important part of them out of it: the voucher database and the
-archived attachments. Personal data stays out too, because it must not be
-stored in a history from which it cannot be removed. That is why
-[the whole home is backed up separately](../tasks/back-up-and-restore.md).
+Git is not a backup of your books. The voucher database, archived
+attachments, personal-data database and delivery database are deliberately
+kept out of git. Run files and settings may also have uncommitted changes.
+That is why [the whole home is backed up separately](../tasks/back-up-and-restore.md).
 
 ## The company knowledge store
 
@@ -105,7 +104,7 @@ home.
 | `masterdata/reference/` | chart of accounts and VAT roles | yes |
 | `masterdata/tax-payments.json` | the Tax Administration account and the company's tax reference numbers | yes |
 | `knowledge/company/` | the company's saved facts and practices | yes |
-| `process/` | state of close and filing runs, open obligations | yes |
+| `process/` | run journals and state, obligations | yes, if added |
 | `vero-filing.json` | direct VAT filing settings, without secrets | yes |
 | `.aggountant/tulorekisteri.json` | Tulorekisteri profile, without secrets | yes |
 | `AGENTS.md` | the company's own description of its material sources | yes |
@@ -113,7 +112,11 @@ home.
 | `fiscal.sqlite` | sealed vouchers, period state and the voucher chain | **no** |
 | `artifacts/` | archived receipts, invoices and bank statements | **no** |
 | `masterdata/pii.sqlite` | employees' personal data and expense claimants' regular workplaces | **no** |
-| `intake/expense-claims/` | expense claim drafts; the folder has its own `.gitignore`, so git does not see them even in an older home | **no** |
+| `integration/outbox/` | submission attempts and outcomes; `outbox.db` and its sidecar files are excluded from git | **no** (database) |
+| `integration/*.json` | for example, the ID of the last transaction fetched | yes, if added |
+| `intake/*.json` | proposed matches and links to attachments | yes, if added |
+| `intake/expense-claims/` | expense claim drafts; the folder excludes its drafts from git | **no** |
+| `archive/` | closed-year archives | yes, if added |
 
 Some directories are created only when they are needed.
 

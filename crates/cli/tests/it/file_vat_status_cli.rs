@@ -7,6 +7,7 @@ use crate::common;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
+use aggountant_broker::{Attempt, AttemptOutcome, Outbox, SVC_VERO_FILE_VAT_RETURN};
 use serde_json::{json, Value};
 
 fn run(home: &Path, script: Option<&Path>, args: &[&str], stdin: &str) -> (i32, Value, String) {
@@ -243,11 +244,38 @@ fn an_unfiled_period_needs_no_credentials() {
     assert_eq!(status["authority_checked"], false);
 }
 
+fn copy_home(from: &Path, to: &Path) {
+    // Copy the directory, not the tracked files (or a glob that skips dotfiles).
+    let output = Command::new("cp")
+        .arg("-R")
+        .arg(from)
+        .arg(to)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+fn filing_attempts(home: &Path) -> Vec<Attempt> {
+    Outbox::open(home)
+        .unwrap()
+        .load(SVC_VERO_FILE_VAT_RETURN, "submit-filing:2026-Q1")
+        .unwrap()
+        .expect("the filing attempt must survive the restore")
+        .attempts
+}
+
 #[test]
-fn an_unknown_filing_refuses_a_new_run_and_reconcile_records_the_answer() {
-    let home = tempfile::tempdir().unwrap();
-    sealed_q1(home.path());
-    let script = home.path().join("unknown-script.json");
+fn restoring_an_unknown_filing_still_refuses_a_new_run_and_allows_reconciliation() {
+    let fixture = tempfile::tempdir().unwrap();
+    let home = &fixture.path().join("company");
+    sealed_q1(home);
+    let older_backup = &fixture.path().join("before-filing");
+    copy_home(home, older_backup);
+    let script = fixture.path().join("unknown-script.json");
     let periods = json!([{"status": 200, "body": {"FilingPeriod": [{
         "Period": "2026-03-31", "Frequency": "VATQTR",
         "StartDate": "2026-01-01", "EndDate": "2026-03-31",
@@ -262,16 +290,35 @@ fn an_unknown_filing_refuses_a_new_run_and_reconcile_records_the_answer() {
         .to_string(),
     )
     .unwrap();
-    let (code, started, err) = run(home.path(), Some(&script), &["file-vat", "start"], INPUT);
+    let (code, started, err) = run(home, Some(&script), &["file-vat", "start"], INPUT);
     assert_eq!(code, 0, "{err}");
     let run_id = started["run_id"].as_str().unwrap().to_string();
     let approve = ["file-vat", "approve-filing", "--run-id", &run_id];
-    let (code, parked, err) = run(home.path(), Some(&script), &approve, "");
+    let (code, parked, err) = run(home, Some(&script), &approve, "");
     assert_eq!(code, 0, "{err}");
     assert_eq!(parked["status"], "needs_attention");
 
+    // All CLI processes have exited. Take an ordinary directory backup and
+    // restore it to a new path; neither the original nor backup is used below.
+    let backup = &fixture.path().join("backup");
+    let restored = &fixture.path().join("restored");
+    copy_home(home, backup);
+    copy_home(backup, restored);
+    let attempts = filing_attempts(restored);
+    assert_eq!(attempts.len(), 1);
+    assert!(matches!(
+        attempts[0].outcome,
+        AttemptOutcome::Unknown { .. }
+    ));
+
+    // A pre-filing copy cannot tell whether a later dispatch reached Vero.
+    let (code, status, err) = run(older_backup, Some(&script), &STATUS, "");
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(status["status"], "not_filed");
+    assert_eq!(status["authority_checked"], false);
+
     // A second Run would receive a receipt if it were allowed to send.
-    let again = home.path().join("again-script.json");
+    let again = fixture.path().join("again-script.json");
     std::fs::write(
         &again,
         json!({
@@ -283,17 +330,17 @@ fn an_unknown_filing_refuses_a_new_run_and_reconcile_records_the_answer() {
         .to_string(),
     )
     .unwrap();
-    let (code, _, stderr) = run(home.path(), Some(&again), &["file-vat", "start"], INPUT);
+    let (code, _, stderr) = run(restored, Some(&again), &["file-vat", "start"], INPUT);
     assert_eq!(code, 1, "{stderr}");
     assert!(stderr.contains("VAT_FILING_UNRESOLVED"), "{stderr}");
     assert!(stderr.contains(&run_id), "{stderr}");
 
     let script = status_script(
-        home.path(),
+        fixture.path(),
         json!({"status": 200, "body": {"Status": "Missing"}}),
     );
     let reconcile = ["file-vat", "reconcile", "--run-id", &run_id];
-    let (code, answer, err) = run(home.path(), Some(&script), &reconcile, "");
+    let (code, answer, err) = run(restored, Some(&script), &reconcile, "");
     assert_eq!(code, 0, "{err}");
     assert_eq!(answer["run_id"], run_id.as_str());
     assert_eq!(answer["status"], "needs_attention");
@@ -302,7 +349,10 @@ fn an_unknown_filing_refuses_a_new_run_and_reconcile_records_the_answer() {
     assert_eq!(answer["authority_checks"].as_array().unwrap().len(), 1);
     assert!(answer["next_check_from"].is_string());
 
-    let (code, status, err) = run(home.path(), None, &STATUS, "");
+    let (code, status, err) = run(restored, None, &STATUS, "");
     assert_eq!(code, 0, "{err}");
     assert_eq!(status["status"], "outcome_unknown");
+    let after = filing_attempts(restored);
+    assert_eq!(after.len(), 1, "a restored filing must not be sent again");
+    assert_eq!(after[0].outcome, attempts[0].outcome);
 }

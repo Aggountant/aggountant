@@ -230,8 +230,12 @@ steps are in [Prepare the financial statements](../tasks/year-end.md).
 ## Company home and setup
 
 - There is no backup command. A backup is an ordinary copy of the directory
-  (`export journal` is a read-only view for other tools, not a backup):
-  [Back up and restore your books](../tasks/back-up-and-restore.md)
+  (`export journal` is a read-only view for other tools, not a backup).
+  Restoring an older copy cannot recover filings missing from that copy,
+  and a local status check may report `not_filed` without asking the
+  authority. Before filing from a restored home, check any later sends
+  against newer records and the authority's service:
+  [Back up and restore your books](../tasks/back-up-and-restore.md#restore-a-backup)
   (`home-backup-coverage`).
 - Importing several years of history is not ready. The setup starts from
   opening balances, and the old system's history is kept as an archive:
