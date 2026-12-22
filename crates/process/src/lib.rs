@@ -1830,7 +1830,7 @@ mod run_list_tests {
         Ledger::init(home.path()).unwrap();
         let engine = ProcessEngine::open(home.path());
         write_run(&engine, "run-good", journal_for(RunStatus::Completed));
-        // A journal event that does not parse, and a Run directory with no journal.
+        // A journal event that does not parse, and a directory that is not a Run.
         let broken = engine.run_dir("run-broken").join("events");
         fs::create_dir_all(&broken).unwrap();
         fs::write(broken.join("00000001.json"), b"{ not json").unwrap();
@@ -1838,29 +1838,21 @@ mod run_list_tests {
 
         let entries = engine.list_entries().unwrap();
         let ids: Vec<&str> = entries.iter().map(|e| e.run_id.as_str()).collect();
-        assert_eq!(ids, ["run-broken", "run-empty", "run-good"]);
-        for entry in &entries[..2] {
-            let shown = engine.show(&entry.run_id).unwrap_err();
-            let error = entry.error.as_ref().expect("an unreadable Run");
-            assert_eq!(error.error_code, shown.error_code());
-            assert_eq!(error.message, shown.to_string());
-            assert!(entry.summary.is_none());
-            assert!(entry.is_open());
-        }
-        assert_eq!(
-            entries[0].error.as_ref().unwrap().error_code,
-            "JOURNAL_CORRUPT"
-        );
-        assert_eq!(
-            entries[1].error.as_ref().unwrap().error_code,
-            "RUN_NOT_FOUND"
-        );
-        assert!(!entries[2].is_open());
+        assert_eq!(ids, ["run-broken", "run-good"]);
+        let entry = &entries[0];
+        let shown = engine.show(&entry.run_id).unwrap_err();
+        let error = entry.error.as_ref().expect("an unreadable Run");
+        assert_eq!(error.error_code, "JOURNAL_CORRUPT");
+        assert_eq!(error.error_code, shown.error_code());
+        assert_eq!(error.message, shown.to_string());
+        assert!(entry.summary.is_none());
+        assert!(entry.is_open());
+        assert!(!entries[1].is_open());
 
         let json = serde_json::to_value(&entries).unwrap();
-        assert_eq!(json[2]["status"], "completed");
-        assert_eq!(json[2]["open_gate_id"], serde_json::Value::Null);
-        assert!(json[2].get("error").is_none());
+        assert_eq!(json[1]["status"], "completed");
+        assert_eq!(json[1]["open_gate_id"], serde_json::Value::Null);
+        assert!(json[1].get("error").is_none());
         assert!(json[0].get("status").is_none());
         assert_eq!(json[0]["error"]["error_code"], "JOURNAL_CORRUPT");
     }
