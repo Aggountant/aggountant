@@ -230,8 +230,7 @@ tilikauden. Sinetöintiä ei voi perua. Vaiheet ovat sivulla
   voi näyttää `not_filed` kysymättä asiaa viranomaiselta.
   Selvitä kopion jälkeiset lähetykset tuoreemmista tiedoista ja viranomaisen
   palvelusta ennen kuin lähetät palautetusta kodista:
-  [Varmuuskopioi ja palauta kirjanpito](../tasks/back-up-and-restore.md#palauta-varmuuskopio)
-  (`home-backup-coverage`).
+  [Varmuuskopioi ja palauta kirjanpito](../tasks/back-up-and-restore.md#palauta-varmuuskopio).
 - Monivuotisen historian tuonti ei ole valmis. Käyttöönotto alkaa avaavista
   saldoista, ja vanhan järjestelmän historia säilytetään arkistona:
   [Siirrä kirjanpito toisesta ohjelmasta](../start/move-from-another-program.md)

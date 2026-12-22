@@ -45,7 +45,9 @@ and [before every upgrade](upgrade.md).
 2. **Keep secrets and separate source material out of the home copy.** Back
    up credential files, certificates and private keys separately and
    securely. The copy includes the filing profiles but not the credential
-   files they point to. Do not bring raw email or raw service responses into
+   files. The path to the Vero credential file is in the machine's own
+   configuration file, which is not in the home. `aggountant config path`
+   prints where it is. Do not bring raw email or raw service responses into
    the home just to back them up. Voucher attachments archived in the home
    do belong in the copy; back up any material you need that is kept outside
    it separately, such as filing receipts and the
@@ -64,7 +66,8 @@ and [before every upgrade](upgrade.md).
 2. **Copy the backup into an empty destination.** Do not mix databases and
    run files from different copies. If the path has changed, check with the
    agent that commands use the restored home. Also check the references to
-   the separate credential files before resuming filing.
+   the separate credential files before resuming filing. On a new machine,
+   [set up the Vero credential file again](set-up-vero-api.md).
 3. **Ask the agent to check the voucher chain and the periods.** Compare
    the last voucher number and the period states with what you expect. If
    needed, record missing transactions again from the
