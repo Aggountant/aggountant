@@ -141,9 +141,10 @@ the cause is fixed, the agent starts a new run.
 After `ApproveFiling`, the program reads the Tax Administration's period
 status again before sending. For a replacement, both the period status and the
 return in force must still match the preview. If either has changed, reject
-this run with `--answer reject`, check OmaVero and start a new replacement
-preview if a replacement is still needed. If the status shows that a first
-return has already been filed, reject the run and check OmaVero.
+this run with `--answer reject` and check OmaVero. Allow for processing and
+resolve any earlier filing before starting a new replacement preview, and
+only start one if a replacement is still needed. If the status shows that a
+first return has already been filed, reject the run and check OmaVero.
 
 If a read fails, nothing is sent. `run show`, `run list` and `run resume`
 show `needs_attention` and give `next_command` for approving again or

@@ -135,9 +135,10 @@ Ohjelma ei yritä uudelleen. Kun syy on korjattu, agentti aloittaa uuden ajon.
 Ohjelma lukee kauden tilan Verohallinnolta uudelleen hyväksynnän jälkeen,
 ennen lähetystä. Korvaavan ilmoituksen voi lähettää vain, jos sekä kauden
 tila että voimassa oleva ilmoitus vastaavat yhä esikatselua. Jos jompikumpi
-on muuttunut, hylkää ajo valinnalla `--answer reject`, tarkista tilanne
-OmaVerosta ja tee uusi esikatselu, jos korvaava ilmoitus vielä tarvitaan.
-Jos kauden tila kertoo, että ensimmäinen ilmoitus on jo annettu, hylkää ajo
+on muuttunut, hylkää ajo valinnalla `--answer reject` ja tarkista tilanne
+OmaVerosta. Ota käsittelyviive huomioon ja selvitä aiempien lähetysten tulos
+ennen uutta esikatselua. Tee uusi esikatselu vain, jos korvaava ilmoitus
+vielä tarvitaan. Jos kauden tila kertoo, että ensimmäinen ilmoitus on jo annettu, hylkää ajo
 ja tarkista tilanne OmaVerosta.
 
 Jos luku epäonnistuu, mitään ei lähetetä. `run show`, `run list` ja
