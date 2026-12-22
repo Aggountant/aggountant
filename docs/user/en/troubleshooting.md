@@ -22,14 +22,28 @@ direct filing to pass this check.
 Run the check while no other command is using the home. An empty SQLite WAL
 or a leftover `-shm` file is not a problem. With a non-empty WAL or a rollback
 journal, `doctor` checks the database using a private temporary copy outside
-the home. If it cannot safely check the copy, it says so. Don't delete the
-original journal files. `doctor` does not change the home or skill installation,
+the home. If it cannot safely check a database, the check fails. If the home
+was in use, wait for the other command to finish and run `doctor` again.
+Don't delete the original journal files. `doctor` does not change the home or skill installation,
 upgrade databases or contact authorities.
 
 The report puts problems first and tells you what to do next. For agents,
 `aggountant doctor --json` returns each check and a summary: the exit code is
-1 if any check failed, otherwise 0, including warnings alone. When an earlier
-failure prevents a check from running, it reports `skipped`, not success.
+1 if any check failed, otherwise 0. Both formats count all four statuses:
+`ok` (passed), `warn` (needs attention), `fail` (the check found a problem or
+could not verify the data), and `skipped` (a prerequisite prevented the check
+from running). If a run journal shows an uncertain VAT filing and the books
+cannot be consulted, the warning still says not to resend.
+
+| Check IDs | What they check |
+|---|---|
+| `home.resolution`, `home.initialized` | Which home was selected and whether it is initialized |
+| `skill.sync` | Whether the installed skills match this binary |
+| `store.fiscal`, `store.pii`, `store.outbox` | Fiscal, personal-data and delivery databases |
+| `store.artifacts` | Whether the attachment directory can be opened (not whether attachments are complete) |
+| `ledger.voucher_chain`, `ledger.chart_vat_roles` | Voucher chain, active chart of accounts and VAT roles |
+| `process.open_runs`, `process.unknown_filings` | Unfinished runs, unreadable journals and uncertain filing outcomes |
+| `authority.vero_fi`, `authority.tulorekisteri` | Local readiness for direct filing to Vero and the Incomes Register |
 
 ## A run was interrupted
 

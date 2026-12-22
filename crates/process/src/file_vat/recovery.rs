@@ -63,7 +63,7 @@ use aggountant_model::PeriodId;
 use super::{
     approved_filing_request, assert_filing_gate_approved_and_bound, filed_vat_return_envelope,
     filing_landed, filing_outcome_may_be_accepted, map_adapter, map_broker, rebuild_filing_env,
-    FileVatState, EFFECT_SUBMIT_FILING, EFFECT_SUBMIT_PAYMENT,
+    FileVatState, Unresolved, EFFECT_SUBMIT_FILING, EFFECT_SUBMIT_PAYMENT,
 };
 use crate::journal::{EventPayload, Journal, JournalEvent};
 use crate::{fold, Clock, EffectStatus, Fold, ProcessEngine, ProcessError, RunView, SystemClock};
@@ -129,12 +129,6 @@ pub struct FileVatReconcile {
     pub message: String,
 }
 
-/// Why a period may not be filed now.
-pub(super) enum Unresolved {
-    OutcomeUnknown,
-    Interrupted,
-}
-
 impl ProcessEngine {
     /// Refuse to file `period` while an earlier filing for it may have been
     /// accepted: a Run whose filing outcome is unknown (this Run included), or
@@ -175,30 +169,20 @@ impl ProcessEngine {
     ) -> Result<Option<(String, Unresolved)>, ProcessError> {
         let ledger = Ledger::open(&self.home)?;
         for run in self.file_vat_filing_runs(period)? {
-            let unknown = run
-                .rejected_code
-                .as_deref()
-                .is_some_and(filing_outcome_may_be_accepted);
-            let mid_dispatch = matches!(
-                run.status,
-                EffectStatus::Executing | EffectStatus::Succeeded
-            );
-            if !unknown && !mid_dispatch {
+            let Some(why) = super::unresolved_dispatch(run.status, run.rejected_code.as_deref())
+            else {
                 continue;
-            }
+            };
             // A filing recorded since the Run started settles it: the Run's own, or
             // a manual one, which is recorded over an unknown outcome only with
             // evidence that the outcome was resolved.
             if filing_landed(&ledger, period, &self.read_file_vat_state(&run.run_id)?)? {
                 continue;
             }
-            if unknown {
-                return Ok(Some((run.run_id, Unresolved::OutcomeUnknown)));
-            }
             // A Run resuming its own interrupted dispatch is the one allowed through:
             // it replays a stored outcome and never sends again.
-            if Some(run.run_id.as_str()) != own_run {
-                return Ok(Some((run.run_id, Unresolved::Interrupted)));
+            if matches!(why, Unresolved::OutcomeUnknown) || Some(run.run_id.as_str()) != own_run {
+                return Ok(Some((run.run_id, why)));
             }
         }
         Ok(None)
