@@ -1,5 +1,6 @@
 {
   "withholding_without_card": {
+    "valid_from": "2026-01-01", "valid_to": "2027-12-31",
     "percent": "60", "status": "confirmed",
     "source": "https://www.finlex.fi/fi/lainsaadanto/saadoskokoelma/2024/673", "issued_on": "2024-11-28", "verified_on": "2026-12-22"
   },

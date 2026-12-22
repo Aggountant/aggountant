@@ -416,6 +416,70 @@ pub struct Ledger {
     pii: SqlitePiiStore,
 }
 
+/// The reference and fiscal data needed to prepare vouchers without write access.
+pub struct VoucherProposalContext {
+    pub chart: Vec<Account>,
+    pub chart_version: String,
+    pub vat_roles: aggountant_domain::ChartVatRoles,
+    pub calendar: FiscalCalendar,
+    fiscal: SqliteFiscalStore,
+}
+
+impl VoucherProposalContext {
+    /// Check the same key and posting gate as a bare seal. `Some` is the
+    /// existing voucher number on exact replay; `None` means it needs sealing.
+    pub fn check_seal(
+        &self,
+        draft: &VoucherDraft,
+        natural_key: &str,
+    ) -> Result<Option<u64>, LedgerError> {
+        seal_replay_or_check_period(&self.fiscal, draft, natural_key)
+    }
+}
+
+fn seal_replay_or_check_period(
+    fiscal: &impl FiscalStore,
+    draft: &VoucherDraft,
+    natural_key: &str,
+) -> Result<Option<u64>, LedgerError> {
+    let Some(existing) = fiscal.read_voucher_by_natural_key(natural_key)? else {
+        let gate = PeriodGate {
+            posting_date: draft.posting_date(),
+            authority: None,
+            corrects_vat_period: draft.corrects_vat_period(),
+        };
+        return match fiscal.posting_gate_refusal(&gate)? {
+            Some(refusal) => Err(refusal),
+            None => Ok(None),
+        };
+    };
+    let request_hash = voucher_request_hash(draft)?;
+    let number = existing.number;
+    // Mirrors `commit`: a source-bound key conflicts with a fingerprint-less seal.
+    if existing.provenance.request_hash != request_hash {
+        return Err(LedgerError::IdempotencyKeyReuse(format!(
+            "natural_key {natural_key:?} already sealed voucher #{number} with different \
+             content (existing request_hash {}, incoming {request_hash}); `voucher seal` \
+             would refuse this input. Use a new natural_key for a new voucher, or correct \
+             #{number} with a new voucher that refers to it",
+            existing.provenance.request_hash
+        )));
+    }
+    if let Some(fingerprint) = &existing.provenance.source_fingerprint {
+        return Err(LedgerError::IdempotencyKeyReuse(format!(
+            "natural_key {natural_key:?} already sealed voucher #{number} from a source \
+             event (source fingerprint {fingerprint:?}) with this same content, so the \
+             voucher is already in the books; `voucher seal` would refuse this input. Do \
+             not seal it again under a new natural_key"
+        )));
+    }
+    Ok(Some(number))
+}
+
+fn voucher_request_hash(draft: &VoucherDraft) -> Result<String, LedgerError> {
+    Ok(sha256_hex(&aggountant_wire::canonical_bytes(draft)?))
+}
+
 /// The path of the encrypted PII store within a company home.
 fn pii_path(home: &Path) -> std::path::PathBuf {
     home.join("masterdata").join("pii.sqlite")
@@ -511,16 +575,18 @@ impl Ledger {
 
     /// Read the active chart and fiscal calendar for an offline voucher proposal,
     /// without running store migrations, seeding masterdata or opening the PII store.
-    pub fn voucher_proposal_context(
-        home: &Path,
-    ) -> Result<(Vec<Account>, String, FiscalCalendar), LedgerError> {
+    pub fn voucher_proposal_context(home: &Path) -> Result<VoucherProposalContext, LedgerError> {
         let masterdata = GitMasterDataRefStore::open(&home.join("masterdata"))?;
-        let calendar = SqliteFiscalStore::read_calendar(&home.join("fiscal.sqlite"))?;
-        Ok((
-            masterdata.list_accounts()?,
-            masterdata.chart_version()?,
-            calendar,
-        ))
+        let fiscal = SqliteFiscalStore::open_read_only(&home.join("fiscal.sqlite"))?;
+        let chart_version = masterdata.chart_version()?;
+        let vat_roles = masterdata.vat_roles().resolve(&chart_version)?.clone();
+        Ok(VoucherProposalContext {
+            chart: masterdata.list_accounts()?,
+            chart_version,
+            vat_roles,
+            calendar: fiscal.fiscal_calendar()?,
+            fiscal,
+        })
     }
 
     // --- F7 employee master-data (PII-isolated, encrypted store) ----------
@@ -727,37 +793,9 @@ impl Ledger {
         natural_key: &str,
     ) -> Result<ValidationReport, LedgerError> {
         let mut report = self.validate(draft)?;
-        let Some(existing) = self.fiscal.read_voucher_by_natural_key(natural_key)? else {
-            let gate = PeriodGate {
-                posting_date: draft.posting_date(),
-                authority: None,
-                corrects_vat_period: draft.corrects_vat_period(),
-            };
-            return match self.fiscal.posting_gate_refusal(&gate)? {
-                Some(refusal) => Err(refusal),
-                None => Ok(report),
-            };
+        let Some(number) = seal_replay_or_check_period(&self.fiscal, draft, natural_key)? else {
+            return Ok(report);
         };
-        let request_hash = self.draft_request_hash(draft)?;
-        let number = existing.number;
-        // Mirrors `commit`: a source-bound key conflicts with a fingerprint-less seal.
-        if existing.provenance.request_hash != request_hash {
-            return Err(LedgerError::IdempotencyKeyReuse(format!(
-                "natural_key {natural_key:?} already sealed voucher #{number} with different \
-                 content (existing request_hash {}, incoming {request_hash}); `voucher seal` \
-                 would refuse this input. Use a new natural_key for a new voucher, or correct \
-                 #{number} with a new voucher that refers to it",
-                existing.provenance.request_hash
-            )));
-        }
-        if let Some(fingerprint) = &existing.provenance.source_fingerprint {
-            return Err(LedgerError::IdempotencyKeyReuse(format!(
-                "natural_key {natural_key:?} already sealed voucher #{number} from a source \
-                 event (source fingerprint {fingerprint:?}) with this same content, so the \
-                 voucher is already in the books; `voucher seal` would refuse this input. Do \
-                 not seal it again under a new natural_key"
-            )));
-        }
         report.warnings.push(ValidationWarning {
             code: "NATURAL_KEY_ALREADY_SEALED",
             posting_index: None,
@@ -837,7 +875,7 @@ impl Ledger {
     /// The canonical request identity Ledger uses for idempotency comparisons.
     /// A stateless approval binds this value instead of inventing a second draft codec.
     pub fn draft_request_hash(&self, draft: &VoucherDraft) -> Result<String, LedgerError> {
-        Ok(sha256_hex(&aggountant_wire::canonical_bytes(draft)?))
+        voucher_request_hash(draft)
     }
 
     /// Seal a voucher: the atomic Ledger commit (F5). Refused writes are logged

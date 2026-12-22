@@ -461,6 +461,15 @@ pub(crate) const HOURLY_PAY: &str = concat!(
   Use explicit zero year_totals_before for the year's confirmed first payment;
   omit the object if totals are unknown. They are separate from the card counter.
 
+OUTPUT
+  Review the resolved account ids and names. If voucher_blocker is set, the
+  wage figures are available but there are no voucher proposals. For each
+  proposal pass only {draft,natural_key} to `voucher validate` and `voucher seal`.
+  A cross-year payment names requires_accrual_natural_key. If both are proposed,
+  seal the accrual first; if it is refused, do not seal the payment voucher.
+  A matching accrual already sealed is not proposed again. If it is missing
+  and cannot be sealed, or it differs, ask the bookkeeper how to record the wage.
+
 Example JSON (Esimerkki Oy):
 ```json
 "#,

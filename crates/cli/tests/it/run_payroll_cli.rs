@@ -52,6 +52,7 @@ fn legacy_run_refuses_to_compute_placeholder_rates_without_creating_a_run() {
     let input = r#"{"payment_date":"2026-02-27","employees":[{"employee_id":"e-1","gross":{"amount":"3000.00","currency":"EUR"},"tulolaji":"201"}]}"#;
     let error = refuse(run(home, &["run-payroll", "start"], input, true));
     assert_eq!(error["error_code"], "PAYROLL_RATES");
+    assert_explained(home, "PAYROLL_RATES");
     assert!(error["message"]
         .as_str()
         .unwrap()
@@ -61,6 +62,38 @@ fn legacy_run_refuses_to_compute_placeholder_rates_without_creating_a_run() {
         ok(run(home, &["voucher", "verify"], "", true))["voucher_count"],
         0
     );
+}
+
+fn seal_input(proposal: &Value) -> String {
+    json!({"draft": proposal["draft"], "natural_key": proposal["natural_key"]}).to_string()
+}
+
+fn close_period(home: &Path, period: &str, seal: bool) {
+    let close = ok(run(
+        home,
+        &["run", "start", "close-period", "--period", period],
+        "",
+        true,
+    ));
+    assert_eq!(close["status"], "awaiting_gate");
+    if seal {
+        let closed = ok(run(
+            home,
+            &[
+                "run",
+                "answer",
+                "--run-id",
+                close["run_id"].as_str().unwrap(),
+                "--gate",
+                "ApproveClose",
+                "--answer",
+                "approve",
+            ],
+            "",
+            true,
+        ));
+        assert_eq!(closed["status"], "completed");
+    }
 }
 
 #[test]
@@ -122,6 +155,21 @@ fn january_wage_and_both_vouchers_match_to_the_cent() {
     );
     let drafts = v["voucher_proposals"].as_array().unwrap();
     assert_eq!(drafts.len(), 2);
+    assert!(v["voucher_blocker"].is_null());
+    assert_eq!(
+        drafts[1]["requires_accrual_natural_key"],
+        drafts[0]["natural_key"]
+    );
+    assert_eq!(v["accounts"].as_object().unwrap().len(), 8);
+    assert_eq!(v["accounts"]["wages"]["id"], "5000");
+    let human = run(home, &["payroll", "compute"], EXAMPLE, false);
+    assert!(human.status.success());
+    let human = String::from_utf8(human.stdout).unwrap();
+    assert!(human.contains("Pay the employee €794.60 on 2027-01-08"));
+    assert!(human.contains("If it is refused, do not seal the payment voucher"));
+    let name = v["accounts"]["wages"]["name"].as_str().unwrap();
+    assert!(human.contains(&format!("wages: 5000 {name}")));
+    assert!(human.contains("Nothing was posted, paid or filed."));
     let accrual = &drafts[0]["draft"];
     let payment = &drafts[1]["draft"];
     assert_eq!(accrual["posting_date"], "2026-12-31");
@@ -160,26 +208,116 @@ fn january_wage_and_both_vouchers_match_to_the_cent() {
             .contains("Example employee"));
     }
     for draft in drafts {
+        let input = seal_input(draft);
         assert_eq!(
-            ok(run(
-                home,
-                &["voucher", "validate"],
-                &draft.to_string(),
-                true
-            ))["ok"],
+            ok(run(home, &["voucher", "validate"], &input, true))["ok"],
             true
         );
-        ok(run(home, &["voucher", "seal"], &draft.to_string(), true));
+        ok(run(home, &["voucher", "seal"], &input, true));
     }
     assert_eq!(
         ok(run(home, &["voucher", "verify"], "", true))["voucher_count"],
         2
     );
-    let human = run(home, &["payroll", "compute"], EXAMPLE, false);
-    assert!(human.status.success());
-    let human = String::from_utf8(human.stdout).unwrap();
-    assert!(human.contains("Pay the employee €794.60 on 2027-01-08"));
-    assert!(human.contains("Nothing was posted, paid or filed."));
+    let again = ok(run(home, &["payroll", "compute"], EXAMPLE, true));
+    assert_eq!(again["calculation"]["voucher_proposals"], json!([]));
+    assert_eq!(
+        again["calculation"]["voucher_blocker"]["code"],
+        "NATURAL_KEY_ALREADY_SEALED"
+    );
+}
+
+#[test]
+fn unsuitable_periods_and_changed_accruals_do_not_hide_the_wage() {
+    for (period, seal, accrual, changed, same_year, code) in [
+        ("2026-12", true, false, false, false, "PERIOD_SEALED"),
+        ("2026-12", false, false, false, false, "PERIOD_CLOSING"),
+        ("2026-Q4", true, false, false, false, "PERIOD_SEALED"),
+        ("2026-12", true, true, false, false, ""),
+        ("2026-12", true, true, true, false, "IDEMPOTENCY_KEY_REUSE"),
+        ("2027-01", true, false, false, false, "PERIOD_SEALED"),
+        ("2027-01", true, false, false, true, "PERIOD_SEALED"),
+    ] {
+        let dir = practice_home();
+        let home = dir.path();
+        let mut input: Value = serde_json::from_str(EXAMPLE).unwrap();
+        if same_year {
+            input["earnings_start"] = json!("2027-01-01");
+            input["earnings_end"] = json!("2027-01-07");
+        }
+        let first = ok(run(home, &["payroll", "compute"], &input.to_string(), true));
+        let first = first["calculation"]["voucher_proposals"]
+            .as_array()
+            .unwrap();
+        let key = if period.starts_with("2026") {
+            &first[0]["natural_key"]
+        } else {
+            &first.last().unwrap()["natural_key"]
+        };
+        if accrual {
+            ok(run(
+                home,
+                &["voucher", "seal"],
+                &seal_input(&first[0]),
+                true,
+            ));
+        }
+        close_period(home, period, seal);
+        if changed {
+            input["accident_insurance_percent"] = json!("1.00");
+        }
+        let out = ok(run(home, &["payroll", "compute"], &input.to_string(), true));
+        let c = &out["calculation"];
+        assert_eq!(c["net"]["amount"], "794.60");
+        if code.is_empty() {
+            assert!(c["voucher_blocker"].is_null());
+            assert_eq!(c["voucher_proposals"], json!([first[1]]));
+            let human = run(home, &["payroll", "compute"], &input.to_string(), false);
+            assert!(human.status.success());
+            assert!(String::from_utf8(human.stdout)
+                .unwrap()
+                .contains("only the payment voucher is proposed"));
+        } else {
+            assert_eq!(c["voucher_proposals"], json!([]));
+            assert_eq!(c["voucher_blocker"]["code"], code);
+            assert_eq!(&c["voucher_blocker"]["natural_key"], key);
+            assert!(c["warnings"]
+                .as_array()
+                .unwrap()
+                .contains(&c["voucher_blocker"]["message"]));
+        }
+        assert_eq!(
+            ok(run(home, &["voucher", "verify"], "", true))["voucher_count"],
+            u8::from(accrual)
+        );
+    }
+}
+
+#[test]
+fn payroll_preview_reads_with_a_writer_and_without_a_migration() {
+    let dir = practice_home();
+    let home = dir.path();
+    let mut conn = rusqlite::Connection::open(home.join("fiscal.sqlite")).unwrap();
+    // The existing calendar-only preview already accepted v7. Later additions
+    // must not be required or installed by the new period/key check.
+    conn.execute_batch("DROP TABLE bank_source_observation; DROP TABLE bank_event; DROP TABLE fiscal_year_asset_register; PRAGMA user_version=7;").unwrap();
+    let writer = conn
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .unwrap();
+    let out = ok(run(home, &["payroll", "compute"], EXAMPLE, true));
+    assert_eq!(
+        out["calculation"]["voucher_proposals"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    assert_eq!(
+        writer
+            .query_row("PRAGMA user_version", [], |r| r.get::<_, i32>(0))
+            .unwrap(),
+        7
+    );
 }
 
 #[test]
@@ -292,6 +430,11 @@ fn earlier_rate_edition_and_explicit_no_card_are_separate_from_missing_inputs() 
     let c = &out["calculation"];
     assert_eq!(c["rates"]["valid_to"], "2026-12-31");
     assert_eq!(c["net"]["amount"], "318.10");
+    assert_eq!(
+        c["withholding_without_card_rate"]["valid_from"],
+        "2026-01-01"
+    );
+    assert_eq!(c["withholding_without_card_rate"]["valid_to"], "2027-12-31");
     assert_eq!(c["employer_health"]["amount"], "19.10");
     assert_eq!(
         c["employer_unemployment_estimate"]["amount"]["amount"],
@@ -316,6 +459,8 @@ fn earlier_rate_edition_and_explicit_no_card_are_separate_from_missing_inputs() 
         .any(|w| w.as_str().unwrap().contains("not a Finnish bank day")));
     assert_eq!(c["voucher_proposals"], json!([]));
     assert!(c["employer_total_cost_estimate"].is_null());
+    assert_eq!(c["voucher_blocker"]["code"], "ACCIDENT_RATE_MISSING");
+    assert_explained(dir.path(), "ACCIDENT_RATE_MISSING");
 }
 
 #[test]
@@ -327,6 +472,37 @@ fn unsupported_or_incomplete_wages_return_no_calculation() {
         ("/age_at_payment", json!(65), "CONTRIBUTION_AGE_UNSUPPORTED"),
         ("/employment", json!("yel_owner"), "YEL_OWNER_UNSUPPORTED"),
         ("/employment", json!("part_owner"), "PART_OWNER_UNSUPPORTED"),
+        ("/employment", json!("other"), "EMPLOYMENT_UNSUPPORTED"),
+        (
+            "/other_pay_cases",
+            json!(["group_life_insurance"]),
+            "GROUP_LIFE_INSURANCE_UNSUPPORTED",
+        ),
+        (
+            "/other_pay_cases",
+            json!(["temporary_employer"]),
+            "TEMPORARY_EMPLOYER_UNSUPPORTED",
+        ),
+        (
+            "/other_pay_cases",
+            json!(["non_monthly_tax_period"]),
+            "NON_MONTHLY_TAX_PERIOD_UNSUPPORTED",
+        ),
+        (
+            "/lines",
+            json!([{"hours":"1","hourly_eur":"25"}]),
+            "LOW_GROSS_UNSUPPORTED",
+        ),
+        (
+            "/earnings_start",
+            json!("2026-11-30"),
+            "MULTI_MONTH_EARNINGS_UNSUPPORTED",
+        ),
+        (
+            "/estimated_annual_unemployment_payroll",
+            Value::Null,
+            "UNEMPLOYMENT_PAYROLL_MISSING",
+        ),
         (
             "/other_pay_cases",
             json!(["benefits_in_kind"]),
@@ -370,6 +546,17 @@ fn unsupported_or_incomplete_wages_return_no_calculation() {
             "UNEMPLOYMENT_BRACKET_UNSUPPORTED",
         ),
         ("/accounts/wages", json!("2780"), "PAYROLL_ACCOUNT_INVALID"),
+        ("/accounts/wages", json!("5400"), "PAYROLL_ACCOUNT_INVALID"),
+        (
+            "/accounts/withholding_payable",
+            json!("2939"),
+            "PAYROLL_ACCOUNT_INVALID",
+        ),
+        (
+            "/accounts/insurance_payable",
+            json!("2790"),
+            "PAYROLL_ACCOUNT_INVALID",
+        ),
         (
             "/year_totals_before/year",
             json!(2026),
@@ -391,5 +578,81 @@ fn unsupported_or_incomplete_wages_return_no_calculation() {
             true,
         ));
         assert_eq!(err["error_code"], code, "{err}");
+        assert_explained(dir.path(), code);
     }
+    let mut earlier = example;
+    earlier["earnings_start"] = json!("2025-12-01");
+    earlier["earnings_end"] = json!("2025-12-20");
+    let err = refuse(run(
+        dir.path(),
+        &["payroll", "compute"],
+        &earlier.to_string(),
+        true,
+    ));
+    assert_eq!(err["error_code"], "PAYROLL_FISCAL_YEARS_UNSUPPORTED");
+    assert_explained(dir.path(), "PAYROLL_FISCAL_YEARS_UNSUPPORTED");
+}
+
+fn assert_explained(home: &Path, code: &str) {
+    for lang in ["en", "fi"] {
+        let out = ok(run(home, &["explain", code, "--lang", lang], "", true));
+        assert_eq!(out["code"], code);
+        assert_eq!(out["lang"], lang);
+    }
+}
+
+#[test]
+fn accounts_are_checked_without_proposals_and_sharing_is_role_based() {
+    let dir = practice_home();
+    let home = dir.path();
+    let mut input: Value = serde_json::from_str(EXAMPLE).unwrap();
+    input["accounts"]["insurance_payable"] = input["accounts"]["accrual"].clone();
+    input["accounts"]["health_payable"] = input["accounts"]["withholding_payable"].clone();
+    let out = ok(run(home, &["payroll", "compute"], &input.to_string(), true));
+    assert_eq!(
+        out["calculation"]["voucher_proposals"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    let payment = &out["calculation"]["voucher_proposals"][1];
+    assert_eq!(
+        ok(run(
+            home,
+            &["voucher", "validate"],
+            &seal_input(payment),
+            true
+        ))["ok"],
+        true
+    );
+    input["accident_insurance_percent"] = Value::Null;
+    input["accounts"]["wages"] = json!("9999");
+    assert_eq!(
+        refuse(run(home, &["payroll", "compute"], &input.to_string(), true))["error_code"],
+        "PAYROLL_ACCOUNT_INVALID"
+    );
+    input = serde_json::from_str(EXAMPLE).unwrap();
+    input["payment_date"] = json!("2026-12-31");
+    input["tax_card"] = json!({"status":"no_card","prior_year_rate_applies":false});
+    input["year_totals_before"] = Value::Null;
+    input["accounts"]["accrual"] = json!("9999");
+    assert_eq!(
+        refuse(run(home, &["payroll", "compute"], &input.to_string(), true))["error_code"],
+        "PAYROLL_ACCOUNT_INVALID"
+    );
+}
+
+#[test]
+fn separate_report_due_date_rolls_from_a_saturday() {
+    let dir = practice_home();
+    let mut input: Value = serde_json::from_str(EXAMPLE).unwrap();
+    input["payment_date"] = json!("2027-05-07");
+    let out = ok(run(
+        dir.path(),
+        &["payroll", "compute"],
+        &input.to_string(),
+        true,
+    ));
+    assert_eq!(out["calculation"]["employer_report_due"], "2027-06-07");
 }

@@ -47,6 +47,16 @@ sealed voucher and can only be undone by a correction voucher.
   change date, because expansion is a pure function and the easiest place in
   the system to pin with golden vectors.
 
+## Hourly payroll (`hourly_pay`)
+
+- Before the first wage paid in a new year, append an edition to
+  `data/hourly-pay-rates.json` from the primary statutes and authority
+  publications. Keep earlier editions for recalculations, record sources and
+  verification dates, and test the payment-year boundary. Review and extend
+  the separate no-card withholding window only after confirming that its rule
+  still applies. Never fall back to the prior year’s figures: if no confirmed
+  edition covers the payment date, refuse the calculation.
+
 ## Travel allowances (`travel::fi`)
 
 - **The travel rate table is copied from the primary decision, never from a

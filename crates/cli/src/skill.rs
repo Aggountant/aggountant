@@ -92,6 +92,13 @@ const SKILLS: &[BundledSkill] = &[
         schema_version: 1,
     },
     BundledSkill {
+        name: "tuntipalkka",
+        description: "Calculate a supported Finnish hourly cash wage and review its bookkeeping proposals.",
+        files: skill_files!("tuntipalkka": "SKILL.md"),
+        requires: &["aggountant-init"],
+        schema_version: 1,
+    },
+    BundledSkill {
         name: "close-year",
         description: "Close a fiscal year: year-end entries, the four approvals and the year seal.",
         files: skill_files!("close-year": "SKILL.md"),

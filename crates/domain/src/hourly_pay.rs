@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::bank_days::{is_finnish_bank_day, next_finnish_bank_day};
 use crate::payroll::{eur, pct_of, round_eur};
-use crate::DomainError;
+use crate::{ChartVatRoles, DomainError};
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -168,9 +168,29 @@ struct Edition {
     daily_allowance_income_threshold: String,
 }
 
+#[derive(Debug, Serialize, Deserialize)]
+struct DatedRate {
+    valid_from: Date,
+    valid_to: Date,
+    #[serde(flatten)]
+    rate: Rate,
+}
+
+impl DatedRate {
+    fn confirmed_on(&self, date: Date) -> Result<Decimal, DomainError> {
+        if !(self.valid_from..=self.valid_to).contains(&date) {
+            return Err(refuse(
+                "RATE_UNCONFIRMED",
+                format!("no confirmed withholding rate without a tax card covers {date}"),
+            ));
+        }
+        self.rate.confirmed()
+    }
+}
+
 #[derive(Deserialize)]
 struct RateTable {
-    withholding_without_card: Rate,
+    withholding_without_card: DatedRate,
     editions: Vec<Edition>,
 }
 
@@ -221,11 +241,26 @@ pub struct Estimate {
     pub source: &'static str,
 }
 
-/// A no-VAT draft with the envelope both `voucher validate` and `voucher seal` accept.
+/// A no-VAT draft and natural key, with dependency metadata when applicable.
 #[derive(Debug, Serialize)]
 pub struct VoucherProposal {
     pub draft: VoucherDraft,
     pub natural_key: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub requires_accrual_natural_key: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct SelectedAccount {
+    id: AccountId,
+    name: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct VoucherBlocker {
+    pub code: &'static str,
+    pub natural_key: Option<String>,
+    pub message: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -261,9 +296,11 @@ pub struct Output<'a> {
     pub employer_report_month: String,
     pub employer_report_lines: BTreeMap<u16, Money>,
     rates: &'static Edition,
-    withholding_without_card_rate: Option<&'static Rate>,
+    withholding_without_card_rate: Option<&'static DatedRate>,
+    pub accounts: BTreeMap<&'static str, SelectedAccount>,
     pub voucher_proposals: Vec<VoucherProposal>,
-    pub warnings: Vec<&'static str>,
+    pub voucher_blocker: Option<VoucherBlocker>,
+    pub warnings: Vec<String>,
 }
 
 fn refuse(code: &'static str, message: impl Into<String>) -> DomainError {
@@ -361,7 +398,7 @@ fn withholding(input: &Input, gross: Decimal, table: &RateTable) -> Result<Deduc
     };
     Ok(match card {
         TaxCard::NoCard { prior_year_rate_applies: false } => {
-            let rate = table.withholding_without_card.confirmed()?;
+            let rate = table.withholding_without_card.confirmed_on(input.payment_date)?;
             let total = pct_of(gross, rate);
             Deduction { amount: money(total), bands: vec![band("no_card", gross, rate, total)], source: "statutory_no_card_rate", income_ceiling: None, earnings_already_counted: None, valid_from: None, valid_to: None, ceiling_remaining: None, ceiling_crossed: None }
         }
@@ -495,6 +532,7 @@ fn year_totals(
 pub fn compute<'a>(
     input: &'a Input,
     chart: &[Account],
+    vat_roles: &ChartVatRoles,
     calendar: &FiscalCalendar,
 ) -> Result<Output<'a>, DomainError> {
     let table = rate_table();
@@ -536,6 +574,14 @@ pub fn compute<'a>(
         return Err(refuse("INVALID_HOURLY_PAY", "provide a plain employee_label and a non-personal pay_reference (1–64 ASCII letters, digits, hyphens or underscores)"));
     }
     let annual_unemployment_payroll = check_scope(input, rates)?;
+    let accounts = validate_accounts(&input.accounts, chart, vat_roles)?;
+    let earned = calendar.year_of(input.earnings_end)?;
+    let paid = calendar.year_of(input.payment_date)?;
+    if calendar.year_of(input.earnings_start)? != earned
+        || (earned != paid && calendar.next(&earned)? != paid)
+    {
+        return Err(refuse("PAYROLL_FISCAL_YEARS_UNSUPPORTED", "earnings must be within one fiscal year and payment must be in that or the following fiscal year"));
+    }
     let lines = pay_lines(&input.lines)?;
     let gross: Decimal = lines.iter().map(|l| l.amount.amount()).sum();
     // Deliberate slice floor: do not infer coverage near the TyEL earnings minimum or the withholding exception for small payments.
@@ -605,16 +651,22 @@ pub fn compute<'a>(
     let tax_payment = withholding.amount.amount() + employer_health;
     let mut warnings = Vec::new();
     if !is_finnish_bank_day(payment.inner()) {
-        warnings.push("The payment date is not a Finnish bank day. Check the contractual due date and the date funds are available; recalculate if the payment date changes.");
+        warnings.push("The payment date is not a Finnish bank day. Check the contractual due date and the date funds are available; recalculate if the payment date changes.".into());
     }
-    if accident.is_none() {
-        warnings.push("Accident insurance rate is unknown: no voucher proposals or total employer cost. Confirm coverage and the rate with the insurer.");
+    let voucher_blocker = accident.is_none().then(|| VoucherBlocker {
+        code: "ACCIDENT_RATE_MISSING",
+        natural_key: None,
+        message: "Accident insurance rate is unknown: no voucher proposals or total employer cost. Confirm coverage and the rate with the insurer.".into(),
+    });
+    if let Some(blocker) = &voucher_blocker {
+        warnings.push(blocker.message.clone());
     }
     if daily_allowance.is_none() {
-        warnings.push("Confirm the employee's daily allowance contribution for the payslip. Do not deduct it again.");
+        warnings.push("Confirm the employee's daily allowance contribution for the payslip. Do not deduct it again.".into());
     }
     if year_totals_after.is_none() {
-        warnings.push("Year totals unavailable: no earlier payment-year totals were supplied.");
+        warnings
+            .push("Year totals unavailable: no earlier payment-year totals were supplied.".into());
     }
     let mut report: BTreeMap<_, Decimal> = BTreeMap::new();
     for l in &lines {
@@ -647,8 +699,7 @@ pub fn compute<'a>(
     let voucher_proposals = match (other_costs, accident) {
         (Some(other), Some(accident)) => vouchers(
             input,
-            chart,
-            calendar,
+            (earned != paid).then_some(earned.end()),
             [gross, employer_tyel, other],
             [
                 net,
@@ -709,15 +760,94 @@ pub fn compute<'a>(
         rates,
         withholding_without_card_rate: matches!(input.tax_card, Some(TaxCard::NoCard { .. }))
             .then_some(&table.withholding_without_card),
+        accounts,
         voucher_proposals,
+        voucher_blocker,
         warnings,
     })
 }
 
+fn validate_accounts(
+    a: &Accounts,
+    chart: &[Account],
+    vat_roles: &ChartVatRoles,
+) -> Result<BTreeMap<&'static str, SelectedAccount>, DomainError> {
+    let mut selected = BTreeMap::new();
+    for (kind, role, id) in [
+        (AccountKind::Expense, "wages", &a.wages),
+        (AccountKind::Expense, "pension_expense", &a.pension_expense),
+        (
+            AccountKind::Expense,
+            "other_employer_expense",
+            &a.other_employer_expense,
+        ),
+        (AccountKind::Liability, "accrual", &a.accrual),
+        (AccountKind::Liability, "net_payable", &a.net_payable),
+        (
+            AccountKind::Liability,
+            "withholding_payable",
+            &a.withholding_payable,
+        ),
+        (AccountKind::Liability, "health_payable", &a.health_payable),
+        (
+            AccountKind::Liability,
+            "insurance_payable",
+            &a.insurance_payable,
+        ),
+    ] {
+        let account = chart
+            .iter()
+            .find(|account| &account.id == id && account.kind == kind)
+            .ok_or_else(|| {
+                refuse(
+                    "PAYROLL_ACCOUNT_INVALID",
+                    format!(
+                        "{role}: account {} is not a {kind:?} account in the active chart",
+                        id.as_str()
+                    ),
+                )
+            })?;
+        if vat_roles.role_of(id.as_str()).is_some() {
+            return Err(refuse(
+                "PAYROLL_ACCOUNT_INVALID",
+                format!(
+                    "{role}: account {} has a VAT role in the active chart",
+                    id.as_str()
+                ),
+            ));
+        }
+        selected.insert(
+            role,
+            SelectedAccount {
+                id: id.clone(),
+                name: account.name.clone(),
+            },
+        );
+    }
+    if a.wages == a.pension_expense {
+        return Err(refuse(
+            "PAYROLL_ACCOUNT_INVALID",
+            "wages and pension_expense must use different accounts",
+        ));
+    }
+    if [
+        &a.withholding_payable,
+        &a.health_payable,
+        &a.insurance_payable,
+    ]
+    .contains(&&a.net_payable)
+    {
+        return Err(refuse(
+            "PAYROLL_ACCOUNT_INVALID",
+            "net_payable must be separate from amounts owed to the authorities and insurers",
+        ));
+    }
+    Ok(selected)
+}
+
 fn vouchers(
     input: &Input,
-    chart: &[Account],
-    calendar: &FiscalCalendar,
+    accrual_date: Option<Date>,
     debits: [Decimal; 3],
     credits: [Decimal; 4],
 ) -> Result<Vec<VoucherProposal>, DomainError> {
@@ -729,43 +859,6 @@ fn vouchers(
         &a.health_payable,
         &a.insurance_payable,
     ];
-    let earned = calendar.year_of(input.earnings_end)?;
-    let paid = calendar.year_of(input.payment_date)?;
-    let cross_year = earned != paid;
-    for (id, kind) in expenses
-        .into_iter()
-        .map(|id| (id, AccountKind::Expense))
-        .chain(
-            liabilities
-                .into_iter()
-                .chain(cross_year.then_some(&a.accrual))
-                .map(|id| (id, AccountKind::Liability)),
-        )
-    {
-        if !chart
-            .iter()
-            .any(|account| &account.id == id && account.kind == kind)
-        {
-            return Err(refuse(
-                "PAYROLL_ACCOUNT_INVALID",
-                format!(
-                    "account {} is not a {kind:?} account in the active chart",
-                    id.as_str()
-                ),
-            ));
-        }
-    }
-    if cross_year
-        && (calendar.year_of(input.earnings_start)? != earned || calendar.next(&earned)? != paid)
-    {
-        return Err(refuse("PAYROLL_FISCAL_YEARS_UNSUPPORTED", "earnings must be within one fiscal year and payment must be in that or the following fiscal year"));
-    }
-    if liabilities.contains(&&a.accrual) && cross_year {
-        return Err(refuse(
-            "PAYROLL_ACCOUNT_INVALID",
-            "the accrual liability account must be separate from the payment liabilities",
-        ));
-    }
     let posting = |id: &AccountId, n, side| Posting {
         account: id.clone(),
         amount: money(n),
@@ -785,18 +878,22 @@ fn vouchers(
         .map(|(id, n)| posting(id, n, Side::Credit))
         .collect();
     let mut drafts = Vec::new();
-    if cross_year {
+    let mut requires_accrual_natural_key = None;
+    if let Some(accrual_date) = accrual_date {
+        let natural_key = format!("hourly-pay:{}:accrual", input.pay_reference);
+        requires_accrual_natural_key = Some(natural_key.clone());
         let total = debits.into_iter().sum();
         expense.push(posting(&a.accrual, total, Side::Credit));
         drafts.push(VoucherProposal {
             draft: VoucherDraft::new(
                 input.earnings_end,
-                earned.end(),
+                accrual_date,
                 format!("Tuntipalkan jaksotus {}", input.pay_reference),
                 expense,
                 None,
             )?,
-            natural_key: format!("hourly-pay:{}:accrual", input.pay_reference),
+            natural_key,
+            requires_accrual_natural_key: None,
         });
         expense = vec![posting(&a.accrual, total, Side::Debit)];
     }
@@ -810,6 +907,7 @@ fn vouchers(
             None,
         )?,
         natural_key: format!("hourly-pay:{}:payment", input.pay_reference),
+        requires_accrual_natural_key,
     });
     Ok(drafts)
 }
@@ -820,7 +918,18 @@ mod tests {
 
     #[test]
     fn editions_are_closed_and_ordered_and_unconfirmed_rates_refuse() {
-        let editions = &rate_table().editions;
+        let table = rate_table();
+        let editions = &table.editions;
+        let no_card = &table.withholding_without_card;
+        assert!(no_card.confirmed_on(no_card.valid_from).is_ok());
+        assert!(no_card.confirmed_on(no_card.valid_to).is_ok());
+        assert_eq!(
+            no_card
+                .confirmed_on(Date::parse("2028-01-01").unwrap())
+                .unwrap_err()
+                .error_code(),
+            "RATE_UNCONFIRMED"
+        );
         assert!(editions.iter().all(|e| e.valid_from <= e.valid_to));
         assert!(editions
             .windows(2)

@@ -337,13 +337,12 @@ fn row_to_stored_voucher(
 }
 
 impl SqliteFiscalStore {
-    pub(crate) fn read_calendar(path: &Path) -> Result<FiscalCalendar, LedgerError> {
+    pub(crate) fn open_read_only(path: &Path) -> Result<Self, LedgerError> {
         let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
         conn.busy_timeout(std::time::Duration::from_millis(5000))?;
-        Self {
+        Ok(Self {
             conn: Mutex::new(conn),
-        }
-        .fiscal_calendar()
+        })
     }
 
     pub(crate) fn open(path: &Path) -> Result<Self, LedgerError> {
