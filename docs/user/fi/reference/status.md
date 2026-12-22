@@ -154,16 +154,10 @@ käännetään lähdekoodista Rust-työkaluilla. Windowsia ei ole testattu. Ohje
 
 ## Palkat
 
-Rahapalkkoja ei vielä voi laskea, maksaa eikä ilmoittaa aggountantilla.
-Palkka-ajo (`run-payroll`) on ohjelmassa, mutta sen maksutaulukot
-(työeläke-, sairausvakuutus- ja työttömyysvakuutusmaksut) ovat alustavia
-arvoja, joita ei ole tarkistettu virallisista lähteistä. Verokortin käsittely
-on yksinkertaistettu, eikä ajon takana ole oikeaa maksu- tai
-Tulorekisteri-yhteyttä.
-
-Laske, maksa ja ilmoita palkat palkanlaskentapalvelulla tai Tulorekisterin
-asiointipalvelussa ja kirjaa palkkatosite aggountantiin:
-[Kirjaa myyntilasku, palkka tai muu erikoiskirjaus](../tasks/record-other-entries.md).
+[Laske tuntipalkka](../tasks/compute-hourly-pay.md) näyttää yhden tuetun
+rahapalkan laskelman ja ehdottaa tositteita. Aggountant ei maksa eikä ilmoita
+rahapalkkoja. Vanha `run-payroll` ei laske uusia palkkoja. Laske muut palkat
+palkanlaskentapalvelussa ja [kirjaa tosite käsin](../tasks/record-other-entries.md).
 
 ## Tulorekisteri ja työntekijät
 
@@ -175,8 +169,8 @@ asiointipalvelussa ja kirjaa palkkatosite aggountantiin:
 - [Työnantajan erillisilmoituksen](../tasks/file-employer-report.md)
   aggountant antaa vain kuukausilta, joilta ei maksettu palkkaa: "Ei
   palkanmaksua" -ilmoituksen ja kuukausille, joilta maksettiin vain
-  verovapaita matkakorvauksia, sairausvakuutusmaksun 0 €. Palkkakuukauden
-  sairausvakuutusmaksua se ei laske, joten sellainen kuukausi hylätään
+  verovapaita matkakorvauksia, sairausvakuutusmaksun 0 €. Ilmoituskomento hylkää
+  palkkakuukauden
   (`EMPLOYER_REPORT_WAGES_UNSUPPORTED`). Anna sen kuukauden ilmoitus
   asiointipalvelussa ja anna viite agentille. Myös eläkevakuutustietojen
   korjaus ja ilmoituksen mitätöinti tehdään asiointipalvelussa.

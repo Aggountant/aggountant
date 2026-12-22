@@ -17,7 +17,7 @@ use std::sync::Mutex;
 
 use aggountant_model::Instant;
 use rusqlite::types::ToSql;
-use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
+use rusqlite::{params, Connection, OpenFlags, OptionalExtension, TransactionBehavior};
 use sha2::{Digest, Sha256};
 
 use aggountant_model::{Date, FiscalCalendar, FiscalYear, Hash, ModelError, PeriodId};
@@ -337,6 +337,15 @@ fn row_to_stored_voucher(
 }
 
 impl SqliteFiscalStore {
+    pub(crate) fn read_calendar(path: &Path) -> Result<FiscalCalendar, LedgerError> {
+        let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        conn.busy_timeout(std::time::Duration::from_millis(5000))?;
+        Self {
+            conn: Mutex::new(conn),
+        }
+        .fiscal_calendar()
+    }
+
     pub(crate) fn open(path: &Path) -> Result<Self, LedgerError> {
         let mut conn = Connection::open(path)?;
         // Install the busy handler FIRST, before any pragma that can contend for a

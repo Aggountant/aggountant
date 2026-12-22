@@ -81,10 +81,8 @@ content is different, validation refuses the file.
 - The program
   [does not calculate sales VAT](../reference/status.md#bank-statement) from
   the draft or from the bank statement.
-- You
-  [cannot calculate, pay or report cash wages](../reference/status.md#payroll)
-  with aggountant, so the agent records the payroll voucher from your payroll
-  service's figures.
+- For wages outside the scope of [hourly pay calculation](compute-hourly-pay.md),
+  the agent records the voucher from your payroll service's figures.
 - There is no separate command for a correction. It is an ordinary manual
   entry, and [Correct a wrong voucher](correct-voucher.md) tells how to make
   one.

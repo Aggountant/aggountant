@@ -1,169 +1,317 @@
-//! S4 done-criterion: the `run-payroll` Run runs **end to end via the CLI**,
-//! including the partial-failure path (one employee's payment times out, the rest
-//! succeed, `NeedsAttention` surfaces, `handle-payment-failure` recovers). The
-//! authority transport is supplied through `$AGGOUNTANT_BROKER_SCRIPT` (v1 ships no live
-//! adapter). Also exercises the F7 `employee` master-data commands.
+use std::path::Path;
+use std::process::{Command, Output, Stdio};
+
+use serde_json::{json, Value};
 
 use crate::common;
 
-use std::process::{Command, Stdio};
+const EXAMPLE: &str = include_str!("../../data/hourly-pay-example.json");
 
-use serde_json::Value;
-
-fn bin() -> Command {
-    Command::new(env!("CARGO_BIN_EXE_aggountant"))
-}
-
-fn run(
-    home: &std::path::Path,
-    script: Option<&std::path::Path>,
-    args: &[&str],
-    stdin: &str,
-) -> (i32, String, String) {
-    let mut cmd = bin();
-    cmd.arg("--home").arg(home).arg("--json");
-    if let Some(s) = script {
-        cmd.env("AGGOUNTANT_BROKER_SCRIPT", s);
+fn run(home: &Path, args: &[&str], input: &str, json: bool) -> Output {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_aggountant"));
+    cmd.arg("--home").arg(home);
+    if json {
+        cmd.arg("--json");
     }
-    cmd.args(args);
-    cmd.stdin(Stdio::piped())
+    let mut child = cmd
+        .args(args)
+        .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    let mut child = cmd.spawn().expect("spawn aggountant");
-    common::feed_stdin(&mut child, stdin.as_bytes());
-    let out = child.wait_with_output().unwrap();
-    (
-        out.status.code().unwrap_or(-1),
-        String::from_utf8(out.stdout).unwrap(),
-        String::from_utf8(out.stderr).unwrap(),
-    )
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    common::feed_stdin(&mut child, input.as_bytes());
+    child.wait_with_output().unwrap()
 }
 
-fn employee_json(id: &str) -> String {
-    format!(
-        r#"{{
-          "employee_id": "{id}",
-          "name": "Test {id}",
-          "hetu": "131052-308T",
-          "iban": "FI2112345600000785",
-          "tax_card": {{ "withholding_pct": "20.00" }}
-        }}"#
-    )
+fn ok(out: Output) -> Value {
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    serde_json::from_slice(&out.stdout).unwrap()
 }
 
-const INTENT: &str = r#"{
-  "payment_date": "2026-02-27",
-  "employees": [
-    {"employee_id": "emp-1", "gross": {"amount": "3000.00", "currency": "EUR"}, "tulolaji": "201"},
-    {"employee_id": "emp-2", "gross": {"amount": "3500.00", "currency": "EUR"}, "tulolaji": "201"}
-  ]
-}"#;
+fn refuse(out: Output) -> Value {
+    assert_eq!(out.status.code(), Some(1), "{:?}", out);
+    assert!(out.stdout.is_empty());
+    serde_json::from_slice(&out.stderr).unwrap()
+}
+
+fn practice_home() -> tempfile::TempDir {
+    let home = tempfile::tempdir().unwrap();
+    ok(run(home.path(), &["init"], "", true));
+    home
+}
 
 #[test]
-fn run_payroll_end_to_end_with_partial_failure_via_cli() {
-    let home = tempfile::tempdir().unwrap();
-    let home = home.path();
-    assert_eq!(run(home, None, &["init"], "").0, 0);
+fn legacy_run_refuses_to_compute_placeholder_rates_without_creating_a_run() {
+    let dir = practice_home();
+    let home = dir.path();
+    let input = r#"{"payment_date":"2026-02-27","employees":[{"employee_id":"e-1","gross":{"amount":"3000.00","currency":"EUR"},"tulolaji":"201"}]}"#;
+    let error = refuse(run(home, &["run-payroll", "start"], input, true));
+    assert_eq!(error["error_code"], "PAYROLL_RATES");
+    assert!(error["message"]
+        .as_str()
+        .unwrap()
+        .contains("payroll compute"));
+    assert_eq!(
+        ok(run(home, &["voucher", "verify"], "", true))["voucher_count"],
+        0
+    );
+}
 
-    // F7 master-data: add two employees.
-    for id in ["emp-1", "emp-2"] {
-        let (code, _, err) = run(home, None, &["employee", "add"], &employee_json(id));
-        assert_eq!(code, 0, "{err}");
+#[test]
+fn january_wage_and_both_vouchers_match_to_the_cent() {
+    let dir = practice_home();
+    let home = dir.path();
+    // The calculation is read-only and has no reason to open/recreate the employee store.
+    let pii = home.join("masterdata/pii.sqlite");
+    std::fs::remove_file(&pii).unwrap();
+    let out = ok(run(home, &["payroll", "compute"], EXAMPLE, true));
+    assert!(!pii.exists());
+    assert_eq!(out["schema_version"], 1);
+    let v = &out["calculation"];
+    for (field, amount) in [
+        ("gross", "1000.00"),
+        ("employee_tyel", "73.00"),
+        ("employee_unemployment", "7.40"),
+        ("net", "794.60"),
+        ("total_deductions", "205.40"),
+        ("employer_health", "18.70"),
+        ("tax_payment", "143.70"),
+        ("unemployment_invoice_estimate", "10.00"),
+        ("daily_allowance_in_withholding", "8.20"),
+        ("employer_total_cost_estimate", "1205.30"),
+    ] {
+        assert_eq!(v[field]["amount"], amount, "{field}");
     }
-    let (code, stdout, _) = run(home, None, &["employee", "list"], "");
-    assert_eq!(code, 0);
-    let listed: Value = serde_json::from_str(&stdout).unwrap();
-    assert_eq!(listed["employees"].as_array().unwrap().len(), 2);
-
-    // Start → compute the batch, park on ApproveRun.
-    let (code, stdout, err) = run(home, None, &["run-payroll", "start"], INTENT);
-    assert_eq!(code, 0, "{err}");
-    let started: Value = serde_json::from_str(&stdout).unwrap();
-    assert_eq!(started["status"], "awaiting_gate");
-    let run_id = started["run_id"].as_str().unwrap().to_string();
-
-    // Approve: emp-1 pays; emp-2's payment times out → NeedsAttention.
-    let approve_script = home.join("approve.json");
-    std::fs::write(
-        &approve_script,
-        r#"{
-          "pankki-maksu": [{"status": 200, "body": {"receipt": "P1"}}, {"timeout": true}],
-          "tulorekisteri": [{"status": 200, "body": {"receipt": "R1"}}]
-        }"#,
-    )
-    .unwrap();
-    let (code, stdout, err) = run(
-        home,
-        Some(&approve_script),
-        &[
-            "run-payroll",
-            "approve-run",
-            "--run-id",
-            &run_id,
-            "--answer",
-            "approve",
-        ],
-        "",
+    assert_eq!(v["withholding"]["amount"]["amount"], "125.00");
+    assert_eq!(v["withholding"]["ceiling_remaining"]["amount"], "24000.00");
+    assert_eq!(v["withholding"]["ceiling_crossed"], false);
+    assert_eq!(v["year_totals_after"]["year"], 2027);
+    assert_eq!(v["year_totals_after"]["payments"], 1);
+    assert_eq!(v["year_totals_after"]["net"]["amount"], "794.60");
+    assert_eq!(v["earnings_report_due"], "2027-01-13");
+    assert_eq!(v["employer_report_due"], "2027-02-05");
+    assert_eq!(v["tax_payment_due"], "2027-02-12");
+    for (code, amount) in [
+        ("201", "500.00"),
+        ("221", "500.00"),
+        ("402", "125.00"),
+        ("413", "73.00"),
+        ("414", "7.40"),
+    ] {
+        assert_eq!(v["earnings_report_lines"][code]["amount"], amount);
+    }
+    assert_eq!(v["employer_report_lines"]["102"]["amount"], "18.70");
+    assert_eq!(
+        ok(run(home, &["voucher", "verify"], "", true))["voucher_count"],
+        0
     );
-    assert_eq!(code, 0, "{err}");
-    let after: Value = serde_json::from_str(&stdout).unwrap();
-    assert_eq!(after["status"], "needs_attention");
-
-    // Recover: emp-2's payment meets a 409 (idempotent), then its report + the
-    // monthly report complete → Completed.
-    let retry_script = home.join("retry.json");
-    std::fs::write(
-        &retry_script,
-        r#"{
-          "pankki-maksu": [{"status": 409, "body": {"receipt": "P2-DUP", "idempotency_key": "pay:emp-2:2026-02-27"}}],
-          "tulorekisteri": [{"status": 200, "body": {"receipt": "R2"}}, {"status": 200, "body": {"receipt": "ERIL"}}]
-        }"#,
-    )
-    .unwrap();
-    let (code, stdout, err) = run(
-        home,
-        Some(&retry_script),
-        &[
-            "run-payroll",
-            "handle-payment-failure",
-            "--run-id",
-            &run_id,
-            "--employee",
-            "emp-2",
-        ],
-        "",
+    let drafts = v["voucher_proposals"].as_array().unwrap();
+    assert_eq!(drafts.len(), 2);
+    let accrual = &drafts[0]["draft"];
+    let payment = &drafts[1]["draft"];
+    assert_eq!(accrual["posting_date"], "2026-12-31");
+    assert_eq!(payment["posting_date"], "2027-01-08");
+    for (draft, side) in [(accrual, "credit"), (payment, "debit")] {
+        let postings = draft["postings"].as_array().unwrap();
+        let accrual = postings.iter().find(|p| p["account"] == "2760").unwrap();
+        assert_eq!(accrual["side"], side);
+        assert_eq!(accrual["amount"]["amount"], "1205.30");
+        assert!(!draft["description"]
+            .as_str()
+            .unwrap()
+            .contains("Example employee"));
+    }
+    for draft in drafts {
+        assert_eq!(
+            ok(run(
+                home,
+                &["voucher", "validate"],
+                &draft.to_string(),
+                true
+            ))["ok"],
+            true
+        );
+        ok(run(home, &["voucher", "seal"], &draft.to_string(), true));
+    }
+    assert_eq!(
+        ok(run(home, &["voucher", "verify"], "", true))["voucher_count"],
+        2
     );
-    assert_eq!(code, 0, "{err}");
-    let recovered: Value = serde_json::from_str(&stdout).unwrap();
-    assert_eq!(recovered["status"], "completed");
+    let human = run(home, &["payroll", "compute"], EXAMPLE, false);
+    assert!(human.status.success());
+    let human = String::from_utf8(human.stdout).unwrap();
+    assert!(human.contains("Pay the employee €794.60 on 2027-01-08"));
+    assert!(human.contains("Nothing was posted, paid or filed."));
+}
 
-    // Two payroll vouchers sealed; the chain verifies.
-    let (code, stdout, _) = run(home, None, &["voucher", "verify"], "");
-    assert_eq!(code, 0);
-    let verify: Value = serde_json::from_str(&stdout).unwrap();
-    assert_eq!(verify["voucher_count"], 2);
+#[test]
+fn supplements_ceiling_and_year_totals_do_not_require_payslip_arithmetic() {
+    let dir = practice_home();
+    let compute = |v: &Value| {
+        ok(run(
+            dir.path(),
+            &["payroll", "compute"],
+            &v.to_string(),
+            true,
+        ))["calculation"]
+            .clone()
+    };
+    let mut v: Value = serde_json::from_str(EXAMPLE).unwrap();
+    v["lines"][0]["sunday"] = Value::Null;
+    v["year_totals_before"] = Value::Null;
+    let out = compute(&v);
+    assert_eq!(out["net"]["amount"], "397.30");
+    assert!(out["year_totals_after"].is_null());
+    assert!(out["warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|w| w.as_str().unwrap().contains("Year totals unavailable")));
+    v = serde_json::from_str(EXAMPLE).unwrap();
+    v["payment_date"] = json!("2027-02-08");
+    v["tax_card"]["earnings_already_counted_eur"] = json!("24600.00");
+    v["year_totals_before"] = json!({"year":2027,"gross_eur":"24600.00","withholding_eur":"3075.00","tyel_eur":"1795.80","unemployment_eur":"182.04","net_eur":"19547.16","payments":1});
+    let out = compute(&v);
+    assert_eq!(out["withholding"]["amount"]["amount"], "260.00");
+    assert_eq!(out["withholding"]["bands"][0]["amount"]["amount"], "50.00");
+    assert_eq!(out["withholding"]["bands"][1]["amount"]["amount"], "210.00");
+    assert_eq!(out["withholding"]["ceiling_remaining"]["amount"], "0.00");
+    assert_eq!(out["withholding"]["ceiling_crossed"], true);
+    for (field, amount) in [
+        ("gross", "25600.00"),
+        ("withholding", "3335.00"),
+        ("tyel", "1868.80"),
+        ("unemployment", "189.44"),
+        ("net", "20206.76"),
+    ] {
+        assert_eq!(out["year_totals_after"][field]["amount"], amount, "{field}");
+    }
+    assert_eq!(out["year_totals_after"]["payments"], 2);
 
-    // YTD advanced through the Ledger (durable master-data read/write), year-scoped
-    // to the payment date's tax year (2026). The record itself no longer carries a
-    // YTD scalar — it is derived on request for the given year.
-    let (_, stdout, _) = run(
-        home,
-        None,
-        &[
-            "employee",
-            "show",
-            "--employee",
-            "emp-2",
-            "--tax-year",
-            "2026",
-        ],
-        "",
+    // Both bands individually round up but the legal final result rounds only once.
+    v["tax_card"]["earnings_already_counted_eur"] = json!("24600.05");
+    v["tax_card"]["basic_percent"] = json!("10");
+    v["tax_card"]["additional_percent"] = json!("50");
+    let out = compute(&v);
+    assert_eq!(out["withholding"]["amount"]["amount"], "340.02");
+    assert_eq!(out["withholding"]["bands"][0]["amount"]["amount"], "40.00");
+    assert_eq!(out["withholding"]["bands"][1]["amount"]["amount"], "300.02");
+}
+
+#[test]
+fn earlier_rate_edition_and_explicit_no_card_are_separate_from_missing_inputs() {
+    let dir = practice_home();
+    let mut v: Value = serde_json::from_str(EXAMPLE).unwrap();
+    v["payment_date"] = json!("2026-12-31");
+    v["tax_card"] = json!({"status":"no_card","prior_year_rate_applies":false});
+    v["year_totals_before"] = Value::Null;
+    let out = ok(run(
+        dir.path(),
+        &["payroll", "compute"],
+        &v.to_string(),
+        true,
+    ));
+    let c = &out["calculation"];
+    assert_eq!(c["rates"]["valid_to"], "2026-12-31");
+    assert_eq!(c["net"]["amount"], "318.10");
+    assert_eq!(c["employer_health"]["amount"], "19.10");
+    assert_eq!(
+        c["employer_unemployment_estimate"]["amount"]["amount"],
+        "3.10"
     );
-    let emp2: Value = serde_json::from_str(&stdout).unwrap();
-    assert_eq!(emp2["ytd_gross"]["amount"], "3500.00");
-    assert_eq!(emp2["tax_year"], 2026);
-    // A show without --tax-year returns identity only, no YTD scalar.
-    let (_, stdout, _) = run(home, None, &["employee", "show", "--employee", "emp-2"], "");
-    let plain: Value = serde_json::from_str(&stdout).unwrap();
-    assert!(plain.get("ytd_gross").is_none());
+    assert_eq!(c["earnings_report_due"], "2027-01-05");
+    assert_eq!(c["voucher_proposals"].as_array().unwrap().len(), 1);
+    v["payment_date"] = json!("2027-01-01");
+    v["accident_insurance_percent"] = Value::Null;
+    let out = ok(run(
+        dir.path(),
+        &["payroll", "compute"],
+        &v.to_string(),
+        true,
+    ));
+    let c = &out["calculation"];
+    assert_eq!(c["earnings_report_due"], "2027-01-07");
+    assert_eq!(c["voucher_proposals"], json!([]));
+    assert!(c["employer_total_cost_estimate"].is_null());
+}
+
+#[test]
+fn unsupported_or_incomplete_wages_return_no_calculation() {
+    let dir = practice_home();
+    let example: Value = serde_json::from_str(EXAMPLE).unwrap();
+    for (pointer, value, code) in [
+        ("/payment_date", json!("2028-01-08"), "RATE_UNCONFIRMED"),
+        ("/age_at_payment", json!(65), "CONTRIBUTION_AGE_UNSUPPORTED"),
+        ("/employment", json!("yel_owner"), "YEL_OWNER_UNSUPPORTED"),
+        ("/employment", json!("part_owner"), "PART_OWNER_UNSUPPORTED"),
+        (
+            "/other_pay_cases",
+            json!(["benefits_in_kind"]),
+            "BENEFITS_IN_KIND_UNSUPPORTED",
+        ),
+        (
+            "/other_pay_cases",
+            json!(["distraint"]),
+            "DISTRAINT_UNSUPPORTED",
+        ),
+        (
+            "/other_pay_cases",
+            json!(["holiday_pay"]),
+            "HOLIDAY_PAY_UNSUPPORTED",
+        ),
+        ("/tax_card", Value::Null, "TAX_CARD_MISSING"),
+        (
+            "/tax_card",
+            json!({"status":"no_card","prior_year_rate_applies":true}),
+            "PRIOR_YEAR_TAX_CARD_UNSUPPORTED",
+        ),
+        (
+            "/tax_card/earnings_already_counted_eur",
+            Value::Null,
+            "TAX_CARD_TOTAL_MISSING",
+        ),
+        (
+            "/tax_card/valid_from",
+            json!("2026-01-01"),
+            "TAX_CARD_INVALID_DATE",
+        ),
+        ("/tyel_total_percent", Value::Null, "TYEL_RATE_MISSING"),
+        (
+            "/only_payment_in_month",
+            json!(false),
+            "MULTIPLE_MONTHLY_PAYMENTS_UNSUPPORTED",
+        ),
+        (
+            "/estimated_annual_unemployment_payroll",
+            json!("1600.00"),
+            "UNEMPLOYMENT_BRACKET_UNSUPPORTED",
+        ),
+        ("/accounts/wages", json!("2780"), "PAYROLL_ACCOUNT_INVALID"),
+        (
+            "/year_totals_before/year",
+            json!(2026),
+            "INVALID_YEAR_TOTALS",
+        ),
+        (
+            "/year_totals_before/net_eur",
+            json!("10.00"),
+            "INVALID_YEAR_TOTALS",
+        ),
+        ("/lines/0/sunday/hours", json!("21"), "INVALID_HOURLY_PAY"),
+    ] {
+        let mut v = example.clone();
+        *v.pointer_mut(pointer).unwrap() = value;
+        let err = refuse(run(
+            dir.path(),
+            &["payroll", "compute"],
+            &v.to_string(),
+            true,
+        ));
+        assert_eq!(err["error_code"], code, "{err}");
+    }
 }

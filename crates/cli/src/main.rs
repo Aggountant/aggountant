@@ -58,6 +58,7 @@ mod export;
 mod home;
 mod input_help;
 mod knowledge;
+mod payroll;
 mod reports;
 mod skill;
 mod tax_payments;
@@ -209,9 +210,12 @@ enum Command {
         #[command(subcommand)]
         cmd: claimant::ClaimantCmd,
     },
-    /// The `run-payroll` Run (RF4/S4): compute the batch, approve it, and drive each
-    /// employee's payment + Tulorekisteri reports over the Broker edge. The authority
-    /// transport is supplied by `$AGGOUNTANT_BROKER_SCRIPT` (as for `file-vat`).
+    /// Compute one hourly cash wage without recording, paying or filing it.
+    Payroll {
+        #[command(subcommand)]
+        cmd: payroll::PayrollCmd,
+    },
+    /// Legacy payroll runs. New calculations are disabled; use `payroll compute`.
     RunPayroll {
         #[command(subcommand)]
         cmd: RunPayrollCmd,
@@ -1160,6 +1164,7 @@ impl From<aggountant_process::ProcessError> for CliError {
             | RunLeased(_)
             | GateNotOpen(_)
             | InvalidAnswer(_)
+            | PayrollRates(_)
             | VatFiguresMismatch(_)
             | VatFilingUnresolved(_)
             | VatPaymentRouteUnavailable(_)
@@ -1651,6 +1656,7 @@ fn run(cli: &Cli) -> Result<Value, CliError> {
     match &cli.command {
         Command::FileWage { cmd } => wage::execute(cmd, &existing_home(cli)?),
         Command::Claim { cmd } => claim::run(cmd, &existing_home(cli)?),
+        Command::Payroll { cmd } => payroll::run(cmd, &existing_home(cli)?),
         Command::Tulorekisteri { cmd } => tulorekisteri::execute(cmd, &existing_home(cli)?),
         Command::TaxPayments { cmd } => tax_payments::run(cmd, &existing_home(cli)?),
         Command::Config { cmd } => match cmd {
@@ -3128,6 +3134,7 @@ open obligation {}: {}",
 fn human_line(command: &Command, value: &Value) -> String {
     match command {
         Command::Claim { cmd } => claim::human_line(cmd, value),
+        Command::Payroll { .. } => payroll::human_line(value),
         Command::Config { cmd } => match cmd {
             ConfigCmd::Path => value["config_path"].as_str().unwrap_or("?").to_string(),
             ConfigCmd::Show => format!(

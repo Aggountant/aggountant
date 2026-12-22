@@ -156,16 +156,10 @@ instructions are in
 
 ## Payroll
 
-Cash wages cannot yet be calculated, paid or reported with aggountant. The
-payroll run (`run-payroll`) is in the program, but its contribution tables
-(employment pension, health insurance and unemployment insurance
-contributions) are provisional values that have not been checked against
-official sources. Tax card handling is simplified, and there is no real
-payment or Tulorekisteri connection behind the run.
-
-Calculate, pay and report wages with a payroll service or in Tulorekisteri's
-e-service, and record the payroll voucher in aggountant:
-[Record a sales invoice, payroll or another manual entry](../tasks/record-other-entries.md).
+[Calculate an hourly wage](../tasks/compute-hourly-pay.md) previews one
+supported cash wage and its voucher proposals. aggountant does not pay or
+report cash wages. The legacy `run-payroll` command refuses new calculations.
+Use a payroll service for other wages and [record the voucher manually](../tasks/record-other-entries.md).
 
 ## Tulorekisteri and employees
 
@@ -178,8 +172,7 @@ e-service, and record the payroll voucher in aggountant:
   [the employer's separate report](../tasks/file-employer-report.md) only for
   months without wages: "No wages payable" and, for months in which only
   tax-free travel allowances were paid, a health insurance contribution of
-  €0. It does not compute the contribution for a month with wages, so such a
-  month is refused (`EMPLOYER_REPORT_WAGES_UNSUPPORTED`). File that month in
+  €0. That filing command refuses a month with wages (`EMPLOYER_REPORT_WAGES_UNSUPPORTED`). File that month in
   the e-service and give the reference to the agent. Correcting pension
   insurance details and cancelling a report are also done in the e-service.
 - The deadline shown for the separate report is always the 5th of the month,

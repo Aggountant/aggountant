@@ -44,8 +44,8 @@ use sha2::{Digest, Sha256};
 
 use aggountant_broker::{Broker, Envelope, RemoteOutcome, SVC_PANKKI_MAKSU, SVC_TULOREKISTERI};
 use aggountant_domain::{
-    build_payroll_voucher, compute_payslip, erillisilmoitus, palkkatietoilmoitus, resolve_rates,
-    validate_hetu, EmployeeIntent, PayrollIntent, Payslip, PolicySet, TulorekisteriReport,
+    build_payroll_voucher, compute_payslip, erillisilmoitus, palkkatietoilmoitus, validate_hetu,
+    EmployeeIntent, PayrollIntent, Payslip, PolicySet, TulorekisteriReport,
 };
 use aggountant_ledger::{EmployeeState, Ledger, SealRequest};
 use aggountant_model::{Date, Money, PeriodId};
@@ -58,6 +58,13 @@ const EFFECT_ERILLISILMOITUS: &str = "erillisilmoitus";
 const ACTOR: &str = "process:run-payroll";
 
 /// Per-employee effect-key prefixes.
+#[cfg(not(test))]
+use aggountant_domain::resolve_rates;
+#[cfg(test)]
+use tests::resolve_rates;
+#[cfg(test)]
+mod tests;
+
 fn k_compute(id: &str) -> String {
     format!("compute:{id}")
 }
@@ -155,7 +162,7 @@ impl ProcessEngine {
     ) -> Result<RunView, ProcessError> {
         // Resolve the statutory rates before creating the run — a run with no rate
         // edition for its payment_date is a precondition failure, not a parked Run.
-        let rates = resolve_rates(intent.payment_date).map_err(map_domain)?;
+        let rates = resolve_rates(intent.payment_date).map_err(ProcessError::PayrollRates)?;
         if intent.employees.is_empty() {
             return Err(ProcessError::InvalidAnswer(
                 "a payroll run needs at least one employee".into(),
@@ -416,7 +423,7 @@ impl ProcessEngine {
             Date::parse(&state.payment_date)
                 .map_err(|e| ProcessError::JournalCorrupt(format!("bad payment_date: {e}")))?,
         )
-        .map_err(map_domain)?;
+        .map_err(ProcessError::PayrollRates)?;
         // Pin the rate edition: if the bundled rate data changed while this run was
         // parked, refuse rather than silently mix editions within one run (a
         // determinism failure). The operator starts a fresh run under the new rates.
@@ -1075,13 +1082,6 @@ fn sanitize_receipt(receipt: &str) -> String {
     } else {
         cleaned
     }
-}
-
-/// A domain error surfaced by the payroll Run is a user/config error (a missing rate
-/// edition, a bad tulolaji), not a system failure — classify it as `user` so the CLI
-/// exits 1, not 2.
-fn map_domain(e: aggountant_domain::DomainError) -> ProcessError {
-    ProcessError::InvalidAnswer(format!("{}: {e}", e.error_code()))
 }
 
 fn map_broker(e: aggountant_broker::BrokerError) -> ProcessError {

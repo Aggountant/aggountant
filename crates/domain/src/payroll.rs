@@ -7,11 +7,8 @@
 //! computes every statutory amount — **no AI-computed withholding/TyEL** (the
 //! AI/Rust boundary, must-spec #6).
 //!
-//! ## Dated rate tables as data (must-spec #1)
-//! [`RateTable`] is loaded from a bundled JSON data file (`data/payroll-rates.json`),
-//! the same dated-data-file pattern as the chart of accounts — statutory rates change
-//! annually, so they are reviewable data, not compiled code. [`resolve_rates`] picks
-//! the edition whose `[valid_from, valid_to]` contains the `payment_date`.
+//! The legacy run has no confirmed rate editions: its input cannot establish the
+//! employer's policy-specific TyEL percentage. New calculations use `hourly_pay`.
 //!
 //! ## Rounding policy (must-spec #7)
 //! Every percentage deduction is rounded to the EUR cent with
@@ -55,21 +52,21 @@ const ACC_SAVA_LIABILITY: &str = "2780";
 const ACC_PENSION_UNEMP_LIABILITY: &str = "2740";
 
 /// The single-currency assumption of the slice (EUR minor unit is the cent).
-fn eur() -> Currency {
+pub(crate) fn eur() -> Currency {
     Currency::new("EUR").expect("EUR is a valid currency code")
 }
 
 /// The **rounding policy** for percentage deductions (must-spec #7): round to the
 /// EUR cent, half **away from zero**, and pin the scale to 2 dp so `amount_str()`
 /// is canonical (`"12.30"`, never `"12.3"`). Applied once per computed line.
-fn round_eur(mut d: Decimal) -> Decimal {
+pub(crate) fn round_eur(mut d: Decimal) -> Decimal {
     d = d.round_dp_with_strategy(2, RoundingStrategy::MidpointAwayFromZero);
     d.rescale(2);
     d
 }
 
 /// `round_eur(base × pct / 100)` — one statutory line.
-fn pct_of(base: Decimal, pct: Decimal) -> Decimal {
+pub(crate) fn pct_of(base: Decimal, pct: Decimal) -> Decimal {
     round_eur(base * pct / Decimal::from(100))
 }
 
@@ -77,36 +74,12 @@ fn pct_of(base: Decimal, pct: Decimal) -> Decimal {
 // Statutory rate table (dated editions, loaded from data)
 // ---------------------------------------------------------------------------
 
-/// One dated edition of the statutory rates, valid over `[valid_from, valid_to]`
-/// (`valid_to = None` = current). Percentages are canonical decimal strings.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct RateEdition {
-    pub valid_from: Date,
-    pub valid_to: Option<Date>,
-    pub tyel_employee_pct: String,
-    pub tyel_employer_pct: String,
-    pub sava_employer_pct: String,
-    pub unemployment_employee_pct: String,
-    pub unemployment_employer_pct: String,
-}
-
-/// The bundled statutory rate table (all editions).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct RateTable {
-    pub table: String,
-    pub editions: Vec<RateEdition>,
-}
-
 /// The resolved, parsed rates for one pay-run (the edition selected by
 /// `payment_date`), plus the content-hashed `rates_version` stamped into a payslip
 /// so a run records which rate edition it computed against.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedRates {
     pub rates_version: String,
-    pub valid_from: Date,
-    pub valid_to: Option<Date>,
     pub tyel_employee_pct: Decimal,
     pub tyel_employer_pct: Decimal,
     pub sava_employer_pct: Decimal,
@@ -114,27 +87,7 @@ pub struct ResolvedRates {
     pub unemployment_employer_pct: Decimal,
 }
 
-const RATES_JSON: &str = include_str!("../data/payroll-rates.json");
 const TULOLAJIT_JSON: &str = include_str!("../data/tulolajit.json");
-
-fn rate_table() -> &'static RateTable {
-    static TABLE: OnceLock<RateTable> = OnceLock::new();
-    TABLE.get_or_init(|| {
-        serde_json::from_str(RATES_JSON).expect("bundled payroll-rates.json parses")
-    })
-}
-
-/// `"<table>@<64 hex>"` — a content hash over the rate table bytes (the chart's
-/// `chart_version` convention), so a payslip records exactly which rate edition set
-/// it was computed against.
-fn rates_version() -> &'static str {
-    static VER: OnceLock<String> = OnceLock::new();
-    VER.get_or_init(|| {
-        let mut h = Sha256::new();
-        h.update(RATES_JSON.as_bytes());
-        format!("{}@{}", rate_table().table, hex::encode(h.finalize()))
-    })
-}
 
 fn parse_pct(s: &str, field: &str) -> Result<Decimal, DomainError> {
     let d: Decimal = s
@@ -148,37 +101,11 @@ fn parse_pct(s: &str, field: &str) -> Result<Decimal, DomainError> {
     Ok(d)
 }
 
-/// Resolve the statutory rates in force on `payment_date` (must-spec #1). Fails with
-/// `PAYROLL_RATES` if no edition covers the date — rates are never extrapolated.
+/// Legacy input cannot establish confirmed rates. Refuse before a run is created or recomputed.
 pub fn resolve_rates(payment_date: Date) -> Result<ResolvedRates, DomainError> {
-    let table = rate_table();
-    let edition = table
-        .editions
-        .iter()
-        .find(|e| payment_date >= e.valid_from && e.valid_to.is_none_or(|to| payment_date <= to))
-        .ok_or_else(|| {
-            DomainError::PayrollRates(format!(
-                "no statutory rate edition covers payment_date {payment_date} \
-                 (rates are dated data; add the {} edition)",
-                payment_date
-            ))
-        })?;
-    Ok(ResolvedRates {
-        rates_version: rates_version().to_string(),
-        valid_from: edition.valid_from,
-        valid_to: edition.valid_to,
-        tyel_employee_pct: parse_pct(&edition.tyel_employee_pct, "tyel_employee_pct")?,
-        tyel_employer_pct: parse_pct(&edition.tyel_employer_pct, "tyel_employer_pct")?,
-        sava_employer_pct: parse_pct(&edition.sava_employer_pct, "sava_employer_pct")?,
-        unemployment_employee_pct: parse_pct(
-            &edition.unemployment_employee_pct,
-            "unemployment_employee_pct",
-        )?,
-        unemployment_employer_pct: parse_pct(
-            &edition.unemployment_employer_pct,
-            "unemployment_employer_pct",
-        )?,
-    })
+    Err(DomainError::PayrollRates(format!(
+        "run-payroll has no confirmed rates for {payment_date}; use payroll compute for a supported hourly wage"
+    )))
 }
 
 // ---------------------------------------------------------------------------
@@ -849,30 +776,25 @@ mod tests {
     }
 
     fn rates_2026() -> ResolvedRates {
-        resolve_rates(d("2026-02-15")).unwrap()
+        // Synthetic legacy regression rates, not a confirmed edition.
+        ResolvedRates {
+            rates_version: "test-only".into(),
+            tyel_employee_pct: Decimal::new(715, 2),
+            tyel_employer_pct: Decimal::new(1738, 2),
+            sava_employer_pct: Decimal::new(153, 2),
+            unemployment_employee_pct: Decimal::new(59, 2),
+            unemployment_employer_pct: Decimal::new(20, 2),
+        }
     }
 
     #[test]
-    fn resolve_rates_picks_the_edition_covering_the_date() {
-        let r25 = resolve_rates(d("2025-06-01")).unwrap();
-        assert_eq!(
-            r25.sava_employer_pct,
-            Decimal::from_str_exact("1.87").unwrap()
-        );
-        let r26 = resolve_rates(d("2026-06-01")).unwrap();
-        assert_eq!(
-            r26.sava_employer_pct,
-            Decimal::from_str_exact("1.53").unwrap()
-        );
-        // Same table content → same version regardless of the date.
-        assert_eq!(r25.rates_version, r26.rates_version);
-        assert!(r26.rates_version.starts_with("fi-payroll-rates@"));
-    }
-
-    #[test]
-    fn resolve_rates_refuses_an_uncovered_date() {
-        let err = resolve_rates(d("2019-01-01")).unwrap_err();
-        assert_eq!(err.error_code(), "PAYROLL_RATES");
+    fn legacy_resolver_refuses_dates_even_in_years_the_new_calculator_supports() {
+        for date in ["2025-12-31", "2026-01-01", "2027-01-08"] {
+            assert_eq!(
+                resolve_rates(d(date)).unwrap_err().error_code(),
+                "PAYROLL_RATES"
+            );
+        }
     }
 
     #[test]
@@ -1147,23 +1069,5 @@ mod tests {
         };
         let err = compute_payslip(&intent, &card, &rates_2026()).unwrap_err();
         assert_eq!(err.error_code(), "PAYROLL");
-    }
-
-    #[test]
-    fn rate_editions_are_ordered_and_non_overlapping() {
-        // A future edit that overlaps two editions (or lists them out of order) would
-        // make first-match resolution silently ambiguous — catch it here.
-        let eds = &rate_table().editions;
-        for w in eds.windows(2) {
-            let prev_to = w[0]
-                .valid_to
-                .expect("only the last edition may be open-ended");
-            assert!(
-                prev_to < w[1].valid_from,
-                "editions overlap or are unordered: {:?} then {:?}",
-                w[0].valid_to,
-                w[1].valid_from
-            );
-        }
     }
 }

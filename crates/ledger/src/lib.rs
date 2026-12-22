@@ -509,6 +509,20 @@ impl Ledger {
         })
     }
 
+    /// Read the active chart and fiscal calendar for an offline voucher proposal,
+    /// without running store migrations, seeding masterdata or opening the PII store.
+    pub fn voucher_proposal_context(
+        home: &Path,
+    ) -> Result<(Vec<Account>, String, FiscalCalendar), LedgerError> {
+        let masterdata = GitMasterDataRefStore::open(&home.join("masterdata"))?;
+        let calendar = SqliteFiscalStore::read_calendar(&home.join("fiscal.sqlite"))?;
+        Ok((
+            masterdata.list_accounts()?,
+            masterdata.chart_version()?,
+            calendar,
+        ))
+    }
+
     // --- F7 employee master-data (PII-isolated, encrypted store) ----------
 
     /// Insert or replace an employee's master data (F7 mutation). PII lands only in

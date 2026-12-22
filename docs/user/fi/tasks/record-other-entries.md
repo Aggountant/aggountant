@@ -79,9 +79,8 @@ olevan tositteen. Jos sisältö on eri, tarkistus hylkää tiedoston.
 - Ohjelma
   [ei laske myynnin ALV:tä](../reference/status.md#pankin-tiliote)
   luonnoksesta eikä tiliotteelta.
-- aggountantilla
-  [ei voi laskea, maksaa eikä ilmoittaa rahapalkkoja](../reference/status.md#palkat),
-  joten agentti kirjaa palkkatositteen palkanlaskentapalvelun tiedoista.
+- Jos palkka ei kuulu [tuntipalkan laskentaan](compute-hourly-pay.md), agentti
+  kirjaa palkkatositteen palkanlaskentapalvelun tiedoista.
 - Korjaukselle ei ole omaa komentoa. Se on tavallinen erikoiskirjaus, ja
   [Korjaa virheellinen tosite](correct-voucher.md) kertoo, miten se tehdään.
 

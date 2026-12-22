@@ -25,6 +25,9 @@ pub enum ProcessError {
     /// The gate answer was not one of the accepted values for its kind.
     #[error("INVALID_ANSWER: {0}")]
     InvalidAnswer(String),
+    /// A legacy payroll run cannot start or recompute without confirmed rates.
+    #[error("{0}")]
+    PayrollRates(aggountant_domain::DomainError),
     /// The run's journal is internally inconsistent (a corrupt/forged event
     /// chain, or a fold that cannot be reconciled).
     #[error("JOURNAL_CORRUPT: {0}")]
@@ -147,6 +150,7 @@ impl ProcessError {
             ProcessError::RunLeased(_) => "RUN_LEASED",
             ProcessError::GateNotOpen(_) => "GATE_NOT_OPEN",
             ProcessError::InvalidAnswer(_) => "INVALID_ANSWER",
+            ProcessError::PayrollRates(e) => e.error_code(),
             ProcessError::JournalCorrupt(_) => "JOURNAL_CORRUPT",
             ProcessError::VatFiguresMismatch(_) => "VAT_FIGURES_MISMATCH",
             ProcessError::VatStatusUnknown(_) => "VAT_STATUS_UNKNOWN",

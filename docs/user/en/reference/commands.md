@@ -36,6 +36,7 @@ the agent).
 | `claim compute` | computes a trip's tax-free allowances as a preview, recording nothing | [Compute the tax-free allowances of a trip](../tasks/compute-travel-allowances.md) |
 | `claim trip`, `claim line`, `claim show`, `claim list`, `claim discard` | collect an expense claim draft of trips and receipt lines, list its open questions and show it | [Collect an expense claim](../tasks/collect-expense-claim.md) |
 | `claimant` | records an expense claimant's places, regular workplace, relationship to the company and shareholding as dated facts, corrects them and classifies a trip's places | [Record your regular workplace](../tasks/record-regular-workplace.md) |
+| `payroll compute` | calculates one hourly cash wage and proposes vouchers without posting, paying or filing | [Calculate an hourly wage](../tasks/compute-hourly-pay.md) |
 | `file-wage` | sends the travel allowance report to Tulorekisteri, and `file-wage correction` replaces or cancels an accepted report | [Report travel allowances to Tulorekisteri](../tasks/report-travel-allowances.md) |
 | `file-wage employer-report` | files the employer's separate report, lists missing months, checks the registration in YTJ and imports transcript 630 | [File the employer's separate report](../tasks/file-employer-report.md) |
 | `close-year` | the year-end run: records depreciation, accruals and corrections and seals the fiscal year | [Prepare the financial statements](../tasks/year-end.md) |
@@ -47,7 +48,7 @@ do instead are on [What is ready and what is not](status.md).
 
 | Command | What it would do |
 |---|---|
-| `run-payroll` | payroll run |
+| `run-payroll` | legacy payroll run; refuses new calculations |
 | `hunt-receipts`, `intake` | automatic receipt search and its findings |
 | `capture-receipt start`, `answer`, `resume` | consultation for an unusual receipt |
 
