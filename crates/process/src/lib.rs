@@ -252,7 +252,7 @@ pub enum RunStatus {
     Completed,
     /// A gate was answered "reject" — the close was declined.
     Rejected,
-    /// An effect Rejected (partial failure) — needs a human/driver decision.
+    /// A partial failure or an approved filing not yet attempted — needs a decision.
     NeedsAttention,
     /// (`file-vat`) Terminal: the Run stopped before its filing was attempted, so
     /// the return was not filed by this Run and nothing was sent. The rejected
@@ -275,6 +275,15 @@ pub struct RunView {
     pub status: RunStatus,
     pub effects: Vec<EffectView>,
     pub gates: Vec<GateView>,
+    #[serde(flatten)]
+    next: Option<RunNext>,
+}
+
+/// The message and command for a Run that needs an explicit answer.
+#[derive(Debug, Clone, Serialize)]
+struct RunNext {
+    message: String,
+    next_command: String,
 }
 
 impl RunStatus {
@@ -321,6 +330,8 @@ pub struct RunSummary {
     pub status: RunStatus,
     /// The first gate still waiting for an answer, `null` when none is open.
     pub open_gate_id: Option<String>,
+    #[serde(flatten)]
+    next: Option<RunNext>,
 }
 
 /// Why a Run in `run list` could not be read.
@@ -388,10 +399,11 @@ impl Fold {
         if file_vat::stopped_before_filing(self) {
             return RunStatus::NotFiled;
         }
-        if self
-            .effects
-            .iter()
-            .any(|e| e.status == EffectStatus::Rejected)
+        if file_vat::approved_filing_pending(self)
+            || self
+                .effects
+                .iter()
+                .any(|e| e.status == EffectStatus::Rejected)
         {
             return RunStatus::NeedsAttention;
         }
@@ -415,29 +427,49 @@ impl Fold {
         }
         RunStatus::Running
     }
+    fn next(&self, status: RunStatus) -> Option<RunNext> {
+        (status == RunStatus::NeedsAttention && file_vat::approved_filing_pending(self)).then(
+            || RunNext {
+                message: "This run recorded approval but has not attempted to send. Approve \
+                    again only if the preview is still current and there is no earlier filing to \
+                    resolve. If the original home may have filed, do not approve in the restored \
+                    copy: check OmaVero first and allow for processing delay. Reject to stop this \
+                    run without sending."
+                    .into(),
+                next_command: format!(
+                    "aggountant file-vat approve-filing --run-id {} --answer '<approve|reject>'",
+                    self.run_id
+                ),
+            },
+        )
+    }
     fn summary(&self) -> RunSummary {
+        let status = self.status();
         RunSummary {
             workflow: self.workflow.clone(),
             workflow_version: self.effective_version.clone(),
             period: self.period.clone(),
-            status: self.status(),
+            status,
             open_gate_id: self
                 .gates
                 .iter()
                 .find(|g| g.answered.is_none())
                 .map(|g| g.gate_id.clone()),
+            next: self.next(status),
         }
     }
     fn to_view(&self) -> RunView {
+        let status = self.status();
         RunView {
             run_id: self.run_id.clone(),
             workflow: self.workflow.clone(),
             workflow_version: self.effective_version.clone(),
             period: self.period.clone(),
             policy_set: self.policy_set.clone(),
-            status: self.status(),
+            status,
             effects: self.effects.clone(),
             gates: self.gates.clone(),
+            next: self.next(status),
         }
     }
 }

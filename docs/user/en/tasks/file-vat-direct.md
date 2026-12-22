@@ -138,16 +138,26 @@ do not match the books or the VAT accounts do not reconcile. A `not_filed`
 run is finished and does not stop a new one. The program does not retry. Once
 the cause is fixed, the agent starts a new run.
 
-After `ApproveFiling`, the program checks the Tax Administration's period
-status once more before sending, and for a replacement it also checks that the
-return in force is still the one shown in the preview. If the read fails,
-nothing is sent. Retry `approve-filing` with the same run ID, without creating
-a new preview. You can also do this after an interruption if `run show` lists
-an approved gate and `submit-filing` is still `planned`. If the authority
-shows the period is already filed or the replacement would overwrite a
-different return, stop the run with
-`--answer reject` and check OmaVero. A filing sent moments ago may not yet be
-visible in the Tax Administration's status service.
+After `ApproveFiling`, the program reads the Tax Administration's period
+status again before sending. For a replacement, both the period status and the
+return in force must still match the preview. If either has changed, reject
+this run with `--answer reject`, check OmaVero and start a new replacement
+preview if a replacement is still needed. If the status shows that a first
+return has already been filed, reject the run and check OmaVero.
+
+If a read fails, nothing is sent. `run show`, `run list` and `run resume`
+show `needs_attention` and give `next_command` for approving again or
+rejecting the same run. This also applies after an interruption if approval
+was recorded but `submit-filing` is still `planned`. `run resume` does not
+send the return. If the preview is still current, use `approve-filing` again
+with the same run ID; if you do not want to continue, reject it.
+
+This check does not guarantee that a filing cannot be sent twice. The Tax
+Administration takes time to process returns: they usually show in OmaVero
+about half a day later. How long the API status service itself can lag has
+not been tested. If the original may have filed, do not approve in a restored
+copy. Check OmaVero first, allow for the processing delay, and do not send
+while the outcome is uncertain.
 
 Once the return is filed, the run is `completed`. When there
 is tax to pay, the `submit-payment` effect is `skipped` and its `payment` field

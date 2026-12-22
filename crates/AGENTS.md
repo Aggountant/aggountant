@@ -71,8 +71,11 @@ and local-development double, never a production path.
   gets a new one.
 - **An approval binds the bytes that leave.** A preview gate stores the hash of
   the approved payload and the transmitted bytes must hash to it.
-- The VAT check before first dispatch cannot rule out a filing sent moments ago,
-  because it may not yet be visible in the authority's status service.
+- The VAT check before first dispatch is not a double-send guarantee. The Tax
+  Administration takes time to process returns (usually about half a day before
+  they show in OmaVero); the API status service's lag has not been tested. If the
+  original may have filed, do not approve in a restored copy: check OmaVero
+  first and allow for the delay.
 - **`run_id` is not authority.** Writes into a `Closing` period are accepted only
   against the in-memory `ClosingAuthority` capability (no `Serialize`, no public
   constructor); a `--run-id` argument is never enough.

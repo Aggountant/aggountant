@@ -6,10 +6,12 @@
 //! sent as a replacement with a reason, receipted next to the first receipt, and
 //! recovered without ever sending on a guess.
 
+use std::sync::{Arc, Mutex};
+
 use serde_json::{json, Value};
 
 use aggountant_broker::{
-    Broker, PankkiMaksuAdapter, RawResponse, Registry, ScriptedTransport,
+    Broker, PankkiMaksuAdapter, RawRequest, RawResponse, Registry, ScriptedTransport,
     ScriptedVeroFileVatReturnAdapter, ScriptedVeroFiledVatReturnAdapter,
     ScriptedVeroVatPeriodsAdapter, Transport, TransportError, Vault, SVC_PANKKI_MAKSU,
     SVC_VERO_FILED_VAT_RETURN, SVC_VERO_FILE_VAT_RETURN, SVC_VERO_VAT_PERIODS,
@@ -40,6 +42,18 @@ fn ok(status: u16, body: Value) -> Result<RawResponse, TransportError> {
 }
 
 fn broker(home: &std::path::Path, periods: Steps, submit: Steps, filed: Steps) -> Broker {
+    broker_with_transport(home, periods, submit, filed, |steps| {
+        Box::new(ScriptedTransport::new(steps))
+    })
+}
+
+fn broker_with_transport(
+    home: &std::path::Path,
+    periods: Steps,
+    submit: Steps,
+    filed: Steps,
+    transport: impl Fn(Steps) -> Box<dyn Transport>,
+) -> Broker {
     let mut vault = Vault::new();
     let mut registry = Registry::new();
     for service in [
@@ -50,8 +64,6 @@ fn broker(home: &std::path::Path, periods: Steps, submit: Steps, filed: Steps) -
     ] {
         vault.set(service, "secret");
     }
-    let transport =
-        |steps: Steps| -> Box<dyn Transport> { Box::new(ScriptedTransport::new(steps)) };
     registry.register(Box::new(ScriptedVeroVatPeriodsAdapter::new(transport(
         periods,
     ))));
@@ -64,6 +76,18 @@ fn broker(home: &std::path::Path, periods: Steps, submit: Steps, filed: Steps) -
     // A payment would fail the test: no step is scripted.
     registry.register(Box::new(PankkiMaksuAdapter::new(transport(vec![]))));
     Broker::new(home, vault, registry)
+}
+
+struct RecordingTransport {
+    scripted: ScriptedTransport,
+    calls: Arc<Mutex<Vec<String>>>,
+}
+
+impl Transport for RecordingTransport {
+    fn round_trip(&self, req: &RawRequest) -> Result<RawResponse, TransportError> {
+        self.calls.lock().unwrap().push(req.service.clone());
+        self.scripted.round_trip(req)
+    }
 }
 
 fn october_period(status: &str) -> Steps {
@@ -408,11 +432,18 @@ fn the_correction_moves_to_octobers_figures_and_out_of_novembers() {
 fn a_replacement_is_previewed_approved_sent_and_receipted_beside_the_first() {
     let (home, engine, first_run, correction) = corrected_home();
     let home = home.path();
-    let broker = broker(
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let broker = broker_with_transport(
         home,
         october_period("Processed"),
         vec![receipt("RECEIPT-2", "2026-12-03T09:00:00Z")],
         vec![first_return(); 2],
+        |steps| {
+            Box::new(RecordingTransport {
+                scripted: ScriptedTransport::new(steps),
+                calls: Arc::clone(&calls),
+            })
+        },
     );
 
     let start = engine
@@ -440,11 +471,20 @@ fn a_replacement_is_previewed_approved_sent_and_receipted_beside_the_first() {
     let run_id = start.run.run_id;
     assert_eq!(filings(home), 1, "nothing is recorded before the approval");
     assert_eq!(replacement_attempts(home), 0);
+    calls.lock().unwrap().clear();
 
     let done = engine
         .answer_file_vat(&run_id, "ApproveFiling", "approve", &broker)
         .unwrap();
     assert_eq!(done.status, RunStatus::Completed);
+    assert_eq!(
+        calls.lock().unwrap().as_slice(),
+        [
+            SVC_VERO_VAT_PERIODS,
+            SVC_VERO_FILED_VAT_RETURN,
+            SVC_VERO_FILE_VAT_RETURN
+        ]
+    );
     assert!(done
         .gates
         .iter()
