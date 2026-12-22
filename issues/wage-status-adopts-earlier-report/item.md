@@ -2,8 +2,8 @@
 created: 2026-12-22
 updated: 2026-12-22
 type: bug
-status: untriaged
-priority: normal
+status: open
+priority: high
 provenance: ai-review
 source_ref: taskfleet:01maem7eqzaz4pxj4j1s42nbn6/review-finding:sha1:271eeda0a45d18dd67535d92f11550b07c2be012
 review_source: ai-review
@@ -15,6 +15,10 @@ assessment_classification: CONFIRMED
 assessment_outcome: SPIN_OFF
 review_severity: must-fix
 review_target: 62c3f15
+lane: wage-reporting
+lane_seq: 20
+collision: [crates/broker/src/tulorekisteri.rs]
+preparation: ready
 ---
 
 # A reused wage delivery reference can adopt an earlier report as the new payload

@@ -8,7 +8,7 @@ The Incomes Register's [2026 error-code list](https://www.vero.fi/globalassets/t
 - The duplicate uses the existing ambiguous attempt representation, so the Broker cannot dispatch that effect again. A duplicate learned by status does not rewrite the fenced attempt. Even after the Run records e-service references, leave that attempt fenced: operator evidence identifies the report on file, not acceptance of the bytes of this attempt. A later correction uses its own existing approval, effect key and status flow.
 - `complete-manual` is sufficient for an operator who has verified the report on file. The result remains sourced to the e-service; references alone do not set the local proposal as the known current payload or give a replacement its prior insurance data. No new command, file format or store migration.
 - This does not prevent the first request after a restore that lost the local filing history. Check the e-service before approving restored work. No live register interface was called.
-- The review identified a separate pre-existing wage status-evidence gap for reused delivery IDs (`DDVS0280`). It is filed unlaned as [a separate finding](../overly-knotty-development/item.md); changing wage status provenance more broadly is outside this report-reference fix.
+- The review identified a separate pre-existing wage status-evidence gap for reused delivery IDs (`DDVS0280`). It is filed unlaned as [a separate finding](../wage-status-adopts-earlier-report/item.md); changing wage status provenance more broadly is outside this report-reference fix.
 
 ## Verification
 

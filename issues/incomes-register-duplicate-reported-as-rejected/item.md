@@ -38,4 +38,4 @@ Preventing the second request itself. That needs a record outside the restored h
 
 ### 2026-12-22T10:37:17Z · @issuectl
 
-Matching RDV0031 feedback now parks wage and employer reports for e-service comparison; it neither becomes an ordinary rejection nor proves acceptance. The existing manual-evidence commands record verified references without resending. Synthetic send and status regressions, bilingual guide and full local CI passed; no live interface was called. See result.md, review.md and assessment.md. The different, pre-existing wage delivery-reference status gap is tracked separately in @overly-knotty-development.
+Matching RDV0031 feedback now parks wage and employer reports for e-service comparison; it neither becomes an ordinary rejection nor proves acceptance. The existing manual-evidence commands record verified references without resending. Synthetic send and status regressions, bilingual guide and full local CI passed; no live interface was called. See result.md, review.md and assessment.md. The different, pre-existing wage delivery-reference status gap is tracked separately in @wage-status-adopts-earlier-report.
