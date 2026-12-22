@@ -432,7 +432,7 @@ Example JSON (input-shape demonstration only, not payroll advice):
 ```json
 {"payment_date":"2026-02-27","employees":[{"employee_id":"employee-1","gross":{"amount":"3000.00","currency":"EUR"},"tulolaji":"201"}]}
 ```
-Run it:
+Run it (returns PAYROLL_RATES without creating a run):
   aggountant --home ./accounting --json run-payroll start < payroll.json"#;
 
 pub(crate) const HOURLY_PAY: &str = concat!(

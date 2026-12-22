@@ -654,35 +654,32 @@ enum EmployeeCmd {
 
 #[derive(Subcommand, Debug)]
 enum RunPayrollCmd {
-    /// Start a run from stdin JSON (`PayrollIntent`: payment_date + per-employee
-    /// gross/tulolaji); computes every payslip and parks on the `ApproveRun` gate.
+    /// Retired: starting a legacy run is refused. Use `payroll compute`.
     #[command(after_help = input_help::RUN_PAYROLL_START)]
     Start,
-    /// Approve (or reject) the batch: `--answer approve` or `--answer reject`.
-    /// Approve drives every employee's payment + report.
+    /// Reject a legacy batch awaiting approval with `--answer reject`.
+    /// Approval is disabled; rejection does not undo previously attempted effects.
     ApproveRun {
         #[arg(long)]
         run_id: String,
         #[arg(long, default_value = "approve")]
         answer: String,
     },
-    /// Re-run a parked compute after fixing an employee's master data (ResolveErrors).
+    /// Retired: a legacy payroll calculation cannot be re-run.
     ResolveErrors {
         #[arg(long)]
         run_id: String,
         #[arg(long)]
         employee: String,
     },
-    /// Deliberately re-drive a parked employee chain after a payment/report failure
-    /// (HandlePaymentFailure). Never automatic.
+    /// Retired: inspect `run show` and reconcile prior effects without retrying this run.
     HandlePaymentFailure {
         #[arg(long)]
         run_id: String,
         #[arg(long)]
         employee: String,
     },
-    /// Resume an interrupted run after a crash: reconcile every employee chain to the
-    /// durable state and re-drive the incomplete ones (idempotent).
+    /// Check a legacy run. An approved run cannot drive further effects.
     Resume {
         #[arg(long)]
         run_id: String,
