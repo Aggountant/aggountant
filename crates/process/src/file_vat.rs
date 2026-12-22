@@ -2323,13 +2323,16 @@ fn check_authority_before_filing(
         let PreflightFailure { code, detail } = failure;
         let approve = format!("aggountant file-vat approve-filing --run-id {run_id} --answer");
         match code {
-            "VAT_REPLACEMENT_BASE_CHANGED" | "VERO_VAT_PERIOD_NOT_FILEABLE"
+            "VAT_REPLACEMENT_BASE_CHANGED"
+            | "VERO_VAT_PERIOD_NOT_FILEABLE"
+            | "VERO_VAT_RETURN_NOT_PROCESSED"
                 if replacement.is_some() =>
             {
                 ProcessError::VatFilingNotFileable(format!(
-                    "{code}: {detail}; nothing was sent. Reject this Run (`{approve} reject`), \
-                     check OmaVero and start a new replacement preview with \
-                     `aggountant file-vat replace` if a replacement is still needed and fileable"
+                    "{code}: {detail}; nothing was sent. Reject this Run (`{approve} reject`). \
+                     Check OmaVero and allow for processing. If any earlier outcome is still \
+                     uncertain, do not continue. Once it is resolved, start a new replacement \
+                     preview with `aggountant file-vat replace` only if still needed and fileable"
                 ))
             }
             "VERO_VAT_PERIOD_MISSING"
@@ -2346,10 +2349,6 @@ fn check_authority_before_filing(
                      was filed manually, confirm it in OmaVero and record it with `{manual}`"
                 ))
             }
-            "VERO_VAT_RETURN_NOT_PROCESSED" => ProcessError::VatFilingNotFileable(format!(
-                "{code}: {detail}; nothing was sent. Retry with `{approve} approve` once \
-                 the return in force is processed, or stop this Run with `{approve} reject`"
-            )),
             _ => ProcessError::VatStatusUnknown(format!(
                 "{code}: {detail}; nothing was sent. Retry the same approval (`{approve} approve`) \
                  when the status read is available, or stop this Run with `{approve} reject`"
@@ -2415,8 +2414,8 @@ fn read_replaced_return(
         return Err(PreflightFailure {
             code: "VERO_VAT_RETURN_NOT_PROCESSED",
             detail: format!(
-                "the Tax Administration answers with status {} for {period}; a replacement is \
-                 sent only once the return in force is processed, so try again later",
+                "the Tax Administration answers with status {} for {period}; wait until the \
+                 return in force is processed",
                 filed.status.as_deref().unwrap_or("(none)")
             ),
         });

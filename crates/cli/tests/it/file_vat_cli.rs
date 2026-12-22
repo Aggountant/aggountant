@@ -1143,7 +1143,7 @@ fn an_approved_replacement_stops_if_the_authority_no_longer_confirms_the_preview
             pending,
             1,
             "VERO_VAT_RETURN_NOT_PROCESSED",
-            "once the return in force is processed",
+            "If any earlier outcome is still uncertain, do not continue",
         ),
         (
             already_replaced,
