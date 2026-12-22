@@ -18,10 +18,10 @@ saatavaa aineistoa tilinpäätökseen.
 - Tositteella on erikseen tositepäivä (kuitin tai laskun päivä) ja
   kirjauspäivä. Tiliotteelta kirjatun tapahtuman kirjauspäivä on pankin
   kirjauspäivä.
-
-[kpl]: https://www.finlex.fi/fi/lainsaadanto/1997/1336
 - [Kuukausi suljetaan](periods.md) hyväksynnällä, eikä suljettuun kuukauteen
   voi kirjata. Korjaukset menevät seuraavalle avoimelle kaudelle.
+
+[kpl]: https://www.finlex.fi/fi/lainsaadanto/1997/1336
 
 ## Liitteet ja säilytys
 
