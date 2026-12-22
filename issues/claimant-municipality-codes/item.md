@@ -2,7 +2,7 @@
 created: 2026-11-27
 updated: 2026-12-22
 type: improvement
-status: open
+status: done
 priority: normal
 provenance: ai-review
 source_ref: taskfleet:01m8ehz1eezcc03sc8dzm8xy55/review-finding:municipality-free-text
@@ -22,6 +22,7 @@ lane_seq: 15
 blocked_by: ['@expense-claim-draft']
 collision: [crates/domain/src/workplace.rs]
 preparation: pending
+closed: 2026-12-22
 ---
 
 # Claimant register compares municipality names as free text; the secondary-workplace check can pass for one municipality
@@ -51,11 +52,9 @@ that the user confirms the entry.
 Places carry an official municipality identity (Statistics Finland's
 municipality code), validated against a bundled classification that accepts
 both the Finnish and the Swedish name, and the secondary-workplace check
-compares codes. An unknown name is refused rather than taken as different.
-Two things need a decision while designing it: places abroad (a secondary
-workplace may be in another country, guidance 4.1), and the yearly update of
-the classification when municipalities merge (the guidance's example 21 shows
-a merger changing a place's nature).
+compares codes. An unknown name is refused rather than taken as different. Use one current
+list. A Finnish and a foreign workplace pass the location check; aggountant
+does not compare two foreign workplaces.
 
 ## Source
 
@@ -70,3 +69,9 @@ recorded in "Helsinki" and a second office recorded in "Helsingfors".
 ### 2026-11-27T17:52:58Z · @conductor
 
 Product owner 2026-11-27: accepted; scheduled right after expense-claim-draft in the expense-claim lane. Places abroad and the yearly classification update are settled in this slice's design (ask the conductor if no safe default exists).
+
+## Resolution
+
+### 2026-12-22T06:59:48Z · @issuectl
+
+Implemented and reviewed. One offline bilingual list provides stored workplace identities without migrating existing registers. Invalid legacy pairs block affected trips until the facts are corrected. See result.md, review.md and assessment.md; the complete local CI suite passed.
