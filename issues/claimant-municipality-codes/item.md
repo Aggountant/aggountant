@@ -1,6 +1,6 @@
 ---
 created: 2026-11-27
-updated: 2026-11-27
+updated: 2026-12-22
 type: improvement
 status: open
 priority: normal
@@ -21,6 +21,7 @@ lane: expense-claim
 lane_seq: 15
 blocked_by: ['@expense-claim-draft']
 collision: [crates/domain/src/workplace.rs]
+preparation: pending
 ---
 
 # Claimant register compares municipality names as free text; the secondary-workplace check can pass for one municipality
