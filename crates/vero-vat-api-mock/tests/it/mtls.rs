@@ -12,6 +12,11 @@ use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName};
 use rustls::{ClientConfig, ClientConnection, RootCertStore, StreamOwned};
 use serde_json::{json, Value};
 
+// Share the provider choice without exposing it through the mock's API.
+#[path = "../../src/tls_provider.rs"]
+mod tls_provider;
+use tls_provider::tls_provider;
+
 fn certificates(pem: &[u8]) -> Vec<CertificateDer<'static>> {
     CertificateDer::pem_slice_iter(pem)
         .collect::<Result<_, _>>()
@@ -27,7 +32,10 @@ fn client_config(identity: Option<(&[u8], &[u8])>) -> Arc<ClientConfig> {
     for certificate in certificates(MtlsTestCredentials::CA_CERTIFICATE_PEM) {
         roots.add(certificate).unwrap();
     }
-    let builder = ClientConfig::builder().with_root_certificates(roots);
+    let builder = ClientConfig::builder_with_provider(tls_provider())
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_root_certificates(roots);
     let config = match identity {
         Some((certificate, key)) => builder
             .with_client_auth_cert(certificates(certificate), private_key(key))
