@@ -11,6 +11,12 @@ While the version is 0.x, a minor version bump may contain breaking changes.
 
 ### Added
 
+- **`aggountant doctor` checks the installation and company home offline.**
+  It reports the selected home, store schema and integrity, voucher chain,
+  chart and VAT roles, installed skills, unfinished runs, uncertain filings,
+  and local readiness for enabled direct filing channels. `--json` gives a
+  per-check status and a summary; failures return exit 1. It never writes,
+  migrates a store or contacts an authority.
 - **A bank import can rule out an account marked by a mistaken import.**
   An account counts as an imported bank account once the import has sealed
   a voucher with its bank leg on it, and that mark never clears, so a

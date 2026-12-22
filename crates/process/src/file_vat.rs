@@ -169,6 +169,10 @@ impl FileVatState {
             .map_or(0, |replacement| replacement.replaces_filings)
     }
 
+    fn filing_is_recorded(&self, count: usize) -> bool {
+        count > self.replaces_filings()
+    }
+
     /// The Run's FileVATReturn outbox key. A first return is keyed by the period,
     /// so two Runs filing it dedupe. A replacement is a different payload and gets
     /// its own key (the filing it replaces and the request it sends), so the
@@ -1920,7 +1924,22 @@ fn filing_landed(
     period: &PeriodId,
     state: &FileVatState,
 ) -> Result<bool, ProcessError> {
-    Ok(ledger.vat_filings(period)?.len() > state.replaces_filings())
+    Ok(state.filing_is_recorded(ledger.vat_filings(period)?.len()))
+}
+
+impl ProcessEngine {
+    /// A later book entry settles a VAT Run even if the original journal still
+    /// says it was in doubt (for example after `complete-manual`).
+    pub(crate) fn diagnostic_vat_filing_is_recorded(
+        &self,
+        run: &Fold,
+        fiscal: &aggountant_ledger::FiscalInspection,
+    ) -> Result<bool, ProcessError> {
+        let period = PeriodId::parse(&run.period)
+            .map_err(|error| ProcessError::JournalCorrupt(error.to_string()))?;
+        let state = self.read_file_vat_state(&run.run_id)?;
+        Ok(state.filing_is_recorded(fiscal.vat_filing_count(&period)?))
+    }
 }
 
 /// Refuse a period that is not sealed, then derive its filing: only a sealed

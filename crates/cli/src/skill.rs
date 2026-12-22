@@ -290,6 +290,38 @@ pub(super) fn default_targets() -> Result<Vec<PathBuf>, CliError> {
     Ok(vec![home.join(".claude").join("skills")])
 }
 
+/// Compare the default installation with the same bytes and dependencies the
+/// installer uses. Explicit install targets are not persistent configuration.
+pub(super) fn installed_drift() -> Result<Vec<&'static str>, CliError> {
+    let mut drift = std::collections::BTreeSet::new();
+    for target in default_targets()? {
+        for skill in SKILLS {
+            match std::fs::symlink_metadata(target.join(skill.name)) {
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                _ => {}
+            }
+            for required in with_requirements(skill.name)? {
+                if required.files.iter().any(|(file, content)| {
+                    !matches!(std::fs::read(target.join(required.name).join(file)),
+                        Ok(bytes) if bytes == content.as_bytes())
+                }) {
+                    drift.insert(required.name);
+                }
+            }
+        }
+        for (old, new) in RENAMED {
+            match std::fs::read(target.join(old).join("SKILL.md")) {
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Ok(bytes) if bytes == renamed_pointer(old, new).as_bytes() => {}
+                _ => {
+                    drift.insert(new);
+                }
+            }
+        }
+    }
+    Ok(drift.into_iter().collect())
+}
+
 /// Install into a list of roots even though the current CLI exposes one target.
 /// The upcoming pi.dev dual-home support can add roots without changing copy semantics.
 pub(super) fn install(name: Option<&str>, target_roots: &[PathBuf]) -> Result<Value, CliError> {

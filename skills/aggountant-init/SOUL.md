@@ -101,5 +101,8 @@ vastauksen rakenteisena. Epäonnistunut komento antaa kentät `error_code` ja `m
 Kun ohjelma tietää, mikä tilanteen ratkaisee, vastauksessa on `next_command`: aja se
 mieluummin kuin päättelet reitin itse.
 
+Jos työn alussa et tiedä, onko vika asennuksessa, asetuksissa vai kirjanpitokodissa,
+aloita komennolla `aggountant doctor`: se ei muuta mitään eikä ota yhteyttä verkkoon.
+
 Lukeminen, esikatselu ja `--dry-run` eivät kirjoita mitään: aja niitä kysymättä.
 Ohje kertoo, jos komento ottaa yhteyttä viranomaiseen.

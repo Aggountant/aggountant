@@ -53,6 +53,7 @@ mod bank_import;
 mod claim;
 mod claim_draft;
 mod claimant;
+mod doctor;
 mod explain;
 mod export;
 mod home;
@@ -97,6 +98,8 @@ struct Cli {
 
 #[derive(Subcommand, Debug)]
 enum Command {
+    /// Check the installation and company home offline, without changing either.
+    Doctor,
     /// Tulorekisteri: tax-free travel earnings report (offline preview/start, explicit approval, reconcile-only recovery), its corrections (`file-wage correction`: replacement or cancellation) and the monthly employer's separate report (`file-wage employer-report`).
     FileWage {
         #[command(subcommand)]
@@ -1543,7 +1546,8 @@ fn home_path(cli: &Cli) -> Result<PathBuf, CliError> {
 /// a git checkout or some copies, and recreating either inside a real home is
 /// what opening has always done.
 fn home_is_initialized(home: &Path) -> bool {
-    home.join("fiscal.sqlite").is_file() && home.join("masterdata").join("reference").is_dir()
+    aggountant_ledger::fiscal_path(home).is_file()
+        && home.join("masterdata").join("reference").is_dir()
 }
 
 fn existing_home(cli: &Cli) -> Result<PathBuf, CliError> {
@@ -1649,6 +1653,7 @@ fn draft_to_json(draft: &VoucherDraft) -> Value {
 
 fn run(cli: &Cli) -> Result<Value, CliError> {
     match &cli.command {
+        Command::Doctor => Ok(doctor::run(cli)),
         Command::FileWage { cmd } => wage::execute(cmd, &existing_home(cli)?),
         Command::Claim { cmd } => claim::run(cmd, &existing_home(cli)?),
         Command::Tulorekisteri { cmd } => tulorekisteri::execute(cmd, &existing_home(cli)?),
@@ -3127,6 +3132,7 @@ open obligation {}: {}",
 /// A short human line for non-`--json` mode (best-effort; JSON is the contract).
 fn human_line(command: &Command, value: &Value) -> String {
     match command {
+        Command::Doctor => doctor::human(value),
         Command::Claim { cmd } => claim::human_line(cmd, value),
         Command::Config { cmd } => match cmd {
             ConfigCmd::Path => value["config_path"].as_str().unwrap_or("?").to_string(),
@@ -3698,6 +3704,9 @@ fn main() -> ExitCode {
                 write_stdout_line(&output)
             };
             match write_result {
+                Ok(()) if matches!(cli.command, Command::Doctor) && doctor::failed(&value) => {
+                    failure_exit(ErrorClass::CallerActionable)
+                }
                 Ok(()) => ExitCode::SUCCESS,
                 Err(error) => {
                     let error = CliError::system(
