@@ -225,8 +225,12 @@ tilikauden. Sinetöintiä ei voi perua. Vaiheet ovat sivulla
 ## Yrityskoti ja käyttöönotto
 
 - Varmuuskopiokomentoa ei ole. Varmuuskopio on tavallinen hakemiston kopio
-  (`export journal` on luettava näkymä muille ohjelmille, ei varmuuskopio):
-  [Varmuuskopioi ja palauta kirjanpito](../tasks/back-up-and-restore.md)
+  (`export journal` on luettava näkymä muille ohjelmille, ei varmuuskopio).
+  Vanha kopio ei palauta siitä puuttuvia ilmoituksia, ja paikallinen
+  tarkistus voi näyttää `not_filed` kysymättä asiaa viranomaiselta.
+  Selvitä kopion jälkeiset lähetykset tuoreemmista tiedoista ja viranomaisen
+  palvelusta ennen kuin lähetät palautetusta kodista:
+  [Varmuuskopioi ja palauta kirjanpito](../tasks/back-up-and-restore.md#palauta-varmuuskopio)
   (`home-backup-coverage`).
 - Monivuotisen historian tuonti ei ole valmis. Käyttöönotto alkaa avaavista
   saldoista, ja vanhan järjestelmän historia säilytetään arkistona:

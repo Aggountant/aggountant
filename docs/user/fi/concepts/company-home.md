@@ -39,15 +39,13 @@ kohdassa
 
 ## Git ja varmuuskopio
 
-Kodin kannattaa olla git-repositorio. Gitiin tallentuvat tilikartta, yrityksen
-tiedot, ajojen tila ja asetukset, joten muutoksista jää historia, jonka voit
-tarkastaa.
+Kodin kannattaa olla git-repositorio. Kun tallennat esimerkiksi tilikartan
+ja yrityksen ohjeet gitiin, niiden muutoksista jää tarkastettava historia.
 
-Git ei silti ole kirjanpitosi varmuuskopio, koska kodin `.gitignore` rajaa
-siitä pois kirjanpidon tärkeimmän osan: tositetietokannan ja arkistoidut
-liitteet. Pois jäävät myös henkilötiedot, koska niitä ei saa tallentaa
-historiaan, josta niitä ei voi poistaa. Siksi
-[koko koti varmuuskopioidaan erikseen](../tasks/back-up-and-restore.md).
+Git ei silti ole kirjanpitosi varmuuskopio. Tositetietokanta, arkistoidut
+liitteet, henkilötietokanta ja lähetystietokanta on tarkoituksella rajattu
+gitin ulkopuolelle. Ajotiedostoja ja asetuksia voi olla myös ilman
+commitia. Siksi [koko koti varmuuskopioidaan erikseen](../tasks/back-up-and-restore.md).
 
 ## Yrityksen tietovarasto
 
@@ -102,7 +100,7 @@ sisällä.
 | `masterdata/reference/` | tilikartta ja ALV-roolit | kyllä |
 | `masterdata/tax-payments.json` | Verohallinnon tilinumero ja yrityksen verojen viitenumerot | kyllä |
 | `knowledge/company/` | yrityksen tallennetut faktat ja käytännöt | kyllä |
-| `process/` | sulku- ja ilmoitusajojen tila, avoimet velvoitteet | kyllä |
+| `process/` | ajojen tapahtumalokit ja tila, velvoitteet | kyllä, jos lisätty |
 | `vero-filing.json` | suoran ALV-ilmoittamisen asetukset ilman salaisuuksia | kyllä |
 | `.aggountant/tulorekisteri.json` | Tulorekisteri-profiili ilman salaisuuksia | kyllä |
 | `AGENTS.md` | yrityksen oma kuvaus aineistolähteistä | kyllä |
@@ -110,7 +108,11 @@ sisällä.
 | `fiscal.sqlite` | sinetöidyt tositteet, kausien tila ja tositeketju | **ei** |
 | `artifacts/` | arkistoidut kuitit, laskut ja tiliotteet | **ei** |
 | `masterdata/pii.sqlite` | työntekijöiden henkilötiedot ja kululaskun tekijöiden varsinaiset työpaikat | **ei** |
-| `intake/expense-claims/` | kululaskujen luonnokset; kansiolla on oma `.gitignore`, joten git ei näe niitä vanhassakaan kodissa | **ei** |
+| `integration/outbox/` | lähetysyritykset ja niiden tulokset; `outbox.db` sivutiedostoineen rajataan gitistä | **ei** (tietokanta) |
+| `integration/*.json` | esimerkiksi viimeksi haetun tapahtuman tunniste | kyllä, jos lisätty |
+| `intake/*.json` | kohdistusehdokkaat ja viittaukset liitteisiin | kyllä, jos lisätty |
+| `intake/expense-claims/` | kululaskujen luonnokset; kansio rajaa luonnokset gitistä | **ei** |
+| `archive/` | suljettujen tilikausien arkisto | kyllä, jos lisätty |
 
 Osa hakemistoista syntyy vasta, kun niitä tarvitaan.
 
