@@ -2,7 +2,7 @@
 created: 2026-12-22
 updated: 2026-12-22
 type: bug
-status: open
+status: fixed
 priority: high
 provenance: ai-review
 source_ref: taskfleet:01maem7eqzaz4pxj4j1s42nbn6/review-finding:sha1:271eeda0a45d18dd67535d92f11550b07c2be012
@@ -19,6 +19,7 @@ lane: wage-reporting
 lane_seq: 20
 collision: [crates/broker/src/tulorekisteri.rs]
 preparation: ready
+closed: 2026-12-22
 ---
 
 # A reused wage delivery reference can adopt an earlier report as the new payload
@@ -38,3 +39,16 @@ The [authority's 2026 error-code list](https://www.vero.fi/globalassets/tuloreki
 ## Expected
 
 When the matching status record may be from an earlier delivery, do not claim that the current proposal was accepted or make it the verified input to a correction. Keep the no-resend fence and tell the operator how to compare and record what is on file. Preserve valid status recovery for an ordinary timeout; also consider a crash or timeout before `DDVS0280` is recorded. Do not equate this evidence problem with the separate `RDV0031` handling.
+
+## Acceptance Criteria
+
+- [x] A restored run cannot adopt the earlier wage delivery when the send reports reuse or the status echo does not match the approved creation time.
+- [x] The same no-resend and e-service comparison path works after a crash before journalling. An ordinary timeout can still recover on a matching echo.
+- [x] Manual references do not make unverified content the current wage proposal. The employer delivery identity and existing accepted reads remain unchanged.
+- [x] Synthetic regressions, bilingual guide and full local CI cover the changed behavior.
+
+## Resolution
+
+### 2026-12-22T11:04:11Z · @issuectl
+
+Known delivery-reference reuse now parks before an earlier status can be adopted. Other uncertain wage status results require the approved delivery creation instant, with e-service comparison and complete-manual when unverified. Full local CI passed; no live interface was called. The residual same-timestamp case after an unobserved reuse response is documented in result.md.
