@@ -314,6 +314,9 @@ While the version is 0.x, a minor version bump may contain breaking changes.
   older workplace name cannot be resolved, confirm and correct it before
   calculating a trip that uses it. A Finnish and a foreign workplace pass
   the location check; aggountant does not compare two foreign workplaces.
+  No store migration, but a build before this one cannot read a workplace
+  entry recorded with this one, so do not go back to an older build after
+  recording a primary or secondary workplace.
 - **Breaking: VAT return fields are shown by the Tax Administration's codes.**
   The numbers aggountant showed for the VAT return fields from 310 upwards
   were not the Tax Administration's: it showed sales of goods to other EU
