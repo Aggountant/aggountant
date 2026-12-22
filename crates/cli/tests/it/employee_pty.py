@@ -336,7 +336,8 @@ def boundaries(home):
 def legacy_ids(home):
     call(home, "init", "--json")
     visible = ("emp-20260101-001", "person@example:1", "emp-" + "x" * 140)
-    hidden = (HETU, IBAN)
+    hidden = (HETU, IBAN, "Legacy account GB81 TESX 9999 9900 0543 20",
+              "Legacy id " + HETU.replace("-", " "))
     missing = "emp-20260101-002"
     record = {"name": "Aino Esimerkki", "hetu": HETU, "iban": IBAN,
               "tax_card": {"withholding_pct": "20.00"}}
@@ -359,6 +360,7 @@ def legacy_ids(home):
         assert staged["employee_id"] == shown_id and not staged["draft"]["missing"], staged
         if id in hidden:
             assert staged["draft"]["next_command"] == "aggountant employee edit", staged
+            assert id not in json.dumps(staged)
         listed = call(home, "employee", "list", "--json")
         assert listed["drafts"] == [shown_id], listed
         with Terminal(home, 80, "employee", "edit", "--", id) as t:
@@ -369,6 +371,8 @@ def legacy_ids(home):
         updated = call(home, "employee", "show", "--json", "--", id)
         assert updated["employee_id"] == shown_id and updated["name"] == "Olli Esimerkki", updated
         assert HETU not in str(updated) and IBAN not in str(updated) and "draft" not in updated
+        if id in hidden:
+            assert id not in json.dumps(updated)
     with Terminal(home, 80, "employee", "edit") as t:
         t.until(lambda s: HETU in s.row(2) and IBAN in s.row(3))
         t.send(ENTER, lambda s: s.focus(1) and "Olli Esimerkki" in s.row(1))
