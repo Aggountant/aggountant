@@ -235,8 +235,7 @@ steps are in [Prepare the financial statements](../tasks/year-end.md).
   and `file-vat status` may report `not_filed` without asking the authority.
   Before filing from a restored home, check any later sends
   against newer records and the authority's service:
-  [Back up and restore your books](../tasks/back-up-and-restore.md#restore-a-backup)
-  (`home-backup-coverage`).
+  [Back up and restore your books](../tasks/back-up-and-restore.md#restore-a-backup).
 - Importing several years of history is not ready. The setup starts from
   opening balances, and the old system's history is kept as an archive:
   [Move your books from another program](../start/move-from-another-program.md)

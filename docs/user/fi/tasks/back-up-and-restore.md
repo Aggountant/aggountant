@@ -43,8 +43,9 @@ selvitetty ja [ennen jokaista päivitystä](upgrade.md).
 
 2. **Pidä salaisuudet ja erilliset aineistolähteet kodin kopion ulkopuolella.**
    Varmuuskopioi tunnustiedostot, varmenteet ja yksityiset avaimet erikseen
-   suojatusti. Kopio sisältää ilmoitusprofiilit mutta ei niiden viittaamia
-   tunnustiedostoja. Älä tuo kotiin raakasähköposteja tai palveluiden
+   suojatusti. Kopio sisältää ilmoitusprofiilit mutta ei tunnustiedostoja.
+   Veron tunnustiedoston polku on koneen omassa asetustiedostossa, joka ei ole
+   kodissa. Sen paikan kertoo `aggountant config path`. Älä tuo kotiin raakasähköposteja tai palveluiden
    raakavastauksia varmuuskopiota varten. Kotiin arkistoidut tositeliitteet
    kuuluvat kopioon; varmuuskopioi kodin ulkopuolella säilytettävä tarvittava
    aineisto erikseen, esimerkiksi vastaanottokuittaukset ja
@@ -65,6 +66,7 @@ selvitetty ja [ennen jokaista päivitystä](upgrade.md).
    kopioiden tietokantoja ja ajotiedostoja. Jos polku vaihtuu, varmista
    agentin kanssa, että komennot käyttävät palautettua kotia. Tarkista
    ennen ilmoittamisen jatkamista myös viittaukset erillisiin tunnustiedostoihin.
+   Uudella koneella [Veron tunnustiedosto otetaan käyttöön uudelleen](set-up-vero-api.md).
 3. **Pyydä agenttia tarkistamaan tositeketju ja kaudet.** Vertaa viimeisen
    tositteen numeroa ja kausien tilaa siihen, mitä odotit. Kirjaa puuttuvat
    tapahtumat tarvittaessa uudelleen [kuiteista](record-receipts.md) ja
