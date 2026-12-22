@@ -2,12 +2,13 @@
 created: 2026-12-22
 updated: 2026-12-22
 type: bug
-status: open
+status: fixed
 priority: high
 preparation: ready
 lane: vat-filing
 lane_seq: 2
 collision: [crates/broker/src/broker.rs, crates/process/src/file_vat.rs]
+closed: 2026-12-22
 ---
 
 # An unresolved send in the outbox does not stop a new dispatch
@@ -28,3 +29,9 @@ An unresolved attempt recorded in the outbox for the same effect stops a new dis
 - [ ] `file-vat status` does not say `not_filed` when the outbox holds an unresolved attempt for the period.
 - [ ] The rule covers every channel that submits to an authority, or the issue's result says why one differs.
 - [ ] Transport retries inside one call and the approved recovery paths still work.
+
+## Resolution
+
+### 2026-12-22T10:15:13Z · @issuectl
+
+The broker now fences unresolved sends independently of the run journal. VAT status and dispatch share recovery guidance; confirmed absence permits only the explicitly bound retry. The copied-home, recovery, upgrade, and retry cases passed local CI and the focused reviews.
