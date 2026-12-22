@@ -7,10 +7,10 @@ koko yrityskodista. aggountantissa
 
 ## Ennen kuin aloitat
 
-- Varmista, ettei mikään aggountant-komento tai muu ohjelma kirjoita kotiin
-  kopioinnin aikana. Odota, että käynnissä olevat komennot ovat päättyneet,
-  ja pyydä agenttia olemaan aloittamatta uusia ennen kuin kopio on valmis.
-  Muuten kopioon voi päätyä saman työn tiedostoja eri hetkiltä.
+- Odota, että käynnissä olevat aggountant-komennot ovat päättyneet, ennen
+  kuin kopioit tai siirrät kodin. Varmista, etteivät agentti tai muut ohjelmat
+  käsittele kotia ennen kuin kopio tai siirto on valmis. Muuten kopioon voi
+  päätyä saman työn tiedostoja eri hetkiltä.
 - Varaa kopiolle paikka muualta kuin sieltä, missä koti on, esimerkiksi
   ulkoinen levy tai salattu pilvitallennus, johon vain sinulla on pääsy.
 
@@ -47,7 +47,8 @@ selvitetty ja [ennen jokaista päivitystä](upgrade.md).
    tunnustiedostoja. Älä tuo kotiin raakasähköposteja tai palveluiden
    raakavastauksia varmuuskopiota varten. Kotiin arkistoidut tositeliitteet
    kuuluvat kopioon; varmuuskopioi kodin ulkopuolella säilytettävä tarvittava
-   aineisto erikseen, esimerkiksi [vanhan järjestelmän arkisto](../start/move-from-another-program.md).
+   aineisto erikseen, esimerkiksi vastaanottokuittaukset ja
+   [vanhan järjestelmän arkisto](../start/move-from-another-program.md).
 
 3. **Säilytä kopiot** kirjanpitolain
    [säilytysajan](../start/move-from-another-program.md#mitä-kerätään):
@@ -68,20 +69,27 @@ selvitetty ja [ennen jokaista päivitystä](upgrade.md).
    tositteen numeroa ja kausien tilaa siihen, mitä odotit. Kirjaa puuttuvat
    tapahtumat tarvittaessa uudelleen [kuiteista](record-receipts.md) ja
    [tiliotteista](import-bank-statement.md).
-4. **Selvitä ilmoitusten tila ennen lähettämistä.** Jos palautetussa kodissa on
-   kesken jäänyt lähetys, selvitä juuri sen tulos (katso ohjeet
-   [ALV-ilmoitukselle](file-vat-direct.md#jos-jokin-menee-pieleen) ja
-   [Tulorekisteri-ilmoitukselle](report-travel-allowances.md#näin-teet-ilmoituksen)).
-   Älä aloita samaa ilmoitusta uutena. Jos kopion jälkeen on voitu lähettää ilmoituksia, käy niiden kaudet
-   ja ilmoitukset läpi uudemman kodin, kuittausten ja viranomaisen palvelun
-   (esimerkiksi OmaVero tai Tulorekisteri) avulla. Vanhan kopion
-   `not_filed` voi tarkoittaa vain, ettei lähetystä ole siinä kirjattu.
-   Älä lähetä tarkistukseksi, äläkä päättele ilmoituksen puuttuvan vain siksi,
-   ettei se vielä näy palvelussa. Jos ilmoitus on vastaanotettu tai tulos
-   jää epäselväksi, älä lähetä sitä uudelleen. Palauta uusin ehjä kopio, jossa
-   lähetyksen tiedot ovat mukana, jos sellainen on. Muuten selvitä avoin
-   tilanne viranomaisen kanssa ja sovi kirjanpitäjän kanssa, miten puuttuvat
-   tiedot täydennetään ennen kuin jatkat ilmoittamista.
+4. **Selvitä ilmoitusten tila ennen kuin hyväksyt, jatkat tai aloitat
+   yhtäkään ilmoitusta.** Pyydä agenttia listaamaan avoimet ajot. Jos
+   palautetussa kodissa näkyy keskeytynyt lähetys tai lähetys, jonka tulos
+   ei ole tiedossa, [selvitä juuri sen tulos viranomaiselta](../troubleshooting.md#ilmoituksen-lopputulos-on-epävarma).
+   Älä aloita samaa ilmoitusta uutena.
+
+   Jos kopion jälkeen on voitu lähettää ilmoituksia, käy niiden kaudet ja
+   ilmoitukset läpi uudemman kodin, kuittausten ja viranomaisen palvelun
+   (esimerkiksi OmaVero tai Tulorekisteri) avulla. Tee näin, vaikka
+   palautettu ajo odottaisi yhä hyväksyntää. Älä hyväksy lähetystä vain siksi,
+   että kopiossa hyväksyntä vielä puuttuu. `file-vat status` voi näyttää
+   vanhassa kopiossa `not_filed` kysymättä asiaa viranomaiselta. Älä lähetä
+   tarkistukseksi äläkä päättele ilmoituksen puuttuvan vain siksi, ettei se
+   vielä näy palvelussa. Jos ilmoitus on vastaanotettu tai tulos jää
+   epäselväksi, älä lähetä sitä uudelleen.
+
+   Palauta uusin ehjä kopio, jossa lähetyksen tiedot ovat mukana, jos sellainen
+   on. Muuten aggountant ei voi palauttaa lähetyksen tietoja vanhasta
+   kopiosta. Älä jatka kyseisten ilmoitusten käsittelyä, ennen kuin epäselvät
+   lähetykset on selvitetty viranomaiselta ja olet täydentänyt tiedot
+   kirjanpitäjän kanssa.
 
 <details>
 <summary>Komennot, joita agentti ajaa</summary>
@@ -90,6 +98,8 @@ selvitetty ja [ennen jokaista päivitystä](upgrade.md).
 aggountant config show
 aggountant voucher verify
 aggountant period show --period 2026-03
+aggountant run list --open
+aggountant file-vat status --period 2026-03
 ```
 </details>
 

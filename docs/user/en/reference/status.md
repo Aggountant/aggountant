@@ -232,8 +232,8 @@ steps are in [Prepare the financial statements](../tasks/year-end.md).
 - There is no backup command. A backup is an ordinary copy of the directory
   (`export journal` is a read-only view for other tools, not a backup).
   Restoring an older copy cannot recover filings missing from that copy,
-  and a local status check may report `not_filed` without asking the
-  authority. Before filing from a restored home, check any later sends
+  and `file-vat status` may report `not_filed` without asking the authority.
+  Before filing from a restored home, check any later sends
   against newer records and the authority's service:
   [Back up and restore your books](../tasks/back-up-and-restore.md#restore-a-backup)
   (`home-backup-coverage`).
