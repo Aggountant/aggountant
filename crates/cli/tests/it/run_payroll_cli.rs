@@ -88,6 +88,15 @@ fn january_wage_and_both_vouchers_match_to_the_cent() {
     ] {
         assert_eq!(v[field]["amount"], amount, "{field}");
     }
+    for (field, amount) in [
+        ("tyel_total_estimate", "252.00"),
+        ("employer_tyel_estimate", "179.00"),
+        ("employer_unemployment_estimate", "2.60"),
+        ("employer_accident_estimate", "5.00"),
+    ] {
+        assert_eq!(v[field]["amount"]["amount"], amount, "{field}");
+        assert_eq!(v[field]["estimated"], true, "{field}");
+    }
     assert_eq!(v["withholding"]["amount"]["amount"], "125.00");
     assert_eq!(v["withholding"]["ceiling_remaining"]["amount"], "24000.00");
     assert_eq!(v["withholding"]["ceiling_crossed"], false);
@@ -117,11 +126,34 @@ fn january_wage_and_both_vouchers_match_to_the_cent() {
     let payment = &drafts[1]["draft"];
     assert_eq!(accrual["posting_date"], "2026-12-31");
     assert_eq!(payment["posting_date"], "2027-01-08");
-    for (draft, side) in [(accrual, "credit"), (payment, "debit")] {
-        let postings = draft["postings"].as_array().unwrap();
-        let accrual = postings.iter().find(|p| p["account"] == "2760").unwrap();
-        assert_eq!(accrual["side"], side);
-        assert_eq!(accrual["amount"]["amount"], "1205.30");
+    type Posting<'a> = (&'a str, &'a str, &'a str);
+    let accrual_postings: &[Posting] = &[
+        ("5000", "debit", "1000.00"),
+        ("5400", "debit", "179.00"),
+        ("5500", "debit", "26.30"),
+        ("2760", "credit", "1205.30"),
+    ];
+    let payment_postings: &[Posting] = &[
+        ("2760", "debit", "1205.30"),
+        ("2790", "credit", "794.60"),
+        ("2770", "credit", "125.00"),
+        ("2780", "credit", "18.70"),
+        ("2740", "credit", "267.00"),
+    ];
+    for (draft, expected) in [(accrual, accrual_postings), (payment, payment_postings)] {
+        let postings: Vec<_> = draft["postings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| {
+                (
+                    p["account"].as_str().unwrap(),
+                    p["side"].as_str().unwrap(),
+                    p["amount"]["amount"].as_str().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(postings, expected);
         assert!(!draft["description"]
             .as_str()
             .unwrap()
@@ -172,9 +204,13 @@ fn vouchers_follow_the_company_fiscal_year_not_the_payment_tax_year() {
     );
     let mut v: Value = serde_json::from_str(EXAMPLE).unwrap();
     v["earnings_start"] = json!("2027-06-01");
-    v["earnings_end"] = json!("2027-06-30");
+    v["earnings_end"] = json!("2027-06-20");
     v["payment_date"] = json!("2027-07-08");
     let out = ok(run(home, &["payroll", "compute"], &v.to_string(), true));
+    assert_eq!(
+        out["calculation"]["voucher_proposals"][0]["draft"]["document_date"],
+        "2027-06-20"
+    );
     assert_eq!(
         out["calculation"]["voucher_proposals"][0]["draft"]["posting_date"],
         "2027-06-30"
@@ -214,6 +250,7 @@ fn supplements_ceiling_and_year_totals_do_not_require_payslip_arithmetic() {
     v["year_totals_before"] = json!({"year":2027,"gross_eur":"24600.00","withholding_eur":"3075.00","tyel_eur":"1795.80","unemployment_eur":"182.04","net_eur":"19547.16","payments":1});
     let out = compute(&v);
     assert_eq!(out["withholding"]["amount"]["amount"], "260.00");
+    assert_eq!(out["net"]["amount"], "659.60");
     assert_eq!(out["withholding"]["bands"][0]["amount"]["amount"], "50.00");
     assert_eq!(out["withholding"]["bands"][1]["amount"]["amount"], "210.00");
     assert_eq!(out["withholding"]["ceiling_remaining"]["amount"], "0.00");
@@ -272,6 +309,11 @@ fn earlier_rate_edition_and_explicit_no_card_are_separate_from_missing_inputs() 
     ));
     let c = &out["calculation"];
     assert_eq!(c["earnings_report_due"], "2027-01-07");
+    assert!(c["warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|w| w.as_str().unwrap().contains("not a Finnish bank day")));
     assert_eq!(c["voucher_proposals"], json!([]));
     assert!(c["employer_total_cost_estimate"].is_null());
 }

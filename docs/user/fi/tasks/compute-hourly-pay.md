@@ -44,7 +44,8 @@ ei koko vuoden tuloja.
    Syötä kukin ehdotus sellaisenaan komennolle `voucher validate` ja
    hyväksymisen jälkeen komennolle `voucher seal`. Kun tilikausi vaihtuu
    ansainnan ja maksun välillä, kirjaa ensin jaksotus tilikauden päätteeksi,
-   sitten sen purku ja palkkavelat maksupäivälle. Täsmäytä pankkimaksu
+   sitten sen purku ja palkkavelat maksupäivälle. Jaksotus ei sisällä lomavelkaa;
+   selvitä se erikseen. Täsmäytä pankkimaksu
    nettopalkkavelkaan. Älä kirjaa palkkakulua uudelleen. Jos tapaturmavakuutuksen
    prosenttia ei tiedetä, komento ei ehdota tositteita eikä laske työnantajan
    kokonaiskulua.

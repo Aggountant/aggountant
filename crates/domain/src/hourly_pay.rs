@@ -604,6 +604,9 @@ pub fn compute<'a>(
     let other_costs = accident.map(|a| a + employer_health + employer_unemployment);
     let tax_payment = withholding.amount.amount() + employer_health;
     let mut warnings = Vec::new();
+    if !is_finnish_bank_day(payment.inner()) {
+        warnings.push("The payment date is not a Finnish bank day. Check the contractual due date and the date funds are available; recalculate if the payment date changes.");
+    }
     if accident.is_none() {
         warnings.push("Accident insurance rate is unknown: no voucher proposals or total employer cost. Confirm coverage and the rate with the insurer.");
     }

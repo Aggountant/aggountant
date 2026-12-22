@@ -44,7 +44,8 @@ counted under that card, not the whole year's total.
    unchanged to `voucher validate`, then, after approval, to `voucher seal`.
    When the fiscal year changes between earning and payment, first record the
    accrual at the fiscal year end, then its reversal and the payroll liabilities
-   on the payment date. Reconcile the bank payment against the net-pay liability;
+   on the payment date. The accrual does not include holiday-pay liability;
+   assess it separately. Reconcile the bank payment against the net-pay liability;
    don't post the salary expense again. If the accident rate is unknown, the
    command gives no voucher proposals or total employer cost.
 3. File the earnings payment report in the Incomes Register within five calendar
