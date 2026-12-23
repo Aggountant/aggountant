@@ -2,12 +2,14 @@
 created: 2026-12-23
 updated: 2026-12-23
 type: feature
-status: open
+status: done
 priority: high
 related: ['@hourly-wage-calculation']
 preparation: ready
 lane: payroll
 lane_seq: 20
+closed: 2026-12-23
+closed_by: agent
 ---
 
 # Weekly wage lines in payroll compute
@@ -39,9 +41,15 @@ Sunday premium on weekly wage, overtime, deciding what the agreed weekly hours a
 
 ## Acceptance criteria
 
-- [ ] 3 weeks at 500.00 and 10 of 37.5 hours: lines 1 500.00 and 133.33, gross 1 633.33.
-- [ ] A partial week alone, whole weeks alone, two partial weeks with different agreed hours, and a weekly line next to an hourly line all compute.
-- [ ] The published hourly example gives an unchanged result.
-- [ ] Every refusal above names the field and what to do instead.
-- [ ] The proposed vouchers of a weekly wage earned in December and paid on 8 January validate and seal in a practice home and clear the accrual.
-- [ ] `--help`, the bundled skill and the guide (fi, en) show the weekly line.
+- [x] 3 weeks at 500.00 and 10 of 37.5 hours: lines 1 500.00 and 133.33, gross 1 633.33.
+- [x] A partial week alone, whole weeks alone, two partial weeks with different agreed hours, and a weekly line next to an hourly line all compute.
+- [x] The published hourly example gives an unchanged result.
+- [x] Every refusal above names the field and what to do instead.
+- [x] The proposed vouchers of a weekly wage earned in December and paid on 8 January validate and seal in a practice home and clear the accrual.
+- [x] `--help`, the bundled skill and the guide (fi, en) show the weekly line.
+
+## Resolution
+
+### 2026-12-23T20:07:58Z · @agent
+
+Weekly and mixed pay lines are implemented; the example matches independently calculated cents and its two vouchers validate, seal and clear the accrual in a practice home. Local CI and the bilingual guide gate passed. See result.md, review.md and assessment.md.
