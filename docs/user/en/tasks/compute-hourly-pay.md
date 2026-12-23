@@ -1,13 +1,14 @@
-# Calculate an hourly wage
+# Calculate an hourly or weekly wage
 
-Use `payroll compute` to check one Finnish TyEL employee's hourly cash wage.
+Use `payroll compute` to check one Finnish TyEL employee's hourly or weekly cash wage.
 It does not save the calculation, seal the vouchers, pay the employee or
 send anything to the Incomes Register.
 
 ## Before you start
 
-- Confirm the hours, hourly rate, any Sunday or public-holiday premium and
-  the contractual payday. The command does not decide which premium is owed.
+- Confirm the agreed wage and the contractual payday. For hourly pay, confirm
+  the hours, rate and any Sunday or public-holiday premium. The command does
+  not decide which premium is owed.
 - Obtain the payment-year tax card and the earnings already counted against
   that card by this payer. If there is no card, confirm that no previous-year
   percentage applies before using the explicit no-card option (60%).
@@ -16,6 +17,28 @@ send anything to the Incomes Register.
   estimated annual unemployment-insurable payroll, and whether the employee's
   annual income reaches the daily allowance contribution threshold. The
   daily allowance contribution is not another deduction from net pay.
+
+## When the wage is agreed per week
+
+Use a weekly line if you agreed a wage per week, even if you pay it once a
+month. Do not divide the weekly wage into an hourly rate. Give the number of
+whole weeks in `weeks` and the rate in `weekly_eur`. For each partial week,
+give the hours worked and the hours agreed **for that week**. The program does
+not decide the agreed hours. For example, Esimerkki Oy can replace `lines` in
+the help example with:
+
+```json
+[{"weeks":"3","weekly_eur":"500.00","partial_weeks":[{"hours":"10","agreed_hours":"37.5"}]}]
+```
+
+Set `earnings_start` and `earnings_end` to cover the work being paid. Include
+only weeks earned in that one month. Use `"weeks":"0"` if there are no whole
+weeks, and omit `partial_weeks` if there are no partial weeks. The output shows
+€1,500.00 for the three whole weeks and €133.33 for the partial week, with the
+agreed rate and hours, under income type 201. Hourly lines may be included in
+the same calculation but must be separate. Weekly lines do not calculate
+Sunday or public-holiday premiums or overtime; if those are due, have payroll
+calculate them on the agreed basis.
 
 ## Calculate, then check and act
 

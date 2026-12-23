@@ -435,14 +435,33 @@ Example JSON (input-shape demonstration only, not payroll advice):
 Run it (returns PAYROLL_RATES without creating a run):
   aggountant --home ./accounting --json run-payroll start < payroll.json"#;
 
-pub(crate) const HOURLY_PAY: &str = concat!(
+pub(crate) const PAYROLL_COMPUTE: &str = concat!(
     r#"INPUT (JSON on stdin)
-  One hourly cash wage, in EUR. The example uses synthetic policy rates and
-  the practice chart. Read your chart with `chart list`; select accounts by role.
+  One cash wage, in EUR. The example uses synthetic policy rates and the
+  practice chart. Read your chart with `chart list`; select accounts by role.
   Dates are YYYY-MM-DD. Decimal amounts and percentages are strings. Unknown
   fields are refused. Use an opaque employee label and a unique non-personal
-  pay reference. Only hours and the explicitly stated Sunday/holiday premium
-  are computed here; confirm the work terms separately. Omit `sunday` for no premium.
+  pay reference.
+
+  Each line is hourly or weekly. On hourly lines use hours, hourly_eur and
+  optional sunday for the explicitly agreed Sunday/holiday premium. Use a
+  weekly line when the wage was agreed per week; do not convert it to an hourly
+  rate. For example, set earnings_start to 2026-12-01 and replace lines with:
+    [{"weeks":"3","weekly_eur":"500.00","partial_weeks":[{"hours":"10","agreed_hours":"37.5"}]}]
+  Give weeks as a whole-number string ("0" for partial weeks only). Omit
+  partial_weeks for whole weeks only. Give each partial week's own agreed hours
+  and worked hours (positive and less than agreed hours). The program does not
+  decide agreed hours. Include only weeks earned in the one earnings month.
+  Weekly lines do not calculate Sunday/holiday premiums or overtime. A wage
+  may contain both kinds on separate lines.
+
+  Viikkopalkka: käytä yllä olevaa viikkoriviä, kun palkka on sovittu viikolta.
+  Anna täydet viikot kentässä weeks ("0", jos on vain vajaita viikkoja). Anna
+  kullekin vajaalle viikolle tehdyt tunnit (hours) ja sen viikon sovitut tunnit
+  (agreed_hours). Ohjelma ei päätä sovittuja tunteja. Jätä partial_weeks pois,
+  jos viikot ovat täysiä. Ilmoita vain yhden ansaintakuukauden viikot. Tunti-
+  ja viikkopalkkaa voi yhdistää eri riveillä. Viikkorivi ei laske sunnuntai-
+  tai pyhätyökorotuksia eikä ylityötä.
 
   Confirm ordinary Finnish TyEL employment and a monthly tax period. List any
   unsupported other_pay_cases (benefits_in_kind, distraint, holiday_pay,

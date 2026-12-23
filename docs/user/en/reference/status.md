@@ -156,8 +156,8 @@ instructions are in
 
 ## Payroll
 
-[Calculate an hourly wage](../tasks/compute-hourly-pay.md) previews one
-supported cash wage and its voucher proposals. aggountant does not pay or
+[Calculate an hourly or weekly wage](../tasks/compute-hourly-pay.md) previews
+one supported cash wage and its voucher proposals. aggountant does not pay or
 report cash wages. The legacy `run-payroll` command refuses new calculations
 and cannot continue an approved run. You can reject a run awaiting approval
 without a filing connection. For an already approved run, inspect `run show`
