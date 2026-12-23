@@ -60,6 +60,10 @@ While the version is 0.x, a minor version bump may contain breaking changes.
   skill tell the user to check the preview before starting. No store
   migration.
 
+- **Weekly wage lines.** `payroll compute` also takes an agreed weekly wage
+  for whole and partial weeks in one earnings month, alongside separate hourly
+  lines. It shows each partial week's own agreed and worked hours and rounds
+  the pay for that week without first deriving an hourly rate.
 - **A bank import can rule out an account marked by a mistaken import.**
   An account counts as an imported bank account once the import has sealed
   a voucher with its bank leg on it, and that mark never clears, so a
