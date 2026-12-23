@@ -79,8 +79,8 @@ beside this issue. Model-performance receipt
   the workweek's start day. No default was taken.
 - Retained one gross-to-voucher path and the existing cent rounding helper.
   If a week is paid in two months, compare both shares before paying because
-  the cents are rounded separately. The existing voucher descriptions use
-  `Tuntipalkka` even for weekly wages. This is a label, not a different set of
-  postings. If it is changed separately, preserve the identity of already
-  sealed requests. There is no separate payroll workflow, overtime or weekly
+  the cents are rounded separately. The proposed vouchers are now
+  described as `Palkka` and `Palkan jaksotus` for hourly and weekly pay alike. A
+  sealed description is permanent, and no released build has proposed the old
+  wording, so no sealed request can fail to match. There is no separate payroll workflow, overtime or weekly
   premium engine.

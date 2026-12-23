@@ -1117,7 +1117,7 @@ fn vouchers(
             draft: VoucherDraft::new(
                 input.earnings_end,
                 accrual_date,
-                format!("Tuntipalkan jaksotus {}", input.pay_reference),
+                format!("Palkan jaksotus {}", input.pay_reference),
                 expense,
                 None,
             )?,
@@ -1131,7 +1131,7 @@ fn vouchers(
         draft: VoucherDraft::new(
             input.payment_date,
             input.payment_date,
-            format!("Tuntipalkka {}", input.pay_reference),
+            format!("Palkka {}", input.pay_reference),
             expense,
             None,
         )?,
