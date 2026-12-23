@@ -1,0 +1,95 @@
+{
+  "schema_version": 1,
+  "source_review": "issues/weekly-wage-lines/review.md",
+  "head_sha": "2ebb868623527e2cbea812949a02e189cf125088",
+  "generated_at": "2026-12-23T19:57:11Z",
+  "findings": [
+    {
+      "id": "F1",
+      "cluster_key": "sha1:d974e609507ac853d7359fb9846caaa0b337ba7d",
+      "title": "Five completed workweeks refused",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/weekly-wage-lines/review.md",
+          "line": 15,
+          "section": "F1 — Should fix: an employee can complete five workweeks in a month",
+          "model": "claude-fable-5-2"
+        }
+      ],
+      "target_file": "crates/domain/src/hourly_pay.rs",
+      "target_symbol": "pay_lines",
+      "claim": "A month-based cap of four falsely refuses completed workweeks for a Tue–Thu December schedule.",
+      "suggested_fix": "Share one month slot bound across whole and partial weeks.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "OCCASIONAL",
+      "readability": "IMPROVES",
+      "architecture": "NONE",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "manual",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "The built snapshot refused five; the parent confirmed the meaning of completed workweeks. The follow-up has a binary regression."
+    },
+    {
+      "id": "F2",
+      "cluster_key": "sha1:c147e10ff9c68b84a24a47362c64ade1b3d3bf2a",
+      "title": "Weekly voucher description says hourly wage",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/weekly-wage-lines/review.md",
+          "line": 35,
+          "section": "F2 — Later review: the voucher description still says hourly wage",
+          "model": "claude-fable-5-2"
+        }
+      ],
+      "target_file": "crates/domain/src/hourly_pay.rs",
+      "target_symbol": "vouchers",
+      "claim": "A weekly proposal uses the existing hourly wage description even though its basis is weekly.",
+      "suggested_fix": "Consider a weekly-case label separately without changing recognition of sealed requests.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "REGULAR",
+      "readability": "IMPROVES",
+      "architecture": "MINOR",
+      "confidence": "HIGH",
+      "recommendation": "DISCUSS",
+      "drop_rule": null,
+      "applicability": null,
+      "write_up": "- **Milloin tämä näkyy käyttäjälle:** Kun kirjanpitäjä tarkistaa tai sinetöi\n  komennon ehdottaman tositteen palkasta, joka on sovittu kokonaan tai osittain\n  viikolta eikä tunnilta.\n- **Miten se näkyy:** Ehdotuksen selite sanoo edelleen `Tuntipalkka` tai\n  `Tuntipalkan jaksotus`. Palkkariveillä laskentaperuste näkyy oikein; summa\n  ja tiliviennit vastaavat laskelmaa.\n- **Miksi sillä on väliä:** Selite voi johtaa harhaan, kun tositetta luetaan\n  yksinään. Pelkkä selitteen muutos voi myös vaikuttaa siihen, tunnistaako\n  komento myöhemmin saman sinetöidyn jaksotuksen, vaikka kirjaukset täsmäävät.\n- **Mistä päätös on kyse:** Päätetään erikseen, tarvitaanko viikkopalkan\n  tositteelle yleinen palkkaselite. Jos selitettä muutetaan, tarkistetaan\n  ensin, että uusintalaskenta löytää samalla tunnisteella jo sinetöidyn\n  jaksotuksen, sekä säilytetään tuntipalkan aiemmat selitteet. Tämä toteutus ei\n  muuta tositteen rakentamista eikä tee selitteestä laskentaperustetta.",
+      "user_override": false,
+      "evidence": "The existing description was visible in the sealed synthetic vouchers. Postings were correct; changing construction is outside this slice."
+    },
+    {
+      "id": "F3",
+      "cluster_key": "sha1:b2eda030cc243ab800a81533690dafd89bb7e9c6",
+      "title": "Two-month rounding difference",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/weekly-wage-lines/review.md",
+          "line": 45,
+          "section": "F3 — Informational: rounding a week split across two months",
+          "model": "claude-fable-5-2"
+        }
+      ],
+      "target_file": "crates/domain/src/hourly_pay.rs",
+      "target_symbol": "weekly_lines",
+      "claim": "Two half-cent shares of the same week each round up and sum to a cent above the agreed weekly wage.",
+      "suggested_fix": "Warn about checking the two shares together in the guides.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "OCCASIONAL",
+      "readability": "IMPROVES",
+      "architecture": "NONE",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "manual",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "Exact example: €450.50 × 7.5/30 and × 22.5/30 round to €112.63 and €337.88. The calculation intentionally rounds each line."
+    }
+  ]
+}
