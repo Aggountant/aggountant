@@ -30,3 +30,7 @@ schema for hourly inputs or separate weekly store/workflow.
   ensin, että uusintalaskenta löytää samalla tunnisteella jo sinetöidyn
   jaksotuksen, sekä säilytetään tuntipalkan aiemmat selitteet. Tämä toteutus ei
   muuta tositteen rakentamista eikä tee selitteestä laskentaperustetta.
+
+**Ratkaistu haaran viimeistelyssä:** selitteet ovat nyt `Palkka` ja `Palkan jaksotus`.
+Mikään julkaistu versio ei ole ehdottanut aiempaa selitettä, joten sinetöityä
+jaksotusta ei voi jäädä tunnistamatta.
