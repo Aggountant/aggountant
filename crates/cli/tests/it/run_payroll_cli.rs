@@ -6,6 +6,7 @@ use serde_json::{json, Value};
 use crate::common;
 
 const EXAMPLE: &str = include_str!("../../data/hourly-pay-example.json");
+const WEEKLY_EXAMPLE: &str = include_str!("../../data/weekly-pay-example.json");
 
 fn run(home: &Path, args: &[&str], input: &str, json: bool) -> Output {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_aggountant"));
@@ -107,6 +108,15 @@ fn january_wage_and_both_vouchers_match_to_the_cent() {
     assert!(!pii.exists());
     assert_eq!(out["schema_version"], 1);
     let v = &out["calculation"];
+    assert_eq!(
+        v["pay_lines"],
+        json!([
+            {"income_type": 201, "name": "Time-rate pay", "hours": "20", "hourly_eur": "25.00",
+             "supplement_percent": null, "amount": {"amount": "500.00", "currency": "EUR"}},
+            {"income_type": 221, "name": "Sunday work compensation", "hours": "20", "hourly_eur": "25.00",
+             "supplement_percent": "100", "amount": {"amount": "500.00", "currency": "EUR"}}
+        ])
+    );
     for (field, amount) in [
         ("gross", "1000.00"),
         ("employee_tyel", "73.00"),
@@ -225,6 +235,226 @@ fn january_wage_and_both_vouchers_match_to_the_cent() {
         again["calculation"]["voucher_blocker"]["code"],
         "NATURAL_KEY_ALREADY_SEALED"
     );
+}
+
+#[test]
+fn weekly_example_matches_the_help_and_clears_the_sealed_december_accrual() {
+    let dir = practice_home();
+    let home = dir.path();
+    let help = run(home, &["payroll", "compute", "--help"], "", false);
+    assert!(help.status.success());
+    let help = String::from_utf8(help.stdout).unwrap();
+    let shown = help
+        .lines()
+        .map(str::trim)
+        .find(|line| line.starts_with("[{\"weeks\""))
+        .unwrap();
+    let input: Value = serde_json::from_str(WEEKLY_EXAMPLE).unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(shown).unwrap(),
+        input["lines"]
+    );
+
+    let out = ok(run(home, &["payroll", "compute"], WEEKLY_EXAMPLE, true));
+    let v = &out["calculation"];
+    assert_eq!(
+        v["pay_lines"],
+        json!([
+            {"income_type": 201, "name": "Time-rate pay", "weeks": "3", "weekly_eur": "500.00",
+             "amount": {"amount": "1500.00", "currency": "EUR"}},
+            {"income_type": 201, "name": "Time-rate pay", "hours": "10", "agreed_hours": "37.5", "weekly_eur": "500.00",
+             "amount": {"amount": "133.33", "currency": "EUR"}}
+        ])
+    );
+    for (field, amount) in [
+        ("gross", "1633.33"),
+        ("net", "1297.84"),
+        ("employee_tyel", "119.23"),
+        ("employee_unemployment", "12.09"),
+        ("employer_health", "30.54"),
+        ("employer_total_cost_estimate", "1968.66"),
+        ("tax_payment", "234.71"),
+    ] {
+        assert_eq!(v[field]["amount"], amount, "{field}");
+    }
+    assert_eq!(v["withholding"]["amount"]["amount"], "204.17");
+    assert_eq!(v["earnings_report_lines"]["201"]["amount"], "1633.33");
+    assert!(v["earnings_report_lines"].get("221").is_none());
+    let proposals = v["voucher_proposals"].as_array().unwrap();
+    assert_eq!(proposals.len(), 2);
+    assert_eq!(
+        proposals[1]["requires_accrual_natural_key"],
+        proposals[0]["natural_key"]
+    );
+    for (proposal, date) in proposals.iter().zip(["2026-12-31", "2027-01-08"]) {
+        assert_eq!(proposal["draft"]["posting_date"], date);
+        let input = seal_input(proposal);
+        assert_eq!(
+            ok(run(home, &["voucher", "validate"], &input, true))["ok"],
+            true
+        );
+        ok(run(home, &["voucher", "seal"], &input, true));
+    }
+    assert_eq!(
+        ok(run(home, &["voucher", "verify"], "", true))["voucher_count"],
+        2
+    );
+    for (number, side) in [("1", "credit"), ("2", "debit")] {
+        let sealed = ok(run(home, &["voucher", "show", number], "", true));
+        let postings = sealed["body"]["postings"].as_array().unwrap();
+        let accrual: Vec<_> = postings.iter().filter(|p| p["account"] == "2760").collect();
+        assert_eq!(accrual.len(), 1);
+        assert_eq!(accrual[0]["side"], side);
+        assert_eq!(accrual[0]["amount"]["amount"], "1968.66");
+    }
+}
+
+#[test]
+fn whole_or_partial_weeks_and_mixed_pay_use_the_agreed_basis() {
+    let dir = practice_home();
+    let home = dir.path();
+    let mut input: Value = serde_json::from_str(WEEKLY_EXAMPLE).unwrap();
+    let hourly = json!({"hours":"5","hourly_eur":"20.00"});
+    for (lines, expected, gross) in [
+        (
+            json!([{"weeks":"0","weekly_eur":"500.00","partial_weeks":[{"hours":"10","agreed_hours":"37.5"}]}]),
+            vec!["133.33"],
+            "133.33",
+        ),
+        (
+            json!([{"weeks":"4","weekly_eur":"500.00"}]),
+            vec!["2000.00"],
+            "2000.00",
+        ),
+        // 4.03 × 1.5 / 3 = 2.015; 4.03 × 2 / 8 = 1.0075. Round separately.
+        (
+            json!([hourly, {"weeks":"0","weekly_eur":"4.03","partial_weeks":[{"hours":"1.5","agreed_hours":"3"},{"hours":"2","agreed_hours":"8"}]}]),
+            vec!["100.00", "2.02", "1.01"],
+            "103.03",
+        ),
+    ] {
+        input["lines"] = lines;
+        let out = ok(run(home, &["payroll", "compute"], &input.to_string(), true));
+        let v = &out["calculation"];
+        let amounts: Vec<_> = v["pay_lines"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|line| line["amount"]["amount"].as_str().unwrap())
+            .collect();
+        assert_eq!(amounts, expected);
+        assert_eq!(v["gross"]["amount"], gross);
+        assert_eq!(v["earnings_report_lines"]["201"]["amount"], gross);
+    }
+}
+
+#[test]
+fn invalid_weekly_lines_refuse_without_figures_and_name_the_remedy() {
+    let dir = practice_home();
+    let home = dir.path();
+    let mut input: Value = serde_json::from_str(WEEKLY_EXAMPLE).unwrap();
+    for (line, code, field, remedy) in [
+        (
+            json!({"weeks":"1","weekly_eur":"500","sunday":{"hours":"1","percent":"100"}}),
+            "INVALID_INPUT",
+            "sunday",
+            "agreed hourly basis",
+        ),
+        (
+            json!({"weeks":"1","weekly_eur":"500","holiday":true}),
+            "INVALID_INPUT",
+            "holiday",
+            "accepted fields",
+        ),
+        (
+            json!({"weeks":"3.5","weekly_eur":"500"}),
+            "INVALID_HOURLY_PAY",
+            "weeks",
+            "put fractions in partial_weeks",
+        ),
+        (
+            json!({"weeks":"0","weekly_eur":"500","partial_weeks":[{"hours":"37.5","agreed_hours":"37.5"}]}),
+            "INVALID_HOURLY_PAY",
+            "partial_weeks[0].hours",
+            "state a completed week in weeks",
+        ),
+        (
+            json!({"weeks":"0","weekly_eur":"500","partial_weeks":[{"hours":"38","agreed_hours":"37.5"}]}),
+            "INVALID_HOURLY_PAY",
+            "partial_weeks[0].hours",
+            "handle any overtime separately",
+        ),
+        (
+            json!({"weeks":"0","weekly_eur":"500","partial_weeks":[{"hours":"1","agreed_hours":"0"}]}),
+            "INVALID_HOURLY_PAY",
+            "partial_weeks[0].agreed_hours",
+            "supply the positive agreed hours",
+        ),
+        (
+            json!({"weeks":"1","weekly_eur":"500","partial_weeks":[{"hours":"0","agreed_hours":"37.5"}]}),
+            "INVALID_HOURLY_PAY",
+            "partial_weeks[0].hours",
+            "omit this unpaid partial week",
+        ),
+        (
+            json!({"weeks":"1","weekly_eur":"0.01","partial_weeks":[{"hours":"1","agreed_hours":"37.5"}]}),
+            "INVALID_HOURLY_PAY",
+            "partial_weeks[0].hours",
+            "omit this unpaid partial week",
+        ),
+        (
+            json!({"weeks":"1","weekly_eur":"0.00"}),
+            "INVALID_HOURLY_PAY",
+            "weekly_eur",
+            "supply a positive weekly wage",
+        ),
+        (
+            json!({"weeks":"0","weekly_eur":"500"}),
+            "INVALID_HOURLY_PAY",
+            "weeks",
+            "supply at least one whole or partial week",
+        ),
+        (
+            json!({"weeks":"5","weekly_eur":"500"}),
+            "INVALID_HOURLY_PAY",
+            "weeks",
+            "include only weeks earned in this month",
+        ),
+        (
+            json!({"weeks":"4","weekly_eur":"500","partial_weeks":vec![json!({"hours":"10","agreed_hours":"37.5"}); 3]}),
+            "INVALID_HOURLY_PAY",
+            "partial_weeks",
+            "only this month's weeks, once each",
+        ),
+        (
+            json!({"weeks":"1","weekly_eur":"500","hours":"1","hourly_eur":"20"}),
+            "INVALID_INPUT",
+            "hourly_eur",
+            "use a separate hourly line",
+        ),
+        (
+            json!({"weeks":"1","weekly_eur":"500","partial_weeks":[{"hours":"1","agreement_hours":"37.5"}]}),
+            "INVALID_INPUT",
+            "agreement_hours",
+            "agreed_hours",
+        ),
+    ] {
+        input["lines"] = json!([{"hours":"5","hourly_eur":"20.00"}, line]);
+        let error = refuse(run(home, &["payroll", "compute"], &input.to_string(), true));
+        assert_eq!(error["error_code"], code, "{line}");
+        let message = error["message"].as_str().unwrap();
+        assert!(
+            message.contains("lines[1]") && message.contains(field) && message.contains(remedy),
+            "{message}"
+        );
+    }
+    input["lines"] = json!([{"weeks":"3","weekly_eur":"500"}, {"weeks":"2","weekly_eur":"501"}]);
+    let error = refuse(run(home, &["payroll", "compute"], &input.to_string(), true));
+    assert_eq!(error["error_code"], "INVALID_HOURLY_PAY");
+    assert!(error["message"]
+        .as_str()
+        .unwrap()
+        .contains("lines[1].weeks exceeds"));
 }
 
 #[test]

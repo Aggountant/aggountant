@@ -1,6 +1,7 @@
 //! Read-only calculation of one Finnish TyEL cash wage. No employee store, payment or filing.
 
 use std::collections::BTreeMap;
+use std::fmt;
 use std::sync::OnceLock;
 
 use aggountant_model::{
@@ -8,7 +9,8 @@ use aggountant_model::{
 };
 use jiff::ToSpan;
 use rust_decimal::Decimal;
-use serde::{Deserialize, Serialize};
+use serde::de::{Error as _, SeqAccess, Visitor};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::bank_days::{is_finnish_bank_day, next_finnish_bank_day};
 use crate::payroll::{eur, pct_of, round_eur};
@@ -26,7 +28,8 @@ pub struct Input {
     pub age_at_payment: u8,
     pub employment: Employment,
     pub other_pay_cases: Vec<OtherPayCase>,
-    pub lines: Vec<Hours>,
+    #[serde(deserialize_with = "deserialize_lines")]
+    pub lines: Vec<PayInput>,
     pub tax_card: Option<TaxCard>,
     pub tyel_total_percent: Option<String>,
     pub accident_insurance_percent: Option<String>,
@@ -80,12 +83,117 @@ pub enum OtherPayCase {
     NonMonthlyTaxPeriod,
 }
 
+#[derive(Debug)]
+pub enum PayInput {
+    Hourly {
+        hours: String,
+        hourly_eur: String,
+        sunday: Option<Supplement>,
+    },
+    Weekly {
+        weeks: String,
+        weekly_eur: String,
+        partial_weeks: Vec<PartialWeek>,
+    },
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Hours {
+pub struct PartialWeek {
     pub hours: String,
-    pub hourly_eur: String,
-    pub sunday: Option<Supplement>,
+    pub agreed_hours: String,
+}
+
+// Read one strict record rather than trying both variants: untagged enum
+// deserialization would discard the actionable field error from each attempt.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LineFields {
+    #[serde(default, deserialize_with = "present")]
+    hours: Option<String>,
+    #[serde(default, deserialize_with = "present")]
+    hourly_eur: Option<String>,
+    #[serde(default, deserialize_with = "present")]
+    sunday: Option<Option<Supplement>>,
+    #[serde(default, deserialize_with = "present")]
+    weeks: Option<String>,
+    #[serde(default, deserialize_with = "present")]
+    weekly_eur: Option<String>,
+    #[serde(default, deserialize_with = "present")]
+    partial_weeks: Option<Vec<PartialWeek>>,
+}
+
+// A supplied field is evidence of a pay basis even when its value is null.
+// This also retains the existing acceptance of `sunday: null` on hourly lines.
+fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<Option<T>, D::Error> {
+    T::deserialize(d).map(Some)
+}
+
+impl LineFields {
+    fn into_line(self) -> Result<PayInput, &'static str> {
+        let Self {
+            hours,
+            hourly_eur,
+            sunday,
+            weeks,
+            weekly_eur,
+            partial_weeks,
+        } = self;
+        if weeks.is_some() || weekly_eur.is_some() || partial_weeks.is_some() {
+            if sunday.is_some() {
+                return Err("sunday is not supported on a weekly line; handle the premium separately using an agreed hourly basis");
+            }
+            if hours.is_some() || hourly_eur.is_some() {
+                return Err("top-level hours and hourly_eur belong to hourly lines; use a separate hourly line or put partial-week hours inside partial_weeks");
+            }
+            Ok(PayInput::Weekly {
+                weeks: weeks.ok_or(
+                    "supply weeks as a whole-number string; use \"0\" for partial weeks only",
+                )?,
+                weekly_eur: weekly_eur.ok_or("supply the agreed weekly_eur as a decimal string")?,
+                partial_weeks: partial_weeks.unwrap_or_default(),
+            })
+        } else {
+            Ok(PayInput::Hourly {
+                hours: hours.ok_or("supply hours as a decimal string on an hourly line")?,
+                hourly_eur: hourly_eur.ok_or("supply the agreed hourly_eur as a decimal string")?,
+                sunday: sunday.flatten(),
+            })
+        }
+    }
+}
+
+fn deserialize_lines<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<PayInput>, D::Error> {
+    struct Lines;
+
+    impl<'de> Visitor<'de> for Lines {
+        type Value = Vec<PayInput>;
+
+        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str("an array of hourly or weekly pay lines")
+        }
+
+        fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+            let mut lines = Vec::new();
+            loop {
+                let i = lines.len();
+                let bad = |error| {
+                    A::Error::custom(format_args!(
+                        "lines[{i}]: {error}; see payroll compute --help for the accepted fields"
+                    ))
+                };
+                let Some(fields) = seq
+                    .next_element::<LineFields>()
+                    .map_err(|e| bad(e.to_string()))?
+                else {
+                    return Ok(lines);
+                };
+                lines.push(fields.into_line().map_err(|e| bad(e.to_owned()))?);
+            }
+        }
+    }
+
+    d.deserialize_seq(Lines)
 }
 
 #[derive(Debug, Deserialize)]
@@ -205,10 +313,28 @@ fn rate_table() -> &'static RateTable {
 pub struct PayLine {
     pub income_type: u16,
     pub name: &'static str,
-    pub hours: String,
-    pub hourly_eur: String,
-    pub supplement_percent: Option<String>,
+    #[serde(flatten)]
+    pub basis: PayBasis,
     pub amount: Money,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(untagged)] // serialization only; retain the hourly line's existing fields
+pub enum PayBasis {
+    Hourly {
+        hours: String,
+        hourly_eur: String,
+        supplement_percent: Option<String>,
+    },
+    WholeWeeks {
+        weeks: String,
+        weekly_eur: String,
+    },
+    PartialWeek {
+        hours: String,
+        agreed_hours: String,
+        weekly_eur: String,
+    },
 }
 
 #[derive(Debug, Serialize)]
@@ -331,22 +457,61 @@ fn money(n: Decimal) -> Money {
     Money::new(round_eur(n), eur())
 }
 
-fn pay_lines(lines: &[Hours]) -> Result<Vec<PayLine>, DomainError> {
+fn time_rate_pay(basis: PayBasis, amount: Money) -> PayLine {
+    PayLine {
+        income_type: 201,
+        name: "Time-rate pay",
+        basis,
+        amount,
+    }
+}
+
+fn pay_lines(lines: &[PayInput], month_days: usize) -> Result<Vec<PayLine>, DomainError> {
     if lines.is_empty() || lines.len() > 200 {
         return Err(refuse(
             "INVALID_HOURLY_PAY",
-            "supply 1–200 hourly pay lines",
+            "supply 1–200 hourly or weekly pay lines",
         ));
     }
     let mut result = Vec::new();
+    let mut whole_weeks = 0;
+    let mut week_slots = 0;
     for (i, line) in lines.iter().enumerate() {
-        let hours = number(&format!("lines[{i}].hours"), &line.hours, 4, 744)?;
-        let per_hour = number(
-            &format!("lines[{i}].hourly_eur"),
-            &line.hourly_eur,
-            2,
-            100_000,
-        )?;
+        let path = format!("lines[{i}]");
+        let (hours_text, hourly_eur, sunday) = match line {
+            PayInput::Hourly {
+                hours,
+                hourly_eur,
+                sunday,
+            } => (hours, hourly_eur, sunday),
+            PayInput::Weekly {
+                weeks,
+                weekly_eur,
+                partial_weeks,
+            } => {
+                let bad = |message| refuse("INVALID_HOURLY_PAY", format!("{path}.{message}"));
+                let count = if weeks.bytes().all(|b| b.is_ascii_digit()) {
+                    weeks.parse::<usize>().ok()
+                } else {
+                    None
+                }.ok_or_else(|| bad("weeks must be a whole-number string; put fractions in partial_weeks as worked and agreed hours"))?;
+                if count > month_days / 7 - whole_weeks {
+                    return Err(bad("weeks exceeds the whole weeks that fit one earnings month across all lines; include only weeks earned in this month"));
+                }
+                whole_weeks += count;
+                // A month can touch weeks at both ends. Bound the total without
+                // choosing a workweek start or inferring the caller's schedule.
+                let max_slots = (month_days + 6).div_ceil(7);
+                if count + partial_weeks.len() > max_slots - week_slots {
+                    return Err(bad("weeks and partial_weeks together exceed the week slots in one earnings month across all lines; include only this month's weeks, once each"));
+                }
+                week_slots += count + partial_weeks.len();
+                weekly_lines(&mut result, &path, count, weeks, weekly_eur, partial_weeks)?;
+                continue;
+            }
+        };
+        let hours = number(&format!("{path}.hours"), hours_text, 4, 744)?;
+        let per_hour = number(&format!("{path}.hourly_eur"), hourly_eur, 2, 100_000)?;
         let amount = money(hours * per_hour);
         if amount.amount() <= Decimal::ZERO {
             return Err(refuse(
@@ -354,15 +519,15 @@ fn pay_lines(lines: &[Hours]) -> Result<Vec<PayLine>, DomainError> {
                 format!("lines[{i}] must produce positive base pay"),
             ));
         }
-        result.push(PayLine {
-            income_type: 201,
-            name: "Time-rate pay",
-            hours: line.hours.clone(),
-            hourly_eur: line.hourly_eur.clone(),
-            supplement_percent: None,
+        result.push(time_rate_pay(
+            PayBasis::Hourly {
+                hours: hours_text.clone(),
+                hourly_eur: hourly_eur.clone(),
+                supplement_percent: None,
+            },
             amount,
-        });
-        if let Some(s) = &line.sunday {
+        ));
+        if let Some(s) = sunday {
             let supplement_hours = number(&format!("lines[{i}].sunday.hours"), &s.hours, 4, 744)?;
             let percent = number(&format!("lines[{i}].sunday.percent"), &s.percent, 4, 1000)?;
             let amount = money(pct_of(supplement_hours * per_hour, percent));
@@ -372,14 +537,79 @@ fn pay_lines(lines: &[Hours]) -> Result<Vec<PayLine>, DomainError> {
             result.push(PayLine {
                 income_type: 221,
                 name: "Sunday work compensation",
-                hours: s.hours.clone(),
-                hourly_eur: line.hourly_eur.clone(),
-                supplement_percent: Some(s.percent.clone()),
+                basis: PayBasis::Hourly {
+                    hours: s.hours.clone(),
+                    hourly_eur: hourly_eur.clone(),
+                    supplement_percent: Some(s.percent.clone()),
+                },
                 amount,
             });
         }
     }
     Ok(result)
+}
+
+fn weekly_lines(
+    result: &mut Vec<PayLine>,
+    path: &str,
+    count: usize,
+    weeks: &str,
+    weekly_eur: &str,
+    partial_weeks: &[PartialWeek],
+) -> Result<(), DomainError> {
+    let invalid = |field, action| refuse("INVALID_HOURLY_PAY", format!("{field}: {action}"));
+    let rate_field = format!("{path}.weekly_eur");
+    let rate = number(&rate_field, weekly_eur, 2, 1_000_000_000)?;
+    if rate.is_zero() {
+        return Err(invalid(
+            rate_field,
+            "supply a positive weekly wage, or omit the unpaid line",
+        ));
+    }
+    if count == 0 && partial_weeks.is_empty() {
+        return Err(invalid(
+            format!("{path}.weeks and {path}.partial_weeks"),
+            "supply at least one whole or partial week, or omit the unpaid line",
+        ));
+    }
+    if count > 0 {
+        result.push(time_rate_pay(
+            PayBasis::WholeWeeks {
+                weeks: weeks.into(),
+                weekly_eur: weekly_eur.into(),
+            },
+            money(Decimal::from(count) * rate),
+        ));
+    }
+    for (j, partial) in partial_weeks.iter().enumerate() {
+        let field = format!("{path}.partial_weeks[{j}]");
+        let agreed_field = format!("{field}.agreed_hours");
+        let hours_field = format!("{field}.hours");
+        let agreed = number(&agreed_field, &partial.agreed_hours, 4, 168)?;
+        if agreed.is_zero() {
+            return Err(invalid(
+                agreed_field,
+                "supply the positive agreed hours for this week",
+            ));
+        }
+        let hours = number(&hours_field, &partial.hours, 4, 168)?;
+        if hours >= agreed {
+            return Err(invalid(hours_field, "must be less than agreed_hours; state a completed week in weeks and handle any overtime separately"));
+        }
+        let amount = money(rate * hours / agreed);
+        if amount.amount().is_zero() {
+            return Err(invalid(hours_field, "produces zero pay at the agreed rate; check worked hours and rate or omit this unpaid partial week"));
+        }
+        result.push(time_rate_pay(
+            PayBasis::PartialWeek {
+                hours: partial.hours.clone(),
+                agreed_hours: partial.agreed_hours.clone(),
+                weekly_eur: weekly_eur.into(),
+            },
+            amount,
+        ));
+    }
+    Ok(())
 }
 
 fn withholding(input: &Input, gross: Decimal, table: &RateTable) -> Result<Deduction, DomainError> {
@@ -581,7 +811,8 @@ pub fn compute<'a>(
     {
         return Err(refuse("PAYROLL_FISCAL_YEARS_UNSUPPORTED", "earnings must be within one fiscal year and payment must be in that or the following fiscal year"));
     }
-    let lines = pay_lines(&input.lines)?;
+    let month_days = input.earnings_end.inner().days_in_month() as usize;
+    let lines = pay_lines(&input.lines, month_days)?;
     let gross: Decimal = lines.iter().map(|l| l.amount.amount()).sum();
     // Deliberate slice floor: do not infer coverage near the TyEL earnings minimum or the withholding exception for small payments.
     if gross < Decimal::from(100) {

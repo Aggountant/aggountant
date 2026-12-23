@@ -1,17 +1,23 @@
 ---
 name: tuntipalkka
 description: >-
-  Laske Suomessa TyEL-vakuutetun työntekijän tuntipalkka ja tarkista sen
+  Laske Suomessa TyEL-vakuutetun työntekijän tunti- tai viikkopalkka ja tarkista sen
   tositteet, kun käyttäjä pyytää rahapalkan laskemista tai kirjaamista.
   Ei matka- tai kulukorvauksiin eikä yrityksille, jotka eivät maksa palkkaa.
 cli_version: "0.3.0"
 schema_version: 1
 ---
 
-# Tuntipalkka
+# Tunti- ja viikkopalkka
 
 Lue ensin [SOUL.md](../aggountant-init/SOUL.md). Avaa `aggountant payroll compute --help`
 ennen laskemista. Komento ei kirjaa, maksa tai ilmoita palkkaa.
+
+Käytä viikkoriviä, jos palkka on sovittu viikolta. Katso mallirivi komennon
+`--help`-ohjeesta. Varmista kunkin vajaan viikon sovitut tunnit käyttäjältä tai
+sopimuksesta; ohjelma ei päätä niitä. Älä johda viikkopalkasta tuntihintaa:
+pyöristys voi muuttaa maksettavaa summaa. Selvitä viikkopalkan mahdolliset
+sunnuntai- ja pyhätyökorotukset sekä ylityö erikseen sovitulla perusteella.
 
 Varmista maksuvuoden verokortti ja saman maksajan siihen jo laskema kertymä.
 Muutosverokortin kertymä ei ole sama kuin palkkalaskelman maksuvuoden kertymä.
