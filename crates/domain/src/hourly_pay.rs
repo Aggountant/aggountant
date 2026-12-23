@@ -474,8 +474,10 @@ fn pay_lines(lines: &[PayInput], month_days: usize) -> Result<Vec<PayLine>, Doma
         ));
     }
     let mut result = Vec::new();
-    let mut whole_weeks = 0;
-    let mut week_slots = 0;
+    // A month may start on the last day of a workweek. Bound the total
+    // without choosing its start day. A completed workweek can have all
+    // its agreed hours in this month without all seven calendar days.
+    let mut remaining_weeks = (month_days + 6).div_ceil(7);
     for (i, line) in lines.iter().enumerate() {
         let path = format!("lines[{i}]");
         let (hours_text, hourly_eur, sunday) = match line {
@@ -495,17 +497,10 @@ fn pay_lines(lines: &[PayInput], month_days: usize) -> Result<Vec<PayLine>, Doma
                 } else {
                     None
                 }.ok_or_else(|| bad("weeks must be a whole-number string; put fractions in partial_weeks as worked and agreed hours"))?;
-                if count > month_days / 7 - whole_weeks {
-                    return Err(bad("weeks exceeds the whole weeks that fit one earnings month across all lines; include only weeks earned in this month"));
-                }
-                whole_weeks += count;
-                // A month can touch weeks at both ends. Bound the total without
-                // choosing a workweek start or inferring the caller's schedule.
-                let max_slots = (month_days + 6).div_ceil(7);
-                if count + partial_weeks.len() > max_slots - week_slots {
+                if count > remaining_weeks || partial_weeks.len() > remaining_weeks - count {
                     return Err(bad("weeks and partial_weeks together exceed the week slots in one earnings month across all lines; include only this month's weeks, once each"));
                 }
-                week_slots += count + partial_weeks.len();
+                remaining_weeks -= count + partial_weeks.len();
                 weekly_lines(&mut result, &path, count, weeks, weekly_eur, partial_weeks)?;
                 continue;
             }
