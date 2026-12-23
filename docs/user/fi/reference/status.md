@@ -154,7 +154,7 @@ käännetään lähdekoodista Rust-työkaluilla. Windowsia ei ole testattu. Ohje
 
 ## Palkat
 
-[Laske tuntipalkka](../tasks/compute-hourly-pay.md) näyttää yhden tuetun
+[Laske tunti- tai viikkopalkka](../tasks/compute-hourly-pay.md) näyttää yhden tuetun
 rahapalkan laskelman ja ehdottaa tositteita. Aggountant ei maksa eikä ilmoita
 rahapalkkoja. Vanha `run-payroll` ei laske uusia palkkoja eikä jatka
 hyväksyttyä ajoa. Hyväksyntää odottavan ajon voi hylätä ilman ilmoitusyhteyttä.

@@ -1,4 +1,4 @@
-# Laske tuntipalkka
+# Laske tunti- tai viikkopalkka
 
 `payroll compute` laskee yhden Suomessa TyEL-vakuutetun työntekijän
 rahapalkan. Komento ei tallenna laskelmaa eikä sinetöi tositteita, maksa
@@ -6,8 +6,9 @@ palkkaa tai lähetä ilmoituksia Tulorekisteriin.
 
 ## Ennen kuin aloitat
 
-- Varmista tunnit, tuntihinta, mahdollinen sunnuntai- tai pyhätyökorotus ja
-  sopimuksen mukainen palkkapäivä. Komento ei ratkaise, mikä korotus kuuluu maksaa.
+- Varmista sovittu palkka ja sopimuksen mukainen palkkapäivä. Varmista
+  tuntipalkasta myös tunnit, tuntihinta ja mahdollinen sunnuntai- tai
+  pyhätyökorotus. Komento ei ratkaise, mikä korotus kuuluu maksaa.
 - Hanki maksuvuoden verokortti ja saman maksajan siihen jo laskema kertymä.
   Jos korttia ei ole, varmista, ettei edellisen vuoden prosenttia pidä käyttää,
   ennen kuin valitset kortittomuuden (60 %).
@@ -16,6 +17,32 @@ palkkaa tai lähetä ilmoituksia Tulorekisteriin.
   työnantajan työttömyysvakuutusmaksun alainen vuotuinen palkkasumma ja tarkista,
   saavuttavatko työntekijän vuositulot päivärahamaksun tulorajan.
   Päivärahamaksua ei vähennetä nettopalkasta uudelleen.
+
+## Kun palkka on sovittu viikolta
+
+Käytä viikkoriviä, kun palkka on sovittu viikolta, vaikka se maksettaisiin
+kerran kuussa. Älä muunna viikkopalkkaa tuntipalkaksi. Anna täysien viikkojen
+määrä kentässä `weeks` ja viikkopalkka kentässä `weekly_eur`. Anna jokaiselle
+vajaalle viikolle tehdyt tunnit ja **juuri sille viikolle** sovitut tunnit.
+Ohjelma ei päätä sovittuja tunteja. Esimerkiksi Esimerkki Oy voi korvata
+komennon ohjeen esimerkin `lines`-kentän tällä:
+
+```json
+[{"weeks":"3","weekly_eur":"500.00","partial_weeks":[{"hours":"10","agreed_hours":"37.5"}]}]
+```
+
+Aseta `earnings_start` ja `earnings_end` kattamaan työ, josta palkka maksetaan.
+Ilmoita vain yhden ansaintakuukauden viikot. Viikko on täysi, jos kaikki sen
+sovitut tunnit on tehty kuukauden aikana, vaikka vapaapäivä osuisi toiseen
+kuukauteen. Jos täysiä viikkoja ei ole, anna `"weeks":"0"`. Jos vajaita
+viikkoja ei ole, jätä `partial_weeks` pois. Jos maksat saman viikon kahdessa
+kuussa, vertaa osien summaa sovittuun viikkopalkkaan ennen maksua. Eri
+kuukausina pyöristettyjen osien summa voi erota viikkopalkasta sentillä.
+Tuloksessa näkyvät 1 500,00 € kolmelta täydeltä viikolta ja 133,33 € vajaalta
+viikolta sovittuine hintoineen ja tunteineen, tulolajilla 201. Voit laskea
+samassa erässä myös tuntipalkkaa omilla riveillään. Viikkorivi ei laske
+sunnuntai- tai pyhätyökorotuksia eikä ylityötä. Jos niitä pitää maksaa,
+laske ne palkanlaskennassa sovitulla perusteella.
 
 ## Laske, tarkista ja hoida maksut ja ilmoitukset
 
