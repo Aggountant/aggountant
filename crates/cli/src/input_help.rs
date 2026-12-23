@@ -451,14 +451,16 @@ pub(crate) const PAYROLL_COMPUTE: &str = concat!(
   Give weeks as a whole-number string ("0" for partial weeks only). Omit
   partial_weeks for whole weeks only. Give each partial week's own agreed hours
   and worked hours (positive and less than agreed hours). The program does not
-  decide agreed hours. Include only weeks earned in the one earnings month.
+  decide agreed hours. Count a week as whole if all its agreed hours were
+  worked in this earnings month. Include only the weeks earned in that month.
   Weekly lines do not calculate Sunday/holiday premiums or overtime. A wage
   may contain both kinds on separate lines.
 
   Viikkopalkka: käytä yllä olevaa viikkoriviä, kun palkka on sovittu viikolta.
   Anna täydet viikot kentässä weeks ("0", jos on vain vajaita viikkoja). Anna
   kullekin vajaalle viikolle tehdyt tunnit (hours) ja sen viikon sovitut tunnit
-  (agreed_hours). Ohjelma ei päätä sovittuja tunteja. Jätä partial_weeks pois,
+  (agreed_hours). Ohjelma ei päätä sovittuja tunteja. Viikko on täysi, jos kaikki
+  sovitut tunnit on tehty samassa ansaintakuussa. Jätä partial_weeks pois,
   jos viikot ovat täysiä. Ilmoita vain yhden ansaintakuukauden viikot. Tunti-
   ja viikkopalkkaa voi yhdistää eri riveillä. Viikkorivi ei laske sunnuntai-
   tai pyhätyökorotuksia eikä ylityötä.

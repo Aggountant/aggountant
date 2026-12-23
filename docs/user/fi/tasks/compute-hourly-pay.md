@@ -32,8 +32,12 @@ komennon ohjeen esimerkin `lines`-kentän tällä:
 ```
 
 Aseta `earnings_start` ja `earnings_end` kattamaan työ, josta palkka maksetaan.
-Ilmoita vain yhden ansaintakuukauden viikot. Jos täysiä viikkoja ei ole, anna
-`"weeks":"0"`. Jos vajaita viikkoja ei ole, jätä `partial_weeks` pois.
+Ilmoita vain yhden ansaintakuukauden viikot. Viikko on täysi, jos kaikki sen
+sovitut tunnit on tehty kuukauden aikana, vaikka vapaapäivä osuisi toiseen
+kuukauteen. Jos täysiä viikkoja ei ole, anna `"weeks":"0"`. Jos vajaita
+viikkoja ei ole, jätä `partial_weeks` pois. Jos maksat saman viikon kahdessa
+kuussa, vertaa osien summaa sovittuun viikkopalkkaan ennen maksua. Eri
+kuukausina pyöristettyjen osien summa voi erota viikkopalkasta sentillä.
 Tuloksessa näkyvät 1 500,00 € kolmelta täydeltä viikolta ja 133,33 € vajaalta
 viikolta sovittuine hintoineen ja tunteineen, tulolajilla 201. Voit laskea
 samassa erässä myös tuntipalkkaa omilla riveillään. Viikkorivi ei laske

@@ -326,6 +326,13 @@ fn whole_or_partial_weeks_and_mixed_pay_use_the_agreed_basis() {
             vec!["2000.00"],
             "2000.00",
         ),
+        // December 2026 has five Tue–Thu stretches for an employee who
+        // works those three days each week. The two boundary weeks count.
+        (
+            json!([{"weeks":"5","weekly_eur":"500.00"}]),
+            vec!["2500.00"],
+            "2500.00",
+        ),
         // 4.03 × 1.5 / 3 = 2.015; 4.03 × 2 / 8 = 1.0075. Round separately.
         (
             json!([hourly, {"weeks":"0","weekly_eur":"4.03","partial_weeks":[{"hours":"1.5","agreed_hours":"3"},{"hours":"2","agreed_hours":"8"}]}]),
@@ -415,10 +422,10 @@ fn invalid_weekly_lines_refuse_without_figures_and_name_the_remedy() {
             "supply at least one whole or partial week",
         ),
         (
-            json!({"weeks":"5","weekly_eur":"500"}),
+            json!({"weeks":"7","weekly_eur":"500"}),
             "INVALID_HOURLY_PAY",
             "weeks",
-            "include only weeks earned in this month",
+            "only this month's weeks, once each",
         ),
         (
             json!({"weeks":"4","weekly_eur":"500","partial_weeks":vec![json!({"hours":"10","agreed_hours":"37.5"}); 3]}),
@@ -448,13 +455,20 @@ fn invalid_weekly_lines_refuse_without_figures_and_name_the_remedy() {
             "{message}"
         );
     }
-    input["lines"] = json!([{"weeks":"3","weekly_eur":"500"}, {"weeks":"2","weekly_eur":"501"}]);
+    input["lines"] = json!([{"weeks":"3","weekly_eur":"500"}, {"weeks":"3","weekly_eur":"501"}]);
+    // Six slots can fit a long month but not a 28-day February. The limit
+    // is shared between rates/lines rather than applied to each in isolation.
+    let out = ok(run(home, &["payroll", "compute"], &input.to_string(), true));
+    assert_eq!(out["calculation"]["gross"]["amount"], "3003.00");
+    input["earnings_start"] = json!("2027-02-01");
+    input["earnings_end"] = json!("2027-02-28");
+    input["payment_date"] = json!("2027-03-08");
     let error = refuse(run(home, &["payroll", "compute"], &input.to_string(), true));
     assert_eq!(error["error_code"], "INVALID_HOURLY_PAY");
     assert!(error["message"]
         .as_str()
         .unwrap()
-        .contains("lines[1].weeks exceeds"));
+        .contains("lines[1].weeks and partial_weeks together exceed"));
 }
 
 #[test]
