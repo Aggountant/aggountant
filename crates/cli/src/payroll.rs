@@ -10,8 +10,8 @@ use crate::{read_stdin_json, CliError};
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum PayrollCmd {
-    /// Calculate a Finnish TyEL employee's hourly cash wage from JSON on stdin.
-    #[command(after_help = crate::input_help::HOURLY_PAY)]
+    /// Calculate a Finnish TyEL employee's hourly or weekly cash wage from JSON on stdin.
+    #[command(after_help = crate::input_help::PAYROLL_COMPUTE)]
     Compute,
 }
 
@@ -121,8 +121,16 @@ pub(crate) fn human_line(value: &Value) -> String {
     let text = |key: &str| v[key].as_str().unwrap_or("?");
     let amount = |key| v[key]["amount"].as_str().unwrap_or("?");
     let estimate = |key| v[key]["amount"]["amount"].as_str().unwrap_or("unknown");
+    let heading = if v["pay_lines"]
+        .as_array()
+        .is_some_and(|lines| lines.iter().any(|line| line.get("weekly_eur").is_some()))
+    {
+        "Wage"
+    } else {
+        "Hourly wage"
+    };
     let mut out = format!(
-        "Hourly wage for {} ({}), earned {} to {}\nGross €{}; deduct withholding €{}, TyEL €{}, unemployment insurance €{}.\nEmployer health insurance €{}; estimates: employer TyEL €{}, employer unemployment €{}, accident insurance {}.\n\nPay the employee €{} on {} and give them a payslip.\nFile the earnings payment report by {} and the employer's separate report for {} by {}.\nPay OmaVero €{} by {} for the monthly tax period. Confirm the amount and reference in OmaVero.\nPay TyEL (estimate €{}) and unemployment insurance (estimate €{}) and any accident insurance per the insurers' invoices.\n",
+        "{heading} for {} ({}), earned {} to {}\nGross €{}; deduct withholding €{}, TyEL €{}, unemployment insurance €{}.\nEmployer health insurance €{}; estimates: employer TyEL €{}, employer unemployment €{}, accident insurance {}.\n\nPay the employee €{} on {} and give them a payslip.\nFile the earnings payment report by {} and the employer's separate report for {} by {}.\nPay OmaVero €{} by {} for the monthly tax period. Confirm the amount and reference in OmaVero.\nPay TyEL (estimate €{}) and unemployment insurance (estimate €{}) and any accident insurance per the insurers' invoices.\n",
         text("employee_label"), text("pay_reference"), text("earnings_start"), text("earnings_end"),
         amount("gross"), v["withholding"]["amount"]["amount"].as_str().unwrap_or("?"),
         amount("employee_tyel"), amount("employee_unemployment"), amount("employer_health"),
