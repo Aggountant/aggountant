@@ -32,8 +32,12 @@ the help example with:
 ```
 
 Set `earnings_start` and `earnings_end` to cover the work being paid. Include
-only weeks earned in that one month. Use `"weeks":"0"` if there are no whole
-weeks, and omit `partial_weeks` if there are no partial weeks. The output shows
+only weeks earned in that one month. Count a week as whole if all its agreed
+hours were worked in the month, even if a day off fell in another month. Use
+`"weeks":"0"` if there are no whole weeks, and omit `partial_weeks` if there are
+no partial weeks. If you pay a week in two months, compare the two shares with
+the agreed weekly wage before paying: rounding each share can leave a one-cent
+difference. The output shows
 €1,500.00 for the three whole weeks and €133.33 for the partial week, with the
 agreed rate and hours, under income type 201. Hourly lines may be included in
 the same calculation but must be separate. Weekly lines do not calculate
