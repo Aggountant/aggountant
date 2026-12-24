@@ -34,7 +34,12 @@ and local-development double, never a production path.
 - **The CLI makes no domain decisions.** It is one thin primitive per command
   with `--json`, structured stdin input instead of long flag lists, no
   interactive prompts, and `error_code` / `error_kind` / `message` on every
-  failure so a skill can branch on the code (`/ai-first-cli-canon`).
+  failure so a skill can branch on the code (`/ai-first-cli-canon`). The
+  employee form and reveal are exceptions: require both terminal streams
+  and use the alternate screen to keep raw HETU and IBAN out of ordinary
+  command output and agent conversations by accident. Drafts have neither
+  field. This is not a boundary against a program running as the same user;
+  the register is not encrypted.
 - **Skills compose, the program enforces.** A skill must not keep its own copy
   of a calculation, validation or state machine. Skills are built on one shared
   bookkeeping-assistant role (`skills/aggountant-init/SOUL.md`) plus a short task

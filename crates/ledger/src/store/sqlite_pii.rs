@@ -31,7 +31,9 @@ use rust_decimal::Decimal;
 
 use aggountant_model::{Currency, Money};
 
-use aggountant_domain::workplace::{ClaimantFact, FactChange, FactEntry, NewFact, Place};
+use aggountant_domain::workplace::{
+    prepare_fact, ClaimantFact, FactChange, FactEntry, FactKind, NewFact, Place,
+};
 use aggountant_model::{Hash, Instant};
 use rusqlite::types::Value as SqlValue;
 
@@ -137,13 +139,17 @@ pub(crate) struct SqlitePiiStore {
 }
 
 impl SqlitePiiStore {
-    /// Open (creating if absent) the encrypted PII store. Unlike the fiscal DB, this
-    /// is created lazily on first `open` of a home — employees are added after
-    /// `init`, via `employee add`.
+    /// Open (creating if absent) the separate, unencrypted PII store.
     pub(crate) fn open(path: &Path) -> Result<Self, LedgerError> {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).map_err(|e| LedgerError::Store(e.to_string()))?;
         }
+        #[cfg(unix)]
+        restrict_permissions(path).map_err(|e| {
+            LedgerError::Store(format!(
+                "could not set owner-only permissions (0600) on the employee register: {e}; use a local filesystem that supports Unix modes and check file ownership"
+            ))
+        })?;
         let mut conn = Connection::open(path)?;
         // Install the busy handler FIRST, before any lock-contending pragma (WAL
         // setup can contend), so concurrent opens wait rather than fail with an
@@ -175,21 +181,115 @@ impl SqlitePiiStore {
 
     fn decode(&self, sealed: &[u8]) -> Result<EmployeeState, LedgerError> {
         let plaintext = self.cipher.open(sealed);
-        serde_json::from_slice(&plaintext)
-            .map_err(|e| LedgerError::Store(format!("employee decode (PII store corrupt): {e}")))
+        serde_json::from_slice(&plaintext).map_err(|_| {
+            LedgerError::Store(
+                "cannot read employee record (unsupported format or damaged data)".into(),
+            )
+        })
     }
+
+    pub(crate) fn save_employee_edit(
+        &self,
+        state: &EmployeeState,
+        facts: &[NewFact],
+        now: Instant,
+    ) -> Result<(), LedgerError> {
+        let sealed = self.encode(state)?;
+        let mut conn = self.conn.lock().expect("pii store mutex");
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        write_employee(&tx, &state.employee_id, &sealed)?;
+        for fact in facts {
+            let rows = read_claimant_rows(&tx, &state.employee_id)?;
+            let entry = fact
+                .change
+                .entry()
+                .filter(|e| matches!(e.body.kind(), FactKind::Relationship | FactKind::PartOwner));
+            if fact.employee_id != state.employee_id
+                || fact.supersedes.is_some()
+                || entry.is_none_or(|entry| {
+                    rows.facts.iter().any(|old| {
+                        old.change
+                            .entry()
+                            .is_some_and(|e| e.body.kind() == entry.body.kind())
+                    })
+                })
+            {
+                return Err(LedgerError::CasConflict(
+                    "employee edit writes first claimant facts only; use `claimant` for later changes".into(),
+                ));
+            }
+            let change = prepare_fact(fact, &rows.places, &rows.facts, now)?;
+            insert_fact(&tx, fact, change, now, &rows)?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+}
+
+#[cfg(unix)]
+fn restrict_permissions(path: &Path) -> std::io::Result<()> {
+    use std::{
+        fs, io,
+        os::unix::fs::{OpenOptionsExt, PermissionsExt},
+    };
+
+    // Set the mode before SQLite can write any data. SQLite uses the main
+    // file's permissions for new WAL/SHM files; tighten old sidecars too.
+    // Do not open and close a second descriptor on an existing DB: POSIX
+    // would release any SQLite record locks this process holds on the inode.
+    match fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)
+    {
+        Ok(_) => (),
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => (),
+        Err(e) => return Err(e),
+    }
+    let private = |p: &Path| {
+        let is_private = || fs::metadata(p).map(|m| m.permissions().mode() & 0o777 == 0o600);
+        if !is_private()? {
+            fs::set_permissions(p, fs::Permissions::from_mode(0o600))?;
+            if !is_private()? {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "file mode did not change",
+                ));
+            }
+        }
+        Ok(())
+    };
+    private(path)?;
+    for suffix in ["-wal", "-shm", "-journal"] {
+        let mut sidecar = path.as_os_str().to_os_string();
+        sidecar.push(suffix);
+        match private(Path::new(&sidecar)) {
+            Ok(()) => (),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => (),
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(())
+}
+
+fn write_employee(conn: &Connection, id: &str, sealed: &[u8]) -> Result<(), LedgerError> {
+    conn.execute(
+        "INSERT INTO employee(employee_id, sealed) VALUES(?1, ?2)
+         ON CONFLICT(employee_id) DO UPDATE SET sealed = excluded.sealed",
+        params![id, sealed],
+    )?;
+    Ok(())
 }
 
 impl EmployeeStore for SqlitePiiStore {
     fn upsert(&self, state: &EmployeeState) -> Result<(), LedgerError> {
         let sealed = self.encode(state)?;
-        let conn = self.conn.lock().expect("pii store mutex");
-        conn.execute(
-            "INSERT INTO employee(employee_id, sealed) VALUES(?1, ?2)
-             ON CONFLICT(employee_id) DO UPDATE SET sealed = excluded.sealed",
-            params![state.employee_id, sealed],
-        )?;
-        Ok(())
+        write_employee(
+            &self.conn.lock().expect("pii store mutex"),
+            &state.employee_id,
+            &sealed,
+        )
     }
 
     fn get(&self, employee_id: &str) -> Result<Option<EmployeeState>, LedgerError> {
@@ -347,7 +447,7 @@ fn read_claimant_rows(conn: &Connection, employee_id: &str) -> Result<ClaimantRo
     if !employee_exists(conn, employee_id)? {
         return Err(LedgerError::EmployeeNotFound(format!(
             "no person {employee_id} in the personal-data register; add them with \
-             `employee add` first"
+             `employee edit` first"
         )));
     }
     let mut stmt = conn.prepare(
@@ -512,55 +612,65 @@ impl ClaimantStore for SqlitePiiStore {
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let rows = read_claimant_rows(&tx, &fact.employee_id)?;
         let change = prepare(&rows)?;
-        let (action, entry, kind) = match &change {
-            FactChange::Assert(entry) => (
-                "assert",
-                Some(serde_json::to_string(entry).map_err(|e| corrupt("entry", e))?),
-                entry.body.kind(),
-            ),
-            // A retraction has its target's kind; validation found the target.
-            FactChange::Retract => {
-                let target = fact.supersedes.as_ref().map(|s| s.fact_id);
-                let kind = rows
-                    .facts
-                    .iter()
-                    .find(|f| Some(f.fact_id) == target)
-                    .and_then(|f| f.change.entry())
-                    .map(|e| e.body.kind())
-                    .ok_or_else(|| corrupt("retraction target", "not an assertion"))?;
-                ("retract", None, kind)
-            }
-        };
-        tx.execute(
-            "INSERT INTO claimant_fact
+        let saved = insert_fact(&tx, fact, change, recorded_at, &rows)?;
+        tx.commit()?;
+        Ok(saved)
+    }
+}
+
+fn insert_fact(
+    conn: &Connection,
+    fact: &NewFact,
+    change: FactChange,
+    recorded_at: Instant,
+    rows: &ClaimantRows,
+) -> Result<ClaimantFact, LedgerError> {
+    let (action, entry, kind) = match &change {
+        FactChange::Assert(entry) => (
+            "assert",
+            Some(serde_json::to_string(entry).map_err(|e| corrupt("entry", e))?),
+            entry.body.kind(),
+        ),
+        // A retraction has its target's kind; validation found the target.
+        FactChange::Retract => {
+            let target = fact.supersedes.as_ref().map(|s| s.fact_id);
+            let kind = rows
+                .facts
+                .iter()
+                .find(|f| Some(f.fact_id) == target)
+                .and_then(|f| f.change.entry())
+                .map(|e| e.body.kind())
+                .ok_or_else(|| corrupt("retraction target", "not an assertion"))?;
+            ("retract", None, kind)
+        }
+    };
+    conn.execute(
+        "INSERT INTO claimant_fact
                  (employee_id, kind, action, entry, recorded_at, confirmed_by,
                   evidence_hash, supersedes, reason)
              VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-            params![
-                fact.employee_id,
-                kind.as_str(),
-                action,
-                entry,
-                recorded_at.to_string(),
-                fact.confirmed_by,
-                fact.evidence_hash.map(|h| h.to_hex()),
-                fact.supersedes.as_ref().map(|s| s.fact_id),
-                fact.supersedes.as_ref().map(|s| s.reason.as_str()),
-            ],
-        )?;
-        let fact_id = tx.last_insert_rowid();
-        tx.commit()?;
-        Ok(ClaimantFact {
-            fact_id,
-            employee_id: fact.employee_id.clone(),
-            change,
-            recorded_at,
-            confirmed_by: fact.confirmed_by.clone(),
-            evidence_hash: fact.evidence_hash,
-            supersedes: fact.supersedes.as_ref().map(|s| s.fact_id),
-            reason: fact.supersedes.as_ref().map(|s| s.reason.clone()),
-        })
-    }
+        params![
+            fact.employee_id,
+            kind.as_str(),
+            action,
+            entry,
+            recorded_at.to_string(),
+            fact.confirmed_by,
+            fact.evidence_hash.map(|h| h.to_hex()),
+            fact.supersedes.as_ref().map(|s| s.fact_id),
+            fact.supersedes.as_ref().map(|s| s.reason.as_str()),
+        ],
+    )?;
+    Ok(ClaimantFact {
+        fact_id: conn.last_insert_rowid(),
+        employee_id: fact.employee_id.clone(),
+        change,
+        recorded_at,
+        confirmed_by: fact.confirmed_by.clone(),
+        evidence_hash: fact.evidence_hash,
+        supersedes: fact.supersedes.as_ref().map(|s| s.fact_id),
+        reason: fact.supersedes.as_ref().map(|s| s.reason.clone()),
+    })
 }
 
 /// Sum one `(employee, tax_year)`'s earnings rows into a `Money`. The amounts are
@@ -620,11 +730,52 @@ mod tests {
             employee_id: id.into(),
             name: "Maija Meikäläinen".into(),
             hetu: "131052-308T".into(),
-            iban: "FI2112345600000785".into(),
-            tax_card: TaxCard {
+            iban: Some("FI2112345600000785".into()),
+            tax_card: Some(TaxCard {
                 withholding_pct: "20.00".into(),
-            },
+            }),
+            payment: None,
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn create_and_reopen_use_owner_only_permissions() {
+        use std::{fs, os::unix::fs::PermissionsExt};
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("pii.sqlite");
+        let files = [
+            path.clone(),
+            dir.path().join("pii.sqlite-wal"),
+            dir.path().join("pii.sqlite-shm"),
+        ];
+        let check = || {
+            for file in &files {
+                assert_eq!(
+                    fs::metadata(file).unwrap().permissions().mode() & 0o777,
+                    0o600
+                );
+            }
+        };
+        let store = SqlitePiiStore::open(&path).unwrap();
+        store
+            .upsert(&EmployeeState {
+                hetu: "070379-934E".into(),
+                iban: None,
+                ..sample("owner-only")
+            })
+            .unwrap();
+        check();
+        for file in &files {
+            fs::set_permissions(file, fs::Permissions::from_mode(0o644)).unwrap();
+        }
+        let reopened = SqlitePiiStore::open(&path).unwrap();
+        check();
+        assert_eq!(
+            reopened.get("owner-only").unwrap().unwrap().hetu,
+            "070379-934E"
+        );
     }
 
     #[test]
@@ -706,11 +857,11 @@ mod tests {
         // must persist the identity change yet leave the YTD untouched — the earnings
         // live in a separate table the identity upsert never rewrites.
         let mut corrected = sample("emp-1");
-        corrected.iban = "FI9080002627761478".into();
+        corrected.iban = Some("FI9080002627761478".into());
         store.upsert(&corrected).unwrap();
         assert_eq!(
-            store.get("emp-1").unwrap().unwrap().iban,
-            "FI9080002627761478"
+            store.get("emp-1").unwrap().unwrap().iban.as_deref(),
+            Some("FI9080002627761478")
         );
         assert_eq!(
             store.ytd_gross("emp-1", 2026).unwrap().amount_str(),

@@ -1,6 +1,5 @@
 use crate::common;
 
-use aggountant_domain::TaxCard;
 use aggountant_ledger::{EmployeeState, Ledger};
 use serde_json::{json, Value};
 use std::process::{Command, Stdio};
@@ -34,10 +33,9 @@ fn offline_preview_start_dryrun_approval_guard_and_manual_fallback() {
             employee_id: "emp-1".into(),
             name: "Fictional Employee".into(),
             hetu: "010101A123N".into(),
-            iban: "FI2112345600000785".into(),
-            tax_card: TaxCard {
-                withholding_pct: "0".into(),
-            },
+            iban: None,
+            tax_card: None,
+            payment: None,
         })
         .unwrap();
     let report=json!({"business_id":"1234567-1","source_reference":"fictional-expense","employee_id":"emp-1","payment_date":"2026-10-25","period_start":"2026-09-01","period_end":"2026-09-30","joint_owner":true,"contact_name":"Fictional Contact","contact_phone":"+358 40 1234567","lines":[{"income_type":"311","amount":"120.00","kilometers":200},{"income_type":"331","amount":"54.00","allowance_code":3}]}).to_string();
@@ -517,10 +515,9 @@ fn one_daily_allowance_with_several_per_diem_types_previews_as_one_line() {
             employee_id: "emp-1".into(),
             name: "Fictional Employee".into(),
             hetu: "010101A123N".into(),
-            iban: "FI2112345600000785".into(),
-            tax_card: TaxCard {
-                withholding_pct: "0".into(),
-            },
+            iban: None,
+            tax_card: None,
+            payment: None,
         })
         .unwrap();
     let report = |line: Value| {

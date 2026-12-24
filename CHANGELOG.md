@@ -11,6 +11,14 @@ While the version is 0.x, a minor version bump may contain breaking changes.
 
 ### Added
 
+- **Complete a payee in your own terminal.** `employee draft` holds only
+  non-secret details; `employee edit` collects the identity code and IBAN
+  in a fixed Finnish or English form and records the initial claimant facts.
+  Leaving without saving can keep valid draft changes, but never saves the
+  entered identity code or IBAN. Travel-only payees can leave the IBAN and
+  tax card blank; payroll refuses missing details. The terminal check reduces
+  accidental exposure in captured output or agent conversations. It does not
+  block programs running as you; the register is not encrypted.
 - **A bank import can rule out an account marked by a mistaken import.**
   An account counts as an imported bank account once the import has sealed
   a voucher with its bank leg on it, and that mark never clears, so a
@@ -238,6 +246,18 @@ While the version is 0.x, a minor version bump may contain breaking changes.
   before. No store migration.
 
 ### Changed
+
+- **Breaking: `employee show --json` masks the identity code and IBAN.**
+  Text output also masks them; explicit `--reveal` needs a terminal and
+  cannot be used with `--json`. `employee list` masks older ids that contain a
+  recognised identity code or IBAN; they are still selectable in `employee edit`.
+  `employee add` now requires a short name or identifier for new payees, just
+  like the form. It can still replace payees under existing ids.
+  Do not downgrade after saving with the form: older builds refuse every
+  form-saved record because it includes a payment declaration, even if an
+  IBAN and tax card are present. No database schema migration is required.
+  On Unix, opening the register requires owner-only permissions (0600) on its
+  files and sets them if needed; it does not encrypt them.
 
 - **`report statements --json` nests the report as an object.** Without
   `--output`, the `--json` summary now carries a native-json report as a

@@ -45,7 +45,7 @@ use sha2::{Digest, Sha256};
 use aggountant_broker::{Broker, Envelope, RemoteOutcome, SVC_PANKKI_MAKSU, SVC_TULOREKISTERI};
 use aggountant_domain::{
     build_payroll_voucher, compute_payslip, erillisilmoitus, palkkatietoilmoitus, resolve_rates,
-    validate_hetu, EmployeeIntent, PayrollIntent, Payslip, PolicySet, TulorekisteriReport,
+    validate_hetu, EmployeeIntent, PayrollIntent, Payslip, PolicySet, TaxCard, TulorekisteriReport,
 };
 use aggountant_ledger::{EmployeeState, Ledger, SealRequest};
 use aggountant_model::{Date, Money, PeriodId};
@@ -56,6 +56,22 @@ use crate::{fold, new_run_id_with, EffectStatus, ProcessEngine, ProcessError, Ru
 const GATE_APPROVE_RUN: &str = "ApproveRun";
 const EFFECT_ERILLISILMOITUS: &str = "erillisilmoitus";
 const ACTOR: &str = "process:run-payroll";
+
+fn payment_account(employee: &EmployeeState) -> Result<&str, &'static str> {
+    employee
+        .iban
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .ok_or("EMPLOYEE_IBAN_MISSING")
+}
+
+fn payroll_inputs(employee: &EmployeeState) -> Result<(&TaxCard, &str), &'static str> {
+    let card = employee
+        .tax_card
+        .as_ref()
+        .ok_or("EMPLOYEE_TAX_CARD_MISSING")?;
+    Ok((card, payment_account(employee)?))
+}
 
 /// Per-employee effect-key prefixes.
 fn k_compute(id: &str) -> String {
@@ -272,7 +288,14 @@ impl ProcessEngine {
             })?;
             return Ok(());
         }
-        let payslip = match compute_payslip(intent, &employee.tax_card, rates) {
+        let (tax_card, iban) = match payroll_inputs(&employee) {
+            Ok(inputs) => inputs,
+            Err(code) => {
+                self.park(journal, &key, code)?;
+                return Ok(());
+            }
+        };
+        let payslip = match compute_payslip(intent, tax_card, rates) {
             Ok(p) => p,
             Err(e) => {
                 journal.append(EventPayload::EffectRejected {
@@ -285,7 +308,7 @@ impl ProcessEngine {
 
         let payment_date = Date::parse(&state.payment_date)
             .map_err(|e| ProcessError::JournalCorrupt(format!("bad payment_date: {e}")))?;
-        let pay_env = build_pay_env(emp_id, &employee, &payslip, &state.payment_date);
+        let pay_env = build_pay_env(emp_id, iban, &payslip, &state.payment_date);
         let report_env = build_report_env(
             emp_id,
             &employee,
@@ -668,6 +691,15 @@ impl ProcessEngine {
             }
         };
         let ledger = Ledger::open(&self.home)?;
+        // A payee can be edited while this run waits for approval. Do not
+        // start recording payroll for one whose required details were removed.
+        let employee = match ledger.get_employee(&plan.employee_id) {
+            Ok(employee) => employee,
+            Err(e) => return self.park(journal, &key, e.error_code()),
+        };
+        if let Err(code) = payroll_inputs(&employee) {
+            return self.park(journal, &key, code);
+        }
         let natural_key = format!("payroll:{}:{}", plan.employee_id, state.payment_date);
         let seal = ledger.seal(
             &voucher,
@@ -741,12 +773,11 @@ impl ProcessEngine {
             Ok(e) => e,
             Err(e) => return self.park(journal, &key, e.error_code()),
         };
-        let env = build_pay_env(
-            &plan.employee_id,
-            &employee,
-            &plan.payslip,
-            &state.payment_date,
-        );
+        let iban = match payment_account(&employee) {
+            Ok(iban) => iban,
+            Err(code) => return self.park(journal, &key, code),
+        };
+        let env = build_pay_env(&plan.employee_id, iban, &plan.payslip, &state.payment_date);
         if let Err(code) = self.check_bound(&env, &plan.pay_sent_hash) {
             return self.park(journal, &key, &code);
         }
@@ -963,19 +994,14 @@ impl ProcessEngine {
 // hashed into sent_hash but never persisted in the process store)
 // ---------------------------------------------------------------------------
 
-fn build_pay_env(
-    emp_id: &str,
-    employee: &EmployeeState,
-    payslip: &Payslip,
-    payment_date: &str,
-) -> Envelope {
+fn build_pay_env(emp_id: &str, iban: &str, payslip: &Payslip, payment_date: &str) -> Envelope {
     Envelope::new(
         SVC_PANKKI_MAKSU,
         "pay-salary",
         format!("pay:{emp_id}:{payment_date}"),
         json!({
             "employee_id": emp_id,
-            "iban": employee.iban,
+            "iban": iban,
             "amount": payslip.net.amount_str(),
             "payment_date": payment_date,
         }),

@@ -15,9 +15,12 @@
 
 use serde::{Deserialize, Serialize};
 
-use aggountant_domain::TaxCard;
+use aggountant_domain::{workplace::NewFact, TaxCard};
+use aggountant_model::Instant;
 
-/// One employee's master data (F7). Persisted only in the encrypted PII store.
+use crate::{Ledger, LedgerError};
+
+/// One employee's master data (F7). Persisted only in the unencrypted PII store.
 ///
 /// **Year-to-date gross earnings are deliberately NOT a field here.** They were once
 /// an embedded `ytd_gross: Money` scalar, but a scalar has no tax year (2027 payroll
@@ -27,18 +30,66 @@ use aggountant_domain::TaxCard;
 /// record in the same PII store but is never touched by an identity upsert. Read a
 /// year's total via `Ledger::ytd_gross(employee_id, tax_year)`; advance it via
 /// `Ledger::accumulate_ytd(employee_id, tax_year, natural_key, add)`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct EmployeeState {
-    /// Stable non-PII identifier used as the run/effect key and the storage key.
+    /// Stable identifier used as the run/effect key and the storage key. Do not
+    /// put a HETU or IBAN here; downstream operations use the id verbatim.
     pub employee_id: String,
-    /// Personal data — encrypted at rest, never in git.
+    /// Personal data — never in git.
     pub name: String,
     /// Finnish personal identity code (HETU) — PII. Validated on the Run's
     /// HETU-preflight, not here (a stored record may predate a rule change).
     pub hetu: String,
     /// Payment account (IBAN) — PII.
-    pub iban: String,
+    pub iban: Option<String>,
     /// Tax-card parameters the payslip is computed from (non-PII percentage).
-    pub tax_card: TaxCard,
+    pub tax_card: Option<TaxCard>,
+    /// A declaration made in the form, absent from older records. Keep legacy
+    /// complete records byte-shape compatible; old readers reject every
+    /// form-saved record because `payment` is an unknown field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub payment: Option<PaymentDeclaration>,
+}
+
+impl std::fmt::Debug for EmployeeState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("EmployeeState([REDACTED])")
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PaymentKind {
+    #[serde(rename = "wage")]
+    Wages,
+    TravelOnly,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MissingReason {
+    Later,
+    NoWagesYet,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PaymentDeclaration {
+    pub kind: PaymentKind,
+    pub why_iban: Option<MissingReason>,
+    pub why_tax_card: Option<MissingReason>,
+}
+
+impl Ledger {
+    /// Save a form submission atomically with its first relationship and/or
+    /// part-owner assertions. Later claimant changes use the dated register.
+    pub fn save_employee_edit(
+        &self,
+        state: &EmployeeState,
+        facts: &[NewFact],
+        now: Instant,
+    ) -> Result<(), LedgerError> {
+        self.pii.save_employee_edit(state, facts, now)
+    }
 }

@@ -956,10 +956,11 @@ mod tests {
                 employee_id: "emp-1".into(),
                 name: "Fictional Employee".into(),
                 hetu: "010101A123N".into(),
-                iban: "FI2112345600000785".into(),
-                tax_card: TaxCard {
+                iban: Some("FI2112345600000785".into()),
+                tax_card: Some(TaxCard {
                     withholding_pct: "0".into(),
-                },
+                }),
+                payment: None,
             })
             .unwrap();
         let report: WageReport = serde_json::from_value(serde_json::json!({"business_id":"1234567-1","source_reference":"test-expense","employee_id":"emp-1","payment_date":"2026-10-25","period_start":"2026-09-01","period_end":"2026-09-30","joint_owner":true,"contact_name":"Fictional Contact","contact_phone":"+358 40 1234567","lines":[{"income_type":"311","amount":"120.00","kilometers":200}]})).unwrap();

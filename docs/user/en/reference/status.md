@@ -190,14 +190,9 @@ e-service, and record the payroll voucher in aggountant:
   address.
   The only protection is that the file is kept out of git. Keep the home
   directory and its backups for your own use only.
-- There is no safe way to enter personal data. `employee show` shows the
-  personal identity code and bank account number in plain text, and the
-  details cannot be entered without showing them. Write the input to a file
-  yourself, do not type the personal identity code into the conversation, and
-  delete the file after the person has been added (`employee-pii-entry`).
-- The tax card withholding percentage is required even for a person who is
-  only reported travel allowances. It does not affect the travel allowance
-  report.
+- The [payee entry form](../tasks/report-travel-allowances.md) needs a
+  terminal at least 40 columns by 20 rows with the alternate screen enabled.
+  It does not protect revealed values from screen sharing or session recording.
 
 ## Year-end financial statements
 

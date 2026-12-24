@@ -123,10 +123,11 @@ fn home(pensions: serde_json::Value) -> tempfile::TempDir {
             employee_id: "emp-1".into(),
             name: "Fictional Owner".into(),
             hetu: "010101A123N".into(),
-            iban: "FI2112345600000785".into(),
-            tax_card: TaxCard {
+            iban: Some("FI2112345600000785".into()),
+            tax_card: Some(TaxCard {
                 withholding_pct: "0".into(),
-            },
+            }),
+            payment: None,
         })
         .unwrap();
     std::fs::create_dir_all(h.path().join(".aggountant")).unwrap();

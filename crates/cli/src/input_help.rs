@@ -399,23 +399,51 @@ Run it:
   aggountant --home ./accounting --json close-year start < close-year.json"#;
 
 pub(crate) const EMPLOYEE_ADD: &str = r#"INPUT (JSON on stdin)
-  Every field is required; unknown fields are refused. The record replaces any
-  earlier one with the same employee_id. Personal data is kept only in the
+  employee_id, name and hetu are required; unknown fields are refused. The
+  record replaces any earlier one with the same employee_id. For human entry
+  use employee edit. Personal data is kept only in the
   home's separate PII store (masterdata/pii.sqlite), which the home's
   .gitignore keeps out of git; it is not encrypted at rest in this version.
-  employee_id  stable non-PII id used by run-payroll and file-wage.
+  employee_id  stable id used by run-payroll and file-wage. Use a short name
+               or identifier for new records, never a HETU or IBAN.
   name         the employee's name.
   hetu         Finnish personal identity code; checked when a payroll Run starts.
-  iban         payment account.
+  iban         payment account; null or omitted if missing.
   tax_card     {"withholding_pct":"decimal string"}: the effective withholding
-               percentage, 0..100.
+               percentage, 0..100; null or omitted if missing.
+  payment      optional {kind, why_iban, why_tax_card}; see employee draft for
+               the accepted payment and missing-reason values.
 
 Example JSON (input-shape demonstration only; fictional person):
 ```json
-{"employee_id":"employee-1","name":"Maija Meikäläinen","hetu":"131052-308T","iban":"FI2112345600000785","tax_card":{"withholding_pct":"20.00"}}
+{"employee_id":"employee-1","name":"Maija Meikäläinen","hetu":"070379-934E","iban":"FI8399999900054320","tax_card":{"withholding_pct":"20.00"}}
 ```
 Run it:
   aggountant --home ./accounting --json employee add < employee.json"#;
+
+pub(crate) const EMPLOYEE_DRAFT: &str = r#"INPUT (JSON on stdin)
+  All fields are optional; unknown fields are refused. Never supply a HETU
+  or IBAN. Give the returned edit command to the person to run directly,
+  without capturing the output. --discard deletes the draft and reads no input.
+
+  name, confirmed_by    names (of the person and the facts' confirmer).
+  paid                  wage or travel_only.
+  relationship          employee, managing_director, board_member, unpaid_owner,
+                        or other_fee_recipient; only for the first relationship.
+  valid_from            YYYY-MM-DD for the first relationship and/or ownership.
+  part_owner            boolean, only for the first ownership fact.
+  tax_card              {"withholding_pct":"20.50"} (example, 0..100).
+  why_iban, why_tax_card later or no_wages_yet (for wage payees without these).
+  ask                   field names to visit before other missing fields:
+                        use the names above, or hetu or iban.
+
+Example JSON (fictional person):
+```json
+{"name":"Maija Meikäläinen","paid":"travel_only","confirmed_by":"Olli Esimerkki"}
+```
+To open a registered person's draft at the bank account, use {"ask":["iban"]}.
+Run it:
+  aggountant --home ./accounting --json employee draft maija < draft.json"#;
 
 pub(crate) const RUN_PAYROLL_START: &str = r#"INPUT (JSON on stdin)
   Only the gross pay is given; every statutory amount is computed. Every field
@@ -423,7 +451,7 @@ pub(crate) const RUN_PAYROLL_START: &str = r#"INPUT (JSON on stdin)
   payment_date  YYYY-MM-DD. Drives the rate edition and the Incomes Register
                 deadline.
   employees     list of {employee_id, gross, tulolaji}:
-    employee_id   an id stored with `employee add`.
+    employee_id   a registered employee with an IBAN and tax card.
     gross         {"amount":"...","currency":"EUR"}, positive, whole cents.
     tulolaji      an Incomes Register income type code supported for payroll,
                   for example "201" (time-rate pay).
@@ -1081,6 +1109,7 @@ mod tests {
                 parses::<aggountant_process::CloseYearInput>,
             ),
             ("employee add", parses::<aggountant_ledger::EmployeeState>),
+            ("employee draft", parses::<crate::employee::Draft>),
             (
                 "run-payroll start",
                 parses::<aggountant_domain::PayrollIntent>,

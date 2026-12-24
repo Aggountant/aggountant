@@ -13,8 +13,8 @@ aggountant asks nothing.
 
 ## Before you start
 
-- The person is in the employee register (`employee add`). The same register
-  holds a board member and an owner who works without pay.
+- The person is in the [employee register](report-travel-allowances.md).
+  The same register holds a board member and an owner who works without pay.
 - You know the date from which the fact holds, for example the day the
   company's premises moved into your home.
 
@@ -27,9 +27,10 @@ aggountant asks nothing.
    > company.
 
 2. **The agent proposes the entries.** It records the place (address and
-   municipality) and proposes three dated facts: the relationship to the
-   company (for example managing director), the pääomaosakkuus
-   (shareholding), and the regular workplace with its basis. The basis comes
+   municipality) and proposes the regular workplace with its basis. If the
+   payee form did not already record the relationship to the company or
+   pääomaosakkuus (shareholding), the agent proposes those facts and their
+   start dates too. The workplace basis comes
    from a closed list, and each basis refers to a passage of the Tax
    Administration's guidance, for example *the company's premises are in the
    home* (guidance 3.4) or *you work at the employer's premises weekly*

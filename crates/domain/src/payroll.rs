@@ -239,6 +239,11 @@ pub struct TaxCard {
 }
 
 impl TaxCard {
+    /// Check the withholding input using the same rule as payroll computation.
+    pub fn validate(&self) -> Result<(), DomainError> {
+        self.withholding().map(|_| ())
+    }
+
     fn withholding(&self) -> Result<Decimal, DomainError> {
         let d = parse_pct(&self.withholding_pct, "withholding_pct")?;
         if d > Decimal::from(100) {
