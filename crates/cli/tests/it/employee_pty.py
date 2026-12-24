@@ -385,8 +385,36 @@ def legacy_ids(home):
     assert call(home, "run-payroll", "start", "--json", data=intent)["status"] == "awaiting_gate"
 
 
+def closed_terminal(home):
+    """Closing the window ends every screen; none may stay running on a dead terminal."""
+    call(home, "init", "--json")
+    call(home, "employee", "add", "--json", data={"employee_id": "olli", "name": "Olli Esimerkki",
+         "hetu": HETU, "iban": IBAN, "tax_card": None})
+    for args in (("edit", "olli"), ("edit",), ("show", "olli", "--reveal")):
+        # SIGHUP does not reach a process that ignores it or has another
+        # controlling terminal, so the closed terminal must be enough.
+        master, slave = pty.openpty()
+        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
+        proc = subprocess.Popen([BIN, "--home", str(home), "employee", *args], stdin=slave, stdout=slave, stderr=slave,
+                                env=dict(os.environ, TERM="xterm-256color"), close_fds=True, start_new_session=True)
+        try:
+            os.close(slave)
+            seen = b""
+            while not any(text in seen for text in (b"Olli", b"olli", IBAN.encode())):
+                assert select.select([master], [], [], 5)[0], (args, seen)
+                seen += os.read(master, 65536)
+            time.sleep(0.3)  # let it wait for a key
+            assert proc.poll() is None, (args, proc.returncode)
+            os.close(master)
+            assert proc.wait(timeout=5) != 0, args
+        finally:
+            proc.kill()
+            proc.wait()
+
+
 for lang in ("fi", "en"):
     for cols in (80, 40):
         navigate(pathlib.Path(ROOT) / f"{lang}-{cols}", lang, cols)
 boundaries(pathlib.Path(ROOT) / "boundaries")
 legacy_ids(pathlib.Path(ROOT) / "legacy-ids")
+closed_terminal(pathlib.Path(ROOT) / "closed-terminal")
