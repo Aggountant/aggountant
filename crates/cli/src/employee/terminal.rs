@@ -21,6 +21,7 @@ use crossterm::{
     terminal::{Clear, ClearType, EnterAlternateScreen, LeaveAlternateScreen},
 };
 use rustix::{
+    event::{poll, PollFd, PollFlags, Timespec},
     stdio,
     termios::{self, OptionalActions, Termios},
 };
@@ -102,8 +103,19 @@ impl Terminal {
         if let Some(sig) = self.signal() {
             return Ok(Input::Signal(sig));
         }
-        if !event::poll(POLL)? {
-            return Ok(Input::Idle);
+        // Crossterm never returns from a read of a closed terminal: it retries
+        // end-of-file forever, and the signal flag above is not checked again.
+        // So wait here and let it read only while the terminal is open. Its
+        // own queue comes first, or each queued key would wait out POLL.
+        if hung_up(Duration::ZERO)? {
+            return Ok(Input::Signal(SIGHUP as u8));
+        }
+        if !event::poll(Duration::ZERO)? {
+            return Ok(if hung_up(POLL)? {
+                Input::Signal(SIGHUP as u8)
+            } else {
+                Input::Idle
+            });
         }
         if let Some(sig) = self.signal() {
             return Ok(Input::Signal(sig));
@@ -151,6 +163,20 @@ impl Drop for Terminal {
         for hook in self.hooks.drain(..) {
             low_level::unregister(hook);
         }
+    }
+}
+
+/// Wait up to `timeout` for input; true once the terminal is gone.
+fn hung_up(timeout: Duration) -> io::Result<bool> {
+    let stdin = stdio::stdin();
+    let mut fds = [PollFd::new(&stdin, PollFlags::IN)];
+    let timeout = Timespec::try_from(timeout).expect("poll timeout fits");
+    match poll(&mut fds, Some(&timeout)) {
+        Err(rustix::io::Errno::INTR) => Ok(false), // resize or a caught signal
+        Err(error) => Err(error.into()),
+        Ok(_) => Ok(fds[0]
+            .revents()
+            .intersects(PollFlags::HUP | PollFlags::ERR | PollFlags::NVAL)),
     }
 }
 

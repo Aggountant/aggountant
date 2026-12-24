@@ -88,3 +88,12 @@ and before a new voucher if a required detail was removed while approval waited.
   from a controlling terminal. Cleanup is best effort on panic unwind and the
   explicitly handled signals; it does not promise recovery from hard stops or
   synchronous process faults.
+
+## Closed terminal
+
+Closing the terminal window left `employee edit` and `employee show --reveal`
+running at full load, and SIGTERM did not end them. Crossterm 0.29 retries a
+read that returns end-of-file without leaving its loop, so the form's own signal
+check never ran. The form now waits for input itself, treats a closed terminal
+as SIGHUP and lets Crossterm read only while the terminal is open. The PTY test
+closes the terminal on all three screens and fails on the earlier binary.
