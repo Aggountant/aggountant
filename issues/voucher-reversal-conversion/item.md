@@ -2,13 +2,15 @@
 created: 2026-12-28
 updated: 2026-12-28
 type: feature
-status: in-progress
+status: done
 priority: high
 epic: editable-vouchers
 preparation: ready
 lane: voucher-model
 lane_seq: 85
 collision: [crates/ledger]
+closed: 2026-12-28
+closed_by: agent
 ---
 
 # Convert the voucher journal to reversals and immutable numbers (R4a)
