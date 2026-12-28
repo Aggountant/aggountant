@@ -49,6 +49,14 @@ tilitoimiston tai kirjanpitäjän kanssa tai itse.
    niistä. Silloin annat vain uudet hankinnat ja kerrot, mitkä hyödykkeet on
    myyty tai poistettu käytöstä.
 
+   Ajo laskee poiston hyödykeluokan enimmäisprosentilla. Jos yritys poistaa
+   hyödykkeen muulla suunnitelmalla tai tilikausi ei ole 12 kuukautta, anna
+   poisto oikaisuna ja anna hyödyke luokan sijasta vuoden lopun
+   menojäännöksen kanssa. Jokainen kirjanpidossa oleva hyödyke annetaan
+   kummassakin tapauksessa, koska ajo vertaa hyödykkeitä kirjanpitoon.
+   Tarkemmin sivulla
+   [Mikä toimii ja mikä ei](../reference/status.md#tilinpäätös).
+
 5. **Tarkista esikatselu ennen ajoa.**
 
    > Näytä vuoden 2026 esikatselu: kone 2 000,00 euroa koneisiin ja
@@ -159,8 +167,14 @@ Tarkemmin: [Mitä on valmista ja mitä ei](../reference/status.md#tilinpäätös
   saldon, rekisterin arvon ja erotuksen. Tarkista, että jokainen kirjanpidon
   hyödyke on rekisterissä, jokainen rekisterin hyödyke kirjanpidossa ja että
   myynnit ja romutukset on kirjattu ja nimitetty `removed_assets`-luettelossa.
-  Yritys, jolla on hyödykkeiden saldoja mutta ei rekisteriä, saa saman
-  kieltäytymisen ohjeineen.
+  Hyödyke, jonka poiston kirjaat itse oikaisuna, annetaan ilman luokkaa ja
+  vuoden lopun menojäännöksen kanssa (`book_value_end`); jos se jätetään
+  pois, ajo kieltäytyy tällä esteellä. Yritys, jolla on hyödykkeiden saldoja
+  mutta ei rekisteriä, saa saman kieltäytymisen ohjeineen.
+- `ASSET_BOOK_VALUE_END_REQUIRED` ja `ASSET_BOOK_VALUE_END_INVALID`: hyödyke
+  annettiin ilman luokkaa ja ilman vuoden lopun menojäännöstä, tai
+  menojäännös on negatiivinen tai suurempi kuin vuoden alussa. Anna arvo,
+  joka hyödykkeellä on kirjanpidossa vuoden lopussa.
 - `CLOSE_YEAR_NEGATIVE_EQUITY` ja `CLOSE_YEAR_VAT_UNFILED` ovat varoituksia:
   ne näkyvät kuivassa ajossa ja hyväksynnöissä eivätkä estä sinetöintiä, jos
   luvut ovat oikein. Negatiivinen oma pääoma ja ilmoittamattomat ALV-kaudet
@@ -193,6 +207,9 @@ Tarkemmin: [Mitä on valmista ja mitä ei](../reference/status.md#tilinpäätös
   kirjasi uudelle vuodelle mutta ei vielä kohdistanut päätettävään vuoteen
   ja joka muuten jäisi uuden vuoden tulokseen. Jos tällainen kirjaus oli
   virheellinen, ota se silti mukaan ja peru se oikaisulla uudessa ajossa.
+  Jos se oli poisto, anna sama hyödyke samoin luvuin, peruutus ja oikea
+  poisto oikaisuina sekä hyödykkeen vuoden lopun menojäännös
+  (`book_value_end`) sellaisena kuin oikaisut sen jättävät.
   Kun yksi ajo on sinetöinyt vuoden, muut saman vuoden avoimet ajot voi vain
   hylätä.
 

@@ -14,6 +14,12 @@
 //! opening and closing book values. [`plan_asset_year`] continues it from the
 //! previous sealed year, so an opening book value is given once, when an asset
 //! enters, and never again.
+//!
+//! The register holds every fixed asset, also one whose depreciation the user
+//! books themselves (another plan than the class maximum, a fiscal year that is
+//! not 12 months, an asset that is not depreciated): such an asset is given with
+//! `book_value_end` and the register closes it at that value. It is stored
+//! without an asset class, so a later year computes nothing for it either.
 
 use std::sync::OnceLock;
 
@@ -68,14 +74,17 @@ pub struct DepreciationRateTable {
     pub editions: Vec<DepreciationEdition>,
 }
 
-/// The per-asset input the agent proposes (Fork D minimal input). The **amount** is
-/// never here — it is computed by [`compute_depreciation`].
+/// The per-asset input the agent proposes (Fork D minimal input). A computed
+/// depreciation **amount** is never here — it comes from [`compute_depreciation`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AssetInput {
     pub asset_id: String,
     /// Which policy class resolves the rate + method (e.g. `koneet-ja-kalusto`).
-    pub asset_class: String,
+    /// Absent for an asset whose depreciation the user books themselves: nothing
+    /// is computed for it, and `book_value_end` is then required.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asset_class: Option<String>,
     /// The expense account the depreciation is debited to (e.g. `6000`).
     pub expense_account: AccountId,
     /// The accumulated-depreciation (contra-asset) account credited (e.g. `1160`).
@@ -85,6 +94,13 @@ pub struct AssetInput {
     /// Remaining book value at the start of the year (reducing-balance base). For a
     /// first-year asset this equals the acquisition cost.
     pub book_value_start: Money,
+    /// The book value at the end of the year as the user's own entries leave it.
+    /// When given, the register closes the asset at this value instead of
+    /// `book_value_start` less the computed depreciation, and stores it without a
+    /// class. The close compares the register's total with the fixed-asset
+    /// accounts, so a stated value the books do not show is refused there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub book_value_end: Option<Money>,
 }
 
 /// One computed depreciation line — the amount is a **Domain output**, fed to the
@@ -221,10 +237,55 @@ fn require_nonneg_eur(m: &Money, what: &str) -> Result<(), DomainError> {
     Ok(())
 }
 
-/// Compute the year's depreciation for a set of assets, resolving each asset class's
-/// method + rate from the dated policy as of the fiscal year's last day.
+/// Check an input asset's `book_value_end`: required when the asset has no class
+/// (nothing else says what the year did to it), and otherwise optional; a given
+/// value is whole cents in EUR between zero and `book_value_start`. A value above
+/// the opening one would be an addition, which is a new asset, not depreciation.
+fn check_book_value_end(asset: &AssetInput) -> Result<(), DomainError> {
+    let Some(end) = &asset.book_value_end else {
+        if asset.asset_class.is_some() {
+            return Ok(());
+        }
+        return Err(DomainError::AssetBookValueEndRequired(format!(
+            "asset {:?} has no asset_class, so the run computes no depreciation for it; \
+             give book_value_end (its book value at the end of the year, after the \
+             depreciation you book yourself), or give asset_class to have the \
+             depreciation computed",
+            asset.asset_id
+        )));
+    };
+    let invalid = |why: String| {
+        Err(DomainError::AssetBookValueEndInvalid(format!(
+            "asset {:?}: book_value_end {} {} {why}",
+            asset.asset_id,
+            end.amount_str(),
+            end.currency()
+        )))
+    };
+    if end.currency() != &eur() {
+        return invalid("is not in EUR".to_string());
+    }
+    if end.amount() < Decimal::ZERO {
+        return invalid("is negative".to_string());
+    }
+    if end.amount().normalize().scale() > 2 {
+        return invalid("has more than two decimals".to_string());
+    }
+    if end.amount() > asset.book_value_start.amount() {
+        return invalid(format!(
+            "is above book_value_start {}; an addition to an asset is given as a new \
+             asset",
+            asset.book_value_start.amount_str()
+        ));
+    }
+    Ok(())
+}
+
+/// Compute the year's depreciation for the assets that have a class, resolving each
+/// class's method + rate from the dated policy as of the fiscal year's last day.
 /// Deterministic and total over well-formed EUR input; an unknown class or an
-/// unresolvable date fails loudly rather than silently omitting an asset.
+/// unresolvable date fails loudly rather than silently omitting an asset. An asset
+/// without a class has no line: its depreciation is the user's own entry.
 ///
 /// The rates are annual. A fiscal year that is not 12 months (kirjanpitolaki 1:4
 /// allows 1–18) is refused rather than prorated, because how the plan and the
@@ -260,11 +321,13 @@ fn compute_depreciation_with_rounding(
     table: &DepreciationRateTable,
     rounding: RoundingStrategy,
 ) -> Result<Vec<DepreciationLine>, DomainError> {
-    if !assets.is_empty() && fiscal_year.months() != 12 {
+    if fiscal_year.months() != 12 && assets.iter().any(|a| a.asset_class.is_some()) {
         return Err(DomainError::Depreciation(format!(
             "fiscal year {} ({}..{}) is {} months; depreciation rates are annual and are not \
              prorated for a shorter or longer fiscal year. Give this year's depreciation \
-             to close-year as a correction and leave assets out of the close-year input",
+             to close-year as a correction, and give each asset without asset_class and \
+             with book_value_end (its book value at the end of the year after that \
+             correction)",
             fiscal_year.year(),
             fiscal_year.start(),
             fiscal_year.end(),
@@ -276,11 +339,15 @@ fn compute_depreciation_with_rounding(
     for asset in assets {
         require_nonneg_eur(&asset.acquisition_cost, "acquisition_cost")?;
         require_nonneg_eur(&asset.book_value_start, "book_value_start")?;
-        let edition = resolve_edition(table, &asset.asset_class, fiscal_year_end)?;
+        // No class: the user books this asset's depreciation themselves.
+        let Some(asset_class) = &asset.asset_class else {
+            continue;
+        };
+        let edition = resolve_edition(table, asset_class, fiscal_year_end)?;
         let rate: Decimal = edition.rate_percent.parse().map_err(|e| {
             DomainError::Depreciation(format!(
                 "asset class {:?} has a malformed rate_percent {:?}: {e}",
-                asset.asset_class, edition.rate_percent
+                asset_class, edition.rate_percent
             ))
         })?;
         let base = match edition.method {
@@ -299,7 +366,7 @@ fn compute_depreciation_with_rounding(
         }
         lines.push(DepreciationLine {
             asset_id: asset.asset_id.clone(),
-            asset_class: asset.asset_class.clone(),
+            asset_class: asset_class.clone(),
             method: edition.method,
             rate_percent: edition.rate_percent.clone(),
             expense_account: asset.expense_account.clone(),
@@ -329,12 +396,18 @@ pub enum AssetSource {
 #[serde(deny_unknown_fields)]
 pub struct AssetYear {
     pub asset_id: String,
-    pub asset_class: String,
+    /// The class the next year's depreciation is computed by. Absent when the
+    /// user books the asset's depreciation themselves; a year sealed before such
+    /// assets existed always has it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asset_class: Option<String>,
     pub expense_account: AccountId,
     pub accumulated_account: AccountId,
     pub acquisition_cost: Money,
     pub book_value_start: Money,
-    /// The year's computed depreciation (`0.00` when nothing is left to depreciate).
+    /// What the year took off the book value: the computed depreciation, or, for an
+    /// asset given with `book_value_end`, the difference to that value (`0.00` when
+    /// nothing changed).
     pub depreciation: Money,
     pub book_value_end: Money,
     pub source: AssetSource,
@@ -360,7 +433,8 @@ impl AssetRegister {
     /// Check that this register is a lawful successor of `opening`, the previous
     /// sealed year's register (`None` when that year has none): ids are unique,
     /// every line's arithmetic holds, every asset of `opening` is either removed or
-    /// carried at exactly its closing book value, and nothing is removed that
+    /// carried at exactly its closing book value (with its class, or without one
+    /// once a year has stated its closing value), and nothing is removed that
     /// `opening` does not hold. The year seal refuses a register that fails this, so
     /// an opening book value can only come from the sealed previous year.
     pub fn check_continues(&self, opening: Option<&AssetRegister>) -> Result<(), DomainError> {
@@ -411,7 +485,9 @@ impl AssetRegister {
                     if now.source != AssetSource::Carried
                         || now.book_value_start != prev.book_value_end
                         || now.acquisition_cost != prev.acquisition_cost
-                        || now.asset_class != prev.asset_class
+                        // A class is never changed or added, only dropped (the
+                        // year stated the asset's closing value).
+                        || (now.asset_class.is_some() && now.asset_class != prev.asset_class)
                         || now.expense_account != prev.expense_account
                         || now.accumulated_account != prev.accumulated_account
                     {
@@ -450,8 +526,14 @@ impl AssetRegister {
 /// that disagrees with the sealed year is the mistake the register exists to stop.
 /// To restate a carried asset on purpose, name it in `removed` and give it again.
 ///
+/// The one thing an input may add to a carried asset is `book_value_end`. An asset
+/// with it, carried or new, closes the year at that value and is stored without a
+/// class, whatever depreciation line its class produced this year; an asset
+/// without a class and without it (carried from a year that stated its value)
+/// closes at its opening value.
+///
 /// Returns the year's register and the depreciation lines to book (assets with
-/// nothing left to depreciate have no line).
+/// nothing left to depreciate, or without a class, have no line).
 pub fn plan_asset_year(
     fiscal_year: &FiscalYear,
     opening: Option<&AssetRegister>,
@@ -489,6 +571,7 @@ pub fn plan_asset_year(
                 given.asset_id
             )));
         }
+        check_book_value_end(given)?;
     }
 
     // Carried assets first, in register order, then the input's own.
@@ -497,30 +580,41 @@ pub fn plan_asset_year(
         if removed.contains(&prev.asset_id) {
             continue;
         }
-        let carried = AssetInput {
+        let mut carried = AssetInput {
             asset_id: prev.asset_id.clone(),
             asset_class: prev.asset_class.clone(),
             expense_account: prev.expense_account.clone(),
             accumulated_account: prev.accumulated_account.clone(),
             acquisition_cost: prev.acquisition_cost.clone(),
             book_value_start: prev.book_value_end.clone(),
+            book_value_end: None,
         };
         if let Some(given) = input.iter().find(|a| a.asset_id == prev.asset_id) {
-            if given != &carried {
+            let restated = AssetInput {
+                book_value_end: None,
+                ..given.clone()
+            };
+            if restated != carried {
                 return Err(DomainError::Depreciation(format!(
-                    "asset {:?} is carried from the previous sealed year with asset_class {:?}, \
+                    "asset {:?} is carried from the previous sealed year with {}, \
                      expense_account {}, accumulated_account {}, acquisition_cost {} and \
                      book_value_start {}; the input gives it differently. Leave it out of \
-                     assets (it is carried automatically), or name it in removed_assets as \
-                     well to replace the carried values with the input's",
+                     assets (it is carried automatically), give it with exactly these \
+                     values and book_value_end to state its book value at the end of this \
+                     year, or name it in removed_assets as well to replace the carried \
+                     values with the input's",
                     prev.asset_id,
-                    carried.asset_class,
+                    match &carried.asset_class {
+                        Some(class) => format!("asset_class {class:?}"),
+                        None => "no asset_class".to_string(),
+                    },
                     carried.expense_account,
                     carried.accumulated_account,
                     carried.acquisition_cost.amount_str(),
                     carried.book_value_start.amount_str()
                 )));
             }
+            carried.book_value_end = given.book_value_end.clone();
         }
         effective.push((carried, AssetSource::Carried));
     }
@@ -536,8 +630,8 @@ pub fn plan_asset_year(
             if fiscal_year.months() != 12 && !opening_assets.is_empty() =>
         {
             DomainError::Depreciation(format!(
-                "{message}; assets carried from the previous year are named in removed_assets \
-                 for this year and given again, with their book value, in the next close"
+                "{message}; an asset carried from the previous year with an asset_class is \
+                 named in removed_assets as well and given again that way"
             ))
         }
         other => other,
@@ -548,15 +642,30 @@ pub fn plan_asset_year(
         assets: effective
             .into_iter()
             .map(|(a, source)| {
-                let depreciation = lines
-                    .iter()
-                    .find(|l| l.asset_id == a.asset_id)
-                    .map_or_else(|| zero.clone(), |l| l.amount.clone());
-                let book_value_end =
-                    Money::new(a.book_value_start.amount() - depreciation.amount(), eur());
+                let start = a.book_value_start.amount();
+                let (asset_class, depreciation, book_value_end) = match &a.book_value_end {
+                    // Stated by the user: the year's change is whatever their entries
+                    // made it, and no class computes the asset from here on.
+                    Some(end) => {
+                        let end = round_eur(end.amount(), RoundingStrategy::ToZero);
+                        (
+                            None,
+                            Money::new(round_eur(start - end, RoundingStrategy::ToZero), eur()),
+                            Money::new(end, eur()),
+                        )
+                    }
+                    None => {
+                        let depreciation = lines
+                            .iter()
+                            .find(|l| l.asset_id == a.asset_id)
+                            .map_or_else(|| zero.clone(), |l| l.amount.clone());
+                        let end = Money::new(start - depreciation.amount(), eur());
+                        (a.asset_class, depreciation, end)
+                    }
+                };
                 AssetYear {
                     asset_id: a.asset_id,
-                    asset_class: a.asset_class,
+                    asset_class,
                     expense_account: a.expense_account,
                     accumulated_account: a.accumulated_account,
                     acquisition_cost: a.acquisition_cost,
@@ -670,11 +779,12 @@ mod tests {
     fn asset(class: &str, cost: &str, book: &str) -> AssetInput {
         AssetInput {
             asset_id: "A1".into(),
-            asset_class: class.into(),
+            asset_class: Some(class.into()),
             expense_account: acct("6000"),
             accumulated_account: acct("1160"),
             acquisition_cost: eur_money(cost),
             book_value_start: eur_money(book),
+            book_value_end: None,
         }
     }
 
@@ -994,5 +1104,169 @@ mod tests {
         assert!(bad_sum.check_continues(Some(&first)).is_err());
         // A carried asset where there is nothing to carry from.
         assert!(good.check_continues(None).is_err());
+    }
+
+    fn stated(class: Option<&str>, book: &str, end: &str) -> AssetInput {
+        AssetInput {
+            asset_class: class.map(Into::into),
+            book_value_end: Some(eur_money(end)),
+            ..asset("koneet-ja-kalusto", "10000.00", book)
+        }
+    }
+
+    /// What a build before `book_value_end` stored for a sealed year, byte for byte.
+    const REGISTER_SEALED_BY_AN_EARLIER_BUILD: &str = r#"{"assets":[{"asset_id":"kone-1","asset_class":"koneet-ja-kalusto","expense_account":"6000","accumulated_account":"1160","acquisition_cost":{"amount":"10000.00","currency":"EUR"},"book_value_start":{"amount":"10000.00","currency":"EUR"},"depreciation":{"amount":"2500.00","currency":"EUR"},"book_value_end":{"amount":"7500.00","currency":"EUR"},"source":"input"}],"removed":[]}"#;
+
+    #[test]
+    fn a_register_sealed_by_an_earlier_build_is_read_and_written_unchanged() {
+        let sealed: AssetRegister =
+            serde_json::from_str(REGISTER_SEALED_BY_AN_EARLIER_BUILD).unwrap();
+        assert_eq!(
+            sealed.assets[0].asset_class.as_deref(),
+            Some("koneet-ja-kalusto")
+        );
+        assert_eq!(
+            serde_json::to_string(&sealed).unwrap(),
+            REGISTER_SEALED_BY_AN_EARLIER_BUILD
+        );
+        // The same asset planned by this build serializes to the same bytes, so
+        // a gate hash over a register without stated values does not change.
+        let (planned, _) = plan(
+            2026,
+            None,
+            &[AssetInput {
+                asset_id: "kone-1".into(),
+                ..asset("koneet-ja-kalusto", "10000.00", "10000.00")
+            }],
+            &[],
+        )
+        .unwrap();
+        assert_eq!(
+            serde_json::to_string(&planned).unwrap(),
+            REGISTER_SEALED_BY_AN_EARLIER_BUILD
+        );
+        // And the next year continues it.
+        let (next, lines) = plan(2027, Some(&sealed), &[], &[]).unwrap();
+        assert_eq!(lines[0].amount.amount_str(), "1875.00");
+        assert_eq!(next.assets[0].book_value_end.amount_str(), "5625.00");
+    }
+
+    #[test]
+    fn an_asset_without_a_class_closes_at_its_stated_value_and_has_no_line() {
+        let (first, lines) = plan(2026, None, &[stated(None, "10000.00", "9000.00")], &[]).unwrap();
+        assert!(lines.is_empty());
+        let a = &first.assets[0];
+        assert_eq!(a.asset_class, None);
+        assert_eq!(a.depreciation.amount_str(), "1000.00");
+        assert_eq!(a.book_value_end.amount_str(), "9000.00");
+        assert!(!serde_json::to_string(&first)
+            .unwrap()
+            .contains("asset_class"));
+
+        // Carried: nothing is computed and the value stands until it is stated again.
+        let (second, lines) = plan(2027, Some(&first), &[], &[]).unwrap();
+        assert!(lines.is_empty());
+        assert_eq!(second.assets[0].source, AssetSource::Carried);
+        assert_eq!(second.assets[0].depreciation.amount_str(), "0.00");
+        assert_eq!(second.assets[0].book_value_end.amount_str(), "9000.00");
+        let (second, _) =
+            plan(2027, Some(&first), &[stated(None, "9000.00", "8000")], &[]).unwrap();
+        assert_eq!(second.assets[0].source, AssetSource::Carried);
+        assert_eq!(second.assets[0].book_value_end.amount_str(), "8000.00");
+        // A typed opening value is refused as for any carried asset.
+        let err = plan(
+            2027,
+            Some(&first),
+            &[stated(None, "9500.00", "8000.00")],
+            &[],
+        )
+        .unwrap_err();
+        assert_eq!(err.error_code(), "DEPRECIATION");
+        assert!(err.to_string().contains("no asset_class"), "{err}");
+    }
+
+    #[test]
+    fn a_stated_value_overrides_the_computed_one_and_drops_the_class() {
+        // The line is still computed and booked (2 500.00); the register closes at
+        // what the user's own entries made of it.
+        let (first, lines) = plan(
+            2026,
+            None,
+            &[stated(Some("koneet-ja-kalusto"), "10000.00", "9000.00")],
+            &[],
+        )
+        .unwrap();
+        assert_eq!(lines[0].amount.amount_str(), "2500.00");
+        assert_eq!(first.assets[0].asset_class, None);
+        assert_eq!(first.assets[0].book_value_end.amount_str(), "9000.00");
+
+        // On a carried asset too: the class is dropped, never changed.
+        let (carried, _) = plan(
+            2026,
+            None,
+            &[asset("koneet-ja-kalusto", "10000.00", "8000.00")],
+            &[],
+        )
+        .unwrap();
+        let (second, lines) = plan(
+            2027,
+            Some(&carried),
+            &[stated(Some("koneet-ja-kalusto"), "6000.00", "5000.00")],
+            &[],
+        )
+        .unwrap();
+        assert_eq!(lines[0].amount.amount_str(), "1500.00");
+        assert_eq!(second.assets[0].asset_class, None);
+        let mut reclassed = second.clone();
+        reclassed.assets[0].asset_class = Some("rakennukset".into());
+        assert!(reclassed.check_continues(Some(&carried)).is_err());
+    }
+
+    #[test]
+    fn a_missing_or_impossible_stated_value_is_refused() {
+        let code = |a: AssetInput| plan(2026, None, &[a], &[]).unwrap_err().error_code();
+        let mut missing = stated(None, "10000.00", "0.00");
+        missing.book_value_end = None;
+        assert_eq!(code(missing), "ASSET_BOOK_VALUE_END_REQUIRED");
+        for end in ["10000.01", "-0.01", "9000.005"] {
+            assert_eq!(
+                code(stated(None, "10000.00", end)),
+                "ASSET_BOOK_VALUE_END_INVALID",
+                "{end}"
+            );
+        }
+        let mut foreign = stated(None, "10000.00", "9000.00");
+        foreign.book_value_end =
+            Some(Money::parse("9000.00", Currency::new("SEK").unwrap()).unwrap());
+        assert_eq!(code(foreign), "ASSET_BOOK_VALUE_END_INVALID");
+    }
+
+    #[test]
+    fn a_year_that_is_not_twelve_months_takes_only_assets_without_a_class() {
+        let fy = FiscalYear::new(
+            Date::parse("2026-03-01").unwrap(),
+            Date::parse("2026-12-31").unwrap(),
+        )
+        .unwrap();
+        let table = depreciation_rate_table();
+        let (register, lines) = plan_asset_year(
+            &fy,
+            None,
+            &[stated(None, "10000.00", "8000.00")],
+            &[],
+            table,
+        )
+        .unwrap();
+        assert!(lines.is_empty());
+        assert_eq!(register.assets[0].book_value_end.amount_str(), "8000.00");
+        let err = plan_asset_year(
+            &fy,
+            None,
+            &[stated(Some("koneet-ja-kalusto"), "10000.00", "8000.00")],
+            &[],
+            table,
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("without asset_class"), "{err}");
     }
 }
