@@ -144,6 +144,10 @@ pub enum LedgerError {
     /// attribution or other recorded dependency still relies on it.
     #[error("DEPENDENCY_PROTECTED: {0}")]
     DependencyProtected(String),
+    /// A dry run needs an explicit statement of what happens to an open
+    /// obligation or matched receipt before the change can apply.
+    #[error("DEPENDENCY_STATEMENT_REQUIRED: {0}")]
+    DependencyStatementRequired(String),
     /// A period close refused because its approval image was stale, its ordered
     /// membership or previous maximum differed, or numbering would overflow.
     #[error("NUMBER_ASSIGNMENT_CONFLICT: {0}")]
@@ -223,6 +227,7 @@ impl LedgerError {
             LedgerError::StaleCorrectionTarget(_) => "STALE_CORRECTION_TARGET",
             LedgerError::CorrectionTargetProtected(_) => "CORRECTION_TARGET_PROTECTED",
             LedgerError::DependencyProtected(_) => "DEPENDENCY_PROTECTED",
+            LedgerError::DependencyStatementRequired(_) => "DEPENDENCY_STATEMENT_REQUIRED",
             LedgerError::NumberAssignmentConflict(_) => "NUMBER_ASSIGNMENT_CONFLICT",
             LedgerError::BankLinkConflict(_) => "BANK_LINK_CONFLICT",
             LedgerError::StaleBankDecision(_) => "STALE_BANK_DECISION",

@@ -473,6 +473,8 @@ impl JournalBankVoucher {
             actor: self.content.actor,
             sealed_at: self.content.sealed_at,
             replayed,
+            entry_state: None,
+            current_numbers: None,
         }
     }
 }

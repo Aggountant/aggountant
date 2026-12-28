@@ -1182,6 +1182,7 @@ fn classify_ledger_error(error: &aggountant_ledger::LedgerError) -> ErrorClass {
         | StaleCorrectionTarget(_)
         | CorrectionTargetProtected(_)
         | DependencyProtected(_)
+        | DependencyStatementRequired(_)
         | NumberAssignmentConflict(_)
         | BankLinkConflict(_)
         | StaleBankDecision(_)
@@ -1826,6 +1827,38 @@ fn parse_voucher_list_query(
 
 fn draft_to_json(draft: &VoucherDraft) -> Value {
     serde_json::to_value(draft).expect("VoucherDraft serializes")
+}
+
+fn sealed_voucher_human(value: &Value, label: &str) -> String {
+    let number = value["number"].as_u64().unwrap_or(0);
+    let replayed = value["replayed"].as_bool().unwrap_or(false);
+    let retired = value["entry_state"].as_str() == Some("void")
+        || value["current_numbers"]
+            .as_array()
+            .is_some_and(|numbers| numbers.is_empty());
+    if retired {
+        return format!(
+            "{label} #{number} was recorded earlier and is now retired (replayed={replayed}); use \
+             `voucher history {number}` and undo or rebook to restore it"
+        );
+    }
+    if replayed {
+        if let Some(numbers) = value["current_numbers"]
+            .as_array()
+            .filter(|n| !n.is_empty())
+        {
+            let listed: Vec<String> = numbers
+                .iter()
+                .filter_map(Value::as_u64)
+                .map(|n| format!("#{n}"))
+                .collect();
+            return format!(
+                "{label} #{number} was already recorded (replayed=true); current live entries: {}",
+                listed.join(", ")
+            );
+        }
+    }
+    format!("sealed {label} #{number} (replayed={replayed})")
 }
 
 fn ordinary_description(view: &aggountant_ledger::JournalVoucherView) -> Option<String> {
@@ -3738,10 +3771,13 @@ fn human_line(command: &Command, value: &Value) -> String {
             out
         }
         Command::Voucher { cmd } => match cmd {
-            VoucherCmd::Seal => format!(
-                "sealed voucher #{} hash {} (replayed={})",
-                value["number"], value["hash"], value["replayed"]
-            ),
+            VoucherCmd::Seal => {
+                let mut line = sealed_voucher_human(value, "voucher");
+                if value["replayed"].as_bool() != Some(true) {
+                    line.push_str(&format!(" hash {}", value["hash"]));
+                }
+                line
+            }
             VoucherCmd::Show { .. } => {
                 if value.get("selector").is_some() {
                     voucher_change::show_human(value)
@@ -3928,10 +3964,7 @@ fn human_line(command: &Command, value: &Value) -> String {
                 }
                 out
             }
-            CaptureReceiptCmd::Record { .. } => format!(
-                "sealed receipt voucher #{} (replayed={})",
-                value["number"], value["replayed"]
-            ),
+            CaptureReceiptCmd::Record { .. } => sealed_voucher_human(value, "receipt voucher"),
             _ => format!(
                 "capture-receipt {} — {} [{}]",
                 value["run_id"], value["status"], value["period"]

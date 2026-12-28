@@ -157,6 +157,232 @@ fn require<T>(value: Option<T>, field: &str) -> Result<T, CliError> {
     })
 }
 
+fn validate_change_fields(input: &ChangeInput) -> Result<(), CliError> {
+    let action = input.action.as_str();
+    let reject = |field: &str| {
+        CliError::user(
+            "INVALID_CHANGE_REQUEST",
+            format!("field {field:?} is not allowed for voucher change action {action:?}"),
+        )
+    };
+    let voucher = input.voucher.is_some();
+    let vouchers = input.vouchers.is_some();
+    let survivor = input.survivor.is_some();
+    let draft = input.draft.is_some();
+    let drafts = input.drafts.is_some();
+    let receipt = input.receipt.is_some();
+    let continuing = input.continuing_index.is_some();
+    let obligation = input.obligation.is_some();
+    let matched = input.matched_receipt.is_some();
+    let transfer = input.transfer_target_index.is_some();
+    let indices = input.target_indices.is_some();
+    let changeset = input.changeset.is_some();
+    let changeset_seq = input.changeset_seq.is_some();
+    let changeset_hash = input.changeset_hash.is_some();
+    let siblings = input.siblings.is_some();
+    let missing_amount = input.missing_amount.is_some();
+    let evidence_hash = input.evidence_hash.is_some();
+    let attachment_ref = input.attachment_ref.is_some();
+    let reference = input.reference.is_some();
+    let document_id = input.document_id.is_some();
+
+    if draft && receipt {
+        return Err(CliError::user(
+            "INVALID_CHANGE_REQUEST",
+            "edit takes either \"draft\" or \"receipt\", not both",
+        ));
+    }
+    if action == "evidence" && evidence_hash && attachment_ref {
+        return Err(CliError::user(
+            "INVALID_CHANGE_REQUEST",
+            "evidence takes either \"evidence_hash\" or \"attachment_ref\", not both",
+        ));
+    }
+    match action {
+        "edit" => {
+            for (present, field) in [
+                (vouchers, "vouchers"),
+                (survivor, "survivor"),
+                (drafts, "drafts"),
+                (continuing, "continuing_index"),
+                (transfer, "transfer_target_index"),
+                (indices, "target_indices"),
+                (changeset, "changeset"),
+                (changeset_seq, "changeset_seq"),
+                (changeset_hash, "changeset_hash"),
+                (siblings, "siblings"),
+                (missing_amount, "missing_amount"),
+                (evidence_hash, "evidence_hash"),
+                (attachment_ref, "attachment_ref"),
+                (reference, "reference"),
+                (document_id, "document_id"),
+            ] {
+                if present {
+                    return Err(reject(field));
+                }
+            }
+            let _ = (voucher, draft, receipt, obligation, matched);
+        }
+        "split" => {
+            for (present, field) in [
+                (vouchers, "vouchers"),
+                (survivor, "survivor"),
+                (draft, "draft"),
+                (receipt, "receipt"),
+                (changeset, "changeset"),
+                (changeset_seq, "changeset_seq"),
+                (changeset_hash, "changeset_hash"),
+                (siblings, "siblings"),
+                (missing_amount, "missing_amount"),
+                (evidence_hash, "evidence_hash"),
+                (attachment_ref, "attachment_ref"),
+                (reference, "reference"),
+                (document_id, "document_id"),
+            ] {
+                if present {
+                    return Err(reject(field));
+                }
+            }
+            let _ = (
+                voucher, drafts, continuing, obligation, matched, transfer, indices,
+            );
+        }
+        "merge" => {
+            for (present, field) in [
+                (voucher, "voucher"),
+                (drafts, "drafts"),
+                (receipt, "receipt"),
+                (continuing, "continuing_index"),
+                (transfer, "transfer_target_index"),
+                (indices, "target_indices"),
+                (changeset, "changeset"),
+                (changeset_seq, "changeset_seq"),
+                (changeset_hash, "changeset_hash"),
+                (siblings, "siblings"),
+                (missing_amount, "missing_amount"),
+                (evidence_hash, "evidence_hash"),
+                (attachment_ref, "attachment_ref"),
+                (reference, "reference"),
+                (document_id, "document_id"),
+            ] {
+                if present {
+                    return Err(reject(field));
+                }
+            }
+            let _ = (vouchers, survivor, draft, obligation, matched);
+        }
+        "void" => {
+            for (present, field) in [
+                (vouchers, "vouchers"),
+                (survivor, "survivor"),
+                (draft, "draft"),
+                (drafts, "drafts"),
+                (receipt, "receipt"),
+                (continuing, "continuing_index"),
+                (transfer, "transfer_target_index"),
+                (indices, "target_indices"),
+                (changeset, "changeset"),
+                (changeset_seq, "changeset_seq"),
+                (changeset_hash, "changeset_hash"),
+                (siblings, "siblings"),
+                (missing_amount, "missing_amount"),
+                (evidence_hash, "evidence_hash"),
+                (attachment_ref, "attachment_ref"),
+                (reference, "reference"),
+                (document_id, "document_id"),
+            ] {
+                if present {
+                    return Err(reject(field));
+                }
+            }
+            let _ = (voucher, obligation, matched);
+        }
+        "undo" => {
+            for (present, field) in [
+                (voucher, "voucher"),
+                (vouchers, "vouchers"),
+                (survivor, "survivor"),
+                (draft, "draft"),
+                (drafts, "drafts"),
+                (receipt, "receipt"),
+                (continuing, "continuing_index"),
+                (obligation, "obligation"),
+                (matched, "matched_receipt"),
+                (transfer, "transfer_target_index"),
+                (indices, "target_indices"),
+                (siblings, "siblings"),
+                (missing_amount, "missing_amount"),
+                (evidence_hash, "evidence_hash"),
+                (attachment_ref, "attachment_ref"),
+                (reference, "reference"),
+                (document_id, "document_id"),
+            ] {
+                if present {
+                    return Err(reject(field));
+                }
+            }
+            let _ = (changeset, changeset_seq, changeset_hash);
+        }
+        "rebook" => {
+            for (present, field) in [
+                (vouchers, "vouchers"),
+                (survivor, "survivor"),
+                (drafts, "drafts"),
+                (receipt, "receipt"),
+                (continuing, "continuing_index"),
+                (obligation, "obligation"),
+                (matched, "matched_receipt"),
+                (transfer, "transfer_target_index"),
+                (indices, "target_indices"),
+                (changeset, "changeset"),
+                (changeset_seq, "changeset_seq"),
+                (changeset_hash, "changeset_hash"),
+                (evidence_hash, "evidence_hash"),
+                (attachment_ref, "attachment_ref"),
+                (reference, "reference"),
+                (document_id, "document_id"),
+            ] {
+                if present {
+                    return Err(reject(field));
+                }
+            }
+            let _ = (voucher, draft, siblings, missing_amount);
+        }
+        "evidence" => {
+            for (present, field) in [
+                (vouchers, "vouchers"),
+                (survivor, "survivor"),
+                (draft, "draft"),
+                (drafts, "drafts"),
+                (receipt, "receipt"),
+                (continuing, "continuing_index"),
+                (obligation, "obligation"),
+                (matched, "matched_receipt"),
+                (transfer, "transfer_target_index"),
+                (indices, "target_indices"),
+                (changeset, "changeset"),
+                (changeset_seq, "changeset_seq"),
+                (changeset_hash, "changeset_hash"),
+                (siblings, "siblings"),
+                (missing_amount, "missing_amount"),
+            ] {
+                if present {
+                    return Err(reject(field));
+                }
+            }
+            let _ = (
+                voucher,
+                document_id,
+                evidence_hash,
+                attachment_ref,
+                reference,
+            );
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
 fn snapshot_ids_from_input(input: &ChangeInput) -> Vec<String> {
     let mut ids = Vec::new();
     if let Some(voucher) = &input.voucher {
@@ -610,6 +836,7 @@ pub(crate) fn run_change(
             "voucher change requires a non-blank \"reason\"",
         ));
     }
+    validate_change_fields(&input)?;
     let input_digest = aggountant_ledger::journal_request_digest(&raw)?;
     if dry_run && approved_change_hash.is_some() {
         return Err(CliError::user(
@@ -632,7 +859,7 @@ pub(crate) fn run_change(
         let change_hash = approval_hash(&raw, &state)?;
         let preview = match execute_change(&ledger, &input, meta.clone(), true, None) {
             Ok(result) => result,
-            Err(error) if error.code == "DEPENDENCY_PROTECTED" => {
+            Err(error) if error.code == "DEPENDENCY_STATEMENT_REQUIRED" => {
                 let mut value = json!({
                     "schema_version": 1,
                     "dry_run": true,
@@ -948,7 +1175,8 @@ pub(crate) fn change_human(value: &Value) -> String {
             }
             if let Some(message) = value["blocker"]["message"].as_str() {
                 let message = message
-                    .strip_prefix("DEPENDENCY_PROTECTED: ")
+                    .strip_prefix("DEPENDENCY_STATEMENT_REQUIRED: ")
+                    .or_else(|| message.strip_prefix("DEPENDENCY_PROTECTED: "))
                     .unwrap_or(message);
                 out.push_str(&format!("\n  {message}"));
             }

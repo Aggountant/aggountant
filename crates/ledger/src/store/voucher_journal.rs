@@ -4104,8 +4104,9 @@ fn build_command(
             {
                 return Err(builder.reject(
                     LedgerError::BankLinkConflict(format!(
-                        "voucher {id} is the live owner of a bank event; dismiss the event through \
-                         the human bank path instead of a generic void"
+                        "voucher {id} is the live owner of a bank event; a generic void cannot \
+                         remove a bank-linked voucher in the trial yet — leave the link in place \
+                         or correct it from a home where the bank exception path is available"
                     )),
                     format!("fiscal:voucher:{id}"),
                 ));
@@ -6513,6 +6514,20 @@ pub(crate) fn read_sealed_voucher(
             .unwrap_or(0),
         None => 0,
     };
+    let document_id = registry.document_id.clone();
+    let entry_state = registry.state.clone();
+    let current_numbers: Vec<u64> = {
+        let mut stmt = guard.prepare(
+            "SELECT s.number FROM voucher_registry r
+             JOIN voucher_slot s ON s.slot_id = r.slot_id
+             WHERE r.document_id = ?1 AND r.state = 'live' AND s.number IS NOT NULL
+             ORDER BY s.number",
+        )?;
+        let rows = stmt
+            .query_map(params![document_id], |r| r.get::<_, i64>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        rows.into_iter().map(|n| n as u64).collect()
+    };
     Ok(Some(crate::SealedVoucher {
         number,
         voucher_id: Some(registry.id.clone()),
@@ -6527,6 +6542,8 @@ pub(crate) fn read_sealed_voucher(
         actor: content.actor,
         sealed_at: content.sealed_at,
         replayed: false,
+        entry_state: Some(entry_state),
+        current_numbers: Some(current_numbers),
     }))
 }
 

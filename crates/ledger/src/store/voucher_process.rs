@@ -1513,12 +1513,11 @@ pub(crate) fn plan_edit_dependencies(
                         });
                     }
                     (None, true) => {
-                        return Err(LedgerError::DependencyProtected(format!(
-                            "edit of voucher {entry_id} is refused: changing the amount or \
-                             counterparty of a voucher with open obligation {} would change the \
-                             debt silently; state ObligationDisposition::Follow to carry the \
-                             obligation with the new amount, or ObligationDisposition::Settle \
-                             {{ reason }} to settle it",
+                        return Err(LedgerError::DependencyStatementRequired(format!(
+                            "edit of voucher {entry_id} changes the amount or counterparty of \
+                             open obligation {}; add \"obligation\": {{\"action\":\"follow\"}} to \
+                             carry the debt with the new amount, or \"obligation\": \
+                             {{\"action\":\"settle\",\"reason\":\"...\"}} to settle it",
                             dep.reference
                         )));
                     }
@@ -1589,10 +1588,10 @@ pub(crate) fn plan_split_dependencies(
         }
     }
     if !missing.is_empty() {
-        return Err(LedgerError::DependencyProtected(format!(
-            "split of voucher {entry_id} is refused: dependencies [{}] must follow a named \
-             split part; set transfer_target_index (or target_indices for a dependency) to \
-             the output part that carries them",
+        return Err(LedgerError::DependencyStatementRequired(format!(
+            "split of voucher {entry_id} has dependencies [{}] that must follow a named split \
+             part; add \"transfer_target_index\": <part index> (or \"target_indices\": \
+             {{\"<dependency id>\": index}}) naming the output part that carries them",
             missing.join(", ")
         )));
     }
@@ -1636,11 +1635,12 @@ pub(crate) fn plan_split_dependencies(
                         });
                     }
                     (None, true) => {
-                        return Err(LedgerError::DependencyProtected(format!(
-                            "split of voucher {entry_id} is refused: the named part {target} \
-                             changes the amount or counterparty of open obligation {}; state \
-                             ObligationDisposition::Follow to carry the obligation with the \
-                             new amount, or Settle {{ reason }} to settle it",
+                        return Err(LedgerError::DependencyStatementRequired(format!(
+                            "split of voucher {entry_id}: the named part {target} changes the \
+                             amount or counterparty of open obligation {}; add \"obligation\": \
+                             {{\"action\":\"follow\"}} to carry the obligation with the new \
+                             amount, or \"obligation\": {{\"action\":\"settle\",\"reason\":\"...\"}} \
+                             to settle it",
                             dep.reference
                         )));
                     }
@@ -1731,10 +1731,11 @@ pub(crate) fn plan_merge_dependencies(
                             });
                         }
                         (None, true) => {
-                            return Err(LedgerError::DependencyProtected(format!(
-                                "merge is refused: it changes the amount or counterparty of \
-                                 voucher {owner_id} with open obligation {}; state \
-                                 ObligationDisposition::Follow or Settle {{ reason }}",
+                            return Err(LedgerError::DependencyStatementRequired(format!(
+                                "merge changes the amount or counterparty of voucher {owner_id} \
+                                 with open obligation {}; add \"obligation\": \
+                                 {{\"action\":\"follow\"}} to carry the debt, or \"obligation\": \
+                                 {{\"action\":\"settle\",\"reason\":\"...\"}} to settle it",
                                 dep.reference
                             )));
                         }
@@ -1782,6 +1783,7 @@ pub(crate) fn plan_void_dependencies(
     let deps = open_dependencies_for_entry(tx, entry_id)?;
     let mut plans = Vec::new();
     let mut problems: Vec<String> = Vec::new();
+    let mut needs_statement: Vec<String> = Vec::new();
     for dep in deps {
         match dep.kind {
             ProcessDependencyKind::Obligation => match &disposition.obligation {
@@ -1798,13 +1800,13 @@ pub(crate) fn plan_void_dependencies(
                     }
                 }
                 Some(ObligationDisposition::Follow) => problems.push(format!(
-                    "open obligation {} cannot follow a removed voucher; use \
-                     ObligationDisposition::Settle {{ reason }} to end it with the voucher",
+                    "open obligation {} cannot follow a removed voucher; use \"obligation\": \
+                     {{\"action\":\"settle\",\"reason\":\"...\"}} to end it with the voucher",
                     dep.reference
                 )),
-                None => problems.push(format!(
-                    "open obligation {} needs ObligationDisposition::Settle {{ reason }} to \
-                     state that it ends with the voucher",
+                None => needs_statement.push(format!(
+                    "add \"obligation\": {{\"action\":\"settle\",\"reason\":\"...\"}} to state \
+                     that open obligation {} ends with the voucher",
                     dep.reference
                 )),
             },
@@ -1834,15 +1836,15 @@ pub(crate) fn plan_void_dependencies(
                     }
                 }
                 Some(MatchedReceiptDisposition::Follow) => problems.push(format!(
-                    "matched receipt {} cannot follow a removed voucher; use \
-                     MatchedReceiptDisposition::Unmatch {{ reason }} to return it to the \
-                     unmatched candidates or Discard {{ reason }} to discard it",
+                    "matched receipt {} cannot follow a removed voucher; add \"matched_receipt\": \
+                     {{\"action\":\"unmatch\",\"reason\":\"...\"}} or {{\"action\":\"discard\",\
+                     \"reason\":\"...\"}}",
                     dep.reference
                 )),
-                None => problems.push(format!(
-                    "matched receipt {} needs MatchedReceiptDisposition::Unmatch {{ reason }} \
-                     to return it to the unmatched candidates or Discard {{ reason }} to \
-                     discard it",
+                None => needs_statement.push(format!(
+                    "add \"matched_receipt\": {{\"action\":\"unmatch\",\"reason\":\"...\"}} to \
+                     return matched receipt {} to the unmatched candidates, or \
+                     {{\"action\":\"discard\",\"reason\":\"...\"}} to discard it",
                     dep.reference
                 )),
             },
@@ -1853,6 +1855,12 @@ pub(crate) fn plan_void_dependencies(
         return Err(LedgerError::DependencyProtected(format!(
             "void of voucher {entry_id} is refused: {}",
             problems.join("; ")
+        )));
+    }
+    if !needs_statement.is_empty() {
+        return Err(LedgerError::DependencyStatementRequired(format!(
+            "void of voucher {entry_id} needs a statement before it can apply: {}",
+            needs_statement.join("; ")
         )));
     }
     Ok(plans)

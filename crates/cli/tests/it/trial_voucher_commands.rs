@@ -133,6 +133,18 @@ fn trial_init_is_explicit_and_never_converts_an_existing_home() {
     let trial = tempfile::tempdir().unwrap();
     init_trial(trial.path());
     ok(trial.path(), &["voucher", "numbers"], "");
+    let doctor = ok(trial.path(), &["doctor"], "");
+    assert_eq!(
+        doctor["summary"]["fail"], 0,
+        "doctor failed on trial: {doctor}"
+    );
+    let fiscal = doctor["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["id"] == "store.fiscal")
+        .unwrap();
+    assert_eq!(fiscal["status"], "ok", "{fiscal}");
     let marker = trial.path().join("trial.json");
     let bytes = std::fs::read(&marker).unwrap();
     std::fs::remove_file(&marker).unwrap();
@@ -339,6 +351,26 @@ fn void_rebook_evidence_and_undo_keep_numbers_and_refuse_stale_paths() {
         .unwrap()
         .iter()
         .any(|e| e["kind"] == "voucher.retire" && e["reason"] == "duplicate invoice"));
+
+    // Repeating the original seal after the void reports the retired state,
+    // not a sealed voucher that is supposedly in the books.
+    let replay_input = json!({
+        "natural_key": "invoice-a",
+        "actor": "agent",
+        "draft": {
+            "document_date": "2026-03-11",
+            "posting_date": "2026-03-11",
+            "description": "Fictional invoice",
+            "postings": [
+                {"account":"7690","amount":{"amount":"100.00","currency":"EUR"},"side":"debit"},
+                {"account":"2700","amount":{"amount":"100.00","currency":"EUR"},"side":"credit"}
+            ]
+        }
+    });
+    let replay = ok(home, &["voucher", "seal"], &replay_input.to_string());
+    assert_eq!(replay["replayed"], true);
+    assert_eq!(replay["entry_state"], "void");
+    assert_eq!(replay["current_numbers"], json!([]));
 
     // Attach later evidence to the exact voided entry snapshot (version 2).
     let void_id = shown["entry"]["id"].as_str().unwrap().to_string();
@@ -911,11 +943,14 @@ fn trial_runs_ordinary_work_and_asks_for_an_obligation_statement() {
         &without.to_string(),
     );
     assert_eq!(dry["applicable"], false);
-    assert_eq!(dry["blocker"]["error_code"], "DEPENDENCY_PROTECTED");
+    assert_eq!(
+        dry["blocker"]["error_code"],
+        "DEPENDENCY_STATEMENT_REQUIRED"
+    );
     assert_eq!(dry["dependencies"]["open"][0]["kind"], "Obligation");
     let message = dry["blocker"]["message"].as_str().unwrap();
     assert!(
-        message.contains("Follow") && message.contains("Settle"),
+        message.contains("\"action\":\"follow\"") && message.contains("\"action\":\"settle\""),
         "{message}"
     );
     let list = ok(
@@ -931,6 +966,52 @@ fn trial_runs_ordinary_work_and_asks_for_an_obligation_statement() {
         "",
     );
     assert_eq!(list["count"], 1, "a refused dry run changed nothing");
+
+    // Moving an obligated voucher to another month is not possible with any
+    // statement: it is a plain refusal, not an applicable:false dry run.
+    let mut moved = without.clone();
+    moved["obligation"] = json!({"action":"settle","reason":"try to move"});
+    moved["draft"]["posting_date"] = json!("2026-04-01");
+    let (code, moved_message) = err(
+        home,
+        &["voucher", "change", "--dry-run"],
+        &moved.to_string(),
+    );
+    assert_eq!(code, "DEPENDENCY_PROTECTED");
+    assert!(moved_message.contains("another period"), "{moved_message}");
+
+    // Statements and fields an action does not use are refused, not ignored.
+    let undo_with_statement = json!({
+        "action":"undo","reason":"ignored statement","actor":"agent",
+        "changeset":1,"obligation":{"action":"settle","reason":"x"},
+    });
+    let (code, _) = err(
+        home,
+        &["voucher", "change", "--dry-run"],
+        &undo_with_statement.to_string(),
+    );
+    assert_eq!(code, "INVALID_CHANGE_REQUEST");
+    let receipt_form = json!({
+        "natural_key":"receipt-form",
+        "actor":"agent",
+        "source":{
+            "amount":{"amount":"100.00","currency":"EUR"},
+            "document_date":"2026-02-28",
+            "description":"Fictional receipt"
+        },
+        "proposal":{
+            "posting_date":"2026-03-10",
+            "net_account":"7690",
+            "contra_account":"2700",
+            "vat":{"type":"no-vat"}
+        }
+    });
+    let both = json!({
+        "action":"edit","reason":"both draft forms","actor":"agent",
+        "voucher": snap, "draft": draft, "receipt": receipt_form,
+    });
+    let (code, _) = err(home, &["voucher", "change", "--dry-run"], &both.to_string());
+    assert_eq!(code, "INVALID_CHANGE_REQUEST");
 
     let mut with_statement = without.clone();
     with_statement["obligation"] = json!({"action": "follow"});

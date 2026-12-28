@@ -371,6 +371,12 @@ pub struct SealedVoucher {
     pub sealed_at: String,
     /// True when this was an idempotent replay of a prior seal (same `natural_key`).
     pub replayed: bool,
+    /// On a journal home, the original entry's state (`live` or `void`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub entry_state: Option<String>,
+    /// On a journal home, the live slot numbers of the document after the call.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub current_numbers: Option<Vec<u64>>,
 }
 
 impl SealedVoucher {
@@ -389,6 +395,8 @@ impl SealedVoucher {
             actor: v.provenance.actor,
             sealed_at: v.sealed_at,
             replayed,
+            entry_state: None,
+            current_numbers: None,
         }
     }
 }

@@ -9,7 +9,8 @@ use aggountant_broker::outbox::{Outbox, OUTBOX_SCHEMA_VERSION};
 use aggountant_broker::{tulorekisteri as ir, vero_filing as vero};
 use aggountant_ledger::{
     fiscal_path, inspect_store_read_only, pii_path, FiscalInspection, Ledger, StoreInspection,
-    StoreInspectionError, FISCAL_STORE_SCHEMA_VERSION, PII_STORE_SCHEMA_VERSION,
+    StoreInspectionError, EDITABLE_VOUCHERS_SCHEMA_VERSION, FISCAL_STORE_SCHEMA_VERSION,
+    PII_STORE_SCHEMA_VERSION,
 };
 use aggountant_model::Instant;
 use aggountant_process::{ProcessEngine, RunDiagnostics};
@@ -219,17 +220,57 @@ fn fiscal_store(ctx: &mut Context<'_>) -> Check {
     let Some(home) = ctx.home else {
         return Check::skipped(ID, "home.initialized");
     };
+    let trial = match aggountant_ledger::trial_marker_state(home) {
+        Ok(trial) => trial,
+        Err(error) => {
+            return Check::problem(
+                ID,
+                Status::Fail,
+                format!("Trial marker is invalid ({}): {error}", error.error_code()),
+                "Restore the trial marker from a verified backup; do not edit it by hand.",
+            )
+        }
+    };
+    let expected = if trial {
+        EDITABLE_VOUCHERS_SCHEMA_VERSION
+    } else {
+        FISCAL_STORE_SCHEMA_VERSION
+    };
+    if let Ok(Some(probe)) = probe_fiscal_schema(home) {
+        if trial && probe.version != EDITABLE_VOUCHERS_SCHEMA_VERSION {
+            return Check::problem(
+                ID,
+                Status::Fail,
+                format!(
+                    "TRIAL_HOME_INVALID: trial marker is present but the fiscal store is schema v{} instead of the trial journal v{EDITABLE_VOUCHERS_SCHEMA_VERSION}.",
+                    probe.version
+                ),
+                "Restore the trial store from a verified backup; a home is never converted between normal and trial.",
+            );
+        }
+        if !trial && probe.version == EDITABLE_VOUCHERS_SCHEMA_VERSION {
+            return Check::problem(
+                ID,
+                Status::Fail,
+                format!(
+                    "TRIAL_HOME_REQUIRED: the fiscal store is the trial editable-voucher journal v{} but the home has no trial marker.",
+                    probe.version
+                ),
+                "Restore the trial marker from a verified backup; only `aggountant init --trial` creates a trial home.",
+            );
+        }
+    }
     let snapshot = database(
         home,
         &fiscal_path(home),
-        FISCAL_STORE_SCHEMA_VERSION,
+        expected,
         true,
         FiscalInspection::from_connection,
     );
     match snapshot {
         Ok(Some(fiscal)) => {
             ctx.fiscal = Some(fiscal);
-            schema_ok(ID, FISCAL_STORE_SCHEMA_VERSION)
+            schema_ok(ID, expected)
         }
         Ok(None) => Check::problem(
             ID,
@@ -237,7 +278,7 @@ fn fiscal_store(ctx: &mut Context<'_>) -> Check {
             "Fiscal database is missing.",
             "Find the original home or restore a verified backup.",
         ),
-        Err(problem) => problem.check(ID, FISCAL_STORE_SCHEMA_VERSION),
+        Err(problem) => problem.check(ID, expected),
     }
 }
 
