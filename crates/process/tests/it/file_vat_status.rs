@@ -246,10 +246,13 @@ fn status_refuses_a_corrupt_vat_voucher_instead_of_using_its_fingerprint() {
     file_july(home.path(), &server);
     {
         let connection = rusqlite::Connection::open(home.path().join("fiscal.sqlite")).unwrap();
+        let number: u64 = connection
+            .query_row("SELECT min(number) FROM vouchers", [], |r| r.get(0))
+            .unwrap();
         connection
             .execute(
-                "UPDATE vouchers SET prev_hash = ?1 WHERE number = 1",
-                rusqlite::params![vec![7u8; 32]],
+                "UPDATE vouchers SET prev_hash = ?1 WHERE number = ?2",
+                rusqlite::params![vec![7u8; 32], number],
             )
             .unwrap();
     }

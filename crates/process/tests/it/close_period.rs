@@ -29,7 +29,7 @@ fn seal_voucher(
     ledger: &Ledger,
     date: &str,
     key: &str,
-) -> Result<(), aggountant_ledger::LedgerError> {
+) -> Result<u64, aggountant_ledger::LedgerError> {
     let eur = Currency::new("EUR").unwrap();
     let posting = |acc: &str, side| Posting {
         account: AccountId::new(acc).unwrap(),
@@ -51,7 +51,7 @@ fn seal_voucher(
         actor: "test".into(),
         policy_set: PolicySet::default(),
     };
-    ledger.seal(&draft, &req).map(|_| ())
+    ledger.seal(&draft, &req).map(|sealed| sealed.number)
 }
 
 #[test]
@@ -672,8 +672,8 @@ fn close_preview_changes_nothing_and_matches_the_gate_content() {
     let ledger = Ledger::open(home.path()).unwrap();
     let july = PeriodId::parse("2026-07").unwrap();
     seal_voucher(&ledger, "2026-06-30", "co:june").unwrap();
-    seal_voucher(&ledger, "2026-07-10", "co:july-1").unwrap();
-    seal_voucher(&ledger, "2026-07-20", "co:july-2").unwrap();
+    let july_first = seal_voucher(&ledger, "2026-07-10", "co:july-1").unwrap();
+    let july_last = seal_voucher(&ledger, "2026-07-20", "co:july-2").unwrap();
     seal_voucher(&ledger, "2026-08-01", "co:august").unwrap();
 
     let preview = engine.preview_close_period(&july).unwrap();
@@ -685,8 +685,8 @@ fn close_preview_changes_nothing_and_matches_the_gate_content() {
     );
     let content = &preview.content;
     assert_eq!(content.vouchers.count, 2);
-    assert_eq!(content.vouchers.first_number, Some(2));
-    assert_eq!(content.vouchers.last_number, Some(3));
+    assert_eq!(content.vouchers.first_number, Some(july_first));
+    assert_eq!(content.vouchers.last_number, Some(july_last));
     // The month's result counts July only; the balance runs to 31 July, so it
     // includes June but not August.
     assert_eq!(content.income_statement.result, "-24.80");

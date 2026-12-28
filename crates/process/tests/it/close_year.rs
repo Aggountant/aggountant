@@ -39,7 +39,14 @@ fn posting(acc: &str, amount: &str, side: Side) -> Posting {
 }
 
 /// Seal a balanced voucher (`debit`/`credit` accounts) on `date` into its (Open) period.
-fn seal_voucher(ledger: &Ledger, date: &str, debit: &str, credit: &str, amount: &str, nk: &str) {
+fn seal_voucher(
+    ledger: &Ledger,
+    date: &str,
+    debit: &str,
+    credit: &str,
+    amount: &str,
+    nk: &str,
+) -> u64 {
     let d = Date::parse(date).unwrap();
     let draft = VoucherDraft::new(
         d,
@@ -61,14 +68,15 @@ fn seal_voucher(ledger: &Ledger, date: &str, debit: &str, credit: &str, amount: 
                 policy_set: PolicySet::default(),
             },
         )
-        .unwrap();
+        .unwrap()
+        .number
 }
 
 /// Seed a year with some sealed activity, then seal all four quarters.
-fn setup_sealed_year(home: &std::path::Path, year: i32) {
+fn setup_sealed_year(home: &std::path::Path, year: i32) -> u64 {
     let ledger = Ledger::open(home).unwrap();
     // Capital injection + a sale + an expense, spread across quarters.
-    seal_voucher(
+    let capital = seal_voucher(
         &ledger,
         &format!("{year}-01-05"),
         "1910",
@@ -99,6 +107,7 @@ fn setup_sealed_year(home: &std::path::Path, year: i32) {
             .unwrap();
         ledger.seal_period(&p, &auth, "test").unwrap();
     }
+    capital
 }
 
 fn asset() -> AssetInput {
@@ -401,7 +410,7 @@ fn approve_statements_refuses_tampered_statement_bytes() {
 #[test]
 fn statements_computation_refuses_a_tampered_voucher_chain() {
     let home = init_home();
-    setup_sealed_year(home.path(), 2026);
+    let first_voucher = setup_sealed_year(home.path(), 2026);
     let engine = ProcessEngine::open(home.path());
     let started = engine
         .start_close_year(&base_input(2026), &PolicySet::default())
@@ -411,8 +420,8 @@ fn statements_computation_refuses_a_tampered_voucher_chain() {
         let connection = rusqlite::Connection::open(home.path().join("fiscal.sqlite")).unwrap();
         connection
             .execute(
-                "UPDATE vouchers SET prev_hash = ?1 WHERE number = 1",
-                rusqlite::params![vec![7u8; 32]],
+                "UPDATE vouchers SET prev_hash = ?1 WHERE number = ?2",
+                rusqlite::params![vec![7u8; 32], first_voucher],
             )
             .unwrap();
     }

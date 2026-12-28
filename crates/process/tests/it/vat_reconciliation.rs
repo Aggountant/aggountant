@@ -36,7 +36,7 @@ fn line(account: &str, side: Side, amount: &str, code: Option<&str>) -> Posting 
     }
 }
 
-fn seal(ledger: &Ledger, key: &str, postings: Vec<Posting>) {
+fn seal(ledger: &Ledger, key: &str, postings: Vec<Posting>) -> u64 {
     let d = Date::parse("2026-03-05").unwrap();
     let draft = VoucherDraft::new(d, d, "myyntilasku".into(), postings, None).unwrap();
     ledger
@@ -48,7 +48,8 @@ fn seal(ledger: &Ledger, key: &str, postings: Vec<Posting>) {
                 policy_set: PolicySet::default(),
             },
         )
-        .unwrap();
+        .unwrap()
+        .number
 }
 
 /// The sale from the issue: 2 480,00 € gross, 503,90 € VAT on 2939, tagged only
@@ -66,21 +67,23 @@ fn close(ledger: &Ledger) {
     ledger.seal_period(&march(), &auth, "closer").unwrap();
 }
 
-fn home_with(vouchers: Vec<Vec<Posting>>) -> tempfile::TempDir {
-    let home = open_home_with(vouchers);
+fn home_with(vouchers: Vec<Vec<Posting>>) -> (tempfile::TempDir, Vec<u64>) {
+    let (home, numbers) = open_home_with(vouchers);
     close(&Ledger::open(home.path()).unwrap());
-    home
+    (home, numbers)
 }
 
 /// The vouchers sealed into a March that is still open.
-fn open_home_with(vouchers: Vec<Vec<Posting>>) -> tempfile::TempDir {
+fn open_home_with(vouchers: Vec<Vec<Posting>>) -> (tempfile::TempDir, Vec<u64>) {
     let home = tempfile::tempdir().unwrap();
     let ledger = Ledger::init(home.path()).unwrap();
     store_vat_reference(home.path());
-    for (i, postings) in vouchers.into_iter().enumerate() {
-        seal(&ledger, &format!("v{i}"), postings);
-    }
-    home
+    let numbers = vouchers
+        .into_iter()
+        .enumerate()
+        .map(|(i, postings)| seal(&ledger, &format!("v{i}"), postings))
+        .collect();
+    (home, numbers)
 }
 
 fn ok(body: Value) -> Result<RawResponse, TransportError> {
@@ -132,7 +135,8 @@ fn input(sales_vat: &str, acknowledgement: Option<Value>) -> FileVatInput {
 
 #[test]
 fn preview_reports_the_untagged_output_vat_of_the_issue() {
-    let home = home_with(vec![sale(None)]);
+    let (home, numbers) = home_with(vec![sale(None)]);
+    let sale_number = numbers[0];
     let database = home.path().join("fiscal.sqlite");
     let before = std::fs::read(&database).unwrap();
 
@@ -144,14 +148,14 @@ fn preview_reports_the_untagged_output_vat_of_the_issue() {
     let r = &preview.vat_reconciliation;
     assert_eq!(r.status, VatReconciliationStatus::Unreconciled);
     assert_eq!(r.output.untagged.amount_str(), "503.90");
-    assert_eq!(r.untagged_vouchers(), vec![1]);
+    assert_eq!(r.untagged_vouchers(), vec![sale_number]);
     assert_eq!(r.untagged_postings[0].account, "2939");
     let item = &preview.attention[0];
     assert_eq!(
         (item.code, item.severity),
         ("VAT_ACCOUNTS_UNRECONCILED", "blocking")
     );
-    assert_eq!(item.vouchers, vec![1]);
+    assert_eq!(item.vouchers, vec![sale_number]);
     assert!(item.message.contains("503.90"), "{}", item.message);
     assert_eq!(std::fs::read(database).unwrap(), before);
     assert!(!home.path().join("process/runs").exists());
@@ -159,7 +163,8 @@ fn preview_reports_the_untagged_output_vat_of_the_issue() {
 
 #[test]
 fn filing_refuses_untagged_output_vat_before_contacting_the_authority() {
-    let home = home_with(vec![sale(None)]);
+    let (home, numbers) = home_with(vec![sale(None)]);
+    let sale_number = numbers[0];
     let engine = ProcessEngine::open(home.path());
     let broker = broker(home.path());
 
@@ -168,7 +173,10 @@ fn filing_refuses_untagged_output_vat_before_contacting_the_authority() {
         .unwrap_err();
 
     assert_eq!(err.error_code(), "VAT_ACCOUNTS_UNRECONCILED");
-    assert!(err.to_string().contains("[1]"), "{err}");
+    assert!(
+        err.to_string().contains(&format!("[{sale_number}]")),
+        "{err}"
+    );
     assert!(err.to_string().contains("503.90"), "{err}");
     assert!(broker
         .outbox_entry(SVC_VERO_VAT_PERIODS, "periods:2026-03")
@@ -189,11 +197,12 @@ fn filing_refuses_untagged_output_vat_before_contacting_the_authority() {
 
 #[test]
 fn an_acknowledgement_must_name_exactly_the_untagged_vouchers_and_a_reason() {
-    let home = home_with(vec![sale(None)]);
+    let (home, numbers) = home_with(vec![sale(None)]);
+    let sale_number = numbers[0];
     let engine = ProcessEngine::open(home.path());
     for ack in [
-        json!({"reason": "", "vouchers": [1]}),
-        json!({"reason": "Myynti on jo ilmoitettu", "vouchers": [2]}),
+        json!({"reason": "", "vouchers": [sale_number]}),
+        json!({"reason": "Myynti on jo ilmoitettu", "vouchers": [sale_number + 1]}),
         json!({"reason": "Myynti on jo ilmoitettu", "vouchers": []}),
     ] {
         let err = engine
@@ -209,12 +218,16 @@ fn an_acknowledgement_must_name_exactly_the_untagged_vouchers_and_a_reason() {
 
 #[test]
 fn an_acknowledged_discrepancy_is_recorded_in_the_run() {
-    let home = home_with(vec![sale(None)]);
+    let (home, numbers) = home_with(vec![sale(None)]);
+    let sale_number = numbers[0];
     let engine = ProcessEngine::open(home.path());
     let reason = "Tilin 2939 vienti on avaavan tositteen ALV-saldo";
     let start = engine
         .start_file_vat(
-            &input("0.00", Some(json!({"reason": reason, "vouchers": [1]}))),
+            &input(
+                "0.00",
+                Some(json!({"reason": reason, "vouchers": [sale_number]})),
+            ),
             &broker(home.path()),
             &PolicySet::default(),
         )
@@ -224,7 +237,7 @@ fn an_acknowledged_discrepancy_is_recorded_in_the_run() {
     let ack = start.vat_reconciliation_acknowledgement.as_ref().unwrap();
     assert_eq!(
         (ack.reason.as_str(), ack.vouchers.as_slice()),
-        (reason, &[1][..])
+        (reason, &[sale_number][..])
     );
     let state = std::fs::read_to_string(
         home.path()
@@ -238,7 +251,7 @@ fn an_acknowledged_discrepancy_is_recorded_in_the_run() {
 
 #[test]
 fn an_acknowledgement_is_refused_when_nothing_needs_one() {
-    let home = home_with(vec![sale(Some("sales-domestic-standard"))]);
+    let (home, _numbers) = home_with(vec![sale(Some("sales-domestic-standard"))]);
     let err = ProcessEngine::open(home.path())
         .start_file_vat(
             &input(
@@ -254,7 +267,7 @@ fn an_acknowledgement_is_refused_when_nothing_needs_one() {
 
 #[test]
 fn a_tagged_sale_reconciles_and_files_without_acknowledgement() {
-    let home = home_with(vec![sale(Some("sales-domestic-standard"))]);
+    let (home, _numbers) = home_with(vec![sale(Some("sales-domestic-standard"))]);
     let engine = ProcessEngine::open(home.path());
 
     let preview = engine
@@ -329,7 +342,8 @@ fn input_vat_on_the_input_vat_account_reconciles() {
 
 #[test]
 fn preview_audits_a_period_whose_return_is_already_filed() {
-    let home = home_with(vec![sale(None)]);
+    let (home, numbers) = home_with(vec![sale(None)]);
+    let sale_number = numbers[0];
     let engine = ProcessEngine::open(home.path());
     engine
         .complete_manual_vat(&march(), "omavero", "omavero-receipt-2026-03", None)
@@ -345,7 +359,10 @@ fn preview_audits_a_period_whose_return_is_already_filed() {
         preview.vat_reconciliation.status,
         VatReconciliationStatus::Unreconciled
     );
-    assert_eq!(preview.vat_reconciliation.untagged_vouchers(), vec![1]);
+    assert_eq!(
+        preview.vat_reconciliation.untagged_vouchers(),
+        vec![sale_number]
+    );
     assert_eq!(std::fs::read(database).unwrap(), before);
     assert!(
         Ledger::open(home.path())
@@ -367,7 +384,7 @@ fn a_vat_coded_correction_in_the_same_month_lets_the_filing_proceed() {
             Some("sales-domestic-standard"),
         ),
     ];
-    let home = home_with(vec![sale(None), correction]);
+    let (home, _numbers) = home_with(vec![sale(None), correction]);
     let engine = ProcessEngine::open(home.path());
 
     let preview = engine
@@ -397,13 +414,14 @@ fn a_vat_coded_correction_in_the_same_month_lets_the_filing_proceed() {
 fn a_run_started_before_the_check_cannot_dispatch_an_unreconciled_filing() {
     // A Run persisted by an earlier version carries no acknowledgement; approving
     // it must refuse before the return is sent.
-    let home = home_with(vec![sale(None)]);
+    let (home, numbers) = home_with(vec![sale(None)]);
+    let sale_number = numbers[0];
     let engine = ProcessEngine::open(home.path());
     let start = engine
         .start_file_vat(
             &input(
                 "0.00",
-                Some(json!({"reason": "avaavan tositteen ALV-saldo", "vouchers": [1]})),
+                Some(json!({"reason": "avaavan tositteen ALV-saldo", "vouchers": [sale_number]})),
             ),
             &broker(home.path()),
             &PolicySet::default(),
@@ -446,7 +464,7 @@ fn untagged_corrections_through_other_balance_sheet_accounts_block_the_filing() 
     // Issue vat-settlement-shape-hides-untagged-reductions: the payment stays a
     // settlement, the advance refund, fixed-asset return and private-use correction
     // do not, although none of them has an income or expense line.
-    let home = home_with(vec![
+    let (home, numbers) = home_with(vec![
         vat_payment(),
         vec![
             line("2620", Side::Debit, "100.00", None),
@@ -468,7 +486,10 @@ fn untagged_corrections_through_other_balance_sheet_accounts_block_the_filing() 
         .unwrap();
     let r = &preview.vat_reconciliation;
     assert_eq!(r.status, VatReconciliationStatus::Unreconciled);
-    assert_eq!(r.untagged_vouchers(), vec![2, 3, 4]);
+    assert_eq!(
+        r.untagged_vouchers(),
+        vec![numbers[1], numbers[2], numbers[3]]
+    );
     assert_eq!(r.output.settlements.amount_str(), "-400.00");
     assert!(r.settlement_roles_missing.is_empty());
     assert_eq!(preview.attention.len(), 1);
@@ -477,7 +498,7 @@ fn untagged_corrections_through_other_balance_sheet_accounts_block_the_filing() 
 
 #[test]
 fn a_vat_payment_reconciles_in_a_home_with_settlement_roles() {
-    let home = home_with(vec![vat_payment()]);
+    let (home, _numbers) = home_with(vec![vat_payment()]);
     let preview = ProcessEngine::open(home.path())
         .preview_offline_vat(&march(), &PolicySet::default())
         .unwrap();
@@ -500,7 +521,7 @@ fn without_settlement_roles_a_vat_payment_blocks_and_the_preview_says_why() {
     )
     .unwrap();
     let ledger = Ledger::open(home.path()).unwrap();
-    seal(&ledger, "payment", vat_payment());
+    let payment = seal(&ledger, "payment", vat_payment());
     close(&ledger);
     let engine = ProcessEngine::open(home.path());
 
@@ -519,7 +540,7 @@ fn without_settlement_roles_a_vat_payment_blocks_and_the_preview_says_why() {
     let item = &preview.attention[1];
     assert_eq!(
         (item.severity, item.vouchers.as_slice()),
-        ("blocking", &[1][..])
+        ("blocking", &[payment][..])
     );
     assert!(
         item.message.contains("aggountant home upgrade"),
@@ -546,7 +567,7 @@ fn without_settlement_roles_a_vat_payment_blocks_and_the_preview_says_why() {
         .start_file_vat(
             &input(
                 "0.00",
-                Some(json!({"reason": "Helmikuun ALV:n maksu", "vouchers": [1]})),
+                Some(json!({"reason": "Helmikuun ALV:n maksu", "vouchers": [payment]})),
             ),
             &broker(home.path()),
             &PolicySet::default(),
@@ -559,7 +580,8 @@ fn without_settlement_roles_a_vat_payment_blocks_and_the_preview_says_why() {
 
 #[test]
 fn an_open_period_previews_as_a_draft_that_finds_the_untagged_vat() {
-    let home = open_home_with(vec![sale(None)]);
+    let (home, numbers) = open_home_with(vec![sale(None)]);
+    let sale_number = numbers[0];
     let database = home.path().join("fiscal.sqlite");
     let before = std::fs::read(&database).unwrap();
 
@@ -572,7 +594,7 @@ fn an_open_period_previews_as_a_draft_that_finds_the_untagged_vat() {
     assert!(preview.filing_instruction.starts_with("Not fileable"));
     let r = &preview.vat_reconciliation;
     assert_eq!(r.status, VatReconciliationStatus::Unreconciled);
-    assert_eq!(r.untagged_vouchers(), vec![1]);
+    assert_eq!(r.untagged_vouchers(), vec![sale_number]);
     let codes: Vec<_> = preview
         .attention
         .iter()
@@ -609,7 +631,7 @@ fn a_correction_before_the_close_reconciles_the_draft_and_the_sealed_return() {
             Some("sales-domestic-standard"),
         ),
     ];
-    let home = open_home_with(vec![sale(None), correction]);
+    let (home, _numbers) = open_home_with(vec![sale(None), correction]);
     let engine = ProcessEngine::open(home.path());
 
     let draft = engine
@@ -643,7 +665,7 @@ fn a_correction_before_the_close_reconciles_the_draft_and_the_sealed_return() {
 
 #[test]
 fn filing_an_open_period_is_still_refused() {
-    let home = open_home_with(vec![sale(Some("sales-domestic-standard"))]);
+    let (home, _numbers) = open_home_with(vec![sale(Some("sales-domestic-standard"))]);
     let err = ProcessEngine::open(home.path())
         .start_file_vat(
             &input("503.91", None),

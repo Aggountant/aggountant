@@ -35,21 +35,24 @@ fn draft(number: u64) -> VoucherDraft {
     .unwrap()
 }
 
-fn seed(home: &std::path::Path, count: u64) {
+fn seed(home: &std::path::Path, count: u64) -> Vec<u64> {
     let ledger = Ledger::init(home).unwrap();
     let policy = PolicySet::default();
-    for number in 1..=count {
-        ledger
-            .seal(
-                &draft(number),
-                &SealRequest {
-                    natural_key: format!("synthetic:{number}"),
-                    actor: "test".into(),
-                    policy_set: policy.clone(),
-                },
-            )
-            .unwrap();
-    }
+    (1..=count)
+        .map(|number| {
+            ledger
+                .seal(
+                    &draft(number),
+                    &SealRequest {
+                        natural_key: format!("synthetic:{number}"),
+                        actor: "test".into(),
+                        policy_set: policy.clone(),
+                    },
+                )
+                .unwrap()
+                .number
+        })
+        .collect()
 }
 
 fn preview_counts(n: u64) -> ReadOperationCounts {
@@ -83,13 +86,13 @@ fn vat_preview_verifies_once_whatever_the_ledger_size() {
 #[test]
 fn vat_preview_refuses_a_tampered_voucher_chain() {
     let home = tempfile::tempdir().unwrap();
-    seed(home.path(), 2);
+    let number = seed(home.path(), 2)[0];
     {
         let connection = rusqlite::Connection::open(home.path().join("fiscal.sqlite")).unwrap();
         connection
             .execute(
-                "UPDATE vouchers SET prev_hash = ?1 WHERE number = 1",
-                rusqlite::params![vec![7u8; 32]],
+                "UPDATE vouchers SET prev_hash = ?1 WHERE number = ?2",
+                rusqlite::params![vec![7u8; 32], number],
             )
             .unwrap();
     }
