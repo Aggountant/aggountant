@@ -58,8 +58,9 @@ tilitoimiston tai kirjanpitäjän kanssa tai itse.
    pyöristetään alaspäin senttiin, jotta se ei ylitä veron enimmäismäärää.
    Kuiva ajo näyttää myös esteet ja varoitukset: negatiivinen oma pääoma ja
    ilmoittamattomat ALV-kaudet varoitetaan, mutta ne eivät estä sinetöintiä.
-   Mitään ei vielä kirjata. Hyödykerekisterin pitää täsmätä hyödykkeiden
-   tilien saldoihin; jos myyty tai romutettu hyödyke puuttuu
+   Mitään ei vielä kirjata. Hyödykerekisterin pitää täsmätä poistokelpoisten
+   hyödykkeiden tilien saldoihin (maa-alueet ja ennakkomaksut eivät kuulu
+   siihen); jos myyty tai romutettu hyödyke puuttuu
    `removed_assets`-luettelosta, ajo kieltäytyy ja kertoo tilin, kirjanpidon
    saldon, rekisterin arvon ja erotuksen.
 
@@ -131,7 +132,8 @@ Tarkemmin: [Mitä on valmista ja mitä ei](../reference/status.md#tilinpäätös
 - Jos tilikausi ei ole vielä päättynyt, ajo evätään esteellä
   `year-not-ended`, joka nimeää ensimmäisen mahdollisen päivän.
 - `CLOSE_YEAR_BLOCKED` ja este `asset-register-mismatch`: hyödykerekisteri
-  ei vastaa hyödykkeiden tilien saldoja. Viesti antaa tilit, kirjanpidon
+  ei vastaa poistokelpoisten hyödykkeiden tilien saldoja (maa-alueet ja
+  ennakkomaksut eivät kuulu rekisteriin). Viesti antaa tilit, kirjanpidon
   saldon, rekisterin arvon ja erotuksen. Tarkista, että jokainen kirjanpidon
   hyödyke on rekisterissä, jokainen rekisterin hyödyke kirjanpidossa ja että
   myynnit ja romutukset on kirjattu ja nimitetty `removed_assets`-luettelossa.

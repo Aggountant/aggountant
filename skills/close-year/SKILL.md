@@ -61,8 +61,8 @@ kirjaa mitään, ja ajon, joka ei ole sinetöinyt mitään, voi hylätä jälki�
 pyöristää sen alaspäin senttiin, eikä määrää voi antaa. Sinetöity vuosi tallentaa
 hyödykkeet ja niiden menojäännöksen vuoden lopussa, ja seuraavan vuoden ajo jatkaa
 niistä itse. Syötteeseen kuuluvat siksi vain uudet hankinnat ja pois lähteneet
-hyödykkeet (`removed_assets`). Rekisterin pitää täsmätä hyödykkeiden tilien
-saldoihin; jos ajo kieltäytyy esteellä `asset-register-mismatch`, viesti antaa
+hyödykkeet (`removed_assets`). Rekisterin pitää täsmätä poistokelpoisten hyödykkeiden tilien
+saldoihin (maa-alueet ja ennakkomaksut eivät kuulu siihen); jos ajo kieltäytyy esteellä `asset-register-mismatch`, viesti antaa
 tilit, kirjanpidon saldon, rekisterin arvon ja erotuksen. Tarkista silloin, että
 myynnit ja romutukset on kirjattu ja nimetty `removed_assets`-luettelossa ja että
 kaikki kirjanpidon hyödykkeet ovat rekisterissä. Käsin annettu menojäännös voi olla
