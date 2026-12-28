@@ -25,7 +25,7 @@ use aggountant_model::{Date, PeriodId};
 
 use crate::close_year::map_domain;
 use crate::{
-    clock_today, next_day, Clock, Obligation, ProcessEngine, ProcessError, RunView,
+    period_not_ended_message, Clock, Obligation, ProcessEngine, ProcessError, RunView,
     GATE_APPROVE_CLOSE,
 };
 
@@ -320,14 +320,8 @@ impl ProcessEngine {
                 blockers.push(format!("period {period} is already sealed"));
             }
         }
-        let today = clock_today(clock)?;
-        let last = period.last_date();
-        if today <= last {
-            let possible = next_day(last)?;
-            blockers.push(format!(
-                "period-not-ended: period {period} ends {last} and cannot be closed before it \
-                 has ended; closing is possible from {possible}"
-            ));
+        if let Some(message) = period_not_ended_message(period, clock)? {
+            blockers.push(format!("period-not-ended: {message}"));
         }
         if view.state == PeriodState::Open && !content.open_obligations.is_empty() {
             let ids: Vec<&str> = content

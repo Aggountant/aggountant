@@ -338,11 +338,15 @@ pub(crate) const CLOSE_YEAR_START: &str = r#"INPUT (JSON on stdin)
   year         required. The calendar year the fiscal year ends in.
   assets       optional list of fixed assets that the previous sealed year does
                not carry; the Domain computes every depreciation amount.
-               Each requires:
-                 asset_id, expense_account (debited), accumulated_account
-                 (credited), acquisition_cost (straight-line base) and
-                 book_value_start (reducing-balance base; equals the cost in
-                 the first year), both {"amount":"...","currency":"EUR"}.
+               Each requires asset_id, acquisition_cost (straight-line base) and
+               book_value_start (reducing-balance base; equals the cost in the
+               first year), both {"amount":"...","currency":"EUR"}; plus
+               expense_account (debited) and accumulated_account (credited)
+               whenever the run books a depreciation line for the asset. An
+               asset with no depreciation at all (for example no asset_class
+               and book_value_end equal to book_value_start) may leave both
+               accounts out and is refused with
+               ASSET_DEPRECIATION_ACCOUNTS_REQUIRED if it would need them.
                And one or both of:
                  asset_class (a class of the depreciation rate table:
                  koneet-ja-kalusto, rakennukset, aineettomat-oikeudet): the
@@ -392,11 +396,16 @@ THE ASSET REGISTER
   book value at the start of the year. A carried asset given again must repeat
   the carried figures exactly; anything else is refused. To replace a carried
   asset's figures on purpose, name it in `removed_assets` and give it again.
-  The register must match the depreciable fixed-asset account balances after this run's
-  planned entries; otherwise the start is refused with
+  The register must match the depreciable fixed-asset account balances after
+  this run's planned entries; otherwise the start is refused with
   `asset-register-mismatch`, giving the accounts, ledger balance, register
   value and difference. A company with fixed-asset balances but no register
-  gets the same refusal with guidance.
+  gets the same refusal with guidance. Balances on fixed-asset accounts
+  outside the register's scope (land and advances, and investments on 12xx)
+  are not compared; they give the warning
+  `CLOSE_YEAR_ASSET_OUTSIDE_REGISTER` naming each account and balance. A
+  carried asset without a class for which nothing was booked this year gives
+  `CLOSE_YEAR_ASSET_NOT_DEPRECIATED`.
 
 DEPRECIATION YOU BOOK YOURSELF
   The classes depreciate at the maximum rate. For an asset on another plan,
@@ -412,19 +421,25 @@ DEPRECIATION YOU BOOK YOURSELF
   The register closes the asset at book_value_end and stores it without a
   class, so later years compute nothing for it: it is carried at that value,
   and a year in which you depreciate it restates it in `assets` with the
-  carried figures and that year's book_value_end. To return it to computed
-  depreciation, name it in `removed_assets` and give it again with
-  asset_class. An asset without asset_class and without book_value_end is
-  refused with ASSET_BOOK_VALUE_END_REQUIRED; a book_value_end that is
-  negative, not whole cents in EUR, or above book_value_start with
-  ASSET_BOOK_VALUE_END_INVALID. A stated value is not taken on trust: the
-  register total must still equal the fixed-asset accounts to the cent.
+  carried figures and that year's book_value_end. An asset that is not
+  depreciated at all may leave expense_account and accumulated_account out.
+  To return it to computed depreciation, name it in `removed_assets` and give
+  it again with asset_class. An asset without asset_class and without
+  book_value_end is refused with ASSET_BOOK_VALUE_END_REQUIRED; a
+  book_value_end that is negative, not whole cents in EUR, or above
+  book_value_start with ASSET_BOOK_VALUE_END_INVALID. A stated value is not
+  taken on trust: the register total must still equal the fixed-asset
+  accounts to the cent.
   book_value_end together with asset_class books the computed depreciation
   and closes the asset at the stated value. That is the remedy when a
   rejected run already sealed a depreciation that was wrong: give the same
   asset with the same figures (its voucher is reused), reverse the voucher
   and book the right depreciation in `corrections`, and state the resulting
-  book_value_end. The asset is stored without a class.
+  book_value_end. The asset is stored without a class. An already sealed
+  depreciation that rounded up under the older half-up rule is reused when
+  you give the same asset with its class; to correct it, give it with its
+  class and book_value_end plus the reversal and right amount as corrections
+  as above.
 
 BLOCKERS AND WARNINGS
   The fiscal year must have ended: closing on its last day or earlier is
@@ -433,13 +448,19 @@ BLOCKERS AND WARNINGS
   refused with `CLOSE_YEAR_ALREADY_OPEN`, naming the existing run and how to
   continue or reject it. A changed figure for an adjustment already sealed
   under the same asset, accrual or correction id is refused with
-  `CLOSE_YEAR_ADJUSTMENT_CHANGED`, naming the voucher; add a new adjustment
-  for the difference instead. A new run reuses the posting date of an
+  `CLOSE_YEAR_ADJUSTMENT_CHANGED`, naming the voucher; keep the sealed entry
+  unchanged and add the difference as a new accrual or correction (for a
+  depreciation, reverse it and book the right amount as corrections and
+  state the asset's book_value_end). A new run reuses the posting date of an
   adjustment already sealed and attributed to the year.
 
   `warnings` lists non-blocking findings, also shown at the gates:
-  `CLOSE_YEAR_NEGATIVE_EQUITY` and `CLOSE_YEAR_VAT_UNFILED`. They do not stop
-  the close because the figures can be correct.
+  `CLOSE_YEAR_NEGATIVE_EQUITY`, `CLOSE_YEAR_VAT_UNFILED`,
+  `CLOSE_YEAR_ASSET_NOT_DEPRECIATED` (a carried asset without a class whose
+  depreciation was not booked this year) and
+  `CLOSE_YEAR_ASSET_OUTSIDE_REGISTER` (balances on fixed-asset accounts the
+  register does not cover). They do not stop the close because the figures
+  can be correct.
 
 DRY RUN
   `close-year start --dry-run` takes the same input and writes nothing. It
@@ -457,8 +478,12 @@ DRY RUN
   A figure the statement layout cannot classify is listed in `blockers` as
   `statements-refused`, naming the account, as the first approval would refuse
   it. `maturity_notice` (also inside `statements`) lists receivables and debt
-  presented as due within one year. `{"year": N}` alone shows what the register
-  carries into year N. Depreciation is rounded down to the cent.
+  presented as current (`accounts`) and long-term (`long_term_accounts`) from
+  their accounts, and reminds that a long-term balance's instalment due within
+  one year must be reclassified. `{"year": N}` alone shows what the register
+  carries into year N. Depreciation is rounded down to the cent each year; a
+  straight-line plan's last year takes the cent remainder so the asset is fully
+  depreciated on plan.
 
 Run it:
   aggountant --home ./accounting --json close-year start --dry-run < close-year.json

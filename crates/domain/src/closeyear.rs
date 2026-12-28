@@ -86,9 +86,13 @@ pub struct AssetInput {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asset_class: Option<String>,
     /// The expense account the depreciation is debited to (e.g. `6000`).
-    pub expense_account: AccountId,
+    /// Required when the run books a depreciation line for this asset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expense_account: Option<AccountId>,
     /// The accumulated-depreciation (contra-asset) account credited (e.g. `1160`).
-    pub accumulated_account: AccountId,
+    /// Required when the run books a depreciation line for this asset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accumulated_account: Option<AccountId>,
     /// Original acquisition cost (straight-line base).
     pub acquisition_cost: Money,
     /// Remaining book value at the start of the year (reducing-balance base). For a
@@ -325,9 +329,11 @@ fn compute_depreciation_with_rounding(
         return Err(DomainError::Depreciation(format!(
             "fiscal year {} ({}..{}) is {} months; depreciation rates are annual and are not \
              prorated for a shorter or longer fiscal year. Give this year's depreciation \
-             to close-year as a correction, and give each asset without asset_class and \
+             to close-year as a correction, and give each new asset without asset_class and \
              with book_value_end (its book value at the end of the year after that \
-             correction)",
+             correction). An asset carried from the previous year with an asset_class is \
+             named in removed_assets as well and given in assets again without asset_class \
+             and with book_value_end",
             fiscal_year.year(),
             fiscal_year.start(),
             fiscal_year.end(),
@@ -357,20 +363,44 @@ fn compute_depreciation_with_rounding(
         // The depreciation may not exceed the remaining book value (you cannot
         // depreciate below zero) — clamp the computed figure to the book value.
         let computed = round_eur(base * rate / Decimal::from(100), rounding);
-        let amount = computed.min(asset.book_value_start.amount());
+        let book_start = asset.book_value_start.amount();
+        let mut amount = computed.min(book_start);
+        // A straight-line plan runs for 100/rate years. When that is a whole
+        // number of years, the last plan year takes the cent remainder the
+        // earlier floors left, so the asset is fully depreciated on plan.
+        if edition.method == DepreciationMethod::StraightLine && rate > Decimal::ZERO {
+            let plan_years = Decimal::from(100) / rate;
+            if plan_years > Decimal::ZERO && plan_years == plan_years.trunc() {
+                let max_drift = (plan_years - Decimal::ONE) * Decimal::new(1, 2);
+                if book_start > amount && book_start - amount <= max_drift {
+                    amount = book_start;
+                }
+            }
+        }
         // A fully depreciated asset (book value already 0) yields a 0.00 line — skip
         // it rather than emitting an un-bookable voucher that would fail the close.
         // Leaving prior-year fully-depreciated assets in the input is legitimate.
         if amount <= Decimal::ZERO {
             continue;
         }
+        let (Some(expense_account), Some(accumulated_account)) =
+            (&asset.expense_account, &asset.accumulated_account)
+        else {
+            return Err(DomainError::AssetDepreciationAccountsRequired(format!(
+                "asset {:?} has asset_class {asset_class:?}, so the close-year run books \
+                 its depreciation: give expense_account (debited) and accumulated_account \
+                 (credited), or give the asset without asset_class and with book_value_end \
+                 and book its depreciation as a correction",
+                asset.asset_id
+            )));
+        };
         lines.push(DepreciationLine {
             asset_id: asset.asset_id.clone(),
             asset_class: asset_class.clone(),
             method: edition.method,
             rate_percent: edition.rate_percent.clone(),
-            expense_account: asset.expense_account.clone(),
-            accumulated_account: asset.accumulated_account.clone(),
+            expense_account: expense_account.clone(),
+            accumulated_account: accumulated_account.clone(),
             amount: Money::new(amount, eur()),
         });
     }
@@ -401,8 +431,10 @@ pub struct AssetYear {
     /// assets existed always has it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asset_class: Option<String>,
-    pub expense_account: AccountId,
-    pub accumulated_account: AccountId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expense_account: Option<AccountId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accumulated_account: Option<AccountId>,
     pub acquisition_cost: Money,
     pub book_value_start: Money,
     /// What the year took off the book value: the computed depreciation, or, for an
@@ -608,8 +640,8 @@ pub fn plan_asset_year(
                         Some(class) => format!("asset_class {class:?}"),
                         None => "no asset_class".to_string(),
                     },
-                    carried.expense_account,
-                    carried.accumulated_account,
+                    account_or_none(&carried.expense_account),
+                    account_or_none(&carried.accumulated_account),
                     carried.acquisition_cost.amount_str(),
                     carried.book_value_start.amount_str()
                 )));
@@ -680,6 +712,12 @@ pub fn plan_asset_year(
     };
     register.check_continues(opening)?;
     Ok((register, lines))
+}
+
+fn account_or_none(account: &Option<AccountId>) -> String {
+    account
+        .as_ref()
+        .map_or_else(|| "none".to_string(), ToString::to_string)
 }
 
 /// Build the balanced depreciation voucher for one line: debit the expense account,
@@ -780,8 +818,8 @@ mod tests {
         AssetInput {
             asset_id: "A1".into(),
             asset_class: Some(class.into()),
-            expense_account: acct("6000"),
-            accumulated_account: acct("1160"),
+            expense_account: Some(acct("6000")),
+            accumulated_account: Some(acct("1160")),
             acquisition_cost: eur_money(cost),
             book_value_start: eur_money(book),
             book_value_end: None,
@@ -1268,5 +1306,80 @@ mod tests {
         )
         .unwrap_err();
         assert!(err.to_string().contains("without asset_class"), "{err}");
+    }
+    #[test]
+    fn a_straight_line_plan_takes_the_cent_remainder_in_its_last_year() {
+        // 100.05 at 10 % is a ten-year straight-line plan: nine years of
+        // floor(10.005) = 10.00, and the tenth year takes the remaining 10.05.
+        let first = AssetInput {
+            acquisition_cost: eur_money("100.05"),
+            book_value_start: eur_money("100.05"),
+            ..asset("aineettomat-oikeudet", "100.05", "100.05")
+        };
+        let (mut register, lines) = plan(2026, None, &[first], &[]).unwrap();
+        assert_eq!(lines[0].amount.amount_str(), "10.00");
+        let mut amounts = vec![lines[0].amount.amount_str().to_string()];
+        for year in 2027..=2035 {
+            let (next, lines) = plan(year, Some(&register), &[], &[]).unwrap();
+            amounts.push(lines[0].amount.amount_str().to_string());
+            register = next;
+        }
+        assert_eq!(amounts.len(), 10);
+        assert!(amounts[..9].iter().all(|a| a == "10.00"), "{amounts:?}");
+        assert_eq!(amounts[9], "10.05");
+        assert_eq!(register.assets[0].book_value_end.amount_str(), "0.00");
+    }
+
+    #[test]
+    fn an_asset_not_depreciated_at_all_need_not_name_depreciation_accounts() {
+        let mut kept = stated(None, "10000.00", "10000.00");
+        kept.expense_account = None;
+        kept.accumulated_account = None;
+        let (first, lines) = plan(2026, None, &[kept.clone()], &[]).unwrap();
+        assert!(lines.is_empty());
+        assert_eq!(first.assets[0].depreciation.amount_str(), "0.00");
+        assert_eq!(first.assets[0].expense_account, None);
+        assert_eq!(first.assets[0].accumulated_account, None);
+        let json = serde_json::to_string(&first).unwrap();
+        assert!(!json.contains("expense_account"), "{json}");
+        assert!(!json.contains("accumulated_account"), "{json}");
+
+        // Carried and restated identically without accounts.
+        let (second, lines) = plan(2027, Some(&first), &[], &[]).unwrap();
+        assert!(lines.is_empty());
+        assert_eq!(second.assets[0].expense_account, None);
+        let (third, _) = plan(2027, Some(&first), &[kept], &[]).unwrap();
+        assert_eq!(third.assets[0].depreciation.amount_str(), "0.00");
+    }
+
+    #[test]
+    fn a_computed_depreciation_requires_its_accounts() {
+        let mut missing = asset("koneet-ja-kalusto", "10000.00", "8000.00");
+        missing.expense_account = None;
+        let err = plan(2026, None, &[missing], &[]).unwrap_err();
+        assert_eq!(err.error_code(), "ASSET_DEPRECIATION_ACCOUNTS_REQUIRED");
+        let message = err.to_string();
+        for needle in [
+            "expense_account",
+            "accumulated_account",
+            "book_value_end",
+            "correction",
+        ] {
+            assert!(message.contains(needle), "missing {needle}: {message}");
+        }
+        // The remedy it names: give both accounts and the line is computed.
+        let (_, lines) = plan(
+            2026,
+            None,
+            &[asset("koneet-ja-kalusto", "10000.00", "8000.00")],
+            &[],
+        )
+        .unwrap();
+        assert_eq!(lines[0].amount.amount_str(), "2000.00");
+        // A fully depreciated asset books nothing and needs no accounts.
+        let mut full = asset("koneet-ja-kalusto", "10000.00", "0.00");
+        full.expense_account = None;
+        full.accumulated_account = None;
+        assert!(plan(2026, None, &[full], &[]).unwrap().1.is_empty());
     }
 }

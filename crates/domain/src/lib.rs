@@ -145,6 +145,10 @@ pub enum DomainError {
     /// zero and its `book_value_start`.
     #[error("ASSET_BOOK_VALUE_END_INVALID: {0}")]
     AssetBookValueEndInvalid(String),
+    /// A close-year asset's depreciation is booked by the run, but the input
+    /// omits the expense or accumulated-depreciation account it is booked to.
+    #[error("ASSET_DEPRECIATION_ACCOUNTS_REQUIRED: {0}")]
+    AssetDepreciationAccountsRequired(String),
     /// A close-year statement projection failed (an account with postings maps to no
     /// KPA row / is not in the chart, a foreign currency, or an invalid policy).
     #[error("STATEMENTS: {0}")]
@@ -175,6 +179,9 @@ impl DomainError {
             DomainError::Depreciation(_) => "DEPRECIATION",
             DomainError::AssetBookValueEndRequired(_) => "ASSET_BOOK_VALUE_END_REQUIRED",
             DomainError::AssetBookValueEndInvalid(_) => "ASSET_BOOK_VALUE_END_INVALID",
+            DomainError::AssetDepreciationAccountsRequired(_) => {
+                "ASSET_DEPRECIATION_ACCOUNTS_REQUIRED"
+            }
             DomainError::Statements(_) => "STATEMENTS",
             DomainError::TravelInput(_) => "TRAVEL_INPUT_INVALID",
         }

@@ -326,8 +326,8 @@ fn register(
         vec![AssetInput {
             asset_id: "machine-1".into(),
             asset_class: Some("koneet-ja-kalusto".into()),
-            expense_account: AccountId::new("6000").unwrap(),
-            accumulated_account: AccountId::new("1160").unwrap(),
+            expense_account: Some(AccountId::new("6000").unwrap()),
+            accumulated_account: Some(AccountId::new("1160").unwrap()),
             acquisition_cost: Money::parse("10000.00", eur.clone()).unwrap(),
             book_value_start: Money::parse("8000.00", eur).unwrap(),
             book_value_end: None,

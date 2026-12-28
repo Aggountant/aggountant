@@ -210,11 +210,13 @@ tilikauden. Sinetöintiä ei voi perua. Vaiheet ovat sivulla
 [Valmistele tilinpäätös](../tasks/year-end.md).
 
 - Poisto lasketaan hyödykeluokan enimmäisprosentilla ja pyöristetään
-  alaspäin senttiin. Sinetöity vuosi tallentaa hyödykkeet ja niiden
+  alaspäin senttiin; tasapoiston viimeinen suunnitelmavuosi ottaa
+  senttijäännöksen. Sinetöity vuosi tallentaa hyödykkeet ja niiden
   menojäännöksen, ja seuraava tilinpäätösajo poistaa ne siitä eteenpäin.
   Hyödykerekisterin pitää täsmätä poistokelpoisten hyödykkeiden tilien
   saldoihin (maa-alueet ja ennakkomaksut eivät kuulu siihen) tai ajo
-  kieltäytyy.
+  kieltäytyy. Rekisterin ulkopuolisilla hyödyketileillä olevista saldoista ja
+  poistamattomasta siirtyneestä luokattomasta hyödykkeestä ajo varoittaa.
 - Hyödyke, jonka poiston kirjaat itse (yritys poistaa jonakin vuonna
   vähemmän tai muulla suunnitelmalla, tai hyödykettä ei poisteta), annetaan
   silti ajolle: ilman luokkaa ja vuoden lopun menojäännöksen kanssa
@@ -222,7 +224,8 @@ tilikauden. Sinetöintiä ei voi perua. Vaiheet ovat sivulla
   tässä arvossa, eikä sille lasketa mitään sinä vuonna eikä myöhemmin. Anna
   se joka vuosi uudelleen uuden vuoden lopun menojäännöksen kanssa; jos
   haluat, että sen poisto lasketaan taas, merkitse se poistuneeksi ja anna
-  se uudelleen luokan kanssa.
+  se uudelleen luokan kanssa. Hyödyke, jota ei poisteta lainkaan, voi jättää
+  kulu- ja kertyneiden poistojen tilit pois.
 - Hyödykkeen myyntiä tai romutusta ajo ei kirjaa. Kirjaa se itse ja merkitse
   hyödyke poistuneeksi.
 - Kuiva ajo näyttää tuloslaskelman ja taseen sellaisina kuin ne olisivat, kun
