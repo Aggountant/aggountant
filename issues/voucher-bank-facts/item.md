@@ -20,7 +20,7 @@ Slice R4 of `issues/editable-vouchers/plan.md`: bank statement entries as observ
 
 ## Acceptance criteria
 
-- [ ] The bank rules in "Storage and proof", "Reference contract" and "Write and command behavior", and the R4 row's required tests, hold, each with a test.
-- [ ] Every event has exactly one live owner with its own matching leg, or is explicitly dismissed; the independent verifier proves it from the log.
-- [ ] Importing the same statement again changes nothing and reports the current owner or the dismissal.
-- [ ] With the gate off nothing changes.
+- [x] The bank rules in "Storage and proof", "Reference contract" and "Write and command behavior", and the R4 row's required tests, hold, each with a test.
+- [x] Every event has exactly one live owner with its own matching leg, or is explicitly dismissed; the independent verifier proves it from the log.
+- [x] Importing the same statement again changes nothing and reports the current owner or the dismissal.
+- [x] With the gate off nothing changes.
