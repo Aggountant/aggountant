@@ -2,12 +2,14 @@
 created: 2026-12-28
 updated: 2026-12-28
 type: feature
-status: open
+status: done
 priority: high
 lane: year-end
 lane_seq: 8
 collision: [crates/process]
 preparation: ready
+closed: 2026-12-28
+closed_by: agent
 ---
 
 # The year close dry run shows the statements before anything is sealed
@@ -25,7 +27,13 @@ The dry run shows the income statement and balance sheet as they would be with t
 
 ## Acceptance criteria
 
-- [ ] Esimerkki Oy example with accruals and depreciation: the dry run's statements equal the statements at the gate of the real run, row by row.
-- [ ] The books, run state and archive are byte for byte unchanged after a dry run, also when it shows blockers.
-- [ ] After a rejected run, adjustments already in the books are not counted twice.
-- [ ] The guide (fi, en) and the `close-year` skill tell the user to check the preview before starting.
+- [x] Esimerkki Oy example with accruals and depreciation: the dry run's statements equal the statements at the gate of the real run, row by row.
+- [x] The books, run state and archive are byte for byte unchanged after a dry run, also when it shows blockers.
+- [x] After a rejected run, adjustments already in the books are not counted twice.
+- [x] The guide (fi, en) and the `close-year` skill tell the user to check the preview before starting.
+
+## Resolution
+
+### 2026-12-28T10:57:13Z · @agent
+
+Implemented and verified; see result.md, review.md and assessment.md. Focused GPT-6.3 Astra review call 1548abc8e3754481a97ee22b488beaec returned no findings. scripts/ci-local.sh passed.
