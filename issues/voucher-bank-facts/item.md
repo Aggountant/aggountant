@@ -2,13 +2,15 @@
 created: 2026-12-28
 updated: 2026-12-28
 type: feature
-status: in-progress
+status: done
 priority: high
 epic: editable-vouchers
 lane: voucher-model
 lane_seq: 80
 collision: [crates/import]
 preparation: ready
+closed: 2026-12-28
+closed_by: agent
 ---
 
 # Bank events as immutable facts with their own link to a voucher (R4)
