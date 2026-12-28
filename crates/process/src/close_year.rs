@@ -62,6 +62,11 @@ const ARCHIVE_NOT_WRITTEN: &str = "archive not written";
 pub const WARNING_NEGATIVE_EQUITY: &str = "CLOSE_YEAR_NEGATIVE_EQUITY";
 pub const WARNING_VAT_UNFILED: &str = "CLOSE_YEAR_VAT_UNFILED";
 
+/// Fixed-asset accounts that hold non-depreciable assets (advances and land);
+/// the depreciation register cannot represent them, so the register check leaves
+/// their balances out.
+const NON_DEPRECIABLE_FIXED_ASSET_ACCOUNTS: [&str; 3] = ["1060", "1100", "1190"];
+
 /// The effect key for one D7 correction (`correction:<id>`).
 fn correction_effect_key(id: &str) -> String {
     format!("correction:{id}")
@@ -347,6 +352,77 @@ impl ProcessEngine {
             }
         }
         Ok(existing)
+    }
+
+    /// Keep an already sealed depreciation amount when its figures match except for
+    /// the one-cent difference the older half-up rounding could produce. The sealed
+    /// voucher is immutable; a new run must replay it and plan the register with its
+    /// amount, while genuinely changed figures are still refused.
+    fn reconcile_existing_depreciation(
+        &self,
+        ledger: &Ledger,
+        fiscal_year: &aggountant_model::FiscalYear,
+        existing: &BTreeMap<String, VoucherView>,
+        plan: &mut AssetPlan,
+    ) -> Result<(), ProcessError> {
+        let year = fiscal_year.year();
+        let doc_date = fiscal_year.end();
+        for line in &mut plan.depreciation {
+            let key = depreciation_natural_key(year, &line.asset_id);
+            let Some(view) = existing.get(&key) else {
+                continue;
+            };
+            let posting = view.body.posting_date();
+            let fresh = depreciation_voucher(line, doc_date, posting).map_err(map_domain)?;
+            if ledger.draft_request_hash(&fresh)? == view.provenance.request_hash {
+                continue;
+            }
+            let previous_amount = line.amount.amount() + Decimal::new(1, 2);
+            let candidate = DepreciationLine {
+                amount: Money::new(previous_amount, line.amount.currency().clone()),
+                ..line.clone()
+            };
+            let previous =
+                depreciation_voucher(&candidate, doc_date, posting).map_err(map_domain)?;
+            if ledger.draft_request_hash(&previous)? != view.provenance.request_hash {
+                continue;
+            }
+            *line = candidate;
+            if let Some(asset) = plan
+                .register
+                .assets
+                .iter_mut()
+                .find(|asset| asset.asset_id == line.asset_id)
+            {
+                asset.depreciation = line.amount.clone();
+                asset.book_value_end = Money::new(
+                    asset.book_value_start.amount() - line.amount.amount(),
+                    line.amount.currency().clone(),
+                );
+            }
+        }
+        Ok(())
+    }
+
+    /// The currently open period where new adjustments and corrections belong, and
+    /// its first day. Existing sealed vouchers keep their own posting dates, so a
+    /// month closed after the gate opened does not strand a new run or an unsealed
+    /// adjustment.
+    fn current_adjustment_period(
+        &self,
+        ledger: &Ledger,
+        state: &CloseYearState,
+    ) -> Result<(PeriodId, Date), ProcessError> {
+        let fiscal_year = ledger.fiscal_year(state.year)?;
+        let subperiods: Vec<PeriodId> = state
+            .subperiods
+            .iter()
+            .map(|p| PeriodId::parse(p))
+            .collect::<Result<_, _>>()
+            .map_err(|e| ProcessError::JournalCorrupt(format!("bad subperiod: {e}")))?;
+        let next_open = adjustment_period(ledger, &fiscal_year, &subperiods)?;
+        let posting_date = first_day_of_period(&next_open)?;
+        Ok((next_open, posting_date))
     }
 
     /// Refuse a changed figure for an adjustment already sealed under the same
@@ -748,9 +824,10 @@ impl ProcessEngine {
             )));
         }
         let today = clock_today(clock)?;
-        let assets = plan_assets(&ledger, &fiscal_year, input)?;
+        let mut assets = plan_assets(&ledger, &fiscal_year, input)?;
         let doc_date = fiscal_year.end();
         let existing = self.existing_close_year_vouchers(&ledger, year)?;
+        self.reconcile_existing_depreciation(&ledger, &fiscal_year, &existing, &mut assets)?;
         if let Some(message) = self.changed_sealed_adjustment(
             &ledger,
             &fiscal_year,
@@ -926,7 +1003,7 @@ impl ProcessEngine {
         let fiscal_year = ledger.fiscal_year(year)?;
         assert_not_sealed(&ledger, year)?;
         assert_input_ids(input)?;
-        let assets = plan_assets(&ledger, &fiscal_year, input)?;
+        let mut assets = plan_assets(&ledger, &fiscal_year, input)?;
         let subperiods = ledger.year_close_periods(year)?;
         let last_period = subperiods.last().map(ToString::to_string);
         let today = clock_today(clock)?;
@@ -941,6 +1018,7 @@ impl ProcessEngine {
         }
         let doc_date = fiscal_year.end();
         let existing = self.existing_close_year_vouchers(&ledger, year)?;
+        self.reconcile_existing_depreciation(&ledger, &fiscal_year, &existing, &mut assets)?;
         if let Some(message) = self.changed_sealed_adjustment(
             &ledger,
             &fiscal_year,
@@ -1126,15 +1204,15 @@ impl ProcessEngine {
                 ProcessError::JournalCorrupt(format!("correction {correction_id} not in state"))
             })?;
         let doc_date = parse_date(&state.doc_date)?;
-        let default_posting_date = parse_date(&state.posting_date)?;
         let ledger = Ledger::open(&self.home)?;
         assert_year_open(&ledger, state.year)?;
         let natural_key = correction_natural_key(state.year, correction_id);
         let existing = self.existing_close_year_vouchers(&ledger, state.year)?;
         let existing_voucher = existing.get(&natural_key);
-        let posting_date = existing_voucher
-            .map(|view| view.body.posting_date())
-            .unwrap_or(default_posting_date);
+        let posting_date = match existing_voucher {
+            Some(view) => view.body.posting_date(),
+            None => self.current_adjustment_period(&ledger, &state)?.1,
+        };
         let draft = build_correction_draft(correction, doc_date, posting_date)?;
         if let Some(view) = existing_voucher {
             if ledger.draft_request_hash(&draft)? != view.provenance.request_hash {
@@ -1202,7 +1280,8 @@ impl ProcessEngine {
             // An approval moves the Run towards putting entries in the books and
             // sealing the year, which another Run may already have done.
             let state = self.read_close_year_state(run_id)?;
-            assert_year_open(&Ledger::open(&self.home)?, state.year)?;
+            let ledger = Ledger::open(&self.home)?;
+            assert_year_open(&ledger, state.year)?;
             match gate_id {
                 // The statements are computed right after this approval, so every
                 // correction must already be in the books and attributed.
@@ -1217,6 +1296,16 @@ impl ProcessEngine {
                             "close-year for {} is blocked: {blocker}",
                             state.year
                         )));
+                    }
+                    // An unsealed adjustment needs an open period to post into.
+                    // Refuse while the gate can still be rejected.
+                    let existing = self.existing_close_year_vouchers(&ledger, state.year)?;
+                    let needs_new = self
+                        .planned_natural_keys(&state)?
+                        .iter()
+                        .any(|key| !existing.contains_key(key));
+                    if needs_new {
+                        self.current_adjustment_period(&ledger, &state)?;
                     }
                     // Before the depreciation is sealed on it.
                     self.asset_register_to_seal(&state)?;
@@ -1563,19 +1652,31 @@ impl ProcessEngine {
         // Seal only what was approved: a resume reaches this without the answer path's
         // check, and a Run started before the depreciation was persisted recomputes it.
         self.gate_view(run_id, &f, GATE_APPROVE_ADJ)?;
-        let state = self.read_close_year_state(run_id)?;
+        let mut state = self.read_close_year_state(run_id)?;
         let doc_date = parse_date(&state.doc_date)?;
-        let default_posting_date = parse_date(&state.posting_date)?;
         let ledger = Ledger::open(&self.home)?;
         let existing = self.existing_close_year_vouchers(&ledger, state.year)?;
         let depreciation = self.depreciation_lines(&state)?;
         let mut planned: Vec<(String, VoucherDraft)> = Vec::new();
+        let mut current: Option<(PeriodId, Date)> = None;
+        let posting_for_new = |state: &CloseYearState,
+                               ledger: &Ledger,
+                               current: &mut Option<(PeriodId, Date)>|
+         -> Result<Date, ProcessError> {
+            if let Some((_, date)) = current {
+                return Ok(*date);
+            }
+            let (period, date) = self.current_adjustment_period(ledger, state)?;
+            *current = Some((period, date));
+            Ok(date)
+        };
         for line in &depreciation {
             let natural_key = depreciation_natural_key(state.year, &line.asset_id);
             let existing_voucher = existing.get(&natural_key);
-            let posting_date = existing_voucher
-                .map(|view| view.body.posting_date())
-                .unwrap_or(default_posting_date);
+            let posting_date = match existing_voucher {
+                Some(view) => view.body.posting_date(),
+                None => posting_for_new(&state, &ledger, &mut current)?,
+            };
             let draft = depreciation_voucher(line, doc_date, posting_date).map_err(map_domain)?;
             if let Some(view) = existing_voucher {
                 if ledger.draft_request_hash(&draft)? != view.provenance.request_hash {
@@ -1589,9 +1690,10 @@ impl ProcessEngine {
         for a in &state.input.accruals {
             let natural_key = accrual_natural_key(state.year, &a.accrual_id);
             let existing_voucher = existing.get(&natural_key);
-            let posting_date = existing_voucher
-                .map(|view| view.body.posting_date())
-                .unwrap_or(default_posting_date);
+            let posting_date = match existing_voucher {
+                Some(view) => view.body.posting_date(),
+                None => posting_for_new(&state, &ledger, &mut current)?,
+            };
             let draft = accrual_voucher(a, doc_date, posting_date).map_err(map_domain)?;
             if let Some(view) = existing_voucher {
                 if ledger.draft_request_hash(&draft)? != view.provenance.request_hash {
@@ -1601,6 +1703,15 @@ impl ProcessEngine {
                 }
             }
             planned.push((natural_key, draft));
+        }
+        if let Some((period, posting_date)) = current {
+            let period_text = period.to_string();
+            let date_text = posting_date.to_string();
+            if state.next_open_period != period_text || state.posting_date != date_text {
+                state.next_open_period = period_text;
+                state.posting_date = date_text;
+                self.write_close_year_state(run_id, &state)?;
+            }
         }
         journal.append(EventPayload::EffectExecuting {
             effect_key: EFFECT_SEAL_ADJ.to_string(),
@@ -2407,6 +2518,9 @@ fn first_day_of_period(period: &PeriodId) -> Result<Date, ProcessError> {
 }
 
 fn is_fixed_asset_account(id: &str) -> bool {
+    if NON_DEPRECIABLE_FIXED_ASSET_ACCOUNTS.contains(&id) {
+        return false;
+    }
     let bytes = id.as_bytes();
     bytes.len() >= 2 && bytes[0] == b'1' && matches!(bytes[1], b'0' | b'1' | b'3')
 }
