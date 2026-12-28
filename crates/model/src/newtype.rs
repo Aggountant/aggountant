@@ -516,7 +516,7 @@ impl FinnishPersonId {
         let century = match b[6] {
             b'+' => 1800,
             b'-' | b'Y' | b'X' | b'W' | b'V' | b'U' => 1900,
-            b'A' | b'B' | b'C' | b'D' | b'E' | b'F' => 2000,
+            b'A'..=b'F' => 2000,
             _ => return Err(bad("invalid century marker")),
         };
         if !b[7..10].iter().all(u8::is_ascii_digit) {
