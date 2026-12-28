@@ -105,8 +105,8 @@
     `assessment-opus.md`/`.json`).
   - Model-performance receipt `2026-12-28-llm-review-voucher-number-at-close`;
     `status` shows both calls `logged`.
-- Final workspace gate: `scripts/ci-local.sh` passed on the final tree after the
-  last code commit `2a85d2d` and its result/issue commit, including fmt, clippy
+- Final workspace gate: `scripts/ci-local.sh` passed on the final tree,
+  including fmt, clippy
   `-D warnings`, cargo-deny, user-guide check, and stable/MSRV/macOS-equivalent
   workspace build and tests (run through the machine's memory-queued wrapper as
   required).
