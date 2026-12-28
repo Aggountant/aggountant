@@ -18,6 +18,7 @@ mod monthly_reports;
 mod opening_balances;
 mod period;
 mod seal;
+mod store_migration;
 mod untagged_vat_warning;
 mod vat_provenance;
 mod vat_replacement;

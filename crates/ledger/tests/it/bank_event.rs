@@ -161,6 +161,12 @@ fn a_home_written_by_the_previous_schema_opens_verifies_and_backfills() {
     drop(ledger);
     downgrade_to_v8(home);
 
+    let err = match Ledger::open(home) {
+        Ok(_) => panic!("an old store must be refused"),
+        Err(e) => e,
+    };
+    assert_eq!(err.error_code(), "STORE_MIGRATION_REQUIRED");
+    Ledger::migrate_fiscal_store(home).unwrap();
     let ledger = Ledger::open(home).unwrap();
     let report = ledger.verify().unwrap();
     assert!(report.ok, "{report:?}");

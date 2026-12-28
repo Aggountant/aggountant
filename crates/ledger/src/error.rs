@@ -106,6 +106,22 @@ pub enum LedgerError {
     /// input-format failure, distinct from a store error or a projection failure.
     #[error("INVALID_HASH: {0}")]
     InvalidHash(String),
+    /// A store is older than this binary and must be migrated explicitly by
+    /// `aggountant home migrate` (which backs up and verifies the home first).
+    #[error("STORE_MIGRATION_REQUIRED: {0}")]
+    StoreMigrationRequired(String),
+    /// Making the pre-migration backup of the company home failed; the home is
+    /// unchanged.
+    #[error("BACKUP_FAILED: {0}")]
+    BackupFailed(String),
+    /// The pre-migration backup did not open, match the source or verify its
+    /// chain; the home is unchanged.
+    #[error("BACKUP_UNVERIFIED: {0}")]
+    BackupUnverified(String),
+    /// An explicit store migration failed and rolled back; the old store remains
+    /// usable and the verified backup is kept.
+    #[error("STORE_MIGRATION_FAILED: {0}")]
+    StoreMigrationFailed(String),
     #[error("WIRE: {0}")]
     Wire(#[from] aggountant_wire::WireError),
     #[error("MODEL: {0}")]
@@ -142,6 +158,10 @@ impl LedgerError {
             LedgerError::EmployeeNotFound(_) => "EMPLOYEE_NOT_FOUND",
             LedgerError::Claimant(e) => e.error_code(),
             LedgerError::Statements(e) => e.error_code(),
+            LedgerError::StoreMigrationRequired(_) => "STORE_MIGRATION_REQUIRED",
+            LedgerError::BackupFailed(_) => "BACKUP_FAILED",
+            LedgerError::BackupUnverified(_) => "BACKUP_UNVERIFIED",
+            LedgerError::StoreMigrationFailed(_) => "STORE_MIGRATION_FAILED",
             LedgerError::InvalidHash(_) => "INVALID_HASH",
             LedgerError::Wire(_) => "NON_CANONICAL_WIRE",
             LedgerError::Model(e) => e.error_code(),

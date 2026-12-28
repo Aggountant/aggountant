@@ -52,6 +52,8 @@ pub(crate) const SCHEMA_VERSION: i32 = migrations::latest_version(MIGRATIONS);
 const MIGRATIONS: &[Migration] = &[
     Migration {
         version: 1,
+        description: "baseline personal-data schema",
+        rebuilds_tables: false,
         sql: "CREATE TABLE IF NOT EXISTS employee(
              employee_id TEXT PRIMARY KEY,
              -- at-rest-encrypted serialized EmployeeState (identity + PII)
@@ -84,6 +86,8 @@ const MIGRATIONS: &[Migration] = &[
     // not by CHECK, so that adding a code later needs no table rebuild.
     Migration {
         version: 2,
+        description: "add claimant register tables",
+        rebuilds_tables: false,
         sql: "CREATE TABLE claimant_place(
              employee_id  TEXT NOT NULL
                           REFERENCES employee(employee_id) ON DELETE CASCADE,

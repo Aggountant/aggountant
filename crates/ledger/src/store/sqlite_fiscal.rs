@@ -54,6 +54,8 @@ pub(crate) const SCHEMA_VERSION: i32 = migrations::latest_version(MIGRATIONS);
 const MIGRATIONS: &[Migration] = &[
     Migration {
         version: 1,
+        description: "baseline fiscal schema",
+        rebuilds_tables: false,
         sql: "CREATE TABLE IF NOT EXISTS counter(
              series TEXT PRIMARY KEY,
              next_number INTEGER NOT NULL CHECK(next_number >= 1)
@@ -174,6 +176,8 @@ const MIGRATIONS: &[Migration] = &[
     // guards (no affected year Sealed, effective_year <= posting_year).
     Migration {
         version: 2,
+        description: "add adjustment attribution log",
+        rebuilds_tables: false,
         sql: "CREATE TABLE IF NOT EXISTS adjustment_attribution(
                  seq INTEGER PRIMARY KEY CHECK(seq >= 1),
                  voucher_number INTEGER NOT NULL UNIQUE REFERENCES vouchers(number),
@@ -190,6 +194,8 @@ const MIGRATIONS: &[Migration] = &[
     // Existing rows receive an explicit legacy value rather than a fabricated SHA.
     Migration {
         version: 3,
+        description: "add voucher software version provenance",
+        rebuilds_tables: false,
         sql: "ALTER TABLE vouchers ADD COLUMN software_version TEXT NOT NULL
                  DEFAULT 'unknown-legacy';",
     },
@@ -198,16 +204,22 @@ const MIGRATIONS: &[Migration] = &[
     // the voucher hash preimage. NULL denotes a legacy or non-source seal.
     Migration {
         version: 4,
+        description: "add voucher source fingerprint",
+        rebuilds_tables: false,
         sql: "ALTER TABLE vouchers ADD COLUMN source_fingerprint TEXT;",
     },
     // v5: immutable Vero FileVATReturn/v2 receipt fields.
     Migration {
         version: 5,
+        description: "add VAT receipt fields to period transitions",
+        rebuilds_tables: false,
         sql: "ALTER TABLE period_transition ADD COLUMN receipt_unique_identifier TEXT;
               ALTER TABLE period_transition ADD COLUMN receipt_accepted_timestamp TEXT;",
     },
     Migration {
         version: 6,
+        description: "add manual filing evidence fields to period transitions",
+        rebuilds_tables: false,
         sql: "ALTER TABLE period_transition ADD COLUMN manual_channel TEXT;
               ALTER TABLE period_transition ADD COLUMN manual_evidence_ref TEXT;
               ALTER TABLE period_transition ADD COLUMN remote_status_evidence_ref TEXT;",
@@ -219,6 +231,8 @@ const MIGRATIONS: &[Migration] = &[
     // same writer lock that seals vouchers and years.
     Migration {
         version: 7,
+        description: "add fiscal year definitions",
+        rebuilds_tables: false,
         sql: "CREATE TABLE IF NOT EXISTS fiscal_year_definition(
                  start_date TEXT PRIMARY KEY,
                  end_date TEXT NOT NULL,
@@ -233,6 +247,8 @@ const MIGRATIONS: &[Migration] = &[
     // no row, which reads as "no register", not as an empty one.
     Migration {
         version: 8,
+        description: "add fixed-asset register",
+        rebuilds_tables: false,
         sql: "CREATE TABLE IF NOT EXISTS fiscal_year_asset_register(
                  year INTEGER PRIMARY KEY REFERENCES fiscal_year(year),
                  register_json TEXT NOT NULL
@@ -248,6 +264,8 @@ const MIGRATIONS: &[Migration] = &[
     // the statement it retained (that observation has `origin = 'backfill'`).
     Migration {
         version: 9,
+        description: "add bank event identity tables",
+        rebuilds_tables: false,
         sql: "CREATE TABLE IF NOT EXISTS bank_event(
                  event_key TEXT PRIMARY KEY REFERENCES idempotency(natural_key),
                  voucher_number INTEGER NOT NULL UNIQUE REFERENCES vouchers(number),
@@ -336,10 +354,109 @@ fn row_to_stored_voucher(
     }
 }
 
+const TABLE_COUNT_SQL: &str = "SELECT count(*) FROM sqlite_master \
+     WHERE type = 'table' AND name NOT LIKE 'sqlite_%'";
+
+fn application_table_count(conn: &Connection) -> Result<i64, LedgerError> {
+    Ok(conn.query_row(TABLE_COUNT_SQL, [], |r| r.get(0))?)
+}
+
+fn migration_required_error(current: i32, latest: i32) -> LedgerError {
+    LedgerError::StoreMigrationRequired(format!(
+        "fiscal database schema is v{current}, this binary expects v{latest}; nothing \
+         was changed. Run `aggountant home migrate --dry-run` to see the pending steps, \
+         then `aggountant home migrate --apply` to back up the company home and migrate it."
+    ))
+}
+
+/// Run the full fiscal verification on an existing connection or transaction.
+/// The migration framework calls this inside its write transaction, before the
+/// version is stamped and before commit.
+pub(crate) fn verify_chain_connection(conn: &Connection) -> Result<(), LedgerError> {
+    let snapshot = load_snapshot(conn)?;
+    crate::Ledger::verify_snapshot(&snapshot)?;
+    Ok(())
+}
+
+/// Plan the fiscal migrations from a version read by the caller's read-only
+/// inspection. `has_application_tables` is true when `version == 0` and the
+/// database already has tables (a pre-framework home).
+pub(crate) fn migration_plan(
+    current: i32,
+    has_application_tables: bool,
+) -> Result<migrations::StoreMigrationPlan, LedgerError> {
+    migrations::plan("fiscal", MIGRATIONS, current, has_application_tables)
+}
+
+/// Refuse an older fiscal store with the named migration error; allow a current
+/// home and a fresh empty database (which `init` initializes without a separate
+/// step). A newer, negative or pre-framework store keeps its existing refusal.
+pub(crate) fn require_current(
+    current: i32,
+    has_application_tables: bool,
+) -> Result<(), LedgerError> {
+    let plan = migration_plan(current, has_application_tables)?;
+    if plan.steps.is_empty() || (current == 0 && !has_application_tables) {
+        Ok(())
+    } else {
+        Err(migration_required_error(current, SCHEMA_VERSION))
+    }
+}
+
+/// Explicitly migrate an existing fiscal store. The caller has already taken
+/// and verified the backup; this opens the store for writing, applies all
+/// pending steps in one transaction with foreign keys off, checks the foreign
+/// keys and voucher chain before stamping the version, and commits. A failure
+/// rolls the whole transaction back, leaving the old store usable.
+pub(crate) fn migrate_store(path: &Path) -> Result<migrations::StoreMigrationApplied, LedgerError> {
+    let mut conn = Connection::open(path)?;
+    conn.busy_timeout(std::time::Duration::from_millis(5000))?;
+    let current: i32 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    let has_tables = if current == 0 {
+        application_table_count(&conn)? > 0
+    } else {
+        false
+    };
+    let plan = migrations::plan("fiscal", MIGRATIONS, current, has_tables)?;
+    if plan.steps.is_empty() {
+        return Ok(migrations::StoreMigrationApplied {
+            from_version: current,
+            to_version: current,
+            steps: Vec::new(),
+        });
+    }
+    conn.execute_batch(
+        "PRAGMA journal_mode=WAL;
+         PRAGMA synchronous=FULL;",
+    )?;
+    migrations::apply_with_verifier(&mut conn, "fiscal", MIGRATIONS, &verify_chain_connection)
+        .map_err(|error| {
+            LedgerError::StoreMigrationFailed(format!(
+                "{error}; the migration rolled back and the old store remains usable"
+            ))
+        })?;
+    let after: i32 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    conn.pragma_update(None, "foreign_keys", true)?;
+    Ok(migrations::StoreMigrationApplied {
+        from_version: current,
+        to_version: after,
+        steps: plan.steps,
+    })
+}
+
 impl SqliteFiscalStore {
     pub(crate) fn open_read_only(path: &Path) -> Result<Self, LedgerError> {
         let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
         conn.busy_timeout(std::time::Duration::from_millis(5000))?;
+        let current: i32 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+        let latest = SCHEMA_VERSION;
+        migrations::check_version_range("fiscal", current, latest)?;
+        if current == 0 && application_table_count(&conn)? > 0 {
+            return Err(migrations::pre_framework_error("fiscal"));
+        }
+        if current < latest {
+            return Err(migration_required_error(current, latest));
+        }
         Ok(Self {
             conn: Mutex::new(conn),
         })
@@ -351,6 +468,15 @@ impl SqliteFiscalStore {
         // lock (WAL setup can), so a concurrent open waits instead of failing with
         // an immediate SQLITE_BUSY.
         conn.busy_timeout(std::time::Duration::from_millis(5000))?;
+        let latest = SCHEMA_VERSION;
+        let current: i32 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+        migrations::check_version_range("fiscal", current, latest)?;
+        if current == 0 && application_table_count(&conn)? > 0 {
+            return Err(migrations::pre_framework_error("fiscal"));
+        }
+        if current > 0 && current < latest {
+            return Err(migration_required_error(current, latest));
+        }
         // `foreign_keys` is deliberately left OFF (the connection default) across
         // `apply`: FK enforcement must be off for the SQLite table-rebuild a future
         // migration may need, and the pragma is a no-op inside `apply`'s
@@ -359,7 +485,7 @@ impl SqliteFiscalStore {
             "PRAGMA journal_mode=WAL;
              PRAGMA synchronous=FULL;",
         )?;
-        migrations::apply(&mut conn, "fiscal", MIGRATIONS)?;
+        migrations::apply_with_verifier(&mut conn, "fiscal", MIGRATIONS, &verify_chain_connection)?;
         // Enforce foreign keys for all runtime writes (the idempotency/outbox rows
         // reference vouchers). Must be set outside a transaction — `apply` has
         // committed and returned by now.
@@ -745,6 +871,274 @@ fn resolve_bank_event(
         &batch.observed_at,
     )?;
     Ok(Ok(BankEventResolution::New(voucher)))
+}
+
+/// Read the complete fiscal snapshot from an existing connection or
+/// transaction. Used both by the read-only verification snapshot and by the
+/// migration's pre-commit chain check, which runs inside its write transaction.
+fn load_snapshot(conn: &Connection) -> Result<FiscalSnapshot, LedgerError> {
+    let vouchers = {
+        let mut stmt = conn.prepare(
+            "SELECT number, prev_hash, hash, canonical_bytes, chart_version, sealed_at,
+                    actor, natural_key, request_hash, source_fingerprint, policy_set, software_version, sent_hash
+             FROM vouchers ORDER BY number ASC",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            let number: u64 = r.get(0)?;
+            let prev: Vec<u8> = r.get(1)?;
+            let hash: Vec<u8> = r.get(2)?;
+            Ok((
+                number,
+                prev,
+                hash,
+                r.get::<_, Vec<u8>>(3)?,
+                r.get::<_, String>(4)?,
+                r.get::<_, String>(5)?,
+                r.get::<_, String>(6)?,
+                r.get::<_, String>(7)?,
+                r.get::<_, String>(8)?,
+                r.get::<_, Option<String>>(9)?,
+                r.get::<_, String>(10)?,
+                r.get::<_, String>(11)?,
+                r.get::<_, Option<String>>(12)?,
+            ))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (
+                number,
+                prev,
+                hash,
+                canonical,
+                chart_version,
+                sealed_at,
+                actor,
+                natural_key,
+                request_hash,
+                source_fingerprint,
+                policy_set,
+                software_version,
+                sent_hash,
+            ) = row?;
+            out.push(StoredVoucher {
+                number,
+                prev_hash: hash_from_blob(&prev)?,
+                hash: hash_from_blob(&hash)?,
+                canonical,
+                chart_version: chart_version.clone(),
+                sealed_at: sealed_at.clone(),
+                provenance: StoredProvenance {
+                    actor,
+                    natural_key,
+                    request_hash,
+                    source_fingerprint,
+                    policy_set,
+                    software_version,
+                    chart_version,
+                    sealed_at,
+                    sent_hash,
+                },
+            });
+        }
+        out
+    };
+
+    let (head_blob, head_num): (Vec<u8>, u64) = conn.query_row(
+        "SELECT head_hash, head_num FROM chain_head WHERE series = ?1",
+        params![SERIES],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+
+    let rejections = {
+        let mut stmt = conn.prepare(
+            "SELECT seq, prev_reject_hash, reason_code, request_hash, actor, target, note, ts, hash
+             FROM rejections ORDER BY seq ASC",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, Vec<u8>>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, String>(4)?,
+                r.get::<_, String>(5)?,
+                r.get::<_, String>(6)?,
+                r.get::<_, String>(7)?,
+                r.get::<_, Vec<u8>>(8)?,
+            ))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (seq, prev, reason_code, request_hash, actor, target, note, ts, hash) = row?;
+            out.push(StoredRejection {
+                seq,
+                prev_reject_hash: hash_from_blob(&prev)?,
+                reason_code,
+                request_hash,
+                actor,
+                target,
+                note,
+                ts,
+                hash: hash_from_blob(&hash)?,
+            });
+        }
+        out
+    };
+
+    let periods = {
+        let mut stmt = conn.prepare(
+            "SELECT period_id, state, owning_run_id, vat_filed, head_seq, head_hash
+             FROM period ORDER BY period_id ASC",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, Option<String>>(2)?,
+                r.get::<_, i64>(3)?,
+                r.get::<_, i64>(4)?,
+                r.get::<_, Vec<u8>>(5)?,
+            ))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (period_id, state, owner, filed, seq, head) = row?;
+            let state = PeriodState::parse(&state)
+                .ok_or_else(|| LedgerError::Store(format!("unknown period state {state:?}")))?;
+            out.push(PeriodRow {
+                period_id,
+                state,
+                owning_run_id: owner,
+                vat_filed: filed != 0,
+                head_seq: seq as u64,
+                head_hash: hash_from_blob(&head)?,
+            });
+        }
+        out
+    };
+
+    let period_transitions = read_period_transitions(conn, None)?;
+
+    let fiscal_years = {
+        let mut stmt = conn.prepare(
+            "SELECT year, state, statements_hash, owning_run_id, head_seq, head_hash
+             FROM fiscal_year ORDER BY year ASC",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, Option<String>>(2)?,
+                r.get::<_, Option<String>>(3)?,
+                r.get::<_, i64>(4)?,
+                r.get::<_, Vec<u8>>(5)?,
+            ))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (year, state, statements_hash, owner, seq, head) = row?;
+            let state = FiscalYearState::parse(&state).ok_or_else(|| {
+                LedgerError::Store(format!("unknown fiscal-year state {state:?}"))
+            })?;
+            out.push(FiscalYearRow {
+                year: year as i32,
+                state,
+                statements_hash,
+                owning_run_id: owner,
+                head_seq: seq as u64,
+                head_hash: hash_from_blob(&head)?,
+            });
+        }
+        out
+    };
+
+    let fiscal_year_transitions = {
+        let mut stmt = conn.prepare(
+            "SELECT year, year_seq, prev_hash, from_state, to_state, statements_hash,
+                    owning_run_id, actor, ts, hash
+             FROM fiscal_year_transition ORDER BY seq ASC",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, i64>(1)?,
+                r.get::<_, Vec<u8>>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, String>(4)?,
+                r.get::<_, Option<String>>(5)?,
+                r.get::<_, Option<String>>(6)?,
+                r.get::<_, String>(7)?,
+                r.get::<_, String>(8)?,
+                r.get::<_, Vec<u8>>(9)?,
+            ))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (year, year_seq, prev, from_state, to_state, sh, owner, actor, ts, hash) = row?;
+            out.push(StoredFiscalYearTransition {
+                year: year as i32,
+                year_seq: year_seq as u64,
+                prev_hash: hash_from_blob(&prev)?,
+                from_state,
+                to_state,
+                statements_hash: sh,
+                owning_run_id: owner,
+                actor,
+                ts,
+                hash: hash_from_blob(&hash)?,
+            });
+        }
+        out
+    };
+
+    let attributions = {
+        let mut stmt = conn.prepare(
+            "SELECT seq, voucher_number, effective_year, prev_hash, owning_run_id, actor, ts, hash
+             FROM adjustment_attribution ORDER BY seq ASC",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, u64>(1)?,
+                r.get::<_, i64>(2)?,
+                r.get::<_, Vec<u8>>(3)?,
+                r.get::<_, String>(4)?,
+                r.get::<_, String>(5)?,
+                r.get::<_, String>(6)?,
+                r.get::<_, Vec<u8>>(7)?,
+            ))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (seq, voucher_number, effective_year, prev, run_id, actor, ts, hash) = row?;
+            out.push(StoredAttribution {
+                seq,
+                voucher_number,
+                effective_year: effective_year as i32,
+                prev_hash: hash_from_blob(&prev)?,
+                run_id,
+                actor,
+                ts,
+                hash: hash_from_blob(&hash)?,
+            });
+        }
+        out
+    };
+
+    let calendar = load_calendar(conn)?;
+
+    Ok(FiscalSnapshot {
+        vouchers,
+        calendar,
+        head_number: head_num,
+        head_hash: hash_from_blob(&head_blob)?,
+        rejections,
+        periods,
+        period_transitions,
+        fiscal_years,
+        fiscal_year_transitions,
+        attributions,
+    })
 }
 
 impl FiscalStore for SqliteFiscalStore {
@@ -1700,269 +2094,7 @@ impl FiscalStore for SqliteFiscalStore {
         // One deferred read transaction → all reads share a single WAL snapshot,
         // so a concurrent seal cannot make vouchers and head disagree.
         let tx = guard.transaction_with_behavior(TransactionBehavior::Deferred)?;
-
-        let vouchers = {
-            let mut stmt = tx.prepare(
-                "SELECT number, prev_hash, hash, canonical_bytes, chart_version, sealed_at,
-                        actor, natural_key, request_hash, source_fingerprint, policy_set, software_version, sent_hash
-                 FROM vouchers ORDER BY number ASC",
-            )?;
-            let rows = stmt.query_map([], |r| {
-                let number: u64 = r.get(0)?;
-                let prev: Vec<u8> = r.get(1)?;
-                let hash: Vec<u8> = r.get(2)?;
-                Ok((
-                    number,
-                    prev,
-                    hash,
-                    r.get::<_, Vec<u8>>(3)?,
-                    r.get::<_, String>(4)?,
-                    r.get::<_, String>(5)?,
-                    r.get::<_, String>(6)?,
-                    r.get::<_, String>(7)?,
-                    r.get::<_, String>(8)?,
-                    r.get::<_, Option<String>>(9)?,
-                    r.get::<_, String>(10)?,
-                    r.get::<_, String>(11)?,
-                    r.get::<_, Option<String>>(12)?,
-                ))
-            })?;
-            let mut out = Vec::new();
-            for row in rows {
-                let (
-                    number,
-                    prev,
-                    hash,
-                    canonical,
-                    chart_version,
-                    sealed_at,
-                    actor,
-                    natural_key,
-                    request_hash,
-                    source_fingerprint,
-                    policy_set,
-                    software_version,
-                    sent_hash,
-                ) = row?;
-                out.push(StoredVoucher {
-                    number,
-                    prev_hash: hash_from_blob(&prev)?,
-                    hash: hash_from_blob(&hash)?,
-                    canonical,
-                    chart_version: chart_version.clone(),
-                    sealed_at: sealed_at.clone(),
-                    provenance: StoredProvenance {
-                        actor,
-                        natural_key,
-                        request_hash,
-                        source_fingerprint,
-                        policy_set,
-                        software_version,
-                        chart_version,
-                        sealed_at,
-                        sent_hash,
-                    },
-                });
-            }
-            out
-        };
-
-        let (head_blob, head_num): (Vec<u8>, u64) = tx.query_row(
-            "SELECT head_hash, head_num FROM chain_head WHERE series = ?1",
-            params![SERIES],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )?;
-
-        let rejections = {
-            let mut stmt = tx.prepare(
-                "SELECT seq, prev_reject_hash, reason_code, request_hash, actor, target, note, ts, hash
-                 FROM rejections ORDER BY seq ASC",
-            )?;
-            let rows = stmt.query_map([], |r| {
-                Ok((
-                    r.get::<_, i64>(0)?,
-                    r.get::<_, Vec<u8>>(1)?,
-                    r.get::<_, String>(2)?,
-                    r.get::<_, String>(3)?,
-                    r.get::<_, String>(4)?,
-                    r.get::<_, String>(5)?,
-                    r.get::<_, String>(6)?,
-                    r.get::<_, String>(7)?,
-                    r.get::<_, Vec<u8>>(8)?,
-                ))
-            })?;
-            let mut out = Vec::new();
-            for row in rows {
-                let (seq, prev, reason_code, request_hash, actor, target, note, ts, hash) = row?;
-                out.push(StoredRejection {
-                    seq,
-                    prev_reject_hash: hash_from_blob(&prev)?,
-                    reason_code,
-                    request_hash,
-                    actor,
-                    target,
-                    note,
-                    ts,
-                    hash: hash_from_blob(&hash)?,
-                });
-            }
-            out
-        };
-
-        let periods = {
-            let mut stmt = tx.prepare(
-                "SELECT period_id, state, owning_run_id, vat_filed, head_seq, head_hash
-                 FROM period ORDER BY period_id ASC",
-            )?;
-            let rows = stmt.query_map([], |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, Option<String>>(2)?,
-                    r.get::<_, i64>(3)?,
-                    r.get::<_, i64>(4)?,
-                    r.get::<_, Vec<u8>>(5)?,
-                ))
-            })?;
-            let mut out = Vec::new();
-            for row in rows {
-                let (period_id, state, owner, filed, seq, head) = row?;
-                let state = PeriodState::parse(&state)
-                    .ok_or_else(|| LedgerError::Store(format!("unknown period state {state:?}")))?;
-                out.push(PeriodRow {
-                    period_id,
-                    state,
-                    owning_run_id: owner,
-                    vat_filed: filed != 0,
-                    head_seq: seq as u64,
-                    head_hash: hash_from_blob(&head)?,
-                });
-            }
-            out
-        };
-
-        let period_transitions = read_period_transitions(&tx, None)?;
-
-        let fiscal_years = {
-            let mut stmt = tx.prepare(
-                "SELECT year, state, statements_hash, owning_run_id, head_seq, head_hash
-                 FROM fiscal_year ORDER BY year ASC",
-            )?;
-            let rows = stmt.query_map([], |r| {
-                Ok((
-                    r.get::<_, i64>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, Option<String>>(2)?,
-                    r.get::<_, Option<String>>(3)?,
-                    r.get::<_, i64>(4)?,
-                    r.get::<_, Vec<u8>>(5)?,
-                ))
-            })?;
-            let mut out = Vec::new();
-            for row in rows {
-                let (year, state, statements_hash, owner, seq, head) = row?;
-                let state = FiscalYearState::parse(&state).ok_or_else(|| {
-                    LedgerError::Store(format!("unknown fiscal-year state {state:?}"))
-                })?;
-                out.push(FiscalYearRow {
-                    year: year as i32,
-                    state,
-                    statements_hash,
-                    owning_run_id: owner,
-                    head_seq: seq as u64,
-                    head_hash: hash_from_blob(&head)?,
-                });
-            }
-            out
-        };
-
-        let fiscal_year_transitions = {
-            let mut stmt = tx.prepare(
-                "SELECT year, year_seq, prev_hash, from_state, to_state, statements_hash,
-                        owning_run_id, actor, ts, hash
-                 FROM fiscal_year_transition ORDER BY seq ASC",
-            )?;
-            let rows = stmt.query_map([], |r| {
-                Ok((
-                    r.get::<_, i64>(0)?,
-                    r.get::<_, i64>(1)?,
-                    r.get::<_, Vec<u8>>(2)?,
-                    r.get::<_, String>(3)?,
-                    r.get::<_, String>(4)?,
-                    r.get::<_, Option<String>>(5)?,
-                    r.get::<_, Option<String>>(6)?,
-                    r.get::<_, String>(7)?,
-                    r.get::<_, String>(8)?,
-                    r.get::<_, Vec<u8>>(9)?,
-                ))
-            })?;
-            let mut out = Vec::new();
-            for row in rows {
-                let (year, year_seq, prev, from_state, to_state, sh, owner, actor, ts, hash) = row?;
-                out.push(StoredFiscalYearTransition {
-                    year: year as i32,
-                    year_seq: year_seq as u64,
-                    prev_hash: hash_from_blob(&prev)?,
-                    from_state,
-                    to_state,
-                    statements_hash: sh,
-                    owning_run_id: owner,
-                    actor,
-                    ts,
-                    hash: hash_from_blob(&hash)?,
-                });
-            }
-            out
-        };
-
-        let attributions = {
-            let mut stmt = tx.prepare(
-                "SELECT seq, voucher_number, effective_year, prev_hash, owning_run_id, actor, ts, hash
-                 FROM adjustment_attribution ORDER BY seq ASC",
-            )?;
-            let rows = stmt.query_map([], |r| {
-                Ok((
-                    r.get::<_, i64>(0)?,
-                    r.get::<_, u64>(1)?,
-                    r.get::<_, i64>(2)?,
-                    r.get::<_, Vec<u8>>(3)?,
-                    r.get::<_, String>(4)?,
-                    r.get::<_, String>(5)?,
-                    r.get::<_, String>(6)?,
-                    r.get::<_, Vec<u8>>(7)?,
-                ))
-            })?;
-            let mut out = Vec::new();
-            for row in rows {
-                let (seq, voucher_number, effective_year, prev, run_id, actor, ts, hash) = row?;
-                out.push(StoredAttribution {
-                    seq,
-                    voucher_number,
-                    effective_year: effective_year as i32,
-                    prev_hash: hash_from_blob(&prev)?,
-                    run_id,
-                    actor,
-                    ts,
-                    hash: hash_from_blob(&hash)?,
-                });
-            }
-            out
-        };
-
-        let calendar = load_calendar(&tx)?;
-
-        Ok(FiscalSnapshot {
-            vouchers,
-            calendar,
-            head_number: head_num,
-            head_hash: hash_from_blob(&head_blob)?,
-            rejections,
-            periods,
-            period_transitions,
-            fiscal_years,
-            fiscal_year_transitions,
-            attributions,
-        })
+        load_snapshot(&tx)
     }
 
     fn rejection_count(&self) -> Result<u64, LedgerError> {

@@ -274,7 +274,13 @@ fn a_valid_v2_chain_migrates_byte_identically_and_continues() {
         (rows, head)
     };
 
-    let ledger = Ledger::open(home.path()).unwrap(); // applies migration v3
+    let err = match Ledger::open(home.path()) {
+        Ok(_) => panic!("an old store must be refused"),
+        Err(e) => e,
+    };
+    assert_eq!(err.error_code(), "STORE_MIGRATION_REQUIRED");
+    Ledger::migrate_fiscal_store(home.path()).unwrap();
+    let ledger = Ledger::open(home.path()).unwrap();
     let report = ledger.verify().unwrap();
     assert!(report.ok);
     assert_eq!(report.head_hash, old_head);
@@ -464,6 +470,12 @@ fn a_valid_v3_chain_adds_source_column_without_changing_chain_bytes() {
         (rows, head)
     };
 
+    let err = match Ledger::open(home.path()) {
+        Ok(_) => panic!("an old store must be refused"),
+        Err(e) => e,
+    };
+    assert_eq!(err.error_code(), "STORE_MIGRATION_REQUIRED");
+    Ledger::migrate_fiscal_store(home.path()).unwrap();
     let ledger = Ledger::open(home.path()).unwrap();
     let report = ledger.verify().unwrap();
     assert!(report.ok);

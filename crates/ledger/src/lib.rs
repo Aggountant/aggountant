@@ -70,6 +70,7 @@ pub use snapshot::BookSnapshot;
 #[doc(hidden)]
 pub use snapshot::{read_operation_counts, reset_read_operation_counts, ReadOperationCounts};
 pub use store::git_masterdata::{MasterdataUpgrade, UpgradeItem, UpgradeResource, UpgradeState};
+pub use store::migrations::{StoreMigrationApplied, StoreMigrationPlan, StoreMigrationStep};
 pub use voucher_read::{
     VoucherListQuery, VoucherListView, VoucherProvenanceView, VoucherSummary, VoucherView,
 };
@@ -603,6 +604,58 @@ impl Ledger {
     /// [`Ledger::open`] refuses for lack of that masterdata.
     pub fn upgrade_masterdata(home: &Path, apply: bool) -> Result<MasterdataUpgrade, LedgerError> {
         GitMasterDataRefStore::upgrade(&home.join("masterdata"), apply)
+    }
+
+    /// The fiscal schema steps this binary would apply to a store at
+    /// `current_version`. `has_application_tables` marks a pre-framework home
+    /// (`user_version == 0` with tables), which is refused rather than adopted.
+    /// A newer or negative version is refused as on open.
+    pub fn fiscal_migration_plan(
+        current_version: i32,
+        has_application_tables: bool,
+    ) -> Result<StoreMigrationPlan, LedgerError> {
+        store::sqlite_fiscal::migration_plan(current_version, has_application_tables)
+    }
+
+    /// Check a fiscal schema version read by a read-only inspector, refusing an
+    /// older store with `STORE_MIGRATION_REQUIRED` and keeping the downgrade,
+    /// negative and pre-framework refusals. A fresh empty store is allowed.
+    pub fn ensure_fiscal_store_current(
+        current_version: i32,
+        has_application_tables: bool,
+    ) -> Result<(), LedgerError> {
+        store::sqlite_fiscal::require_current(current_version, has_application_tables)
+    }
+
+    /// Choose the backup directory path for an explicit fiscal migration. It
+    /// must be outside the home; without `backup_dir` it is a new sibling of
+    /// the home. No I/O beyond reading metadata and directories.
+    pub fn migration_backup_path(
+        home: &Path,
+        backup_dir: Option<&Path>,
+        from_version: i32,
+        to_version: i32,
+    ) -> Result<std::path::PathBuf, LedgerError> {
+        store::migrations::backup_destination(home, backup_dir, from_version, to_version)
+    }
+
+    /// Back up and verify the whole company home before an explicit fiscal
+    /// migration. Returns the verified backup directory.
+    pub fn backup_home_for_migration(
+        home: &Path,
+        backup_dir: Option<&Path>,
+        from_version: i32,
+        to_version: i32,
+    ) -> Result<std::path::PathBuf, LedgerError> {
+        store::migrations::backup_home_for_migration(home, backup_dir, from_version, to_version)
+    }
+
+    /// Explicitly migrate the fiscal store after the caller has taken and
+    /// verified the home backup. One transaction, foreign keys off, foreign-key
+    /// and voucher-chain verification before the version stamp. A failure
+    /// rolls back and leaves the old store usable.
+    pub fn migrate_fiscal_store(home: &Path) -> Result<StoreMigrationApplied, LedgerError> {
+        store::sqlite_fiscal::migrate_store(&fiscal_path(home))
     }
 
     /// Open an already-initialized company home for reading + sealing. The
@@ -2586,7 +2639,9 @@ impl Ledger {
         Ok(BookSnapshot::new(snapshot, bodies))
     }
 
-    fn verify_snapshot(snapshot: &store::FiscalSnapshot) -> Result<VerifyReport, LedgerError> {
+    pub(crate) fn verify_snapshot(
+        snapshot: &store::FiscalSnapshot,
+    ) -> Result<VerifyReport, LedgerError> {
         Ok(Self::verify_snapshot_with_bodies(snapshot)?.0)
     }
 
