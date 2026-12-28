@@ -2,7 +2,7 @@
 created: 2026-12-28
 updated: 2026-12-28
 type: feature
-status: open
+status: in-progress
 priority: high
 lane: wage-reporting
 lane_seq: 5
