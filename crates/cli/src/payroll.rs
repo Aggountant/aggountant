@@ -30,7 +30,7 @@ pub(crate) fn run(cmd: &PayrollCmd, home: &Path) -> Result<Value, CliError> {
             payslip: write_payslip,
         } => {
             let input: hourly_pay::Input = read_stdin_json()?;
-            let context = Ledger::voucher_proposal_context(home)?;
+            let context = Ledger::voucher_proposal_context(home, input.payment_date)?;
             let mut calculation = hourly_pay::compute(
                 &input,
                 &context.chart,

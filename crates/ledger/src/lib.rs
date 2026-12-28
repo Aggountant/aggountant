@@ -24,7 +24,7 @@ mod reports;
 mod store;
 mod voucher_read;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::OnceLock;
 
@@ -455,6 +455,7 @@ pub struct VoucherProposalContext {
     pub chart_version: String,
     pub vat_roles: aggountant_domain::ChartVatRoles,
     pub calendar: FiscalCalendar,
+    masterdata: GitMasterDataRefStore,
     fiscal: SqliteFiscalStore,
 }
 
@@ -468,13 +469,52 @@ impl VoucherProposalContext {
     }
 
     /// Check the same key and posting gate as a bare seal. `Some` is the
-    /// existing voucher number on exact replay; `None` means it needs sealing.
+    /// existing voucher number on exact replay; `None` means it needs sealing,
+    /// and the new draft is checked against the chart selected for its own
+    /// posting date.
     pub fn check_seal(
         &self,
         draft: &VoucherDraft,
         natural_key: &str,
     ) -> Result<Option<u64>, LedgerError> {
-        seal_replay_or_check_period(&self.fiscal, draft, natural_key)
+        let existing = seal_replay_or_check_period(&self.fiscal, draft, natural_key)?;
+        if existing.is_none() {
+            self.validate_proposal_draft(draft)?;
+        }
+        Ok(existing)
+    }
+
+    fn chart_for_date(&self, date: Date) -> Result<(String, Vec<Account>), LedgerError> {
+        let fiscal_year = self.calendar.year_of(date)?;
+        let mut version = self.masterdata.chart_base_version();
+        for change in self.masterdata.chart_schedule() {
+            if change.start <= fiscal_year.start() {
+                version = change.version.clone();
+            } else {
+                break;
+            }
+        }
+        Ok((version.clone(), self.masterdata.list_accounts_at(&version)?))
+    }
+
+    fn validate_proposal_draft(&self, draft: &VoucherDraft) -> Result<(), LedgerError> {
+        let (chart_version, accounts) = self.chart_for_date(draft.posting_date())?;
+        let known: BTreeSet<&str> = accounts.iter().map(|a| a.id.as_str()).collect();
+        for posting in draft.postings() {
+            if !known.contains(posting.account.as_str()) {
+                return Err(LedgerError::AccountNotFound(format!(
+                    "account {} not in chart_version {}",
+                    posting.account, chart_version
+                )));
+            }
+        }
+        aggountant_domain::check_vat_rate_class_mistag_with_role_table(
+            self.masterdata.vat_roles(),
+            &chart_version,
+            draft.document_date(),
+            draft.postings(),
+        )?;
+        Ok(())
     }
 }
 
@@ -691,18 +731,32 @@ impl Ledger {
         Ok(ledger)
     }
 
-    /// Read the active chart and fiscal calendar for an offline voucher proposal,
-    /// without running store migrations, seeding masterdata or opening the PII store.
-    pub fn voucher_proposal_context(home: &Path) -> Result<VoucherProposalContext, LedgerError> {
+    /// Read the chart selected for `at` and the fiscal calendar for an offline
+    /// voucher proposal, without running store migrations, seeding masterdata or
+    /// opening the PII store.
+    pub fn voucher_proposal_context(
+        home: &Path,
+        at: Date,
+    ) -> Result<VoucherProposalContext, LedgerError> {
         let masterdata = GitMasterDataRefStore::open(&home.join("masterdata"))?;
         let fiscal = SqliteFiscalStore::open_read_only_preview(&home.join("fiscal.sqlite"))?;
-        let chart_version = masterdata.chart_base_version();
+        let calendar = fiscal.fiscal_calendar()?;
+        let fiscal_year = calendar.year_of(at)?;
+        let mut chart_version = masterdata.chart_base_version();
+        for change in masterdata.chart_schedule() {
+            if change.start <= fiscal_year.start() {
+                chart_version = change.version.clone();
+            } else {
+                break;
+            }
+        }
         let vat_roles = masterdata.vat_roles().resolve(&chart_version)?.clone();
         Ok(VoucherProposalContext {
             chart: masterdata.list_accounts_at(&chart_version)?,
             chart_version,
             vat_roles,
-            calendar: fiscal.fiscal_calendar()?,
+            calendar,
+            masterdata,
             fiscal,
         })
     }

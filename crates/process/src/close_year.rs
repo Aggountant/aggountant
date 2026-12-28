@@ -762,21 +762,23 @@ impl ProcessEngine {
                         candidates.insert(id.to_string());
                     }
                 }
-                let mut balances: BTreeMap<String, Decimal> = BTreeMap::new();
-                let mut add = |posting: &aggountant_model::Posting| {
+                // Look at the opening evidence itself, not the closing net: a
+                // later distribution or reversal must not erase the fact that
+                // the opening balances carried an earlier result.
+                let mut carried_amounts: BTreeMap<String, Decimal> = BTreeMap::new();
+                let postings = data
+                    .opening_balance
+                    .iter()
+                    .flat_map(|opening| opening.postings())
+                    .chain(data.vouchers.iter().flat_map(|voucher| voucher.postings()));
+                for posting in postings {
                     let id = posting.account.as_str();
-                    if candidates.contains(id) {
-                        *balances.entry(id.to_string()).or_default() += posting.signed_amount();
-                    }
-                };
-                if let Some(opening) = &data.opening_balance {
-                    for posting in opening.postings() {
-                        add(posting);
-                    }
-                }
-                for voucher in &data.vouchers {
-                    for posting in voucher.postings() {
-                        add(posting);
+                    let amount = posting.signed_amount();
+                    if candidates.contains(id)
+                        && !amount.is_zero()
+                        && !carried_amounts.contains_key(id)
+                    {
+                        carried_amounts.insert(id.to_string(), amount);
                     }
                 }
                 let names: BTreeMap<&str, &str> = data
@@ -784,9 +786,8 @@ impl ProcessEngine {
                     .iter()
                     .map(|account| (account.id.as_str(), account.name.as_str()))
                     .collect();
-                let carried: Vec<String> = balances
+                let carried: Vec<String> = carried_amounts
                     .iter()
-                    .filter(|(_, amount)| !amount.is_zero())
                     .map(|(id, amount)| {
                         format!(
                             "{} {} ({})",

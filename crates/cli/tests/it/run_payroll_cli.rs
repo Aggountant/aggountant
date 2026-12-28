@@ -1096,6 +1096,34 @@ fn separate_report_due_date_rolls_from_a_saturday() {
 }
 
 #[test]
+fn payroll_selects_the_chart_of_the_payment_date_and_checks_each_proposal_date() {
+    const EDITION_B: &str =
+        "fi-general-2026@78e58a8c564b4249568d19ad30af377a25172f3588cb6fe51becd438e5751e7c";
+    let dir = tempfile::tempdir().unwrap();
+    crate::legacy_a_home::init_a_home(dir.path());
+    let schedule = json!({
+        "schema_version": 2,
+        "base": crate::legacy_a_home::A_VERSION,
+        "changes": [{"year": 2027, "start": "2027-01-01", "version": EDITION_B}]
+    });
+    std::fs::write(
+        dir.path().join("masterdata/reference/chart_version"),
+        serde_json::to_string(&schedule).unwrap(),
+    )
+    .unwrap();
+    // The example is earned in 2026 (edition A) and paid in 2027 (edition B).
+    let out = ok(run(dir.path(), &["payroll", "compute"], EXAMPLE, true));
+    assert_eq!(out["chart_version"], EDITION_B);
+    assert_eq!(
+        out["calculation"]["voucher_proposals"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+}
+
+#[test]
 fn payslip_writes_a_private_maksu_html_named_by_its_calculation() {
     let dir = practice_home();
     let home = dir.path();

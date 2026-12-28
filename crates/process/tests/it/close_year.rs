@@ -6027,6 +6027,49 @@ fn first_fiscal_year_with_earlier_retained_earnings_warns_without_blocking() {
         .warnings
         .iter()
         .any(|w| w.code == WARNING_FIRST_YEAR_PRIOR_RESULT && w.message.contains("2250")));
+
+    // A later distribution from retained earnings does not erase the opening
+    // evidence: the warning still names the account and the opening amount.
+    let cancelled = init_home();
+    let ledger = Ledger::open(cancelled.path()).unwrap();
+    seal_voucher(
+        &ledger,
+        "2025-12-31",
+        "1910",
+        "2250",
+        "7500.00",
+        "opening-retained",
+    );
+    seal_voucher(
+        &ledger,
+        "2025-12-31",
+        "1910",
+        "2000",
+        "2500.00",
+        "opening-capital",
+    );
+    seal_voucher(
+        &ledger,
+        "2026-03-01",
+        "2250",
+        "2741",
+        "7500.00",
+        "distribution",
+    );
+    seal_quarters(&ledger, 2026);
+    let engine = open_engine(cancelled.path());
+    let mut input = no_assets_input(2026);
+    input.comparison = Some(ComparisonInput::FirstFiscalYear);
+    let preview = engine
+        .preview_close_year(&input, &PolicySet::default())
+        .unwrap();
+    let warning = preview
+        .warnings
+        .iter()
+        .find(|w| w.code == WARNING_FIRST_YEAR_PRIOR_RESULT)
+        .unwrap_or_else(|| panic!("no warning after distribution: {:?}", preview.warnings));
+    assert!(warning.message.contains("2250"), "{}", warning.message);
+    assert!(warning.message.contains("7500.00"), "{}", warning.message);
 }
 
 #[test]
