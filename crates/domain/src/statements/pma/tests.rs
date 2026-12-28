@@ -90,6 +90,19 @@ fn service_company_vat_refund_and_bank_overdraft() {
     assert_eq!(s.assets_total, "2040.00");
     assert_eq!(s.equity_liabilities_total, "2040.00");
     assert!(s.balanced);
+    let notice = s.maturity_notice.as_ref().unwrap();
+    assert_eq!(notice.code, "STATEMENTS_MATURITY_ASSUMED_CURRENT");
+    assert_eq!(
+        notice
+            .accounts
+            .iter()
+            .map(|a| (a.account.as_str(), a.row_id.as_str(), a.amount.as_str()))
+            .collect::<Vec<_>>(),
+        [
+            ("1910", "BS-LD3", "7540.00"),
+            ("2939", "BS-A-BII5", "2040.00"),
+        ]
+    );
     let micro = s.abridged_micro().unwrap();
     assert_eq!(
         figures(micro.income),
@@ -191,6 +204,16 @@ fn equipment_depreciation_financing_appropriations_and_direct_taxes() {
         .unwrap();
     assert_eq!(debt.long_term.as_deref(), Some("4000.00"));
     assert_eq!(debt.short_term.as_deref(), Some("1000.00"));
+    assert_eq!(
+        s.maturity_notice
+            .as_ref()
+            .unwrap()
+            .accounts
+            .iter()
+            .map(|a| a.account.as_str())
+            .collect::<Vec<_>>(),
+        ["2600"]
+    );
     assert!(s.balanced);
 }
 
@@ -258,6 +281,12 @@ fn every_bundled_account_has_one_compatible_row_or_a_named_refusal() {
             );
         }
     }
+}
+
+#[test]
+fn generic_impairment_does_not_reduce_operating_result_by_guess() {
+    let error = compute(&[("1910", 0, 1000), ("1800", 1000, 500), ("6100", 500, 0)]).unwrap_err();
+    assert!(error.to_string().contains("account 6100"));
 }
 
 #[test]

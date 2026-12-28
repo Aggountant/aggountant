@@ -412,8 +412,9 @@ DRY RUN
   depreciation, book_value_end), `depreciation` (method and rate_percent per
   asset), `opening_register_year` (the sealed year the carried assets come
   from, null when there is none), `blockers`, `warnings` and `would_start`.
-  `{"year": N}` alone shows what the register carries into year N. Depreciation
-  is rounded down to the cent.
+  If statement balances can be projected, `maturity_notice` lists receivables
+  and debt presented as due within one year. `{"year": N}` alone shows what
+  the register carries into year N. Depreciation is rounded down to the cent.
 
 Run it:
   aggountant --home ./accounting --json close-year start --dry-run < close-year.json

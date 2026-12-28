@@ -207,6 +207,35 @@ fn approve(engine: &ProcessEngine, run_id: &str, gate: &str) -> RunView {
 }
 
 #[test]
+fn dry_run_and_statement_gate_share_the_maturity_notice() {
+    let home = init_home();
+    setup_sealed_year(home.path(), 2025);
+    let engine = ProcessEngine::open(home.path());
+    let mut input = base_input(2025);
+    input.assets.clear();
+    let policy = PolicySet::default();
+    let preview = engine.preview_close_year(&input, &policy).unwrap();
+    let notice = preview.maturity_notice.unwrap();
+    assert_eq!(notice.code, "STATEMENTS_MATURITY_ASSUMED_CURRENT");
+    assert_eq!(notice.accounts[0].account, "2760");
+    assert_eq!(notice.accounts[0].amount, "300.00");
+    let run_id = engine.start_close_year(&input, &policy).unwrap().run.run_id;
+    for gate in [
+        "ApproveAdjustments",
+        "ApproveTaseErittelyt",
+        "ApproveLiitetiedot",
+    ] {
+        approve(&engine, &run_id, gate);
+    }
+    let gate = engine.show_close_year(&run_id).unwrap().open_gate.unwrap();
+    let GateContent::Statements(statements) = gate.content else {
+        panic!("expected statements at the gate");
+    };
+    assert_eq!(statements.maturity_notice.as_ref(), Some(&notice));
+    assert_eq!(statements.statements_hash(), gate.snapshot_hash);
+}
+
+#[test]
 fn a_statement_refusal_leaves_the_adjustments_gate_open_and_seals_nothing() {
     let home = init_home();
     setup_sealed_year(home.path(), 2025);

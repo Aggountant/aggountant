@@ -47,6 +47,15 @@ sealed voucher and can only be undone by a correction voucher.
   change date, because expansion is a pure function and the easiest place in
   the system to pin with golden vectors.
 
+## Year-end statements
+
+- **A statement layout is independent of the chart edition and immutable once
+  it has bound a close.** Keep the previous projection and its serialization
+  when publishing a new version, because regenerating a historical archive
+  must reproduce the fiscal seal. Classify using the exact chart version;
+  account names and closing signs do not establish maturity or an ambiguous
+  economic category.
+
 ## Travel allowances (`travel::fi`)
 
 - **The travel rate table is copied from the primary decision, never from a
