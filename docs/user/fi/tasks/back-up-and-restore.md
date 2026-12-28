@@ -3,7 +3,9 @@
 Git ei sisällä tositetietokantaa, arkistoituja liitteitä eikä kaikkia tietoja
 viranomaisille lähetetyistä ilmoituksista. Varmuuskopio on tavallinen kopio
 koko yrityskodista. aggountantissa
-[ei ole varmuuskopiokomentoa](../reference/status.md#yrityskoti-ja-käyttöönotto).
+[ei ole yleistä varmuuskopiokomentoa](../reference/status.md#yrityskoti-ja-käyttöönotto):
+ainoa varmuuskopio, jonka ohjelma tekee itse, on `aggountant home migrate --apply` -komennon ennen tietokannan päivitystä ottama ja tarkistama koko kodin
+kopio. Sen polku kerrotaan tulosteessa.
 
 ## Ennen kuin aloitat
 
@@ -41,6 +43,13 @@ selvitetty ja [ennen jokaista päivitystä](upgrade.md).
      koti on git-repo, ota mukaan myös `.git/` ja muutokset, joita ei vielä
      ole kirjattu gitiin.
 
+   Voit käyttää myös `aggountant home migrate --apply` -komennon ottamaa
+   varmuuskopiota: se on koko kodista, ja tietokannat on kopioitu SQLiten
+   varmuuskopiointitoiminnolla, joten myös kirjoittamaton WAL-sisältö on
+   mukana. Komento tarkistaa kopion ennen kuin päivittää tietokannan ja
+   kertoo kopion polun. Oletuksena kopio syntyy kodin viereen; valitsimella
+   `--backup-dir` voit antaa toisen hakemiston kodin ulkopuolelta.
+
 2. **Pidä salaisuudet ja erilliset aineistolähteet kodin kopion ulkopuolella.**
    Varmuuskopioi tunnustiedostot, varmenteet ja yksityiset avaimet erikseen
    suojatusti. Kopio sisältää ilmoitusprofiilit mutta ei tunnustiedostoja.
@@ -70,7 +79,12 @@ selvitetty ja [ennen jokaista päivitystä](upgrade.md).
 3. **Pyydä agenttia tarkistamaan tositeketju ja kaudet.** Vertaa viimeisen
    tositteen numeroa ja kausien tilaa siihen, mitä odotit. Kirjaa puuttuvat
    tapahtumat tarvittaessa uudelleen [kuiteista](record-receipts.md) ja
-   [tiliotteista](import-bank-statement.md).
+   [tiliotteista](import-bank-statement.md). Jos palautettu koti on vanhempaa
+   tietokantamuotoa kuin asennettu ohjelma, komennot pysähtyvät koodiin
+   `STORE_MIGRATION_REQUIRED`: aja silloin `aggountant home migrate --dry-run`
+   ja `aggountant home migrate --apply`, joka varmuuskopioi palautetun kodin ja
+   päivittää sen. Jos haluat käyttää kopiota vanhemmalla ohjelmalla, asenna se
+   versio, jolla koti on kirjoitettu.
 4. **Selvitä ilmoitusten tila ennen kuin hyväksyt, jatkat tai aloitat
    yhtäkään ilmoitusta.** Pyydä agenttia listaamaan avoimet ajot. Jos
    palautetussa kodissa näkyy keskeytynyt lähetys tai lähetys, jonka tulos
@@ -110,6 +124,8 @@ aggountant voucher verify
 aggountant period show --period 2026-03
 aggountant run list --open
 aggountant file-vat status --period 2026-03
+aggountant home migrate --dry-run
+aggountant home migrate --apply
 ```
 </details>
 

@@ -224,8 +224,10 @@ tilikauden. Sinetöintiä ei voi perua. Vaiheet ovat sivulla
 
 ## Yrityskoti ja käyttöönotto
 
-- Varmuuskopiokomentoa ei ole. Varmuuskopio on tavallinen hakemiston kopio
-  (`export journal` on luettava näkymä muille ohjelmille, ei varmuuskopio).
+- Yleistä varmuuskopiokomentoa ei ole. Varmuuskopio on tavallinen
+  hakemiston kopio (`export journal` on luettava näkymä muille ohjelmille, ei
+  varmuuskopio). `aggountant home migrate --apply` ottaa ja tarkistaa koko
+  kodista varmuuskopion ennen tietokannan päivitystä ja kertoo sen polun.
   Vanha kopio ei palauta siitä puuttuvia ilmoituksia, ja `file-vat status`
   voi näyttää `not_filed` kysymättä asiaa viranomaiselta.
   Selvitä kopion jälkeiset lähetykset tuoreemmista tiedoista ja viranomaisen

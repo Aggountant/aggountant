@@ -1,21 +1,24 @@
 # Päivitä aggountant
 
 Kun päivität, asennat uuden version ohjelmasta ja skillit uudelleen, ja
-agentti päivittää yrityskodin perustiedot. Komennot ja tiedostomuodot voivat
-vielä muuttua versioiden välillä, joten päivitä silloin, kun mikään ajo ei ole
-kesken.
+agentti päivittää yrityskodin tietokannan ja perustiedot. Komennot ja
+tiedostomuodot voivat vielä muuttua versioiden välillä, joten päivitä silloin,
+kun mikään ajo ei ole kesken.
 
 ## Ennen kuin aloitat
 
 - Kuukauden sulku tai ilmoitus ei ole kesken. Pyydä agenttia tarkistamaan
   ajojen tila.
-- Olet [varmuuskopioinut kodin](back-up-and-restore.md) juuri ennen
-  päivitystä. Uusi versio voi muuttaa tositetietokannan (`fiscal.sqlite`)
-  muotoa, kun se avaa kodin ensimmäisen kerran, eikä vanhempi versio sen
-  jälkeen enää avaa tietokantaa. Varmuuskopio on silloin ainoa tie takaisin
-  vanhempaan versioon. Projektin
+- Sinulla on [varmuuskopio kodista](back-up-and-restore.md) siltä varalta,
+  että päivitys keskeytyy tai haluat palata vanhempaan versioon. Uusi versio
+  ei enää muuta tositetietokantaa (`fiscal.sqlite`) itsestään: se pysäyttää
+  muut komennot koodiin `STORE_MIGRATION_REQUIRED`, ja agentti ajaa
+  tietokannan päivityksen erikseen komennolla `aggountant home migrate --apply`. Se ottaa ensin koko kodista varmuuskopion ja tarkistaa sen.
+  Vanhempi versio ei kuitenkaan avaa uudempaa tietokantaa, joten
+  varmuuskopio on ainoa tie takaisin vanhempaan versioon. Projektin
   [muutosloki](https://github.com/aggountant/aggountant/blob/main/CHANGELOG.md)
-  kertoo versio kerrallaan, tapahtuuko näin ja mitkä komennot muuttuivat.
+  kertoo versio kerrallaan, muuttuuko tietokannan muoto ja mitkä komennot
+  muuttuivat.
 
 ## Näin teet sen
 
@@ -38,7 +41,26 @@ kesken.
 
 4. **Käynnistä agentti uudelleen**, jotta se lukee uudet skillit.
 
-5. **Agentti päivittää kodin perustiedot.** Uusi versio voi tarvita
+5. **Agentti päivittää tositetietokannan, jos uusi versio tarvitsee sitä.**
+   Kuivaharjoitus kertoo, tarvitseeko koti päivitystä ja mitkä muodonmuutokset
+   se tekisi. Se luettelee myös keskeneräiset ajot ja lähetykset, joiden
+   lopputulos on vielä epäselvä: ne on syytä selvittää ennen kuin kirjanpitoa
+   muutetaan. Varsinainen päivitys ottaa ensin koko kodista varmuuskopion
+   (tositetietokanta SQLiten varmuuskopiointitoiminnolla, mukaan lukien
+   kirjoittamaton WAL-sisältö, sekä ajotiedot, lähetysloki, arkistoidut
+   liitteet, perustiedot ja muut kodin tiedostot), avaa ja tarkistaa
+   varmuuskopion ja kertoo sen polun. Vasta sitten se päivittää tietokannan
+   yhdessä transaktiossa ja tarkistaa vierasavaimet ja tositeketjun ennen
+   uuden version kirjaamista. Uusi ja jo ajan tasalla oleva koti ei tarvitse
+   tätä askelta. Varmuuskopioon ei kosketa, jos päivitys epäonnistuu; silloin
+   komennon voi ajaa uudelleen.
+
+   Varmuuskopio syntyy kodin viereen hakemistoon, jonka nimi on muotoa
+   `<koti>-backup-v<vanha>-to-v<uusi>`. Voit antaa toisen, kodin ulkopuolisen
+   hakemiston valitsimella `--backup-dir`. Jos haluat varmuuskopion omalle
+   ulkoiselle levylle, anna sen polku tällä valitsimella.
+
+6. **Agentti päivittää kodin perustiedot.** Uusi versio voi tarvita
    perustietoja, joita vanha versio ei kotia perustaessaan kirjoittanut:
    tilikartan kiinteitä kopioita, tilien ALV-rooleja ja maksutilien roolit eli
    tiedon siitä, minkä pankki- ja verotilien kautta ALV maksetaan ja
@@ -55,7 +77,7 @@ kesken.
    tulevassa, se jättää ennalleen ja kertoo siitä. Näin käy esimerkiksi, kun
    yritys on tuonut oman tilikarttansa.
 
-6. **Vie muutokset versionhallintaan.** Lisätyt ja päivitetyt tiedostot
+7. **Vie muutokset versionhallintaan.** Lisätyt ja päivitetyt tiedostot
    näkyvät `git status` -tulosteessa, ja versionhallintaan vietyinä ne
    kertovat myöhemmin, mitä päivitys muutti.
 
@@ -68,6 +90,8 @@ curl --proto '=https' --tlsv1.2 -LsSf https://github.com/aggountant/aggountant/r
 cargo install --git https://github.com/aggountant/aggountant aggountant --locked
 aggountant --version
 aggountant skill install
+aggountant home migrate --dry-run
+aggountant home migrate --apply
 aggountant home upgrade --dry-run
 aggountant home upgrade --apply
 aggountant run migrate --run-id cp-… --confirm
@@ -75,6 +99,18 @@ aggountant run migrate --run-id cp-… --confirm
 
 `curl`-komento asentaa valmiin paketin. `cargo install` kääntää ohjelman
 lähdekoodista, ja sitä tarvitaan vain, kun valmista pakettia ei ole.
+
+`home migrate --dry-run` kertoo, tarvitseeko tositetietokanta päivitystä ja
+mitä se tekisi, ja luettelee keskeneräiset ajot ja epäselvät lähetykset. Se ei
+kirjoita mitään.
+
+`home migrate --apply` ottaa ja tarkistaa koko kodin varmuuskopion, päivittää
+tositetietokannan ja kertoo varmuuskopion polun. Jos koti on jo ajan tasalla,
+komento ei tee mitään. Jos varmuuskopion otto tai tarkistus epäonnistuu, kotia
+ei muuteta (`BACKUP_FAILED` tai `BACKUP_UNVERIFIED`). Jos itse päivitys
+epäonnistuu, muutos peruuntuu ja vanha tietokanta jää käyttöön
+(`STORE_MIGRATION_FAILED`); varmuuskopio on tallessa ja komennon voi ajaa
+uudelleen.
 
 `home upgrade --dry-run` luettelee, mitä päivitys lisäisi, eikä kirjoita
 mitään.
@@ -99,6 +135,8 @@ tarkoittaa, että mikään ajo ei ole kesken.
 ## Valmis, kun
 
 - `aggountant --version` näyttää uuden version.
+- `aggountant home migrate --dry-run` kertoo, ettei päivitystä tarvita
+  (`up_to_date`).
 - `aggountant home upgrade --dry-run` ei enää lisäisi mitään, ja
   `masterdata_opens` on `true`.
 - `aggountant voucher verify` vastaa `chain ok`.
@@ -116,6 +154,15 @@ tarkoittaa, että mikään ajo ei ole kesken.
   `WORKFLOW_VERSION_MISMATCH`, ajon määritys on muuttunut versioiden välillä.
   Agentti voi siirtää ajon uuteen versioon. Siirto muuttaa ajon versiota
   pysyvästi, joten agentti pyytää siihen luvan.
+- Jos komento pysähtyy koodiin `STORE_MIGRATION_REQUIRED`, koti on vanhempaa
+  tietokantamuotoa kuin ohjelma. Mitään ei ole muutettu: agentti ajaa
+  `aggountant home migrate --dry-run` ja sitten `aggountant home migrate --apply`.
+- Jos `home migrate --apply` pysähtyy koodiin `BACKUP_FAILED`,
+  `BACKUP_UNVERIFIED` tai `STORE_MIGRATION_FAILED`, kotia ei ole päivitetty tai
+  päivitys peruuntui. Lue viesti; varmuuskopion polku on tulosteessa ja
+  varmuuskopio on tallessa. Aja `aggountant home migrate --apply` uudelleen,
+  tai palauta koti varmuuskopiosta
+  ([Varmuuskopioi ja palauta kirjanpito](back-up-and-restore.md)).
 
 ## Katso myös
 

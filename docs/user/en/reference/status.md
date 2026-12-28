@@ -226,8 +226,10 @@ steps are in [Prepare the financial statements](../tasks/year-end.md).
 
 ## Company home and setup
 
-- There is no backup command. A backup is an ordinary copy of the directory
-  (`export journal` is a read-only view for other tools, not a backup).
+- There is no general backup command. A backup is an ordinary copy of the
+  directory (`export journal` is a read-only view for other tools, not a
+  backup). `aggountant home migrate --apply` takes and verifies a backup of
+  the whole home before migrating the database and reports its path.
   Restoring an older copy cannot recover filings missing from that copy,
   and `file-vat status` may report `not_filed` without asking the authority.
   Before filing from a restored home, check any later sends

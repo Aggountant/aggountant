@@ -3,7 +3,10 @@
 Git does not hold your voucher database, archived attachments or the full
 record of filings sent to authorities. A backup is an ordinary copy of the
 whole company home. aggountant has
-[no backup command](../reference/status.md#company-home-and-setup).
+[no general backup command](../reference/status.md#company-home-and-setup): the
+only backup the program makes itself is the whole-home copy that
+`aggountant home migrate --apply` takes and verifies before migrating the
+database. Its path is printed in the output.
 
 ## Before you start
 
@@ -42,6 +45,13 @@ and [before every upgrade](upgrade.md).
      with the Tulorekisteri (Incomes Register) profile. Include uncommitted
      changes and `.git/` if the home is a git repository.
 
+   You can also use the backup taken by `aggountant home migrate --apply`: it
+   covers the whole home, and the databases are copied with SQLite's backup
+   API, so uncheckpointed WAL content is included. The command verifies the
+   copy before migrating the database and reports its path. By default the
+   copy is written next to the home; `--backup-dir` selects another directory
+   outside the home.
+
 2. **Keep secrets and separate source material out of the home copy.** Back
    up credential files, certificates and private keys separately and
    securely. The copy includes the filing profiles but not the credential
@@ -72,6 +82,10 @@ and [before every upgrade](upgrade.md).
    the last voucher number and the period states with what you expect. If
    needed, record missing transactions again from the
    [receipts](record-receipts.md) and [bank statements](import-bank-statement.md).
+   If the restored home is an older database format than the installed
+   program, commands stop with `STORE_MIGRATION_REQUIRED`: run
+   `aggountant home migrate --dry-run` and then `aggountant home migrate --apply`, which backs up the restored home and migrates it. To use the copy
+   with an older program, install the version that wrote the home.
 4. **Check filing outcomes before approving, resuming or starting any
    filing.** Ask the agent to list open runs. If the restored home records
    an interrupted send or a send with no known outcome,
@@ -110,6 +124,8 @@ aggountant voucher verify
 aggountant period show --period 2026-03
 aggountant run list --open
 aggountant file-vat status --period 2026-03
+aggountant home migrate --dry-run
+aggountant home migrate --apply
 ```
 </details>
 

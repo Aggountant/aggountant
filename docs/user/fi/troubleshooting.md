@@ -362,6 +362,15 @@ kun se on [harjoituskuukauden](start/practice-month.md) kotihakemisto. Jos
 siinä on oikean yrityksen kirjanpitoa, jätä se ennalleen ja kerro tilanteesta
 projektin [issue-seurannassa](https://github.com/aggountant/aggountant/issues).
 
+Jos viesti kertoo koodin `STORE_MIGRATION_REQUIRED` eli että tositetietokanta
+on vanhempaa muotoa kuin tämä ohjelmaversio, koti on päivitetty vasta
+ohjelmasta, ei tietokannasta. Mitään ei muutettu. Agentti ajaa ensin
+`aggountant home migrate --dry-run`, joka kertoo odotetut muutokset ja
+keskeneräiset ajot, ja sitten `aggountant home migrate --apply`, joka ottaa ja
+tarkistaa kodin varmuuskopion ja päivittää tietokannan. Vanhempia tietokantoja
+ei muokata käsin eikä koodin `STORE_MIGRATION_REQUIRED` takia tarvitse
+palauttaa varmuuskopiota.
+
 **Älä** muokkaa, poista tai perusta kotihakemistoa uudelleen saadaksesi
 komennon toimimaan. Tietokannassa ovat sinetöidyt tositteet, annetut
 ilmoitukset ja henkilötiedot, eikä niitä saa takaisin muualta kuin

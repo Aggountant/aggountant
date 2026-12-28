@@ -366,6 +366,14 @@ holds no real books, for example when it is the home of the
 books, leave it as it is and report the situation in the project's
 [issue tracker](https://github.com/aggountant/aggountant/issues).
 
+If the message gives the code `STORE_MIGRATION_REQUIRED`, the voucher
+database is older than this program version. Nothing was changed. The agent
+runs `aggountant home migrate --dry-run` first, which lists the pending
+changes, unfinished runs and unresolved submissions, and then
+`aggountant home migrate --apply`, which backs up and verifies the home and
+migrates the database. Do not edit an older database by hand, and
+`STORE_MIGRATION_REQUIRED` is not a reason to restore a backup.
+
 **Do not** edit, delete or set up the home again to make the command work.
 The database holds the sealed vouchers, the filed returns and personal data,
 and the only place to get them back from is a backup.

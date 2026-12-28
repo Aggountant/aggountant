@@ -12,6 +12,7 @@ the agent).
 |---|---|---|
 | `init` | sets up a company home and the default chart of accounts | [Set up your company's books](../start/set-up-company.md) |
 | `home upgrade` | adds the master data a new version needs to an existing home | [Upgrade aggountant](../tasks/upgrade.md) |
+| `home migrate` | checks whether the voucher database needs migrating, and when asked backs up and migrates it | [Upgrade aggountant](../tasks/upgrade.md), [Back up and restore your books](../tasks/back-up-and-restore.md) |
 | `config` | shows which home is in use and where that came from, and where the configuration file is | [How aggountant finds the home](../concepts/company-home.md#how-aggountant-finds-the-home) |
 | `doctor` | checks the installation and company home without changing either | [You don't know what's wrong](../troubleshooting.md#you-dont-know-whats-wrong) |
 | `skill` | lists, installs and prints the agent's skills | [Install aggountant and its skills](../start/install.md) |

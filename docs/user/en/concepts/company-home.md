@@ -49,6 +49,11 @@ attachments, personal-data database and delivery database are deliberately
 kept out of git. Run files and settings may also have uncommitted changes.
 That is why [the whole home is backed up separately](../tasks/back-up-and-restore.md).
 
+When the program is upgraded, it does not open an older voucher database in
+other commands: they stop with `STORE_MIGRATION_REQUIRED`. The only command
+that migrates the database is `aggountant home migrate --apply`, which first
+takes and verifies a backup of the whole home.
+
 ## The company knowledge store
 
 The agent saves the company facts and practices it learns while working in

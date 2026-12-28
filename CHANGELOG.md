@@ -11,6 +11,21 @@ While the version is 0.x, a minor version bump may contain breaking changes.
 
 ### Added
 
+- **Explicit store migration with a verified backup.** A newer binary no longer
+  migrates `fiscal.sqlite` when another command opens it: on an older store
+  every other command stops with `STORE_MIGRATION_REQUIRED`, names the command
+  to run and changes nothing. `aggountant home migrate --dry-run` lists the
+  pending schema steps and the unfinished runs and unresolved submission
+  attempts; `home migrate --apply` backs up the whole company home (the store
+  through SQLite's backup API so uncheckpointed WAL content is included, plus
+  run state, the outbox, artifacts and master data), opens and verifies the
+  backup, reports its path (or takes `--backup-dir`), then migrates in one
+  transaction with foreign keys off, checking foreign keys and the voucher
+  chain before stamping the new version. A failed migration rolls back and
+  leaves the old store usable; the backup is kept. `aggountant doctor` reports
+  the needed migration with that command. The migration framework supports
+  steps that rebuild a table; no new store version is introduced. Guide:
+  "Upgrade aggountant", "Back up and restore your books", error codes.
 - **Compute an hourly wage.** `payroll compute` calculates one TyEL-insured
   employee's hourly cash wage for 2026 and 2027 from confirmed rates: the
   deductions, the net pay, the employer's contributions, the report lines with

@@ -47,6 +47,11 @@ liitteet, henkilötietokanta ja lähetystietokanta on tarkoituksella rajattu
 gitin ulkopuolelle. Ajotiedostoja ja asetuksia voi olla myös ilman
 commitia. Siksi [koko koti varmuuskopioidaan erikseen](../tasks/back-up-and-restore.md).
 
+Kun ohjelma päivitetään, se ei avaa vanhempaa tositetietokantaa muissa
+komennoissa, vaan ne pysähtyvät koodiin `STORE_MIGRATION_REQUIRED`. Ainoa
+komento, joka päivittää tietokannan, on `aggountant home migrate --apply`; se
+ottaa ja tarkistaa ensin koko kodista varmuuskopion.
+
 ## Yrityksen tietovarasto
 
 Agentti tallentaa työssä opitut yrityksen faktat ja käytännöt kodin

@@ -11,6 +11,7 @@ valitsimet `--home` (mikä koti) ja `--json` (koneluettava tuloste agentille).
 |---|---|---|
 | `init` | perustaa yrityskodin ja oletustilikartan | [Ota yrityksesi kirjanpito käyttöön](../start/set-up-company.md) |
 | `home upgrade` | lisää olemassa olevaan kotiin perustiedot, joita uusi versio tarvitsee | [Päivitä aggountant](../tasks/upgrade.md) |
+| `home migrate` | tarkistaa, tarvitseeko tositetietokanta päivitystä, ja varmuuskopioi ja päivittää sen pyydettäessä | [Päivitä aggountant](../tasks/upgrade.md), [Varmuuskopioi ja palauta kirjanpito](../tasks/back-up-and-restore.md) |
 | `config` | näyttää, mikä koti on käytössä ja mistä tieto tuli, sekä asetustiedoston paikan | [Miten ohjelma löytää kodin](../concepts/company-home.md#miten-ohjelma-löytää-kodin) |
 | `doctor` | tarkistaa ohjelman asennuksen ja kirjanpitokodin muuttamatta niitä | [Et tiedä, mistä vika johtuu](../troubleshooting.md#et-tiedä-mistä-vika-johtuu) |
 | `skill` | listaa, asentaa ja näyttää agentin skillit | [Asenna aggountant ja skillit](../start/install.md) |
