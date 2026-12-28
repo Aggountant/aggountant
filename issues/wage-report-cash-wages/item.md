@@ -2,12 +2,13 @@
 created: 2026-12-28
 updated: 2026-12-28
 type: feature
-status: in-progress
+status: open
 priority: high
 lane: wage-reporting
 lane_seq: 5
 collision: [crates/process/src/file_wage.rs]
 preparation: ready
+blocked_by: ['@encrypt-employee-pii-at-rest']
 ---
 
 # Earnings payment report for a computed cash wage
