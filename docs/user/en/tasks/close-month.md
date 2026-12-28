@@ -28,9 +28,11 @@ figures. A close cannot be undone, so do it only when the month is finished.
 
 2. **The agent checks the month.** It goes through the conditions above and
    tells you what is missing. The close preview shows what the close would
-   lock and changes nothing yet. Fix the gaps first: the agent starts the
-   close only when the month is finished or you have decided that something
-   named as open will be recorded later.
+   lock and changes nothing yet. A month cannot be closed on its last day or
+   earlier (`PERIOD_NOT_ENDED`); the message names the first day it can be
+   closed. Fix the gaps first: the agent starts the close only when the month
+   is finished or you have decided that something named as open will be
+   recorded later.
 
 3. **The agent starts the close.** The month moves to the state `closing`.
    Nothing more can be recorded in it, and the close waits for your approval.
@@ -127,6 +129,8 @@ More detail: [What is ready and what is not](../reference/status.md#fiscal-year-
   the close again. Otherwise record it in the next month.
 - `PERIOD_SEALED`: the month is closed. Record the entry in the next open
   month.
+- `PERIOD_NOT_ENDED`: the month or quarter has not ended yet. Close it only
+  after its last day; the message names the first possible day.
 - If the computer crashed or the connection dropped during the close, nothing
   was lost, and the agent continues the run:
   [A run was interrupted](../troubleshooting.md#a-run-was-interrupted).

@@ -116,31 +116,31 @@ fn a_july_to_june_company_books_closes_reports_and_opens() {
         true
     );
 
-    // Esimerkki Oy moves to aggountant on 1.3.2027, in the middle of its fiscal year
-    // 1.7.2026–30.6.2027.
+    // Esimerkki Oy moves to aggountant on 1.3.2025, in the middle of its fiscal year
+    // 1.7.2024–30.6.2025.
     let defined = ok(
         home,
         &[
             "fiscal-year",
             "define",
             "--start",
-            "2026-07-01",
+            "2024-07-01",
             "--end",
-            "2027-06-30",
+            "2025-06-30",
         ],
         "",
     );
-    assert_eq!(defined["year"], 2027);
-    assert_eq!(defined["next_start"], "2027-07-01");
+    assert_eq!(defined["year"], 2025);
+    assert_eq!(defined["next_start"], "2025-07-01");
     let listed = ok(home, &["fiscal-year", "list"], "");
     assert_eq!(listed["calendar_years"], false);
-    assert_eq!(listed["definitions"][0]["start"], "2026-07-01");
+    assert_eq!(listed["definitions"][0]["start"], "2024-07-01");
 
-    // Opening balances: the old system's balances on its last day, 28.2.2027, with the
+    // Opening balances: the old system's balances on its last day, 28.2.2025, with the
     // fiscal year's result so far (sales 3 000, costs 1 200) in them.
     seal(
         home,
-        "2027-02-28",
+        "2025-02-28",
         "opening",
         &[
             ("1910", "4300.00", "debit"),
@@ -151,34 +151,34 @@ fn a_july_to_june_company_books_closes_reports_and_opens() {
     );
     seal(
         home,
-        "2027-03-10",
+        "2025-03-10",
         "sale-march",
         &[("1910", "500.00", "debit"), ("3000", "500.00", "credit")],
     );
     seal(
         home,
-        "2027-07-01",
+        "2025-07-01",
         "sale-next-year",
         &[("1910", "999.00", "debit"), ("3000", "999.00", "credit")],
     );
 
-    let show = ok(home, &["fiscal-year", "show", "--date", "2027-03-10"], "");
-    assert_eq!(show["year"], 2027);
-    assert_eq!(show["start"], "2026-07-01");
-    assert_eq!(show["end"], "2027-06-30");
+    let show = ok(home, &["fiscal-year", "show", "--date", "2025-03-10"], "");
+    assert_eq!(show["year"], 2025);
+    assert_eq!(show["start"], "2024-07-01");
+    assert_eq!(show["end"], "2025-06-30");
     assert_eq!(show["state"], "open");
 
-    close_month(home, "2027-02");
-    close_month(home, "2027-03");
+    close_month(home, "2025-02");
+    close_month(home, "2025-03");
 
-    let february = report(home, "2027-02");
+    let february = report(home, "2025-02");
     assert_eq!(
         february["sections"]["year_to_date_income"]["result"],
         "1800.00"
     );
-    let march = report(home, "2027-03");
+    let march = report(home, "2025-03");
     assert_eq!(march["sections"]["month_income"]["result"], "500.00");
-    // Year to date from 1.7.2026, not from 1.1.2027; the July 2027 sale is next year.
+    // Year to date from 1.7.2024, not from 1.1.2025; the July 2025 sale is next year.
     assert_eq!(
         march["sections"]["year_to_date_income"]["result"],
         "2300.00"
@@ -193,7 +193,7 @@ fn a_july_to_june_company_books_closes_reports_and_opens() {
         home,
         &["voucher", "seal"],
         &seal_input(
-            "2026-06-30",
+            "2024-06-30",
             "too-early",
             &[("1910", "1.00", "debit"), ("2000", "1.00", "credit")],
         ),

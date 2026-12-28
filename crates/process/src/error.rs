@@ -128,6 +128,16 @@ pub enum ProcessError {
     /// unsealed. The message lists the blockers with stable ids (S6, ADR-5).
     #[error("CLOSE_YEAR_BLOCKED: {0}")]
     CloseYearBlocked(String),
+    /// A period was closed before its last day had passed.
+    #[error("PERIOD_NOT_ENDED: {0}")]
+    PeriodNotEnded(String),
+    /// Another close-year Run for the same fiscal year is still open.
+    #[error("CLOSE_YEAR_ALREADY_OPEN: {0}")]
+    CloseYearAlreadyOpen(String),
+    /// A new close-year Run would change the figures of an adjustment already
+    /// sealed under the same natural key.
+    #[error("CLOSE_YEAR_ADJUSTMENT_CHANGED: {0}")]
+    CloseYearAdjustmentChanged(String),
     /// An Incomes Register filing (the employer's separate report, or a correction
     /// of a travel report) was refused before anything was sent, or its status
     /// could not be settled. `code` is the machine-readable reason.
@@ -172,6 +182,9 @@ impl ProcessError {
             ProcessError::OpenObligation(_) => "OPEN_OBLIGATION",
             ProcessError::CloseContentChanged(_) => "CLOSE_CONTENT_CHANGED",
             ProcessError::CloseYearBlocked(_) => "CLOSE_YEAR_BLOCKED",
+            ProcessError::PeriodNotEnded(_) => "PERIOD_NOT_ENDED",
+            ProcessError::CloseYearAlreadyOpen(_) => "CLOSE_YEAR_ALREADY_OPEN",
+            ProcessError::CloseYearAdjustmentChanged(_) => "CLOSE_YEAR_ADJUSTMENT_CHANGED",
             ProcessError::IncomesRegister { code, .. } => code,
             ProcessError::TaxPayments { code, .. } => code,
         }

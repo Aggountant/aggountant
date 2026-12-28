@@ -100,7 +100,7 @@ fn start_and_answer_name_the_open_gate_and_the_next_command() {
     assert_eq!(invoke(&["--home", home_str, "init"]).status.code(), Some(0));
     let ledger = Ledger::open(home.path()).unwrap();
     for q in 1..=4 {
-        let period = PeriodId::new(2026, q).unwrap();
+        let period = PeriodId::new(2024, q).unwrap();
         let auth = ledger.begin_close(&period, "cp-test", "test").unwrap();
         ledger.seal_period(&period, &auth, "test").unwrap();
     }
@@ -117,7 +117,7 @@ fn start_and_answer_name_the_open_gate_and_the_next_command() {
         .stdin
         .take()
         .unwrap()
-        .write_all(br#"{"year": 2026}"#)
+        .write_all(br#"{"year": 2024}"#)
         .unwrap();
     let output = child.wait_with_output().unwrap();
     assert_eq!(

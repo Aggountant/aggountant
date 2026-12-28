@@ -309,6 +309,24 @@ While the version is 0.x, a minor version bump may contain breaking changes.
 
 ### Fixed
 
+- **Month and year close refuse figures known to be wrong, and a rejected year
+  close can be run again.** A month or fiscal year cannot be closed on its last
+  day or earlier (`PERIOD_NOT_ENDED` for a period, `CLOSE_YEAR_BLOCKED` with
+  `year-not-ended` for a year), naming the first possible day; the current date
+  is injected at the process boundary. The year close refuses with
+  `asset-register-mismatch` when the asset register does not match the
+  fixed-asset account balances, giving the accounts, ledger balance, register
+  value and difference, and gives the same refusal with guidance when there are
+  fixed-asset balances but no register. Depreciation is rounded down to the cent.
+  Negative equity (`CLOSE_YEAR_NEGATIVE_EQUITY`) and unfiled VAT periods
+  (`CLOSE_YEAR_VAT_UNFILED`) are non-blocking warnings in the dry run and at
+  the gates. Only one close-year run may be open per fiscal year
+  (`CLOSE_YEAR_ALREADY_OPEN`). A new run after a rejected one reuses the
+  posting date of adjustments already sealed and attributed to the year, and a
+  changed amount is refused with `CLOSE_YEAR_ADJUSTMENT_CHANGED` before the
+  gate opens or while it is still open, naming the voucher and leaving the run
+  answerable. Guide: close-month and year-end pages, error codes, status.
+  No store migration.
 - Primary and secondary workplaces now use official Finnish municipality
   codes: Helsinki and Helsingfors no longer count as different places. If an
   trip needs an older workplace's municipality for comparison and the name

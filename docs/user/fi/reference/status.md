@@ -206,14 +206,21 @@ saldoista, joissa ne ovat mukana. Sen jälkeen ajo käy läpi neljä hyväksynt�
 tilikauden. Sinetöintiä ei voi perua. Vaiheet ovat sivulla
 [Valmistele tilinpäätös](../tasks/year-end.md).
 
-- Poisto lasketaan aina hyödykeluokan enimmäisprosentilla. Sinetöity vuosi
-  tallentaa hyödykkeet ja niiden menojäännöksen, ja seuraava tilinpäätösajo
-  poistaa ne siitä eteenpäin. Jos yritys poistaa jonakin vuonna vähemmän tai
-  muulla suunnitelmalla, merkitse hyödyke sille vuodelle poistuneeksi, anna
-  sen poisto oikaisuna ja anna hyödyke menojäännöksineen uudelleen seuraavana
+- Poisto lasketaan hyödykeluokan enimmäisprosentilla ja pyöristetään
+  alaspäin senttiin. Sinetöity vuosi tallentaa hyödykkeet ja niiden
+  menojäännöksen, ja seuraava tilinpäätösajo poistaa ne siitä eteenpäin.
+  Hyödykerekisterin pitää täsmätä hyödykkeiden tilien saldoihin tai ajo
+  kieltäytyy. Jos yritys poistaa jonakin vuonna vähemmän tai muulla
+  suunnitelmalla, merkitse hyödyke sille vuodelle poistuneeksi, anna sen
+  poisto oikaisuna ja anna hyödyke menojäännöksineen uudelleen seuraavana
   vuonna.
 - Hyödykkeen myyntiä tai romutusta ajo ei kirjaa. Kirjaa se itse ja merkitse
   hyödyke poistuneeksi.
+- Negatiivinen oma pääoma ja ilmoittamattomat ALV-kaudet ovat varoituksia
+  kuivassa ajossa ja hyväksynnöissä; ne eivät estä sulkua. Samalle
+  tilikaudelle saa olla vain yksi avoin tilinpäätösajo, ja hylätyn ajon
+  jälkeen uusi ajo käyttää jo sinetöityjen kirjausten alkuperäistä
+  kirjauspäivää.
 - Oikaisut annetaan ajon alussa. Ajo kirjaa ne ennen kuin oikaisukirjaukset
   hyväksytään, ja vain ajon omat kirjaukset kohdistetaan suljettavalle
   vuodelle. Tosite, jonka kirjaat itse seuraavan vuoden kaudelle, näkyy

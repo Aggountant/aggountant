@@ -211,14 +211,19 @@ through four approvals (adjusting entries, balance sheet breakdowns, notes
 and statements) and seals the fiscal year. The seal cannot be undone. The
 steps are in [Prepare the financial statements](../tasks/year-end.md).
 
-- Depreciation is always calculated at the asset class's maximum rate. A
-  sealed year stores the assets and their book values, and the next year-end
-  run depreciates them from there. If the company depreciates less in some
-  year, or follows another plan, mark the asset as removed for that year,
-  give its depreciation as a correction and give the asset again with its
-  book value the next year.
+- Depreciation is calculated at the asset class's maximum rate and rounded
+  down to the cent. A sealed year stores the assets and their book values,
+  and the next year-end run depreciates them from there. The register must
+  match the fixed-asset account balances, or the run refuses. If the company
+  depreciates less in some year, or follows another plan, mark the asset as
+  removed for that year, give its depreciation as a correction and give the
+  asset again with its book value the next year.
 - The run does not record the sale or scrapping of an asset. Record it
   yourself and mark the asset as removed.
+- Negative equity and unfiled VAT periods are warnings in the dry run and at
+  the gates; they do not stop the close. Only one year-end run may be open
+  for a fiscal year, and a new run after a rejected one reuses the posting
+  dates of already sealed adjustments.
 - Corrections are given when the run starts. The run records them before the
   adjusting entries are approved, and only the run's own entries are
   attributed to the closing year. A voucher you record yourself in a period

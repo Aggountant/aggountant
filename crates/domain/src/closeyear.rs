@@ -97,7 +97,7 @@ pub struct DepreciationLine {
     pub rate_percent: String,
     pub expense_account: AccountId,
     pub accumulated_account: AccountId,
-    /// `round(base × rate)` — the year's depreciation for the asset.
+    /// `floor_cent(base × rate)` — the year's depreciation rounded down to the cent.
     pub amount: Money,
 }
 
@@ -192,10 +192,10 @@ fn resolve_edition<'a>(
         })
 }
 
-/// Round to the EUR cent, half away from zero, pinned to 2 dp (the per-asset
-/// depreciation rounding policy, mirroring the VAT/payroll rounding).
+/// Round down to the EUR cent, pinned to 2 dp. Depreciation is a tax maximum, so
+/// a half cent is dropped rather than rounded up past it.
 fn round_eur(mut d: Decimal) -> Decimal {
-    d = d.round_dp_with_strategy(2, RoundingStrategy::MidpointAwayFromZero);
+    d = d.round_dp_with_strategy(2, RoundingStrategy::ToZero);
     d.rescale(2);
     d
 }
@@ -651,6 +651,18 @@ mod tests {
             acquisition_cost: eur_money(cost),
             book_value_start: eur_money(book),
         }
+    }
+
+    #[test]
+    fn depreciation_rounds_down_to_the_cent() {
+        // 2 812.50 x 25 % = 703.125 → 703.12, never 703.13 past the tax maximum.
+        let lines = compute_depreciation(
+            &FiscalYear::calendar(2026).unwrap(),
+            &[asset("koneet-ja-kalusto", "10000.00", "2812.50")],
+            depreciation_rate_table(),
+        )
+        .unwrap();
+        assert_eq!(lines[0].amount.amount_str(), "703.12");
     }
 
     #[test]
