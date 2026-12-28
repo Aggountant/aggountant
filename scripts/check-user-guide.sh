@@ -6,7 +6,9 @@
 #   3. the site (site/, published at https://aggountant.dev) builds from the
 #      guide, and every internal link and #anchor resolves on the site too;
 #   4. the practice month (docs/user/practice/run-practice-month.sh) imports
-#      its material and runs the tutorial's commands in a throwaway home.
+#      its material and runs the tutorial's commands in a throwaway home, and
+#      the trial practice month (run-trial-practice-month.sh) checks the trial
+#      home's change commands and outputs.
 #
 # The site build needs Node.js and npm (see site/package.json for the version).
 #
@@ -134,4 +136,5 @@ else
   bin="$target_dir/debug/aggountant"
 fi
 docs/user/practice/run-practice-month.sh "$bin" >/dev/null
+docs/user/practice/run-trial-practice-month.sh "$bin" >/dev/null
 printf 'practice month ok\n'

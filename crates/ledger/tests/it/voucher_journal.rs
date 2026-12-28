@@ -3145,7 +3145,7 @@ fn gated_calculations_use_live_slot_number_not_creation_rank() {
         report.sources[0].voucher_id.as_deref(),
         Some(fresh.as_str())
     );
-    assert_eq!(report.sources[0].voucher_number, 0);
+    assert_eq!(report.sources[0].voucher_number, 1);
     assert!(ledger.verify_journal().unwrap().ok);
 }
 

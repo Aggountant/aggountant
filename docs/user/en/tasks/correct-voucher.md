@@ -67,7 +67,8 @@ Ask the agent to show you the voucher's postings, because without `--json`
 ## Limitations
 
 - There is no separate correction command, so the agent records the
-  correction as an ordinary manual entry.
+  correction as an ordinary manual entry. In a trial home you can change a
+  voucher directly: [Change a voucher in a trial home](change-voucher-trial.md).
 
 ## See also
 

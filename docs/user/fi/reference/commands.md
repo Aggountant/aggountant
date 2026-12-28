@@ -9,7 +9,7 @@ valitsimet `--home` (mikä koti) ja `--json` (koneluettava tuloste agentille).
 
 | Komento | Mitä se tekee | Missä oppaassa |
 |---|---|---|
-| `init` | perustaa yrityskodin ja oletustilikartan | [Ota yrityksesi kirjanpito käyttöön](../start/set-up-company.md) |
+| `init` | perustaa yrityskodin ja oletustilikartan; `--trial` perustaa kokeilukodin | [Ota yrityksesi kirjanpito käyttöön](../start/set-up-company.md), [Muuta tositetta kokeilukodissa](../tasks/change-voucher-trial.md) |
 | `home upgrade` | lisää olemassa olevaan kotiin perustiedot, joita uusi versio tarvitsee | [Päivitä aggountant](../tasks/upgrade.md) |
 | `home migrate` | tarkistaa, tarvitseeko tositetietokanta päivitystä, ja varmuuskopioi ja päivittää sen pyydettäessä | [Päivitä aggountant](../tasks/upgrade.md), [Varmuuskopioi ja palauta kirjanpito](../tasks/back-up-and-restore.md) |
 | `config` | näyttää, mikä koti on käytössä ja mistä tieto tuli, sekä asetustiedoston paikan | [Miten ohjelma löytää kodin](../concepts/company-home.md#miten-ohjelma-löytää-kodin) |
@@ -22,7 +22,7 @@ valitsimet `--home` (mikä koti) ja `--json` (koneluettava tuloste agentille).
 | `import camt` | lukee pankin tiliotteen (camt.053 tai camt.052) ja sinetöi sen kirjaukset; vanha nimi `import camt053` toimii yhä | [Tuo pankin tiliote](../tasks/import-bank-statement.md) |
 | `artifact` | arkistoi lähdetiedoston, kuten kuitin tai vahvistuksen | [Kirjaa kuitit ja ostolaskut](../tasks/record-receipts.md) |
 | `capture-receipt record` | kirjaa tavallisen ostokuitin esikatselun ja hyväksynnän kautta | [Kirjaa kuitit ja ostolaskut](../tasks/record-receipts.md) |
-| `voucher` | laatii tositeluonnoksen, tarkistaa ja sinetöi sen, hakee sinetöityjä tositteita, tarkistaa ketjun ja listaa päivänä voimassa olevat ALV-koodit | [Kirjaa myyntilasku, palkka tai muu erikoiskirjaus](../tasks/record-other-entries.md), [Korjaa virheellinen tosite](../tasks/correct-voucher.md) |
+| `voucher` | laatii tositeluonnoksen, tarkistaa ja sinetöi sen, hakee sinetöityjä tositteita, tarkistaa ketjun ja listaa päivänä voimassa olevat ALV-koodit; kokeilukodissa myös muuttaa, jakaa, yhdistää, mitätöi ja peruu tositteen sekä lukee historian ja numerorekisterin | [Kirjaa myyntilasku, palkka tai muu erikoiskirjaus](../tasks/record-other-entries.md), [Korjaa virheellinen tosite](../tasks/correct-voucher.md), [Muuta tositetta kokeilukodissa](../tasks/change-voucher-trial.md) |
 | `report statements` | tekee kuukausiraportin HTML- tai JSON-muodossa | [Katso, miten kuukausi meni](../tasks/monthly-report.md) |
 | `export journal` | vie kuukauden, neljänneksen tai tilikauden sinetöidyt tositteet hledger-päiväkirjaksi muita ohjelmia varten | [Vie kirjanpito hledgeriin](../tasks/export-journal.md) |
 | `obligation` | listaa velvoitteet ja merkitsee avoimen velvoitteen ratkaistuksi | [Velvoitteet](../concepts/periods.md#velvoitteet) |

@@ -118,8 +118,8 @@ after:
     7690 Atk-laite- ja ohjelmistokulut        debit   98.80 EUR
     1763 Arvonlisäverosaaminen                debit   25.20 EUR
     2700 Ostovelat                            credit 124.00 EUR
-VAT return 2026-03: unchanged (sales 0.00, purchase 21.00, net -21.00)
-result of month 2026-03: unchanged (-100.00)
+VAT return 2026-03: unchanged (sales 0.00, purchase 50.40, net -50.40)
+result of month 2026-03: unchanged (-3228.60)
 dependencies: none
 apply with: aggountant --home "$TRIAL" voucher change --approved-change-hash 4c1f0e9a… < edit-account.json
 ```
@@ -158,10 +158,10 @@ after:
     7700 Toimistokulut                        debit   24.70 EUR
     1763 Arvonlisäverosaaminen                debit    6.30 EUR
     2740 Muut lyhytaikaiset velat             credit  31.00 EUR
-VAT return 2026-03: purchase 21.00 -> 27.30, net -21.00 -> -27.30
-  field 307 -21.00 -> -27.30
-  field 308 -21.00 -> -27.30
-result of month 2026-03: -100.00 -> -106.30
+VAT return 2026-03: purchase 50.40 -> 56.70, net -50.40 -> -56.70
+  field 307 50.40 -> 56.70
+  field 308 -50.40 -> -56.70
+result of month 2026-03: -3228.60 -> -3222.30
 dependencies: none
 apply with: aggountant --home "$TRIAL" voucher change --approved-change-hash 9a72… < edit-vat.json
 ```
@@ -181,10 +181,10 @@ before:
     2700 Ostovelat                            credit 124.00 EUR
 after:
   (none; #3 retired)
-VAT return 2026-03: purchase 27.30 -> 6.30, net -27.30 -> -6.30
-  field 307 -27.30 -> -6.30
-  field 308 -27.30 -> -6.30
-result of month 2026-03: -106.30 -> -112.30
+VAT return 2026-03: purchase 56.70 -> 31.50, net -56.70 -> -31.50
+  field 307 56.70 -> 31.50
+  field 308 -56.70 -> -31.50
+result of month 2026-03: -3222.30 -> -3123.50
 dependencies: none
 apply with: aggountant --home "$TRIAL" voucher change --approved-change-hash 5d30… < void-3.json
 ```
@@ -223,34 +223,34 @@ after:
   #4 live v1 (2026-03-31) Palkka: Maija Meikäläinen
     5100 Toimihenkilöpalkat                  debit  1800.00 EUR
     2790 Palkkavelat                          credit 1800.00 EUR
-  #5 live v1 (2026-03-31) Palkka: Pekka Malli
+  #7 live v1 (2026-03-31) Palkka: Pekka Malli
     5100 Toimihenkilöpalkat                  debit  1200.00 EUR
     2790 Palkkavelat                          credit 1200.00 EUR
-VAT return 2026-03: unchanged (sales 0.00, purchase 6.30, net -6.30)
-result of month 2026-03: unchanged (-112.30)
+VAT return 2026-03: unchanged (sales 0.00, purchase 31.50, net -31.50)
+result of month 2026-03: unchanged (-3123.50)
 dependencies: none
 apply with: aggountant --home "$TRIAL" voucher change --approved-change-hash 7e41… < split-payroll.json
 ```
 
-Merging the two parts back names #4 as the survivor; #5's number stays in the
+Merging the two parts back names #4 as the survivor; #7's number stays in the
 register as absorbed history.
 
 ```
-dry run: merge vouchers #4 and #5 — nothing written
+dry run: merge voucher #4 live v1, #7 live v1 — nothing written
 change_hash 1b90…
 before:
   #4 live v1 (2026-03-31) Palkka: Maija Meikäläinen
     5100 Toimihenkilöpalkat                  debit  1800.00 EUR
     2790 Palkkavelat                          credit 1800.00 EUR
-  #5 live v1 (2026-03-31) Palkka: Pekka Malli
+  #7 live v1 (2026-03-31) Palkka: Pekka Malli
     5100 Toimihenkilöpalkat                  debit  1200.00 EUR
     2790 Palkkavelat                          credit 1200.00 EUR
 after:
   #4 live v1 (2026-03-31) Palkkasumma maaliskuu 2026
     5100 Toimihenkilöpalkat                  debit  3000.00 EUR
     2790 Palkkavelat                          credit 3000.00 EUR
-VAT return 2026-03: unchanged (sales 0.00, purchase 6.30, net -6.30)
-result of month 2026-03: unchanged (-112.30)
+VAT return 2026-03: unchanged (sales 0.00, purchase 31.50, net -31.50)
+result of month 2026-03: unchanged (-3123.50)
 dependencies: none
 apply with: aggountant --home "$TRIAL" voucher change --approved-change-hash 1b90… < merge-payroll.json
 ```
@@ -279,12 +279,14 @@ number and explains each retired number.
 aggountant --home "$TRIAL" voucher change --dry-run < undo-merge.json
 ```
 
-where `undo-merge.json` names the changeset (`{"action":"undo","changeset":5,
+where `undo-merge.json` names the changeset (`{"action":"undo","changeset":10,
 "reason":"merge was not wanted"}`). The dry run shows the current #4 and the
 two restored people; apply creates a fresh changeset that reverses #4 and
-recreates #4 and #5 with their original slots and numbers. Nested undo then
-undoes the split, then the void, then the edits — each one a new changeset,
-never a deleted one. An edit of a closed month is refused:
+recreates #4 and #7 with their original slots and numbers. Nested undo then
+undoes the split, then the void, then the VAT edit, then the account edit — each
+one a new changeset, never a deleted one. The script then makes the intended
+corrections again under fresh request ids, closes the month, and an edit of the
+closed month is refused:
 
 ```
 PERIOD_SEALED: period 2026-03 is Sealed; corrections go to the next open period
@@ -299,6 +301,10 @@ export (`export journal`). Each shows every live voucher exactly once, with
 its own number; retired numbers appear only in the number register. If a change
 does not move the month's result or VAT figures, the dry run says "unchanged";
 otherwise it shows the before and after figures.
+
+At the end of the script the month's result is -3123.50 EUR, assets and
+equity/liabilities 2407.50 EUR, and the VAT preview shows field 307 31.50 and
+field 308 -31.50.
 
 A command that is not available on the trial model is refused by name and
 says what is available instead; in particular nothing that could send to an

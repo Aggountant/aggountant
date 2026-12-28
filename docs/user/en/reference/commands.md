@@ -10,7 +10,7 @@ the agent).
 
 | Command | What it does | Where in the guide |
 |---|---|---|
-| `init` | sets up a company home and the default chart of accounts | [Set up your company's books](../start/set-up-company.md) |
+| `init` | sets up a company home and the default chart of accounts; `--trial` sets up a trial home | [Set up your company's books](../start/set-up-company.md), [Change a voucher in a trial home](../tasks/change-voucher-trial.md) |
 | `home upgrade` | adds the master data a new version needs to an existing home | [Upgrade aggountant](../tasks/upgrade.md) |
 | `home migrate` | checks whether the voucher database needs migrating, and when asked backs up and migrates it | [Upgrade aggountant](../tasks/upgrade.md), [Back up and restore your books](../tasks/back-up-and-restore.md) |
 | `config` | shows which home is in use and where that came from, and where the configuration file is | [How aggountant finds the home](../concepts/company-home.md#how-aggountant-finds-the-home) |
@@ -23,7 +23,7 @@ the agent).
 | `import camt` | reads a bank statement (camt.053 or camt.052) and seals its entries; the old name `import camt053` still works | [Import the bank statement](../tasks/import-bank-statement.md) |
 | `artifact` | archives a source file, such as a receipt or a confirmation | [Record receipts and purchase invoices](../tasks/record-receipts.md) |
 | `capture-receipt record` | records an ordinary purchase receipt through a preview and an approval | [Record receipts and purchase invoices](../tasks/record-receipts.md) |
-| `voucher` | drafts a voucher, validates and seals it, searches sealed vouchers, checks the chain and lists the VAT codes valid on a date | [Record a sales invoice, payroll or another manual entry](../tasks/record-other-entries.md), [Correct a wrong voucher](../tasks/correct-voucher.md) |
+| `voucher` | drafts a voucher, validates and seals it, searches sealed vouchers, checks the chain and lists the VAT codes valid on a date; in a trial home also changes, splits, merges, voids and undoes a voucher and reads its history and the number register | [Record a sales invoice, payroll or another manual entry](../tasks/record-other-entries.md), [Correct a wrong voucher](../tasks/correct-voucher.md), [Change a voucher in a trial home](../tasks/change-voucher-trial.md) |
 | `report statements` | produces the monthly report in HTML or JSON | [See how the month went](../tasks/monthly-report.md) |
 | `export journal` | exports the sealed vouchers of a month, a quarter or a fiscal year as an hledger journal for other tools | [Export the books to hledger](../tasks/export-journal.md) |
 | `obligation` | lists obligations and marks an open one resolved | [Obligations](../concepts/periods.md#obligations) |

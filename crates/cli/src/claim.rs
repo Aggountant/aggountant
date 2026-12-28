@@ -12,6 +12,9 @@ use serde_json::{json, Value};
 use aggountant_domain::travel::fi::{compute_claim, ClaimInput};
 use aggountant_model::Instant;
 
+#[cfg(test)]
+use aggountant_ledger::Ledger;
+
 use crate::{claim_draft, parse_stdin_json, read_stdin_text, CliError};
 
 #[derive(Subcommand, Debug)]

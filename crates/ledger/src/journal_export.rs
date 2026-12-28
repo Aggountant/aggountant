@@ -38,10 +38,9 @@ pub struct JournalPosting {
 /// One sealed voucher as a journal transaction.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct JournalTransaction {
-    /// Legacy confirmed number; 0 when `voucher_id` is set (journal R2 has no
-    /// confirmed numbers yet).
+    /// The voucher's immutable slot number (legacy number or journal slot number).
     pub voucher_number: u64,
-    /// Stable journal voucher ID for the gated R2 store; `None` for legacy homes.
+    /// Stable journal voucher ID for the gated journal store; `None` for legacy homes.
     pub voucher_id: Option<String>,
     pub voucher_hash: String,
     /// The date the statements put the voucher on.
@@ -217,7 +216,7 @@ impl Ledger {
                 .collect();
             let voucher_id = book.journal_voucher_id(projected.number());
             transactions.push(JournalTransaction {
-                voucher_number: if voucher_id.is_some() { 0 } else { view.number },
+                voucher_number: projected.number(),
                 voucher_id,
                 voucher_hash: view.voucher_hash.clone(),
                 date: projected.posting_date(),
@@ -467,6 +466,10 @@ pub fn render_hledger(export: &JournalExport) -> String {
 
     for transaction in &export.transactions {
         let (code, voucher_tag) = match &transaction.voucher_id {
+            Some(id) if transaction.voucher_number > 0 => (
+                transaction.voucher_number.to_string(),
+                format!("voucher:{}, voucher_id:{id}", transaction.voucher_number),
+            ),
             Some(id) => (id.clone(), format!("voucher_id:{id}")),
             None => (
                 transaction.voucher_number.to_string(),

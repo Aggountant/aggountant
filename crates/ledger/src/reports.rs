@@ -470,11 +470,7 @@ impl Ledger {
             source_map.insert(
                 projected.number(),
                 ReportVoucherSource {
-                    voucher_number: if voucher_id.is_some() {
-                        0
-                    } else {
-                        original.number
-                    },
+                    voucher_number: projected.number(),
                     voucher_id,
                     voucher_hash: original.voucher_hash,
                     original_document_date: original.body.document_date(),
@@ -601,6 +597,13 @@ fn source_html(source: &ReportSourceRef) -> String {
             source_fingerprint,
         } => {
             let (anchor, label) = match voucher_id {
+                Some(id) if *voucher_number > 0 => (
+                    id.clone(),
+                    format!(
+                        "Tosite #{voucher_number} (<code>{}</code>)",
+                        escape_html(id)
+                    ),
+                ),
                 Some(id) => (
                     id.clone(),
                     format!("Tosite <code>{}</code>", escape_html(id)),
@@ -702,6 +705,14 @@ pub fn render_monthly_report_html(report: &MonthlyStatementsReport) -> String {
             .map(|value| format!(", lähdesormenjälki <code>{}</code>", escape_html(value)))
             .unwrap_or_default();
         let (anchor, label) = match &source.voucher_id {
+            Some(id) if source.voucher_number > 0 => (
+                id.clone(),
+                format!(
+                    "Tosite #{} (<code>{}</code>)",
+                    source.voucher_number,
+                    escape_html(id)
+                ),
+            ),
             Some(id) => (
                 id.clone(),
                 format!("Tosite <code>{}</code>", escape_html(id)),

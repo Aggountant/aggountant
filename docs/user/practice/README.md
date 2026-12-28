@@ -12,6 +12,7 @@ Toimistotarvike Oy eivät ole oikeita yrityksiä.
 | `lasku-pilvipalvelu-2026-03.txt` | Pilvipalvelu Oy:n lasku palvelinvuokrasta, laskun päivä 11.3.2026, 124,00 € sis. ALV 25,5 % |
 | `kuitti-toimistotarvike-2026-03.txt` | Toimistotarvike Oy:n kuitti 22.3.2026, 31,00 € sis. ALV 25,5 %, maksettu omalla kortilla |
 | `run-practice-month.sh` | ajaa harjoituskuukauden komennot kertakäyttöisessä kodissa ja tarkistaa oppaan luvut |
+| `run-trial-practice-month.sh` | ajaa kokeilukodin harjoituskuukauden muutoksineen ja perumisineen sekä tarkistaa raportit, ALV-esikatselun ja viennit |
 
 Lasku ja kuitti ovat tekstitiedostoja, jotta ne voi lukea suoraan ja
 tarkistaa, ettei niissä ole oikeita tietoja.

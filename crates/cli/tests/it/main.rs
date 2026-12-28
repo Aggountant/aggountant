@@ -36,6 +36,7 @@ mod run_payroll_cli;
 mod skill_cli;
 mod stdin_input_help;
 mod store_migration_cli;
+mod trial_voucher_commands;
 mod tulorekisteri_cli;
 mod vat_reconciliation_cli;
 mod vero_fi_cli;

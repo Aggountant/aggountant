@@ -2148,6 +2148,12 @@ fn run(cli: &Cli) -> Result<Value, CliError> {
                 Ok(serde_json::to_value(sealed).expect("sealed voucher serializes"))
             }
             VoucherCmd::Show { selector } => {
+                if selector == "0" {
+                    return Err(CliError::user(
+                        "INVALID_VOUCHER_READ",
+                        "voucher number must be a positive integer, got 0",
+                    ));
+                }
                 let ledger = open_existing_ledger(cli)?;
                 if ledger.journal_enabled() {
                     let detail = ledger.journal_voucher_detail(selector)?;
@@ -2177,8 +2183,7 @@ fn run(cli: &Cli) -> Result<Value, CliError> {
                 if selector.starts_with("v-") || selector.starts_with("legacy-") {
                     return Err(CliError::user(
                         "TRIAL_HOME_REQUIRED",
-                        "TRIAL_HOME_REQUIRED: voucher IDs are readable only on a trial home; \
-                         on a normal home `voucher show` takes the positive voucher number",
+                        "TRIAL_HOME_REQUIRED: voucher IDs are readable only on a trial home (create one with `aggountant init --trial`); on a normal home `voucher show` takes the positive voucher number",
                     ));
                 }
                 let number: u64 = selector.parse().map_err(|_| {
@@ -2241,7 +2246,7 @@ fn run(cli: &Cli) -> Result<Value, CliError> {
                 if !ledger.journal_enabled() {
                     return Err(CliError::user(
                         "TRIAL_HOME_REQUIRED",
-                        "TRIAL_HOME_REQUIRED: voucher history exists only on a trial home",
+                        "TRIAL_HOME_REQUIRED: voucher history exists only on a trial home (create one with `aggountant init --trial`)",
                     ));
                 }
                 let history = ledger.journal_voucher_history_detail(selector)?;
@@ -2254,7 +2259,7 @@ fn run(cli: &Cli) -> Result<Value, CliError> {
                 if !ledger.journal_enabled() {
                     return Err(CliError::user(
                         "TRIAL_HOME_REQUIRED",
-                        "TRIAL_HOME_REQUIRED: the change list exists only on a trial home",
+                        "TRIAL_HOME_REQUIRED: the change list exists only on a trial home (create one with `aggountant init --trial`)",
                     ));
                 }
                 match seq {
@@ -2286,7 +2291,7 @@ fn run(cli: &Cli) -> Result<Value, CliError> {
                 if !ledger.journal_enabled() {
                     return Err(CliError::user(
                         "TRIAL_HOME_REQUIRED",
-                        "TRIAL_HOME_REQUIRED: the number register exists only on a trial home",
+                        "TRIAL_HOME_REQUIRED: the number register exists only on a trial home (create one with `aggountant init --trial`)",
                     ));
                 }
                 let series = ledger.journal_number_series()?;

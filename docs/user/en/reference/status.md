@@ -29,6 +29,14 @@ The program also contains the payroll run, aggountant's own automatic receipt
 search and consultation for unusual receipts, but they cannot yet be used for
 real bookkeeping. They are described below.
 
+## Trial homes
+
+- Changing, splitting, merging, voiding and undoing a voucher and attaching
+  later evidence work only in a trial home created with `aggountant init
+  --trial`. No filing is sent from a trial home and a normal home cannot be
+  turned into one. See
+  [Change a voucher in a trial home](../tasks/change-voucher-trial.md).
+
 ## Installation
 
 aggountant runs on macOS and Linux. There is a ready-made installation

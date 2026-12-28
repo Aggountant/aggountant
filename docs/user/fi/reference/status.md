@@ -31,6 +31,14 @@ Ohjelmassa ovat myös palkka-ajo, aggountantin oma automaattinen kuittihaku ja
 poikkeuksellisten kuittien konsultointi, mutta niitä ei vielä voi käyttää
 oikeaan kirjanpitoon. Niistä kerrotaan alla.
 
+## Kokeilukodit
+
+- Tositteen muuttaminen, jakaminen, yhdistäminen, mitätöinti, peruminen ja
+  todisteen liittäminen toimivat vain kokeilukodissa, jonka on perustanut
+  komennolla `aggountant init --trial`. Kokeilukodista ei lähetetä ilmoituksia
+  viranomaiselle eikä tavallista kotia voi muuttaa kokeilukodiksi. Katso
+  [Muuta tositetta kokeilukodissa](../tasks/change-voucher-trial.md).
+
 ## Asennus
 
 aggountant toimii macOS:llä ja Linuxilla. Valmis asennuspaketti on Apple

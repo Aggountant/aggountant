@@ -65,7 +65,8 @@ ilman `--json`-valitsinta vain tositteen numeron ja tunnisteen.
 ## Rajoitukset
 
 - Omaa korjauskomentoa ei ole, joten agentti kirjaa korjauksen tavallisena
-  erikoiskirjauksena.
+  erikoiskirjauksena. Kokeilukodissa tositetta voi muuttaa suoraan:
+  [Muuta tositetta kokeilukodissa](change-voucher-trial.md).
 
 ## Katso myös
 

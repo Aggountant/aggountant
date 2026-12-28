@@ -6390,9 +6390,9 @@ fn result_from_built_ops(
     let mut retired = Vec::new();
     let mut reversals = Vec::new();
     for (kind, _id, payload) in touched {
-        let after = payload
-            .get("after")
-            .ok_or_else(|| LedgerError::Store(format!("preview changeset op lacks after state")))?;
+        let after = payload.get("after").ok_or_else(|| {
+            LedgerError::Store("preview changeset op lacks after state".to_string())
+        })?;
         let registry = RegistryRow::from_value(after)?;
         let content_seq = registry.content_seq;
         let content = read_content_opt(conn, content_seq)?.ok_or_else(|| {
@@ -6655,7 +6655,6 @@ fn read_document_in_conn(
     conn: &Connection,
     document_id: &DocumentId,
 ) -> Result<Option<JournalDocumentView>, LedgerError> {
-    let conn = conn;
     let exists: bool = conn
         .query_row(
             "SELECT 1 FROM voucher_registry WHERE document_id = ?1 LIMIT 1",

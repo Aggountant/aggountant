@@ -11,6 +11,28 @@ While the version is 0.x, a minor version bump may contain breaking changes.
 
 ### Added
 
+- **Trial homes with editable vouchers and change commands.** `aggountant init
+  --trial` creates an explicit trial home using the editable voucher journal;
+  the choice is written into the home as `trial.json`, an existing home is
+  never converted, and normal `init` and normal homes are unchanged. On a trial
+  home ordinary work runs (posting, receipts, bank import, obligations, payroll
+  computation, month close, VAT preview, monthly report and the year-end dry
+  run); what is not available yet, and every authority filing, is refused by
+  name (`TRIAL_UNSUPPORTED`). `aggountant voucher change` edits content,
+  account, VAT treatment or date, splits, merges, voids, undoes a whole change,
+  rebooks a voided part and attaches later evidence, from one small JSON
+  document with `--dry-run` and `--approved-change-hash`: the dry run shows
+  before/after, the VAT return and month-result effect and open obligations or
+  matched receipts; the apply repeats the check and refuses a stale snapshot
+  with what is current; a repeated request returns its first result. Read
+  commands `voucher history`, `voucher changes`, `voucher numbers` and the trial
+  form of `voucher show` expose who/when/why/what before, changesets and the
+  number register. Reports and exports (daybook, monthly report, VAT preview,
+  hledger) show live vouchers once with their own immutable numbers, and the
+  new guide page (Finnish and English), bundled `change-voucher` skill and
+  `docs/user/practice/run-trial-practice-month.sh` cover a full month of
+  changes and undos.
+
 - **Explicit store migration with a verified backup.** A newer binary no longer
   migrates `fiscal.sqlite` when another command opens it: on an older store
   every other command stops with `STORE_MIGRATION_REQUIRED`, names the command

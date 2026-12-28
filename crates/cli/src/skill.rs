@@ -129,6 +129,13 @@ const SKILLS: &[BundledSkill] = &[
         requires: &["aggountant-init"],
         schema_version: 1,
     },
+    BundledSkill {
+        name: "change-voucher",
+        description: "Change a voucher in a trial home: look, dry-run, explain and ask about debts or filed VAT, then apply.",
+        files: skill_files!("change-voucher": "SKILL.md"),
+        requires: &["aggountant-init"],
+        schema_version: 1,
+    },
 ];
 
 /// A skill that was renamed: `(old name, new name)`. Installing never deletes,
