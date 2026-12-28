@@ -601,7 +601,6 @@ struct CreatedLog {
 struct ChangeSummary {
     touched_slots: BTreeSet<String>,
     prior: Vec<PriorLog>,
-    created: Vec<CreatedLog>,
 }
 
 fn ordinary_body_draft(content: &Content) -> Result<aggountant_model::VoucherDraft, LedgerError> {
@@ -1941,7 +1940,6 @@ fn replay_all(
             ChangeSummary {
                 touched_slots,
                 prior: prior_logs,
-                created: created_logs,
             },
         );
     }
