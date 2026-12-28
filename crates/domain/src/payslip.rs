@@ -48,26 +48,26 @@ pub struct EmployeeInput {
     pub name: Option<String>,
     #[serde(default)]
     pub number: Option<String>,
+    /// Kept as text so a rejected date is refused by its field name without
+    /// echoing its text, which could be a personal identifier entered by mistake.
     #[serde(default)]
-    pub employment_start: Option<Date>,
+    pub employment_start: Option<String>,
     #[serde(default)]
-    pub employment_end: Option<Date>,
+    pub employment_end: Option<String>,
 }
 
-/// One fact the home already holds for the employer, with the file it came from.
+/// What one home profile says about the employer.
 #[derive(Debug, Clone)]
-pub struct HomeFact {
+pub struct HomeProfileFacts {
     pub source: &'static str,
-    pub value: String,
+    pub business_id: Option<String>,
+    pub contact: Option<String>,
 }
 
-/// What the home's existing profiles say about the employer.
+/// What the home's existing profiles say about the employer, in priority order.
 #[derive(Debug, Clone, Default)]
 pub struct HomeEmployerFacts {
-    /// Business IDs from the profiles, in priority order (Tulorekisteri, Vero).
-    pub business_ids: Vec<HomeFact>,
-    /// Question contacts from the profiles, in priority order.
-    pub contacts: Vec<HomeFact>,
+    pub profiles: Vec<HomeProfileFacts>,
 }
 
 /// The rendered document and the calculation identity that names it.
@@ -137,11 +137,64 @@ fn contains_private_identifier(value: &str) -> bool {
     {
         return true;
     }
-    for token in value.split(|c: char| {
-        c.is_whitespace() || matches!(c, ',' | ';' | '(' | ')' | '[' | ']' | '/' | ':' | '<' | '>')
-    }) {
-        let token = token.trim_matches(|c: char| !c.is_ascii_alphanumeric());
-        let b = token.as_bytes();
+    // IBANs, contiguous or grouped with whitespace: inspect a run that starts
+    // with two uppercase letters and two check digits, allowing spaces between
+    // the groups (including non-breaking spaces). A run stops at lowercase or
+    // punctuation, so ordinary sentence words are not joined across the text.
+    let chars: Vec<char> = value.chars().collect();
+    for i in 0..chars.len() {
+        if i + 3 >= chars.len()
+            || !(chars[i].is_ascii_uppercase()
+                && chars[i + 1].is_ascii_uppercase()
+                && chars[i + 2].is_ascii_digit()
+                && chars[i + 3].is_ascii_digit())
+        {
+            continue;
+        }
+        let mut compact = String::new();
+        let mut j = i;
+        while j < chars.len() {
+            let c = chars[j];
+            if c.is_ascii_uppercase() || c.is_ascii_digit() {
+                compact.push(c);
+                if compact.len() >= 34 {
+                    break;
+                }
+                j += 1;
+            } else if c.is_whitespace() {
+                let mut k = j;
+                while k < chars.len() && chars[k].is_whitespace() {
+                    k += 1;
+                }
+                if k < chars.len() && (chars[k].is_ascii_uppercase() || chars[k].is_ascii_digit()) {
+                    j = k;
+                } else {
+                    break;
+                }
+            } else {
+                break;
+            }
+        }
+        let b = compact.as_bytes();
+        for length in 15..=b.len().min(34) {
+            let prefix = &compact[..length];
+            let pb = prefix.as_bytes();
+            if pb[0].is_ascii_uppercase()
+                && pb[1].is_ascii_uppercase()
+                && pb[2].is_ascii_digit()
+                && pb[3].is_ascii_digit()
+                && pb
+                    .iter()
+                    .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
+                && (aggountant_model::Iban::new(prefix).is_ok()
+                    || (prefix.starts_with("FI")
+                        && length == 18
+                        && pb[2..].iter().all(u8::is_ascii_digit)))
+            {
+                return true;
+            }
+        }
+        // Any IBAN-shaped contiguous token, even with an invalid checksum.
         if (15..=34).contains(&b.len())
             && b[0].is_ascii_uppercase()
             && b[1].is_ascii_uppercase()
@@ -150,9 +203,6 @@ fn contains_private_identifier(value: &str) -> bool {
             && b.iter()
                 .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
         {
-            return true;
-        }
-        if aggountant_model::Iban::new(token).is_ok() {
             return true;
         }
     }
@@ -241,17 +291,32 @@ fn resolve_details(
             ))
         }
     };
-    let business_id = match optional_input_text(employer.business_id.as_ref()) {
-        Some(value) => business_id(value, "payslip.employer.business_id")?,
+    let explicit_business_id = match optional_input_text(employer.business_id.as_ref()) {
+        Some(value) => Some(business_id(value, "payslip.employer.business_id")?),
+        None => None,
+    };
+    let matching_profiles: Vec<&HomeProfileFacts> = match &explicit_business_id {
+        Some(selected) => home
+            .profiles
+            .iter()
+            .filter(|profile| {
+                profile
+                    .business_id
+                    .as_deref()
+                    .is_some_and(|value| value.trim() == selected)
+            })
+            .collect(),
         None => {
-            let mut distinct: Vec<&HomeFact> = Vec::new();
-            for fact in &home.business_ids {
-                let value = fact.value.trim();
+            let mut distinct: Vec<String> = Vec::new();
+            for profile in &home.profiles {
+                let Some(value) = profile.business_id.as_deref().map(str::trim) else {
+                    continue;
+                };
                 if value.is_empty() {
                     continue;
                 }
-                if !distinct.iter().any(|f| f.value.trim() == value) {
-                    distinct.push(fact);
+                if !distinct.iter().any(|existing| existing == value) {
+                    distinct.push(value.to_string());
                 }
             }
             match distinct.as_slice() {
@@ -261,9 +326,27 @@ fn resolve_details(
                         "give the employer's Business ID in the input or configure it in .aggountant/tulorekisteri.json or vero-filing.json",
                     ))
                 }
-                [fact] => business_id(&fact.value, "payslip.employer.business_id")?,
+                [value] => home
+                    .profiles
+                    .iter()
+                    .filter(|profile| {
+                        profile
+                            .business_id
+                            .as_deref()
+                            .is_some_and(|candidate| candidate.trim() == value)
+                    })
+                    .collect(),
                 many => {
-                    let sources: Vec<&str> = many.iter().map(|f| f.source).collect();
+                    let sources: Vec<&str> = home
+                        .profiles
+                        .iter()
+                        .filter(|profile| {
+                            profile.business_id.as_deref().is_some_and(|value| {
+                                !value.trim().is_empty() && many.iter().any(|id| id == value.trim())
+                            })
+                        })
+                        .map(|profile| profile.source)
+                        .collect();
                     return Err(refuse(
                         "PAYSLIP_FACT_CONFLICT",
                         format!(
@@ -275,14 +358,28 @@ fn resolve_details(
             }
         }
     };
+    let business_id = match explicit_business_id {
+        Some(value) => value,
+        None => {
+            let value = matching_profiles
+                .first()
+                .and_then(|profile| profile.business_id.as_deref())
+                .expect("a matching profile carries the selected business id");
+            business_id(value, "payslip.employer.business_id")?
+        }
+    };
     let contact = match optional_input_text(employer.contact.as_ref()) {
         Some(value) => text(value, "payslip.employer.contact", 160)?,
-        None => match home.contacts.iter().find(|f| !f.value.trim().is_empty()) {
-            Some(fact) => text(&fact.value, "payslip.employer.contact", 160)?,
+        None => match matching_profiles
+            .iter()
+            .filter_map(|profile| profile.contact.as_deref())
+            .find(|value| !value.trim().is_empty())
+        {
+            Some(value) => text(value, "payslip.employer.contact", 160)?,
             None => {
                 return Err(missing(
                     "payslip.employer.contact",
-                    "give the contact for questions in the input or configure a contact in the home's Vero or Tulorekisteri profile",
+                    "give the contact for questions in the input, or configure a contact in the home profile whose Business ID matches",
                 ))
             }
         },
@@ -305,13 +402,37 @@ fn resolve_details(
             ))
         }
     };
-    let employment_start = employee.employment_start.ok_or_else(|| {
+    let parse_employment_date =
+        |value: Option<&String>, field: &str, what: &str| -> Result<Option<Date>, DomainError> {
+            let Some(value) = optional_input_text(value) else {
+                return Ok(None);
+            };
+            if contains_private_identifier(value) {
+                return Err(invalid(
+                    field,
+                    "must not contain a personal identity code or bank account number",
+                ));
+            }
+            Date::parse(value)
+                .map(Some)
+                .map_err(|_| invalid(field, &format!("{what} must be a date in YYYY-MM-DD form")))
+        };
+    let employment_start = parse_employment_date(
+        employee.employment_start.as_ref(),
+        "payslip.employee.employment_start",
+        "the employment start",
+    )?
+    .ok_or_else(|| {
         missing(
             "payslip.employee.employment_start",
             "give the employment start date in the input",
         )
     })?;
-    let employment_end = employee.employment_end;
+    let employment_end = parse_employment_date(
+        employee.employment_end.as_ref(),
+        "payslip.employee.employment_end",
+        "the employment end",
+    )?;
     if employment_start > calculation.earnings_end {
         return Err(invalid(
             "payslip.employee.employment_start",
@@ -1017,6 +1138,7 @@ mod tests {
     fn private_identifiers_are_recognised_without_echoing_them() {
         assert!(contains_private_identifier("131052-308T"));
         assert!(contains_private_identifier("FI2112345600000785"));
+        assert!(contains_private_identifier("FI21 1234 5600 0007 85"));
         assert!(contains_private_identifier("010101A123N"));
         assert!(!contains_private_identifier("1234567-1"));
         assert!(!contains_private_identifier("Aino Mallikas"));

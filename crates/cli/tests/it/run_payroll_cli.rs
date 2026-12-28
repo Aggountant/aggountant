@@ -1456,11 +1456,20 @@ fn payslip_refuses_missing_facts_and_sensitive_values_by_name() {
     // echoed in the error, the output or the page.
     for (pointer, sensitive) in [
         ("/payslip/employer/contact", "131052-308T"),
+        ("/payslip/employer/contact", "FI21 1234 5600 0007 85"),
         ("/payslip/employee/name", "FI2112345600000785"),
         ("/employee_label", "131052-308T"),
+        ("/employee_label", "FI21 1234 5600 0007 85"),
+        ("/payslip/employee/employment_start", "131052-308T"),
+        ("/payslip/employee/employment_end", "131052-308T"),
     ] {
         let mut v = base.clone();
-        *v.pointer_mut(pointer).unwrap() = json!(sensitive);
+        let parts: Vec<&str> = pointer.trim_start_matches('/').split('/').collect();
+        let mut target = &mut v;
+        for part in &parts[..parts.len() - 1] {
+            target = target.get_mut(*part).unwrap();
+        }
+        target[parts[parts.len() - 1]] = json!(sensitive);
         let out = run(
             home,
             &["payroll", "compute", "--payslip"],
@@ -1479,6 +1488,24 @@ fn payslip_refuses_missing_facts_and_sensitive_values_by_name() {
         assert!(!stderr.contains(sensitive), "{pointer}: {stderr}");
     }
     assert_explained(home, "PAYSLIP_INPUT_INVALID");
+
+    let mut localized_date: Value = serde_json::from_str(EXAMPLE).unwrap();
+    localized_date["payslip"]["employee"]["employment_start"] = json!("1.12.2026");
+    let out = run(
+        home,
+        &["payroll", "compute", "--payslip"],
+        &localized_date.to_string(),
+        true,
+    );
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr).to_string();
+    let error: Value = serde_json::from_str(stderr.trim()).unwrap();
+    assert_eq!(error["error_code"], "PAYSLIP_INPUT_INVALID");
+    assert!(error["message"]
+        .as_str()
+        .unwrap()
+        .contains("payslip.employee.employment_start"));
+    assert!(!stderr.contains("1.12.2026"), "{stderr}");
 
     for (field, value) in [("hetu", "131052-308T"), ("iban", "FI2112345600000785")] {
         let mut v = base.clone();
@@ -1594,12 +1621,28 @@ fn payslip_reads_employer_details_from_the_home_and_refuses_profile_conflict() {
     assert_explained(home, "PAYSLIP_FACT_CONFLICT");
 
     input["payslip"]["employer"]["business_id"] = json!("1234567-1");
-    ok(run(
+    let selected_tulorekisteri = ok(run(
         home,
         &["payroll", "compute", "--payslip"],
         &input.to_string(),
         true,
     ));
+    let html = std::fs::read_to_string(selected_tulorekisteri["payslip"]["path"].as_str().unwrap())
+        .unwrap();
+    assert!(html.contains("Maija Meikäläinen, +358 40 1234567"));
+    assert!(!html.contains("Vero Contact"));
+
+    input["payslip"]["employer"]["business_id"] = json!("1572860-0");
+    let selected_vero = ok(run(
+        home,
+        &["payroll", "compute", "--payslip"],
+        &input.to_string(),
+        true,
+    ));
+    let html = std::fs::read_to_string(selected_vero["payslip"]["path"].as_str().unwrap()).unwrap();
+    assert!(html.contains("Esimerkki Oy, <span class=\"num\">1572860-0</span>"));
+    assert!(html.contains("Vero Contact, +358 40 9999999"));
+    assert!(!html.contains("Maija Meikäläinen"));
 }
 
 #[test]
