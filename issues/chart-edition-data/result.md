@@ -7,10 +7,10 @@ A is frozen and B is prepared as an additive edition that nothing selects yet.
   unchanged legacy A evidence; its whole-file hash still feeds prior-year
   openings for A.
 - `crates/ledger/data/fi-general-2026-02.json` is the second edition of
-  `fi-general-2026`, with `chart_date` `2026-12-28` and the 19 proposed
-  accounts. `data/PROVENANCE.md` records its origin and the full production
-  version `fi-general-2026@78e58a8c564b4249568d19ad30af377a25172f3588cb6fe51becd438e5751e7c`.
-- The 19 accounts are mapped in `crates/domain/data/pma-rows.json` and in the
+  `fi-general-2026`, with `chart_date` `2026-12-28` and the proposed
+  accounts (35 in all after `@chart-edition-missing-accounts`). `data/PROVENANCE.md` records its origin and the full production
+  version `fi-general-2026@673801e2c4012574b776aa9bf5c67f621c93e63b4f2958b0a83b5069c7ed607c`.
+- The accounts are mapped in `crates/domain/data/pma-rows.json` and in the
   B-only period policy in `crates/domain/data/kpa-rows.json`. The legacy KPA
   policy and version stay unchanged for A and for any third-party chart sharing
   a number; the B policy has version `2026-02` and is selected by exact chart
@@ -19,7 +19,7 @@ A is frozen and B is prepared as an additive edition that nothing selects yet.
   successor. The bundled VAT and settlement registries carry exact B entries
   and keep emitting the A-only root tables for a home bootstrap. B's complete
   role metadata is frozen in
-  `crates/ledger/data/chart-roles/78e58a8c564b4249568d19ad30af377a25172f3588cb6fe51becd438e5751e7c.json`
+  `crates/ledger/data/chart-roles/673801e2c4012574b776aa9bf5c67f621c93e63b4f2958b0a83b5069c7ed607c.json`
   (`schema_version`, `chart_version`, `vat`, `settlement`,
   `retained_earnings_account`), with retained earnings on 2250 and 2251 still
   refused and derived.
@@ -66,7 +66,7 @@ A is frozen and B is prepared as an additive edition that nothing selects yet.
 - Every proposed account was checked against `crates/domain/data/pma-rows.json`
   and the cited law (PMA 1753/2015 ch. 2 §§1, 4–6, Annexes I and V; KPL
   1336/1997 ch. 4 §6 for 1751/2761; OYL 624/2006 ch. 12 §2 and KPL ch. 5 §5c
-  for the separate capital-loan presentation). All 19 rows and maturity terms
+  for the separate capital-loan presentation). All rows and maturity terms
   agree with the table; no lawful reading differed, so no row was changed.
 - Review: one focused `/llm-review` with GPT-6.3 Astra (`gpt-6-astra`) on commit
   `3b54480` against `feature/year-end`, call

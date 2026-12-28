@@ -71,7 +71,7 @@ While the version is 0.x, a minor version bump may contain breaking changes.
   unchanged; no store migration.
 
 - **A fresh `init` starts on the second chart edition.** New homes use
-  `fi-general-2026-02` (117 accounts) as their bootstrap, with a strict v2
+  `fi-general-2026-02` (133 accounts) as their bootstrap, with a strict v2
   selector of base B and empty changes so older binaries still refuse the home
   rather than read it as legacy A, and B-only root VAT and settlement role
   tables beside B's frozen sidecar. Both bundled snapshots and the sidecar are
@@ -103,11 +103,17 @@ While the version is 0.x, a minor version bump may contain breaking changes.
   glossary and the initiation skill. No fiscal write or store migration.
 
 - **A second bundled chart edition is prepared for additive selection.**
-  `fi-general-2026-02` adds 19 accounts for associated-company holdings,
+  `fi-general-2026-02` adds 35 accounts: 19 for associated-company holdings,
   long-term receivables and liabilities, accrual tax accounts, dividend
   payable, non-deductible fines and tax penalties, associate income, late-tax
   interest, investment and financial-security impairments, and prior-year
-  taxes, with their PMA rows and identity-preserving role metadata.
+  taxes, and 16 for stock changes of materials, goods and finished or
+  unfinished products, production for own use, operating and current-asset
+  impairments, income from other non-current investments, and income,
+  receivables, debts and the group contribution between group companies, with
+  their PMA rows and identity-preserving role metadata. The generic refused
+  accounts `4100`, `6100` and `8010` stay refused and name the specific
+  account to use in edition B.
   `home upgrade` stages its immutable snapshot and frozen
   `chart-roles/<digest>.json` sidecar while leaving the active chart, `init`
   default, existing root role files and every report/hash unchanged. A new

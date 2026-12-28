@@ -18,8 +18,8 @@ use sha2::{Digest, Sha256};
 const A_VERSION: &str =
     "fi-general-2026@dd5d3f339cebfbc670f55cbd0942c775904c58523d9b07ad8eb48b589c79b63b";
 const B_VERSION: &str =
-    "fi-general-2026@78e58a8c564b4249568d19ad30af377a25172f3588cb6fe51becd438e5751e7c";
-const B_DIGEST: &str = "78e58a8c564b4249568d19ad30af377a25172f3588cb6fe51becd438e5751e7c";
+    "fi-general-2026@673801e2c4012574b776aa9bf5c67f621c93e63b4f2958b0a83b5069c7ed607c";
+const B_DIGEST: &str = "673801e2c4012574b776aa9bf5c67f621c93e63b4f2958b0a83b5069c7ed607c";
 
 fn reference(home: &Path) -> PathBuf {
     home.join("masterdata").join("reference")
@@ -165,8 +165,8 @@ fn chart_selection_resolves_by_fiscal_start_and_bare_list_refuses_multiple_editi
         B_VERSION
     );
     assert_eq!(ledger.chart_for_year(2026).unwrap().1.len(), 98);
-    assert_eq!(ledger.chart_for_year(2027).unwrap().1.len(), 117);
-    assert_eq!(ledger.chart_at_version(B_VERSION).unwrap().len(), 117);
+    assert_eq!(ledger.chart_for_year(2027).unwrap().1.len(), 133);
+    assert_eq!(ledger.chart_at_version(B_VERSION).unwrap().len(), 133);
     assert_eq!(
         ledger
             .chart_list(Some(Date::parse("2026-06-01").unwrap()))
@@ -179,7 +179,7 @@ fn chart_selection_resolves_by_fiscal_start_and_bare_list_refuses_multiple_editi
             .chart_list(Some(Date::parse("2027-06-01").unwrap()))
             .unwrap()
             .len(),
-        117
+        133
     );
     let err = ledger.chart_list(None).unwrap_err();
     assert_eq!(err.error_code(), "CHART_SELECTION_REQUIRED");
@@ -297,7 +297,7 @@ fn extending_b_earlier_keeps_january_pinned_to_b_and_accepts_old_a_vouchers() {
     );
     let data = ledger.fiscal_year_data(2026).unwrap();
     assert_eq!(data.chart_version, B_VERSION);
-    assert_eq!(data.chart.len(), 117);
+    assert_eq!(data.chart.len(), 133);
     assert_eq!(data.vouchers.len(), 2);
     assert!(ledger.verify().unwrap().ok);
     // The prior year now closes under B with the old A-pinned voucher accepted as

@@ -54,8 +54,9 @@ tilitoimiston tai kirjanpitäjän kanssa tai itse.
    (lyhyempi tai pidempi), anna poisto oikaisuna ja anna hyödyke luokan
    sijasta vuoden lopun menojäännöksen kanssa. Jokainen kirjanpidossa oleva
    poistokelpoinen hyödyke annetaan kummassakin tapauksessa, koska ajo vertaa
-   hyödykkeitä kirjanpitoon; maa-alueet, ennakkomaksut ja sijoitukset
-   (`1060`, `1100`, `1190`, `12xx`) ovat rekisterin ulkopuolella, eikä niitä
+   hyödykkeitä kirjanpitoon; maa-alueet, ennakkomaksut, sijoitukset ja
+   muut pysyvien vastaavien saamiset (`1060`, `1100`, `1190`, `12xx`) ovat
+   rekisterin ulkopuolella, eikä niitä
    anneta `assets`-luettelossa. Jos hyödykettä ei poisteta lainkaan, sen ei tarvitse nimetä
    kulu- ja kertyneiden poistojen tiliä; muuten ne annetaan. Siirtyneelle
    luokattomalle hyödykkeelle, jolle ei kirjata poistoa, ajo antaa varoituksen
@@ -111,10 +112,11 @@ tilitoimiston tai kirjanpitäjän kanssa tai itse.
    mutta ne eivät estä sinetöintiä. Samoin varoitetaan, jos siirtyneelle
    luokattomalle hyödykkeelle ei ole kirjattu poistoa
    (`CLOSE_YEAR_ASSET_NOT_DEPRECIATED`) tai jos poistorekisterin piiriin
-   kuulumattomilla hyödyketileillä (maa-alueet ja ennakkomaksut, sijoitukset)
-   on saldoja (`CLOSE_YEAR_ASSET_OUTSIDE_REGISTER`). Hyödykerekisterin pitää täsmätä
-   poistokelpoisten hyödykkeiden tilien saldoihin (maa-alueet,
-   ennakkomaksut ja sijoitukset eivät kuulu siihen); jos myyty tai romutettu hyödyke puuttuu
+   kuulumattomilla hyödyketileillä (maa-alueet ja ennakkomaksut, sijoitukset ja
+   pysyvien vastaavien saamiset) on saldoja (`CLOSE_YEAR_ASSET_OUTSIDE_REGISTER`).
+   Hyödykerekisterin pitää täsmätä poistokelpoisten hyödykkeiden tilien saldoihin
+   (maa-alueet, ennakkomaksut, sijoitukset ja pysyvien vastaavien saamiset eivät
+   kuulu siihen); jos myyty tai romutettu hyödyke puuttuu
    `removed_assets`-luettelosta, ajo kieltäytyy ja kertoo tilin, kirjanpidon
    saldon, rekisterin arvon ja erotuksen. Jos ajo tarvitsee edellisen vuoden
    luvut eikä `comparison`-tietoa ole annettu, kuiva ajo näyttää silti muut
@@ -149,12 +151,23 @@ tilitoimiston tai kirjanpitäjän kanssa tai itse.
    tuloksen tulostileiltä. ALV-saaminen näkyy saamisena myös silloin, kun
    se on ALV-velkatilillä, ja pankkitilin ylitys näkyy lyhytaikaisena velkana.
    Jos saldoa ei voi sijoittaa luotettavasti, ajo pysähtyy ja nimeää tilin.
-   Yleiset tilit, jotka eivät yksin kerro erän luonnetta, kuten `4100`
-   varaston muutos, `8010` osinkotuotot ja `6100` arvonalentumiset, evätään,
-   koska tilikartassa ei ole niiden tarkempaa erää vastaavaa tiliä: älä arvaa
-   erää, vaan selvitä tekijän kanssa, mihin erään saldo kuuluu, ja korjaa
-   kirjaus oikealle luonnetta osoittavalle tilille oikaisutositteella. Jos
-   tiliä ei ole, sovi erillisestä esittämisestä tekijän kanssa tai jätä kirjaus
+   Yleiset tilit, jotka eivät yksin kerro erän luonnetta, ovat edelleen
+   evättyjä: `4100` varaston muutos, `8010` osinkotuotot ja `6100`
+   arvonalentumiset. Evätessään ajo nimeää tilit, joita samaan erään tulee
+   käyttää. Valitse tili erän luonteen mukaan: aineiden, tarvikkeiden ja
+   tavaroiden varaston muutos on `4110`, valmiiden ja keskeneräisten tuotteiden
+   varaston muutos `4200` ja valmistus omaan käyttöön `4300`; pysyvien
+   vastaavien hyödykkeiden arvonalentumiset ovat `6110` ja vaihtuvien vastaavien
+   poikkeukselliset arvonalentumiset `6120`, kun taas sijoitusten ja
+   rahoitusarvopaperien arvonalentumiset ovat rahoituserissä (`8360` ja `8370`).
+   Tuotot muista pysyvien vastaavien sijoituksista ovat `8040`, osuuksista
+   omistusyhteysyrityksissä `8020` ja saman konsernin yrityksissä `8030`;
+   konserniyhtiöiden osuudet muista sijoituksista sekä konsernin sisäiset korot
+   ovat `8041`, `8050` ja `8320`, konserniavustus `8840`, ja konsernisaamiset ja
+   -velat ovat `1240`, `1722`/`1723`, `2521`/`2731`. Älä arvaa erää: jos erän
+   luonne ei ole selvillä, selvitä se tekijän kanssa, ja korjaa väärälle
+   yleistilille kirjattu saldo oikealle tilille oikaisutositteella. Jos tiliä ei
+   ole, sovi erillisestä esittämisestä tekijän kanssa tai jätä kirjaus
    odottamaan tilikartan päivitystä. Myös saldo, joka on väärällä puolella eikä
    sille ole toisella puolella oikeaa riviä, evätään ja tili nimetään; korjaa
    se oikealle tilille ja puolelle oikaisutositteella ennen laskelmien
@@ -164,9 +177,10 @@ tilitoimiston tai kirjanpitäjän kanssa tai itse.
    lyhytaikaisen erän yli vuoden päästä erääntyvä osuus sopivalle saman
    luonteiselle pitkäaikaiselle tilille ja pitkäaikaisen erän vuoden kuluessa
    erääntyvä lyhennys lyhytaikaiselle tilille ennen hyväksyntää. Sijoitukset
-   `1800` ja `1810` eivät ole saamisia. Jos sopivaa tiliä ei ole (esimerkiksi
-   pitkäaikaisille myyntisaamisille), sovi erittelystä tilinpäätöksen tekijän
-   kanssa. Älä siirrä saldoa eri luonteiselle tilille. Uusi kaava ei muuta
+   `1800` ja `1810` eivät ole saamisia. Pitkäaikaisille myyntisaamisille on oma
+   tili `1701` ja pitkäaikaisille saamisille omistusyhteys- ja konserniyhtiöiltä
+   `1721`, `1723` ja `1240`; jos sopivaa tiliä ei ole, sovi erittelystä
+   tilinpäätöksen tekijän kanssa. Älä siirrä saldoa eri luonteiselle tilille. Uusi kaava ei muuta
    aiemmin sinetöityjä laskelmia eikä yrityksen käytössä olevaa tilikarttaa. Tarkista myös
    edellisen vuoden vertailu jokaiselta riviltä ja välisummalta. Vertailu
    kuuluu hyväksymääsi sisältöön, ja se tallentuu arkistoon laskelmien
@@ -229,7 +243,8 @@ Tarkemmin: [Mitä on valmista ja mitä ei](../reference/status.md#tilinpäätös
   `year-not-ended`, joka nimeää ensimmäisen mahdollisen päivän.
 - `CLOSE_YEAR_BLOCKED` ja este `asset-register-mismatch`: hyödykerekisteri
   ei vastaa poistokelpoisten hyödykkeiden tilien saldoja (maa-alueet,
-  ennakkomaksut ja sijoitukset `12xx` eivät kuulu rekisteriin). Viesti antaa
+  ennakkomaksut, sijoitukset ja pysyvien vastaavien saamiset `12xx` eivät kuulu
+  rekisteriin). Viesti antaa
   tilit, kirjanpidon saldon, rekisterin arvon ja erotuksen. Tarkista, että
   jokainen kirjanpidon poistokelpoinen hyödyke on rekisterissä, jokainen
   rekisterin hyödyke kirjanpidossa ja että myynnit ja romutukset on kirjattu

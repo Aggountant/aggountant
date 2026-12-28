@@ -12,7 +12,7 @@ use serde::Deserialize;
 const A_VERSION: &str =
     "fi-general-2026@dd5d3f339cebfbc670f55cbd0942c775904c58523d9b07ad8eb48b589c79b63b";
 const B_VERSION: &str =
-    "fi-general-2026@78e58a8c564b4249568d19ad30af377a25172f3588cb6fe51becd438e5751e7c";
+    "fi-general-2026@673801e2c4012574b776aa9bf5c67f621c93e63b4f2958b0a83b5069c7ed607c";
 
 const A_JSON: &str = include_str!("../../../ledger/data/fi-general-2026.json");
 const B_JSON: &str = include_str!("../../../ledger/data/fi-general-2026-02.json");
@@ -99,7 +99,7 @@ fn baseline() -> (
 #[test]
 fn bundled_registry_proves_a_to_b_and_pins_the_versions() {
     assert_eq!(accounts(A_JSON).len(), 98);
-    assert_eq!(accounts(B_JSON).len(), 117);
+    assert_eq!(accounts(B_JSON).len(), 133);
     let (a, av, aset, b, bv, bset) = baseline();
     proof(&a, &av, &aset, &retained(), &b, &bv, &bset, &retained())
         .expect("registered pair proves");
@@ -347,10 +347,18 @@ fn kpa_b_policy_is_scoped_to_b_and_keeps_legacy_for_third_party_charts() {
     assert_eq!(kpa_policy_version_for_chart("third-party@1"), "2026-01");
 
     for (row_id, account) in [
+        ("IS-MUUT-TUOTOT", "4200"),
+        ("IS-MUUT-TUOTOT", "4300"),
         ("IS-RAHOITUS-TUOTOT", "8020"),
+        ("IS-RAHOITUS-TUOTOT", "8030"),
+        ("IS-RAHOITUS-TUOTOT", "8040"),
+        ("IS-RAHOITUS-TUOTOT", "8041"),
+        ("IS-RAHOITUS-TUOTOT", "8050"),
         ("IS-RAHOITUS-KULUT", "8310"),
+        ("IS-RAHOITUS-KULUT", "8320"),
         ("IS-RAHOITUS-KULUT", "8360"),
         ("IS-RAHOITUS-KULUT", "8370"),
+        ("IS-SATUNN-KULUT", "8840"),
         ("IS-TULOVEROT", "8910"),
     ] {
         let row = b_policy
@@ -481,7 +489,7 @@ fn voucher(number: u64, chart_version: &str, legs: &[(&str, i64, i64)]) -> Vouch
     VoucherBody::from_draft(&draft, number, chart_version.into()).unwrap()
 }
 
-fn b_statements(legs: &[(&str, i64, i64)]) -> Statements {
+fn b_statements_result(legs: &[(&str, i64, i64)]) -> Result<Statements, DomainError> {
     let chart = accounts(B_JSON);
     let policy = kpa_policy_for_chart(B_VERSION);
     compute_statements(
@@ -496,7 +504,10 @@ fn b_statements(legs: &[(&str, i64, i64)]) -> Statements {
             kpa_policy_version: crate::statements::statutory_policy_version().into(),
         },
     )
-    .unwrap()
+}
+
+fn b_statements(legs: &[(&str, i64, i64)]) -> Statements {
+    b_statements_result(legs).unwrap()
 }
 
 fn figures<'a>(rows: impl IntoIterator<Item = &'a StatementRow>) -> Vec<(&'a str, &'a str)> {
@@ -608,6 +619,184 @@ fn b_pma_rendering_covers_new_accounts_maturity_and_both_impairment_signs() {
         reversed_rows.contains(&("IS-10f", "-3.00")),
         "{reversed_rows:?}"
     );
+}
+
+#[test]
+fn b_refuses_generic_accounts_and_names_the_specific_accounts_in_its_chart() {
+    for (account, expected) in [
+        ("4100", "4110 or 4200"),
+        ("6100", "6110 or 6120 or 8360 or 8370"),
+        ("8010", "8020 or 8030 or 8040 or 8041"),
+    ] {
+        let error = b_statements_result(&[
+            ("2000", 0, 1000),
+            ("1910", 1000, 0),
+            (account, 10, 0),
+            ("1910", 0, 10),
+        ])
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains(&format!("account {account}")), "{error}");
+        assert!(
+            error.contains(expected),
+            "{account} refusal must name {expected}: {error}"
+        );
+    }
+}
+
+#[test]
+fn b_statements_cover_stock_production_impairment_group_contribution_and_memo_rows() {
+    let s = b_statements(&[
+        ("2000", 0, 2000),
+        ("1910", 1600, 0),
+        ("1500", 200, 0),
+        ("1150", 100, 0),
+        ("1530", 100, 0),
+        // Stock changes and production for own use, in the normal direction.
+        ("4110", 100, 0),
+        ("1500", 0, 100),
+        ("1520", 250, 0),
+        ("4200", 0, 250),
+        ("1520", 120, 0),
+        ("4300", 0, 120),
+        // Impairments of operating assets and of current assets.
+        ("6110", 40, 0),
+        ("1150", 0, 40),
+        ("6120", 15, 0),
+        ("1530", 0, 15),
+        // Group income and expenses, including the "of which" portions.
+        ("1910", 450, 0),
+        ("8030", 0, 300),
+        ("8040", 0, 80),
+        ("8041", 0, 20),
+        ("8050", 0, 50),
+        ("8320", 10, 0),
+        ("1910", 0, 10),
+        ("8840", 60, 0),
+        ("1910", 0, 60),
+        // Group receivables and debts, with their maturity portions.
+        ("1240", 400, 0),
+        ("1910", 0, 400),
+        ("1722", 200, 0),
+        ("1910", 0, 200),
+        ("1723", 150, 0),
+        ("1910", 0, 150),
+        ("1910", 500, 0),
+        ("2521", 0, 500),
+        ("1910", 100, 0),
+        ("2731", 0, 100),
+    ]);
+    let income = figures(&s.income);
+    for expected in [
+        ("IS-2", "250.00"),
+        ("IS-3", "120.00"),
+        ("IS-5ab", "100.00"),
+        ("IS-7b", "40.00"),
+        ("IS-7c", "15.00"),
+        ("IS-9", "215.00"),
+        ("IS-10a", "300.00"),
+        ("IS-10c", "100.00"),
+        ("IS-10c-group", "20.00"),
+        ("IS-10d-group", "50.00"),
+        ("IS-10g", "10.00"),
+        ("IS-10g-group", "10.00"),
+        ("IS-10", "440.00"),
+        ("IS-11", "655.00"),
+        ("IS-12c", "60.00"),
+        ("IS-15", "595.00"),
+    ] {
+        assert!(
+            income.contains(&expected),
+            "missing {expected:?}: {income:?}"
+        );
+    }
+    // A memo row is disclosed inside its parent, not omitted from it.
+    let row_amount = |rows: &[StatementRow], id: &str| {
+        rows.iter()
+            .find(|row| row.row_id == id)
+            .map(|row| row.amount.clone())
+    };
+    assert_eq!(row_amount(&s.income, "IS-10c").as_deref(), Some("100.00"));
+    assert_eq!(row_amount(&s.income, "IS-10d").as_deref(), Some("50.00"));
+    assert_eq!(row_amount(&s.income, "IS-10g").as_deref(), Some("10.00"));
+
+    let balance = figures(&s.balance);
+    for expected in [
+        ("BS-A-AIII2", "400.00"),
+        ("BS-A-BII2", "350.00"),
+        ("BS-LD8", "600.00"),
+        ("BS-A", "3195.00"),
+        ("BS-L", "3195.00"),
+    ] {
+        assert!(
+            balance.contains(&expected),
+            "missing {expected:?}: {balance:?}"
+        );
+    }
+    let by_id = |id: &str| s.balance.iter().find(|row| row.row_id == id).unwrap();
+    assert_eq!(
+        by_id("BS-A-BII2")
+            .presentation
+            .as_ref()
+            .unwrap()
+            .long_term
+            .as_deref(),
+        Some("150.00")
+    );
+    let liabilities = by_id("BS-LD").presentation.as_ref().unwrap();
+    assert_eq!(liabilities.long_term.as_deref(), Some("500.00"));
+    assert_eq!(liabilities.short_term.as_deref(), Some("100.00"));
+    let notice = s.maturity_notice.as_ref().unwrap();
+    let current: Vec<_> = notice.accounts.iter().map(|a| a.account.as_str()).collect();
+    let long: Vec<_> = notice
+        .long_term_accounts
+        .iter()
+        .map(|a| a.account.as_str())
+        .collect();
+    assert_eq!(current, ["1722", "2731"]);
+    assert_eq!(long, ["1723", "2521"]);
+    assert!(!notice
+        .accounts
+        .iter()
+        .chain(&notice.long_term_accounts)
+        .any(|a| a.account == "1240"));
+}
+
+#[test]
+fn b_stock_change_impairment_and_group_contribution_reversals_keep_their_signs() {
+    let s = b_statements(&[
+        ("2000", 0, 1000),
+        ("1910", 800, 0),
+        ("1500", 100, 0),
+        ("1520", 100, 0),
+        // Inventory increase reduces the materials expense; finished stock
+        // decrease reduces the revenue.
+        ("1500", 50, 0),
+        ("4110", 0, 50),
+        ("4200", 20, 0),
+        ("1520", 0, 20),
+        // Impairment reversals reduce the same expense rows.
+        ("1150", 10, 0),
+        ("6110", 0, 10),
+        ("1530", 5, 0),
+        ("6120", 0, 5),
+        // A group contribution received is a credit balance on the same row.
+        ("1910", 15, 0),
+        ("8840", 0, 15),
+    ]);
+    let income = figures(&s.income);
+    for expected in [
+        ("IS-2", "-20.00"),
+        ("IS-5ab", "-50.00"),
+        ("IS-7b", "-10.00"),
+        ("IS-7c", "-5.00"),
+        ("IS-12c", "-15.00"),
+    ] {
+        assert!(
+            income.contains(&expected),
+            "missing {expected:?}: {income:?}"
+        );
+    }
 }
 
 #[test]

@@ -319,7 +319,11 @@ fn receivable_and_payable_accounts_are_recognised_from_the_layout() {
 #[test]
 fn generic_impairment_does_not_reduce_operating_result_by_guess() {
     let error = compute(&[("1910", 0, 1000), ("1800", 1000, 500), ("6100", 500, 0)]).unwrap_err();
-    assert!(error.to_string().contains("account 6100"));
+    let message = error.to_string();
+    assert!(message.contains("account 6100"));
+    // Chart A does not contain the newer specific accounts, so it is not told
+    // to post to an account its chart does not have.
+    assert!(!message.contains("6110"), "{message}");
 }
 
 #[test]
@@ -437,7 +441,7 @@ fn a_leaf_row_that_carries_its_own_postings_is_not_a_subtotal_and_rows_sum() {
 const A_VERSION: &str =
     "fi-general-2026@dd5d3f339cebfbc670f55cbd0942c775904c58523d9b07ad8eb48b589c79b63b";
 const B_VERSION: &str =
-    "fi-general-2026@78e58a8c564b4249568d19ad30af377a25172f3588cb6fe51becd438e5751e7c";
+    "fi-general-2026@673801e2c4012574b776aa9bf5c67f621c93e63b4f2958b0a83b5069c7ed607c";
 
 fn a_accounts() -> Vec<Account> {
     #[derive(Deserialize)]
@@ -527,6 +531,12 @@ fn pma_proof_accepts_the_bundled_extension_and_refuses_every_changed_dimension()
         .refused
         .insert("6100".into(), "another reason".into());
     assert!(prove(&source, &refusal, &a, &b, &retained(), &retained()).is_err());
+    // A refusal alternative that is not a mapped destination account.
+    let mut bad_hint = destination.clone();
+    bad_hint
+        .refusal_alternatives
+        .insert("4100".into(), vec!["9999".into()]);
+    assert!(prove(&source, &bad_hint, &a, &b, &retained(), &retained()).is_err());
 
     // Contra and opposite treatments changed for old accounts.
     let mut contra = destination.clone();
@@ -592,22 +602,38 @@ fn proposed_additions_map_to_the_checked_rows_and_maturity_terms() {
     let expected = [
         ("1210", "BS-A-AIII3", false),
         ("1220", "BS-A-AIII4", false),
+        ("1240", "BS-A-AIII2", false),
         ("1701", "BS-A-BII1", true),
         ("1720", "BS-A-BII3", false),
         ("1721", "BS-A-BII3", true),
+        ("1722", "BS-A-BII2", false),
+        ("1723", "BS-A-BII2", true),
         ("1751", "BS-A-BII7", false),
         ("2510", "BS-LD-subordinated", true),
         ("2520", "BS-LD9", true),
+        ("2521", "BS-LD8", true),
         ("2610", "BS-LD-subordinated", false),
         ("2730", "BS-LD9", false),
+        ("2731", "BS-LD8", false),
         ("2741", "BS-LD10", false),
         ("2761", "BS-LD11", false),
+        ("4110", "IS-5ab", false),
+        ("4200", "IS-2", false),
+        ("4300", "IS-3", false),
+        ("6110", "IS-7b", false),
+        ("6120", "IS-7c", false),
         ("7791", "IS-8", false),
         ("7792", "IS-8", false),
         ("8020", "IS-10b", false),
+        ("8030", "IS-10a", false),
+        ("8040", "IS-10c", false),
+        ("8041", "IS-10c-group", false),
+        ("8050", "IS-10d-group", false),
         ("8310", "IS-10g", false),
+        ("8320", "IS-10g-group", false),
         ("8360", "IS-10e", false),
         ("8370", "IS-10f", false),
+        ("8840", "IS-12c", false),
         ("8910", "IS-13", false),
     ];
     let p = policy();
@@ -626,6 +652,18 @@ fn proposed_additions_map_to_the_checked_rows_and_maturity_terms() {
     assert!(p.charts.contains(&A_VERSION.to_string()));
     assert!(!p.refused.contains_key("7791"));
     assert!(!p.refused.contains_key("8020"));
+    assert!(p.refused.contains_key("4100"));
+    assert!(p.refused.contains_key("6100"));
+    assert!(p.refused.contains_key("8010"));
+    assert_eq!(p.refusal_alternatives["4100"], ["4110", "4200"]);
+    assert_eq!(
+        p.refusal_alternatives["6100"],
+        ["6110", "6120", "8360", "8370"]
+    );
+    assert_eq!(
+        p.refusal_alternatives["8010"],
+        ["8020", "8030", "8040", "8041"]
+    );
 }
 
 #[test]

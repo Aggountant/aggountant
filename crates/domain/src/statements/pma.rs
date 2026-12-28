@@ -72,6 +72,10 @@ pub(crate) struct Policy {
     contra: Vec<String>,
     long_term: Vec<String>,
     refused: BTreeMap<String, String>,
+    /// Accounts that identify one of a refused generic account's rows, named
+    /// only when the selected chart contains them.
+    #[serde(default)]
+    refusal_alternatives: BTreeMap<String, Vec<String>>,
     rows: Vec<Row>,
 }
 
@@ -100,6 +104,23 @@ fn parse_policy(json: &str, label: &str) -> Policy {
             assert!(
                 !policy.refused.contains_key(id),
                 "ambiguous PMA account {id}"
+            );
+        }
+    }
+    for (account, alternatives) in &policy.refusal_alternatives {
+        assert!(
+            policy.refused.contains_key(account),
+            "PMA refusal alternatives name non-refused account {account}"
+        );
+        assert!(
+            !alternatives.is_empty(),
+            "PMA refusal alternatives for {account} are empty"
+        );
+        let mut seen = std::collections::BTreeSet::new();
+        for alternative in alternatives {
+            assert!(
+                seen.insert(alternative),
+                "PMA refusal alternatives for {account} duplicate {alternative}"
             );
         }
     }
@@ -473,6 +494,28 @@ pub(super) fn verify_extension_with_policies(
             )));
         }
     }
+    let destination_ids: BTreeSet<&str> = destination_accounts
+        .iter()
+        .map(|account| account.id.as_str())
+        .collect();
+    for (account, alternatives) in &destination_policy.refusal_alternatives {
+        if !destination_policy.refused.contains_key(account) {
+            return Err(DomainError::Statements(format!(
+                "PMA refusal alternatives name non-refused account {account}"
+            )));
+        }
+        for alternative in alternatives {
+            if alternative == account
+                || !destination_ids.contains(alternative.as_str())
+                || destination_policy.refused.contains_key(alternative)
+                || find_row(destination_policy, alternative).is_none()
+            {
+                return Err(DomainError::Statements(format!(
+                    "PMA refusal alternative {alternative} for {account} is not a mapped destination account"
+                )));
+            }
+        }
+    }
     for retained in [source_retained, destination_retained] {
         let id = retained.as_str();
         let row = find_row(destination_policy, id).ok_or_else(|| {
@@ -746,8 +789,21 @@ pub(super) fn project(
                 if signed.is_zero() {
                     continue;
                 }
+                let alternatives: Vec<&str> = policy
+                    .refusal_alternatives
+                    .get(account)
+                    .into_iter()
+                    .flatten()
+                    .map(String::as_str)
+                    .filter(|alternative| chart.contains_key(*alternative))
+                    .collect();
+                let hint = if alternatives.is_empty() {
+                    String::new()
+                } else {
+                    format!("; use {} instead", alternatives.join(" or "))
+                };
                 return Err(DomainError::Statements(format!(
-                    "account {account}: {reason}"
+                    "account {account}: {reason}{hint}"
                 )));
             }
             return Err(DomainError::Statements(format!(
@@ -782,6 +838,14 @@ pub(super) fn project(
             } else {
                 (normal.id.as_str(), bal)
             };
+        let memo_parent = policy
+            .rows
+            .iter()
+            .find(|row| row.id == target && is_memo(row))
+            .and_then(|row| row.parent.as_deref());
+        if let Some(parent) = memo_parent {
+            figures.entry(parent).or_default().amount += amount;
+        }
         let figure = figures.entry(target).or_default();
         figure.amount += amount;
         if policy.long_term.contains(account) {
@@ -872,7 +936,7 @@ pub(super) fn project(
         comparison: None,
         maturity_notice: (!current.is_empty() || !long_accounts.is_empty()).then(|| PmaMaturityNotice {
             code: "STATEMENTS_MATURITY_ASSUMED_CURRENT".into(),
-            message: "The listed current balances are presented as due within one year of fiscal year-end based on their accounts, and the listed long-term balances as due after one year. Check the due dates before approving. Reclassify any long-term portion of a current balance to a suitable long-term account of the same nature, and reclassify the instalment of a long-term balance due within one year to a suitable short-term account. If the chart lacks a suitable account (for example for long-term trade receivables), arrange its separate statutory presentation with the preparer; do not move it to an unrelated account.".into(),
+            message: "The listed current balances are presented as due within one year of fiscal year-end based on their accounts, and the listed long-term balances as due after one year. Check the due dates before approving. Reclassify any long-term portion of a current balance to a suitable long-term account of the same nature, and reclassify the instalment of a long-term balance due within one year to a suitable short-term account. Long-term trade receivables, and long-term receivables from associated and group companies, have their own accounts (1701, 1721, 1723, 1240). If the chart still lacks a suitable account for the item, arrange its separate statutory presentation with the preparer; do not move it to an unrelated account.".into(),
             accounts: current,
             long_term_accounts: long_accounts,
         }),

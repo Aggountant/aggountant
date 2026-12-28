@@ -212,16 +212,16 @@ tilikauden. Sinetöintiä ei voi perua. Vaiheet ovat sivulla
   senttijäännöksen. Sinetöity vuosi tallentaa hyödykkeet ja niiden
   menojäännöksen, ja seuraava tilinpäätösajo poistaa ne siitä eteenpäin.
   Hyödykerekisterin pitää täsmätä poistokelpoisten hyödykkeiden tilien
-  saldoihin (maa-alueet, ennakkomaksut ja sijoitukset `12xx` eivät kuulu
-  siihen) tai ajo kieltäytyy. Rekisterin ulkopuolisilla hyödyketileillä
-  olevista saldoista ja poistamattomasta siirtyneestä luokattomasta
-  hyödykkeestä ajo varoittaa.
+  saldoihin (maa-alueet, ennakkomaksut, sijoitukset ja pysyvien vastaavien
+  saamiset `12xx` eivät kuulu siihen) tai ajo kieltäytyy. Rekisterin
+  ulkopuolisilla hyödyketileillä olevista saldoista ja poistamattomasta
+  siirtyneestä luokattomasta hyödykkeestä ajo varoittaa.
 - Hyödyke, jonka poiston kirjaat itse (yritys poistaa jonakin vuonna
   vähemmän tai muulla suunnitelmalla, tai hyödykettä ei poisteta), annetaan
   silti ajolle, jos se on poistokelpoinen: ilman luokkaa ja vuoden lopun
   menojäännöksen kanssa (`book_value_end`), ja sen poisto oikaisuna. Maa-
-  alueita, ennakkomaksuja eikä sijoituksia (`1060`, `1100`, `1190`, `12xx`)
-  anneta `assets`-luettelossa. Rekisteri pitää hyödykkeen
+  alueita, ennakkomaksuja, sijoituksia eikä pysyvien vastaavien saamisia
+  (`1060`, `1100`, `1190`, `12xx`) anneta `assets`-luettelossa. Rekisteri pitää hyödykkeen
   tässä arvossa, eikä sille lasketa mitään sinä vuonna eikä myöhemmin. Anna
   se joka vuosi uudelleen uuden vuoden lopun menojäännöksen kanssa; jos
   haluat, että sen poisto lasketaan taas, merkitse se poistuneeksi ja anna

@@ -1,11 +1,11 @@
 {
   "schema_version": 1,
-  "chart_version": "fi-general-2026@78e58a8c564b4249568d19ad30af377a25172f3588cb6fe51becd438e5751e7c",
+  "chart_version": "fi-general-2026@673801e2c4012574b776aa9bf5c67f621c93e63b4f2958b0a83b5069c7ed607c",
   "vat": {
     "table": "fi-vat-account-roles",
     "charts": [
       {
-        "chart_version": "fi-general-2026@78e58a8c564b4249568d19ad30af377a25172f3588cb6fe51becd438e5751e7c",
+        "chart_version": "fi-general-2026@673801e2c4012574b776aa9bf5c67f621c93e63b4f2958b0a83b5069c7ed607c",
         "active": true,
         "accounts": [
           {
@@ -49,7 +49,7 @@
     "table": "fi-settlement-account-roles",
     "charts": [
       {
-        "chart_version": "fi-general-2026@78e58a8c564b4249568d19ad30af377a25172f3588cb6fe51becd438e5751e7c",
+        "chart_version": "fi-general-2026@673801e2c4012574b776aa9bf5c67f621c93e63b4f2958b0a83b5069c7ed607c",
         "accounts": [
           "1910",
           "1920"

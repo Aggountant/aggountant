@@ -52,7 +52,7 @@ new edition as the default of a fresh home in a separate last commit.
   error catalogue, guide (Finnish and English), glossary, command reference,
   bundled initiation skill reference and `CHANGELOG.md` describe the behaviour.
 - The separate last commit `89cb3d3` makes fresh `init` boot
-  `fi-general-2026-02` (117 accounts) through a strict v2 selector with base B
+  `fi-general-2026-02` (133 accounts) through a strict v2 selector with base B
   and empty changes and B-only root VAT/settlement tables, staging both
   snapshots and B's sidecar; existing A homes and `home upgrade` keep
   choosing root tables by the home's bootstrap version. Tests that exercise old

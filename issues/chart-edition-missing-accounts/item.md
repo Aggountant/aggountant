@@ -2,7 +2,7 @@
 created: 2026-12-28
 updated: 2026-12-28
 type: improvement
-status: open
+status: in-progress
 priority: high
 related: ['@bundled-chart-edition-activation']
 preparation: ready

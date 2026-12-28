@@ -339,9 +339,9 @@ pub(crate) const CLOSE_YEAR_START: &str = r#"INPUT (JSON on stdin)
   year         required. The calendar year the fiscal year ends in.
   assets       optional list of depreciable fixed assets that the previous
                sealed year does not carry; the Domain computes every
-               depreciation amount. Land, advances and investments on
-               `1060`, `1100`, `1190` and `12xx` are outside the register and
-               are not given here.
+               depreciation amount. Land, advances, investments and
+               non-current receivables on `1060`, `1100`, `1190` and `12xx`
+               are outside the register and are not given here.
                Each requires asset_id, acquisition_cost (straight-line base) and
                book_value_start (reducing-balance base; equals the cost in the
                first year), both {"amount":"...","currency":"EUR"}; plus
@@ -451,8 +451,8 @@ THE ASSET REGISTER
   `asset-register-mismatch`, giving the accounts, ledger balance, register
   value and difference. A company with fixed-asset balances but no register
   gets the same refusal with guidance. Balances on fixed-asset accounts
-  outside the register's scope (land and advances, and investments on 12xx)
-  are not compared; they give the warning
+  outside the register's scope (land and advances, and investments and
+  non-current receivables on 12xx) are not compared; they give the warning
   `CLOSE_YEAR_ASSET_OUTSIDE_REGISTER` naming each account and balance. A
   carried asset without a class for which nothing was booked this year gives
   `CLOSE_YEAR_ASSET_NOT_DEPRECIATED` (except a fully written-off asset at

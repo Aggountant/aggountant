@@ -1034,18 +1034,19 @@ impl ProcessEngine {
                 "no asset register for fiscal year {} holds assets; give each depreciable \
                  fixed asset in `assets` with its book value at the start of the year (with \
                  asset_class to have its depreciation computed, or without asset_class and \
-                 with book_value_end when you book its depreciation yourself); land, advances \
-                 and investments on 1060, 1100, 1190 and 12xx are outside the register and \
-                 are left out, or check that the fixed-asset accounts belong in this close",
+                 with book_value_end when you book its depreciation yourself); land, advances, \
+                 investments and non-current receivables on 1060, 1100, 1190 and 12xx are \
+                 outside the register and are left out, or check that the fixed-asset accounts \
+                 belong in this close",
                 plan.fiscal_year.year()
             )
         } else {
             "check that every asset in the register is in the books at its book value, that \
-             every depreciable fixed asset in the books is in the register (land, advances \
-             and investments on 1060, 1100, 1190 and 12xx are outside it), and that each \
-             disposal or scrapping is recorded and named in removed_assets; an asset whose \
-             book value your own entries changed is given with book_value_end, its book \
-             value at the end of the year"
+             every depreciable fixed asset in the books is in the register (land, advances, \
+             investments and non-current receivables on 1060, 1100, 1190 and 12xx are outside \
+             it), and that each disposal or scrapping is recorded and named in removed_assets; \
+             an asset whose book value your own entries changed is given with book_value_end, \
+             its book value at the end of the year"
                 .to_string()
         };
         Ok(Some(format!(

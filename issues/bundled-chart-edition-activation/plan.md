@@ -62,35 +62,82 @@ List installed/available versions, selection, boundaries and eligibility. For ei
 
 `@sie4-chart-import` supplies another reviewed snapshot producer, not another selector. It must supply non-PII source provenance, normalized chart, complete enriched role and row bindings keyed by version; validate before first live selection, never infer from account numbers or import postings here. A fresh no-history onboarding may explicitly establish a company base; later strictly additive company successors can use the same proof with reviewed local metadata instead of the bundled registry. This slice refuses unregistered pairs. A rename, removal, kind/role/row change or switch of families needs a separate reviewed mapping, reconciliation of opening amounts and retained result, mapping hash, effective live period and comparative presentation; no mid-year shortcut. `feature/voucher-model` need not land first: use this branch's verification snapshot, decoded body, stored column and attribution APIs. On integration port those reads and replay tests to the new storage, not the selector or sealed bytes.
 
-## Proposed B additions
+## B's additions over A
 
-Checked against `crates/domain/data/pma-rows.json` and Finlex, PMA 1753/2015 ch. 2 §§1, 4–6, Annex I (IS) and Annex V (BS). Numbers are local choices; row suffixes correspond to the annex items, not statutory account numbers. `L` adds the id to `long_term` (over one year at closing); other receivables and debts below are short unless fixed investments. No new contra or opposite mapping: reclassify wrong-side balances explicitly.
+Edition B adds 35 accounts over edition A. Numbers are local choices that follow
+the chart's grouping; row suffixes correspond to the annex items, not statutory
+account numbers. `L` adds the id to `long_term` (over one year at closing); other
+receivables and debts below are short unless fixed investments. No new contra or
+opposite mapping: reclassify wrong-side balances explicitly.
 
-| Id | Name (fi) | Kind | PMA row | Term |
-|---|---|---|---|---|
-| 1210 | Osuudet omistusyhteysyrityksissä | asset | BS-A-AIII3 | |
-| 1220 | Pysyvien vastaavien saamiset omistusyhteysyrityksiltä | asset | BS-A-AIII4 | |
-| 1701 | Pitkäaikaiset myyntisaamiset | asset | BS-A-BII1 | L |
-| 1720 | Lyhytaikaiset saamiset omistusyhteysyrityksiltä | asset | BS-A-BII3 | |
-| 1721 | Pitkäaikaiset saamiset omistusyhteysyrityksiltä (vaihtuvat vastaavat) | asset | BS-A-BII3 | L |
-| 1751 | Tuloverosaaminen (jaksotus) | asset | BS-A-BII7 | |
-| 2510 | Pitkäaikaiset pääomalainat | liability | BS-LD-subordinated | L |
-| 2520 | Pitkäaikaiset velat omistusyhteysyrityksille | liability | BS-LD9 | L |
-| 2610 | Lyhytaikaiset pääomalainat | liability | BS-LD-subordinated | |
-| 2730 | Lyhytaikaiset velat omistusyhteysyrityksille | liability | BS-LD9 | |
-| 2741 | Osinkovelat | liability | BS-LD10 | |
-| 2761 | Tuloverovelka (jaksotus) | liability | BS-LD11 | |
-| 7791 | Vähennyskelvottomat sakot | expense | IS-8 | |
-| 7792 | Veronkorotukset ja verotuksen seuraamusmaksut | expense | IS-8 | |
-| 8020 | Tuotot osuuksista omistusyhteysyrityksissä | income | IS-10b | |
-| 8310 | Verojen viivästyskorot | expense | IS-10g | |
-| 8360 | Pysyvien vastaavien sijoitusten arvonalentumiset | expense | IS-10e | |
-| 8370 | Vaihtuvien vastaavien rahoitusarvopaperien arvonalentumiset | expense | IS-10f | |
-| 8910 | Aikaisempien tilikausien tuloverot | expense | IS-13 | |
+| Id | Name (fi) | Kind | PMA row | Term | Why it is needed |
+|---|---|---|---|---|---|
+| 1210 | Osuudet omistusyhteysyrityksissä | asset | BS-A-AIII3 | | Holdings in participating interests need their own investment row. |
+| 1220 | Pysyvien vastaavien saamiset omistusyhteysyrityksiltä | asset | BS-A-AIII4 | | Non-current receivables from participating-interest companies. |
+| 1240 | Pysyvien vastaavien saamiset saman konsernin yrityksiltä | asset | BS-A-AIII2 | | Non-current receivables from group companies. |
+| 1701 | Pitkäaikaiset myyntisaamiset | asset | BS-A-BII1 | L | Trade receivables due after one year, split from 1700 by maturity. |
+| 1720 | Lyhytaikaiset saamiset omistusyhteysyrityksiltä | asset | BS-A-BII3 | | Current receivables from participating-interest companies. |
+| 1721 | Pitkäaikaiset saamiset omistusyhteysyrityksiltä (vaihtuvat vastaavat) | asset | BS-A-BII3 | L | Long-term portion of receivables from participating-interest companies. |
+| 1722 | Lyhytaikaiset saamiset saman konsernin yrityksiltä | asset | BS-A-BII2 | | Current receivables from group companies. |
+| 1723 | Pitkäaikaiset saamiset saman konsernin yrityksiltä (vaihtuvat vastaavat) | asset | BS-A-BII2 | L | Long-term portion of receivables from group companies. |
+| 1751 | Tuloverosaaminen (jaksotus) | asset | BS-A-BII7 | | Closing tax accrual receivable (KPL 1336/1997 ch. 4 §6), not VAT or the current tax account 8900. |
+| 2510 | Pitkäaikaiset pääomalainat | liability | BS-LD-subordinated | L | Long-term subordinated debt (OYL 624/2006 ch. 12 §2; KPL ch. 5 §5c). |
+| 2520 | Pitkäaikaiset velat omistusyhteysyrityksille | liability | BS-LD9 | L | Long-term debts to participating-interest companies. |
+| 2521 | Pitkäaikaiset velat saman konsernin yrityksille | liability | BS-LD8 | L | Long-term debts to group companies. |
+| 2610 | Lyhytaikaiset pääomalainat | liability | BS-LD-subordinated | | Short-term subordinated debt, split from 2510 by maturity. |
+| 2730 | Lyhytaikaiset velat omistusyhteysyrityksille | liability | BS-LD9 | | Current debts to participating-interest companies. |
+| 2731 | Lyhytaikaiset velat saman konsernin yrityksille | liability | BS-LD8 | | Current debts to group companies. |
+| 2741 | Osinkovelat | liability | BS-LD10 | | A declared, unpaid dividend to an unrelated holder, not a proposal or expense. |
+| 2761 | Tuloverovelka (jaksotus) | liability | BS-LD11 | | Closing tax accrual liability (KPL ch. 4 §6), separate from VAT and 8900. |
+| 4110 | Aineiden, tarvikkeiden ja tavaroiden varastojen muutos | expense | IS-5ab | | Change in stocks of materials and goods; refused 4100 names it. |
+| 4200 | Valmiiden ja keskeneräisten tuotteiden varastojen muutos | income | IS-2 | | Change in stocks of finished and unfinished products; refused 4100 names it. |
+| 4300 | Valmistus omaan käyttöön | income | IS-3 | | Production for own use. |
+| 6110 | Arvonalentumiset pysyvien vastaavien hyödykkeistä | expense | IS-7b | | Impairment of non-current operating assets; refused 6100 names it. |
+| 6120 | Vaihtuvien vastaavien poikkeukselliset arvonalentumiset | expense | IS-7c | | Exceptional impairment of current assets; refused 6100 names it. |
+| 7791 | Vähennyskelvottomat sakot | expense | IS-8 | | Non-deductible fines are an operating cost. |
+| 7792 | Veronkorotukset ja verotuksen seuraamusmaksut | expense | IS-8 | | Tax surcharges are an operating cost, kept separate for later tax adjustment. |
+| 8020 | Tuotot osuuksista omistusyhteysyrityksissä | income | IS-10b | | Income from holdings in participating-interest companies. |
+| 8030 | Tuotot osuuksista saman konsernin yrityksissä | income | IS-10a | | Income from holdings in group companies; refused 8010 names it. |
+| 8040 | Tuotot muista pysyvien vastaavien sijoituksista | income | IS-10c | | Dividends and other income from non-current investments outside group and participating interests; refused 8010 names it. |
+| 8041 | Tuotot muista pysyvien vastaavien sijoituksista saman konsernin yrityksiltä | income | IS-10c-group | | The group-company portion of IS-10c; counts in the parent and is shown as the "of which" disclosure. |
+| 8050 | Muut korko- ja rahoitustuotot saman konsernin yrityksiltä | income | IS-10d-group | | The group-company portion of IS-10d interest income; counts in the parent and is disclosed. |
+| 8310 | Verojen viivästyskorot | expense | IS-10g | | Late-payment interest on taxes is a financial expense. |
+| 8320 | Korkokulut ja muut rahoituskulut saman konsernin yrityksille | expense | IS-10g-group | | The group-company portion of financial expenses; counts in the parent and is disclosed. |
+| 8360 | Pysyvien vastaavien sijoitusten arvonalentumiset | expense | IS-10e | | Impairment of non-current investments belongs in financial items; refused 6100 names it. |
+| 8370 | Vaihtuvien vastaavien rahoitusarvopaperien arvonalentumiset | expense | IS-10f | | Impairment of current financial securities belongs in financial items; refused 6100 names it. |
+| 8840 | Konserniavustus | expense | IS-12c | | Group contribution given (debit) or received (credit balance) between group companies. |
+| 8910 | Aikaisempien tilikausien tuloverot | expense | IS-13 | | Prior-year tax recognized through current income, not a rule to expense prior-period errors; 8900 stays current-year tax. |
 
-* 1751/2761 are closing accruals (KPL 1336/1997 ch. 4 §6), not VAT or a generic tax clearing account. Use 8900 for this year's tax. 8910 is for prior-year tax recognized through current income, not a rule to expense prior-period errors. 2741 is a declared, unpaid dividend to an unrelated holder, not a proposal or expense.
-* Annex V D has no numbered capital-loan line. Use the existing separate detail under D for debt only (OYL 624/2006 ch. 12 §2; KPL ch. 5 §5c); don't treat equity-classified instruments as debt. Test that abbreviated rendering retains required separate presentation. Investment purpose, not maturity alone, separates A.III from B.II. Keep generic 6100 and 8010 refused.
-* Fines and tax surcharges are operating costs here; interest is financial. The decree classifies presentation, not tax deductibility. These separate accounts make later tax adjustments possible; no tax engine or silent reclassification of old postings. A preparer must identify amounts previously buried in general expenses and use ordinary correction vouchers.
+The earlier rules still hold: generic `4100`, `6100` and `8010` stay refused in
+both editions; in edition B the refusal names the specific mapped accounts the
+selected chart contains (`4110`/`4200`; `6110`/`6120`/`8360`/`8370`;
+`8020`/`8030`/`8040`/`8041`), while edition A has none of those accounts and its
+message is unchanged. `1751`/`2761` are closing accruals, not VAT or generic tax
+clearing accounts. Annex V D has no numbered capital-loan line: capital loans
+use the existing separate detail under D for debt only, and equity-classified
+instruments stay equity. Investment purpose, not maturity alone, separates
+A.III from B.II. Fines and tax surcharges are operating costs; interest is
+financial. The decree classifies presentation, not tax deductibility.
+
+### Remaining PMA rows without an account
+
+Every row of `crates/domain/data/pma-rows.json` that still has no account is
+either derived by the program or left to a company-specific chart ("another
+chart's case").
+
+| Row | Reason |
+|---|---|
+| IS-5, IS-5a, IS-6, IS-6b, IS-7, IS-10, IS-12 | Program-derived parent subtotals of their child rows. |
+| BS-A, BS-A-A, BS-A-AI, BS-A-AII, BS-A-AIII, BS-A-B, BS-A-BI, BS-A-BII, BS-A-BIII, BS-L, BS-LA, BS-LAIV, BS-LB, BS-LC, BS-LD | Program-derived subtotals or totals of their child rows. |
+| IS-9, IS-11, IS-15 | Program-derived running subtotals and profit for the year. |
+| BS-LAVI | Current-year result derived from the income accounts; 2251 stays refused. |
+| BS-A-AII1-lease, BS-A-AII2-lease | Another chart's case: memo disclosure for capitalised real-estate lease rights; the general chart has no lease-right account. |
+| BS-A-BI4 | Another chart's case: other inventories; a company needing one adds its own account. |
+| BS-A-BII6 | Another chart's case: unpaid shares or participations. |
+| BS-A-BIII1 | Another chart's case: a group holding held as a current security; the fixed holding uses 1200. |
+| BS-LAIV2, BS-LAIV3, BS-LAIV4 | Another chart's case: reserve fund, charter or rules reserves, and fair-value reserve; a company needing one adds its own account. |
+| BS-LC2 | Another chart's case: tax provisions. |
+| BS-LD1, BS-LD2, BS-LD4, BS-LD7 | Another chart's case: bonds, convertible bonds, loans from pension insurers and financing bills; a company needing one adds its own account. |
 
 ## Delivery and acceptance
 

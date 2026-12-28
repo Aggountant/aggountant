@@ -58,8 +58,9 @@ with an accounting firm or a bookkeeper, or by yourself.
    months (shorter or longer), give that depreciation as a correction and give
    the asset with its book value at the end of the year instead of a class.
    Every depreciable fixed asset in the books is given either way, because the
-   run compares the assets with the books; land, advances and investments
-   (`1060`, `1100`, `1190`, `12xx`) are outside the register and are not given
+   run compares the assets with the books; land, advances, investments and
+   other non-current receivables (`1060`, `1100`, `1190`, `12xx`) are outside
+   the register and are not given
    in `assets`. An asset that is not depreciated at all
    need not name depreciation accounts; otherwise they are given. A carried
    asset without a class for which no depreciation is booked gives the warning
@@ -115,10 +116,11 @@ with an accounting firm or a bookkeeper, or by yourself.
    VAT periods are warned about but do not stop the seal. The run also warns
    when a carried asset without a class has no depreciation booked
    (`CLOSE_YEAR_ASSET_NOT_DEPRECIATED`) and when fixed-asset accounts outside
-   the register's scope (land and advances, investments) hold balances
-   (`CLOSE_YEAR_ASSET_OUTSIDE_REGISTER`). The asset register must match the
-   balances of the depreciable fixed-asset accounts (land, advances and
-   investments are outside it); if an asset sold or scrapped is missing from
+   the register's scope (land and advances, investments and non-current
+   receivables) hold balances (`CLOSE_YEAR_ASSET_OUTSIDE_REGISTER`). The asset
+   register must match the balances of the depreciable fixed-asset accounts
+   (land, advances, investments and non-current receivables are outside it);
+   if an asset sold or scrapped is missing from
    `removed_assets`, the run refuses and gives the account, ledger balance,
    register value and difference. If the close needs the previous year's
    figures and `comparison` is missing, the dry run still shows every other
@@ -155,14 +157,24 @@ with an accounting firm or a bookkeeper, or by yourself.
    expenses. It shows a VAT refund as a receivable even if it is on a VAT
    liability account, and a bank overdraft as a current liability. If the run
    cannot place a balance reliably, it stops and names the account. Generic
-   accounts that do not by themselves identify the item's nature, such as
-   `4100` stock change, `8010` dividend income and `6100` impairment, are
-   refused because the chart has no more specific account for their statutory
-   row: do not guess the row; settle with the preparer where the balance
-   belongs and correct the posting to the account that does identify its nature
-   with a correction voucher. If there is no such account, arrange the separate
-   presentation with the preparer or leave the entry pending until the chart is
-   updated. A balance on the wrong side of its account with no matching row on
+   accounts that do not by themselves identify the item's nature remain
+   refused: `4100` stock change, `8010` dividend income and `6100` impairment.
+   When refusing, the run names the accounts to use for the same item. Choose
+   the account by the item's nature: the change in stocks of materials and goods
+   is `4110`, the change in finished and unfinished products `4200`, and
+   production for own use `4300`; impairment of non-current operating assets is
+   `6110` and exceptional impairment of current assets `6120`, while impairment
+   of investments and financial securities is a financial item (`8360` and
+   `8370`). Income from other non-current investments is `8040`, from
+   participating interests `8020` and from group companies `8030`; the group
+   portions of other investment income and interest, and interest to group
+   companies, are `8041`, `8050` and `8320`, the group contribution is `8840`,
+   and group receivables and debts are `1240`, `1722`/`1723`, `2521`/`2731`.
+   Do not guess the row: if the item's nature is unclear, settle with the
+   preparer, and correct a balance booked to the wrong generic account with a
+   correction voucher to the account that identifies its nature. If there is
+   no such account, arrange the separate presentation with the preparer or
+   leave the entry pending until the chart is updated. A balance on the wrong side of its account with no matching row on
    the other side is also refused and the account is named; correct it to the
    right account and side with a correction voucher before approving the
    statements. The preview and statements approval show a notice listing
@@ -171,9 +183,10 @@ with an accounting firm or a bookkeeper, or by yourself.
    balance due later to a suitable long-term account of the same nature, and
    the instalment of a long-term balance due within one year to a short-term
    account before approval. Investments `1800` and `1810` are not receivables.
-   If there is no suitable account (for example for long-term trade
-   receivables), arrange the separate disclosure with the preparer; do not move
-   the balance to an unrelated account. The new layout does not change
+   Long-term trade receivables have their own account `1701`, and long-term
+   receivables from associated and group companies have `1721`, `1723` and
+   `1240`; if there is no suitable account, arrange the separate disclosure
+   with the preparer; do not move the balance to an unrelated account. The new layout does not change
    previously sealed statements or the company's chart. Check the previous year's comparison on every row and subtotal. The
    comparison is part of the content you approve and is written to the archive
    with the statements. If the comparison was reclassified, check that its
@@ -237,7 +250,8 @@ More detail: [What is ready and what is not](../reference/status.md#year-end-fin
   `year-not-ended`, which names the first possible day.
 - `CLOSE_YEAR_BLOCKED` with blocker `asset-register-mismatch`: the asset
   register does not match the depreciable fixed-asset account balances (land,
-  advances and investments on `12xx` are outside the register). The message
+  advances, investments and non-current receivables on `12xx` are outside the
+  register). The message
   gives the accounts, ledger balance, register value and difference. Check
   that every depreciable fixed asset in the books is in the register, every
   register item is in the books, and every sale or scrapping is recorded and
