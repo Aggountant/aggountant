@@ -61,6 +61,25 @@ so its rules are the ones whose violation produces silently wrong bookkeeping.
   the whole legacy `statement-account-roles.json` bytes for A, and the canonical
   `{schema_version, chart_version, retained_earnings_account}` projection of a
   newer edition's sidecar; never hash a growing registry into an old close.
+- **The chart is selected by fiscal year, and every voucher keeps the version it
+  was sealed under.** `masterdata/reference/chart_version` is either one full
+  bootstrap version or a strict v2 schedule (`schema_version`, `base`,
+  `changes[{year,start,version}]`); its base must equal the recomputed
+  `chart-of-accounts.json` version, each change must name the reviewed forward
+  successor of the previous version, and each `(year,start)` must match that
+  fiscal year's actual start in the fiscal calendar. `Ledger::open` and
+  `verify` refuse missing, skipped or moved boundaries, pins outside the posting
+  year's selection chain, and accounts absent from a voucher's pinned snapshot.
+  `Ledger::chart_for_year` and `chart_on(date)` return the selected version and
+  its accounts together; accounting reads and fresh seals use them (writes use
+  the posting date), while exact replay of a committed natural key stays on its
+  original pin. No undated chart or latest-version lookup is a default. The
+  pre-schedule reader's fence is the whole-file comparison with the bootstrap
+  version, kept even for a v2 document with empty changes (undo). `home upgrade`
+  reads both formats, adds only missing snapshots/roles, and never rewrites the
+  selector; its report names the base version and the schedule separately.
+  Sidecars are combined into the effective role tables only for versions in the
+  selected history, by exact version, refusing conflicts.
 - **Existing homes take in new masterdata only by addition.** `home upgrade`
   creates missing bundled snapshot and role files (including a newer edition's
   frozen `chart-roles/<digest>.json` sidecar, installed only after its snapshot)

@@ -674,3 +674,53 @@ const GOLDEN_SINGLE_AMOUNT: [&str; 4] = [
      sha256:v1:2acc13450cffd2a9101db4c71057b058615378c50f13d8b03ec1db487b0f41a5 \
      641c85c079887763e0a64b674e36c6e19f14d1c3bfab95a807a5ccabaa3b2d68",
 ];
+
+#[test]
+fn a_committed_receipt_replays_on_its_original_pin_while_an_uncommitted_approval_goes_stale() {
+    const A: &str =
+        "fi-general-2026@dd5d3f339cebfbc670f55cbd0942c775904c58523d9b07ad8eb48b589c79b63b";
+    const B: &str =
+        "fi-general-2026@78e58a8c564b4249568d19ad30af377a25172f3588cb6fe51becd438e5751e7c";
+    let home = init_home();
+    let ledger = Ledger::open(home.path()).unwrap();
+    let committed = attached(&ledger, input(json!({"type": "no-vat"})));
+    let prepared = prepare_structured_receipt(&ledger, &committed).unwrap();
+    assert_eq!(prepared.chart_version, A);
+    let first =
+        record_structured_receipt(&ledger, &committed, &prepared.preparation_hash).unwrap();
+    assert_eq!(first.chart_version, A);
+
+    // An approval prepared but not yet committed before the selection moved.
+    let mut pending = attached(&ledger, input(json!({"type": "no-vat"})));
+    pending.natural_key = Some("receipt:fictional-uncommitted".into());
+    let pending_prepared = prepare_structured_receipt(&ledger, &pending).unwrap();
+    assert_eq!(pending_prepared.chart_version, A);
+
+    std::fs::write(
+        home.path().join("masterdata/reference/chart_version"),
+        serde_json::json!({
+            "schema_version": 2,
+            "base": A,
+            "changes": [{"year": 2026, "start": "2026-01-01", "version": B}]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let ledger = Ledger::open(home.path()).unwrap();
+
+    let replay_prepared = prepare_structured_receipt(&ledger, &committed).unwrap();
+    assert_eq!(replay_prepared.chart_version, A);
+    assert_eq!(replay_prepared.preparation_hash, prepared.preparation_hash);
+    let replay =
+        record_structured_receipt(&ledger, &committed, &prepared.preparation_hash).unwrap();
+    assert!(replay.replayed);
+    assert_eq!(replay.number, first.number);
+    assert_eq!(replay.chart_version, A);
+
+    let fresh = prepare_structured_receipt(&ledger, &pending).unwrap();
+    assert_eq!(fresh.chart_version, B);
+    let err = record_structured_receipt(&ledger, &pending, &pending_prepared.preparation_hash)
+        .unwrap_err();
+    assert_eq!(err.error_code(), "CAPTURE_PREPARATION_CHANGED");
+    assert_eq!(voucher_count(home.path()), 1);
+}

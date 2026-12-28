@@ -78,7 +78,10 @@ fn prepare<'a>(
     for (txn, booking) in booked {
         let (bank_account, booking, request_hash, chart_version) = match booking {
             EntryBooking::Assigned(assignment) => {
-                let (entry_chart_version, _) = ledger.chart_on(txn.accounting_date)?;
+                let entry_chart_version = match ledger.voucher_by_natural_key(&txn.natural_key)? {
+                    Some(existing) => existing.body.chart_version().to_string(),
+                    None => ledger.chart_on(txn.accounting_date)?.0,
+                };
                 let draft = project_voucher_with_role_table(
                     txn,
                     assignment,

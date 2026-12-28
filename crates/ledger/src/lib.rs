@@ -1068,6 +1068,30 @@ impl Ledger {
         })
     }
 
+    /// Read the voucher holding `natural_key`, strict-decoded, or `None`.
+    pub fn voucher_by_natural_key(
+        &self,
+        natural_key: &str,
+    ) -> Result<Option<VoucherView>, LedgerError> {
+        self.fiscal
+            .read_voucher_by_natural_key(natural_key)?
+            .as_ref()
+            .map(voucher_read::decode_view)
+            .transpose()
+    }
+
+    /// Dry-run validation against one exact chart version, for replaying a
+    /// committed natural key on its original pin after the posting-date selection
+    /// has moved.
+    pub fn validate_at_chart(
+        &self,
+        draft: &VoucherDraft,
+        chart_version: &str,
+    ) -> Result<ValidationReport, LedgerError> {
+        let accounts = self.chart_at_version(chart_version)?;
+        self.validate_against_chart(draft, chart_version, &accounts)
+    }
+
     /// Whether sealing `draft` from a source event under `natural_key` would replay
     /// an existing voucher: the key already sealed the same request with the same
     /// source fingerprint. Read-only; a caller uses it to let an exact retry of a
@@ -1100,10 +1124,22 @@ impl Ledger {
         draft: &VoucherDraft,
         natural_key: &str,
     ) -> Result<ValidationReport, LedgerError> {
-        let mut report = self.validate(draft)?;
+        // A committed replay stays on the pin it was sealed with. Check the
+        // key and its content first through the shared seal rules, then
+        // validate against that pin rather than the posting-date selection.
+        let existing_chart = self
+            .fiscal
+            .read_voucher_by_natural_key(natural_key)?
+            .map(|existing| existing.chart_version);
         let Some(number) = seal_replay_or_check_period(&self.fiscal, draft, natural_key)? else {
-            return Ok(report);
+            return self.validate(draft);
         };
+        let mut report = self.validate_at_chart(
+            draft,
+            existing_chart.as_deref().ok_or_else(|| {
+                LedgerError::Store("sealed voucher disappeared while validating".into())
+            })?,
+        )?;
         report.warnings.push(ValidationWarning {
             code: "NATURAL_KEY_ALREADY_SEALED",
             posting_index: None,

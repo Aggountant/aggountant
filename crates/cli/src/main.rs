@@ -903,9 +903,11 @@ enum RunCmd {
 
 #[derive(Subcommand, Debug)]
 enum ChartCmd {
-    /// List accounts active at a date (S1: single chart version).
+    /// List the chart of accounts active at a posting date. A single-edition home
+    /// may omit --at; a home with several chart edition selections requires it.
     List {
-        #[arg(long)]
+        /// Posting date YYYY-MM-DD; selects the chart for that date's fiscal year.
+        #[arg(long, value_name = "YYYY-MM-DD")]
         at: Option<String>,
     },
 }

@@ -2052,8 +2052,13 @@ PR-review changes to the chart of accounts.
 - `chart-of-accounts.json` — the chart of accounts (account number, name, kind),
   one account per line for clean diffs, plus a `chart_date` edition marker (ISO
   date) so you can tell which edition this is at a glance.
-- `chart_version` — a content hash over the active chart; each sealed voucher pins the
-  exact `chart_version` it was recorded against. It is derived from chart content.
+- `chart_version` — either one full content-hash version of the bootstrap chart, or a
+  strict v2 selection document with `schema_version`, `base` and `changes` entries
+  (`year`, `start`, `version`). The base must equal the recomputed bootstrap version;
+  each change selects a reviewed successor from a fiscal year's actual start, one
+  strictly later boundary per year. Every sealed voucher pins the exact version it was
+  recorded against; readers and writers select by the voucher's posting date or fiscal
+  year, never a latest default.
 - `vat-account-roles.json` — reviewed VAT account roles keyed by the exact chart version.
   Adoption fails closed unless the active chart has complete, chart-valid role metadata.
 - `settlement-account-roles.json` — the bank and tax accounts VAT is paid and refunded

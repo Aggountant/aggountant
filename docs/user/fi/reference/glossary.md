@@ -161,7 +161,9 @@ päivänä.
 tai 7690 Atk-laite- ja ohjelmistokulut.
 
 **Tilikartta.** Yrityksen kirjanpidon tililuettelo. `init` luo oletustilikartan,
-jonka näet komennolla `aggountant chart list`.
+jonka näet komennolla `aggountant chart list`. Jos koti valitsee tilikartan
+tilikausittain eri versioista, anna kirjauspäivä: `aggountant chart list --at
+2026-03-31`.
 
 **Tilikausi.** Ajanjakso, jolta tilinpäätös tehdään. Se on yleensä 12
 kuukautta. Ensimmäinen tilikausi tai tilikausi, jona sitä muutetaan, voi olla

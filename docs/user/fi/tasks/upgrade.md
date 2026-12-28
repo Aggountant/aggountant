@@ -54,10 +54,12 @@ kesken.
    puuttuvat tiedostot. Jos ALV-roolien tiedostoa ei ole muokattu ja uusi
    versio tuo siihen käännetyn verovelvollisuuden tilipareja, päivitys
    täydentää sen. Vanhat roolit säilyvät, joten aiemmin sinetöidyt tositteet
-   tarkistuvat kuten ennenkin. Käytössä olevaa tilikarttaa päivitys ei
-   vaihda. Muun tiedoston, jonka sisältö on kodissa eri kuin ohjelman mukana
-   tulevassa, se jättää ennalleen ja kertoo siitä. Näin käy esimerkiksi, kun
-   yritys on tuonut oman tilikarttansa.
+   tarkistuvat kuten ennenkin. Päivitys ymmärtää sekä yhden tilikarttaversion
+   että tilikausittain valitsevan valintatiedoston, mutta se ei vaihda
+   tilikarttavalintaa eikä kirjoita valintatiedostoa uudelleen; se kertoo
+   pohjaversion ja valintakaudet erikseen. Muun tiedoston, jonka sisältö on
+   kodissa eri kuin ohjelman mukana tulevassa, se jättää ennalleen ja kertoo
+   siitä. Näin käy esimerkiksi, kun yritys on tuonut oman tilikarttansa.
 
 6. **Vie muutokset versionhallintaan.** Lisätyt ja päivitetyt tiedostot
    näkyvät `git status` -tulosteessa, ja versionhallintaan vietyinä ne
@@ -87,7 +89,9 @@ mitään.
 `masterdata/reference/`. Maksutilien roolit ovat tiedostossa
 `settlement-account-roles.json`. Uuden mukana tulevan tilikarttaversion
 kiinteät roolitiedot lisätään polkuun `chart-roles/<digest>.json` sen
-tilannekuvan viereen; se ei vaihda käytössä olevaa tilikarttaa. Olemassa
+tilannekuvan viereen; se ei vaihda käytössä olevaa tilikarttaa eikä
+tilikausittaista valintaa. Tuloste kertoo pohjakartan (`base_chart_version`) ja
+valintakaudet (`chart_schedule`) erikseen. Olemassa
 olevista tiedostoista päivitys muuttaa vain ALV-roolit (`vat-account-roles.json`), ja vain silloin, kun
 tiedosto on tavu tavulta sellainen kuin aiempi aggountantin versio sen
 kirjoitti ja uusi versio lisää siihen käännetyn verovelvollisuuden tilipareja,

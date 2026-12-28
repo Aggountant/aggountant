@@ -312,7 +312,13 @@ pub fn prepare_structured_receipt(
 
     let shape = receipt_shape(input, &amount)?;
     let policy_set = PolicySet::default();
-    let (chart_version, _) = ledger.chart_on(input.proposal.posting_date)?;
+    // A committed natural key prepares on its original pin so an exact retry can
+    // still replay after the posting-date selection has moved; a fresh approval
+    // resolves by posting date.
+    let chart_version = match ledger.voucher_by_natural_key(&natural_key)? {
+        Some(existing) => existing.body.chart_version().to_string(),
+        None => ledger.chart_on(input.proposal.posting_date)?.0,
+    };
     let draft = match &shape {
         ReceiptShape::Single {
             net_account,
@@ -376,13 +382,7 @@ pub fn prepare_structured_receipt(
     if let ReceiptShape::Lines { .. } = &shape {
         check_invoice_vat_total(input.source.vat.as_ref(), &draft)?;
     }
-    let validation = ledger.validate(&draft)?;
-    if validation.chart_version != chart_version {
-        return Err(ProcessError::CapturePreparationChanged(format!(
-            "active chart changed during preparation (started {chart_version}, validated {})",
-            validation.chart_version
-        )));
-    }
+    let validation = ledger.validate_at_chart(&draft, &chart_version)?;
 
     let source_fingerprint = receipt_source_fingerprint(
         &amount,

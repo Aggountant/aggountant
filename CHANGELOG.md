@@ -99,6 +99,19 @@ While the version is 0.x, a minor version bump may contain breaking changes.
   Statements sealed before this change keep their exact bytes, hashes and
   layout. No store migration.
 
+- **Charts can be selected by fiscal year, and every reader and writer uses the
+  selected edition.** `masterdata/reference/chart_version` accepts either one
+  full bootstrap version or a strict v2 schedule naming reviewed forward
+  successors from fiscal-year starts; the base still equals the bootstrap
+  chart. Vouchers, validation, VAT expansion and reconciliation, statements,
+  reports, journal names, bank imports spanning a boundary and adjustments
+  attributed across editions all resolve by posting date or fiscal year, and a
+  sealed voucher keeps its original pin. `chart list --at YYYY-MM-DD` selects
+  the chart for that posting date; a bare `chart list` still works on a
+  single-edition home and otherwise asks for `--at`. `home upgrade` reads both
+  formats without rewriting the selector and reports the base version and
+  schedule separately. No command creates a selection yet.
+
 - **The year-end dry run shows the financial statements before anything is
   sealed.** `close-year start --dry-run` now includes `statements`: the income
   statement and balance sheet as they would be with the input's depreciation,

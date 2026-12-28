@@ -664,3 +664,43 @@ fn store_vat_reference(home: &std::path::Path) {
     )
     .unwrap();
 }
+
+#[test]
+fn mixed_chart_pins_in_one_vat_period_reconcile_each_exact_edition() {
+    const A: &str =
+        "fi-general-2026@dd5d3f339cebfbc670f55cbd0942c775904c58523d9b07ad8eb48b589c79b63b";
+    const B: &str =
+        "fi-general-2026@78e58a8c564b4249568d19ad30af377a25172f3588cb6fe51becd438e5751e7c";
+    let home = tempfile::tempdir().unwrap();
+    {
+        let ledger = Ledger::init(home.path()).unwrap();
+        store_vat_reference(home.path());
+        seal(&ledger, "a-pin", sale(Some("sales-domestic-standard")));
+        assert_eq!(
+            ledger.voucher(1).unwrap().body.chart_version(),
+            A
+        );
+    }
+    std::fs::write(
+        home.path().join("masterdata/reference/chart_version"),
+        serde_json::json!({
+            "schema_version": 2,
+            "base": A,
+            "changes": [{"year": 2026, "start": "2026-01-01", "version": B}]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let ledger = Ledger::open(home.path()).unwrap();
+    seal(&ledger, "b-pin", sale(Some("sales-domestic-standard")));
+    assert_eq!(ledger.voucher(2).unwrap().body.chart_version(), B);
+    close(&ledger);
+
+    let preview = ProcessEngine::open(home.path())
+        .preview_offline_vat(&march(), &PolicySet::default())
+        .unwrap();
+    let r = &preview.vat_reconciliation;
+    assert_eq!(r.status, VatReconciliationStatus::Reconciled);
+    assert_eq!(r.output.derived.amount_str(), "1007.82");
+    assert!(r.untagged_postings.is_empty());
+}

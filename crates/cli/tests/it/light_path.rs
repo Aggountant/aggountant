@@ -264,3 +264,61 @@ fn chart_list_text_output_lists_the_accounts() {
         assert_eq!(row[2], account["kind"]);
     }
 }
+
+#[test]
+fn chart_list_at_selects_by_posting_date_and_bare_list_requires_at_on_a_schedule() {
+    const A: &str =
+        "fi-general-2026@dd5d3f339cebfbc670f55cbd0942c775904c58523d9b07ad8eb48b589c79b63b";
+    const B: &str =
+        "fi-general-2026@78e58a8c564b4249568d19ad30af377a25172f3588cb6fe51becd438e5751e7c";
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    assert_eq!(run(home, &["init"], "").0, 0);
+    let version_path = home.join("masterdata/reference/chart_version");
+    let schedule = serde_json::json!({
+        "schema_version": 2,
+        "base": A,
+        "changes": [{"year": 2027, "start": "2027-01-01", "version": B}]
+    })
+    .to_string();
+    std::fs::write(&version_path, &schedule).unwrap();
+
+    let (code, _stdout, stderr) = run(home, &["chart", "list"], "");
+    assert_eq!(code, 1);
+    let error: Value = serde_json::from_str(stderr.trim()).unwrap();
+    assert_eq!(error["error_code"], "CHART_SELECTION_REQUIRED");
+    assert!(error["message"].as_str().unwrap().contains("--at"));
+
+    let (code, stdout, stderr) = run(
+        home,
+        &["chart", "list", "--at", "2026-06-01"],
+        "",
+    );
+    assert_eq!(code, 0, "{stderr}");
+    let old: Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(old["chart_version"], A);
+    assert_eq!(old["accounts"].as_array().unwrap().len(), 98);
+
+    let (code, stdout, stderr) = run(
+        home,
+        &["chart", "list", "--at", "2027-06-01"],
+        "",
+    );
+    assert_eq!(code, 0, "{stderr}");
+    let new: Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(new["chart_version"], B);
+    assert_eq!(new["accounts"].as_array().unwrap().len(), 117);
+    assert!(new["accounts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|account| account["id"] == "8020"));
+
+    let (code, dry, stderr) = run(home, &["home", "upgrade", "--dry-run"], "");
+    assert_eq!(code, 0, "{stderr}");
+    let dry: Value = serde_json::from_str(&dry).unwrap();
+    assert_eq!(dry["base_chart_version"], A);
+    assert_eq!(dry["chart_schedule"][0]["version"], B);
+    assert!(dry.get("active_chart_version").is_none());
+    assert_eq!(std::fs::read_to_string(&version_path).unwrap(), schedule);
+}
