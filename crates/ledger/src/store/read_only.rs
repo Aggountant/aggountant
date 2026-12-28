@@ -57,7 +57,8 @@ where
     // SHM is only an index. SQLite can rebuild it from the copied WAL.
     let main_file = file_stamp(path)?;
     let mut has_wal = file_stamp(&wal)?.is_some_and(|wal| wal.len != 0);
-    let mut has_journal = file_stamp(&journal)?.is_some();
+    let journal_before = file_stamp(&journal)?;
+    let mut has_journal = journal_before.is_some();
     if main_file.is_none() {
         if has_wal || has_journal {
             return Err(StoreInspectionError::Unreadable.into());
@@ -85,6 +86,14 @@ where
             let wal_copy = side_path(&db, "-wal");
             if copy_file(&wal, &wal_copy)? {
                 unchanged()?;
+                // A WAL may grow while a writer commits, which keeps the
+                // copied prefix a valid earlier snapshot. It may not be reset
+                // or overwritten under the copy: that would mix two WAL
+                // generations with one main database file.
+                if !prefix_matches(&wal, &wal_copy)? {
+                    return Err(StoreInspectionError::Changed.into());
+                }
+                unchanged()?;
                 check_wal_header(&wal_copy)?;
             } else {
                 // The WAL vanished while it was being read. If the main file
@@ -97,6 +106,9 @@ where
             let journal_copy = side_path(&db, "-journal");
             if copy_file(&journal, &journal_copy)? {
                 unchanged()?;
+                if file_stamp(&journal)? != journal_before {
+                    return Err(StoreInspectionError::Changed.into());
+                }
                 if references_super_journal(&journal_copy)
                     .map_err(|_| StoreInspectionError::SnapshotUnavailable)?
                 {
@@ -239,6 +251,46 @@ fn copy_file(source: &Path, dest: &Path) -> Result<bool, StoreInspectionError> {
     }
 }
 
+/// Whether the copied WAL bytes are still a prefix of the current WAL file.
+/// Growth from an appending writer keeps the snapshot valid; a reset or
+/// overwrite replaces the bytes at the same offsets and is refused.
+fn prefix_matches(source: &Path, copy: &Path) -> Result<bool, StoreInspectionError> {
+    let mut source_file = match fs::File::open(source) {
+        Ok(file) => file,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(false),
+        Err(_) => return Err(StoreInspectionError::SnapshotUnavailable),
+    };
+    let source_len = source_file
+        .metadata()
+        .map_err(|_| StoreInspectionError::SnapshotUnavailable)?
+        .len();
+    let copy_len = fs::metadata(copy)
+        .map_err(|_| StoreInspectionError::SnapshotUnavailable)?
+        .len();
+    if source_len < copy_len {
+        return Ok(false);
+    }
+    let mut copy_file =
+        fs::File::open(copy).map_err(|_| StoreInspectionError::SnapshotUnavailable)?;
+    let mut left = copy_len;
+    let mut source_buf = [0_u8; 8192];
+    let mut copy_buf = [0_u8; 8192];
+    while left > 0 {
+        let take = left.min(source_buf.len() as u64) as usize;
+        source_file
+            .read_exact(&mut source_buf[..take])
+            .map_err(|_| StoreInspectionError::Changed)?;
+        copy_file
+            .read_exact(&mut copy_buf[..take])
+            .map_err(|_| StoreInspectionError::SnapshotUnavailable)?;
+        if source_buf[..take] != copy_buf[..take] {
+            return Ok(false);
+        }
+        left -= take as u64;
+    }
+    Ok(true)
+}
+
 fn check_wal_header(path: &Path) -> Result<(), StoreInspectionError> {
     // SQLite can silently ignore an unrecognizable WAL header and read the
     // older main file. Check just the header (SQLite fileformat §4.1–4.2);
@@ -303,4 +355,28 @@ fn immutable_connection(path: &Path) -> Result<Connection, StoreInspectionError>
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI,
     )
     .map_err(|_| StoreInspectionError::Unreadable)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_wal_prefix_survives_growth_but_not_overwrite() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("wal");
+        let copy = dir.path().join("copy");
+        fs::write(&source, b"header-then-frames").unwrap();
+        fs::write(&copy, b"header-then").unwrap();
+        assert!(prefix_matches(&source, &copy).unwrap());
+
+        fs::write(&source, b"header-then-frames-more").unwrap();
+        assert!(prefix_matches(&source, &copy).unwrap());
+
+        fs::write(&source, b"HEADER-then-frames-more").unwrap();
+        assert!(!prefix_matches(&source, &copy).unwrap());
+
+        fs::write(&source, b"head").unwrap();
+        assert!(!prefix_matches(&source, &copy).unwrap());
+    }
 }

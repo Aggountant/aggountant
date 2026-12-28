@@ -14,7 +14,7 @@ use aggountant_ledger::{
 };
 use aggountant_model::Instant;
 use aggountant_process::{ProcessEngine, RunDiagnostics};
-use rusqlite::Connection;
+use rusqlite::{Connection, OpenFlags};
 use serde::Serialize;
 use serde_json::{json, Value};
 
@@ -736,6 +736,38 @@ pub(crate) fn probe_fiscal_schema(
     aggountant_ledger::inspect_fiscal_schema(home)
         .map(|probe| probe.map(FiscalSchemaProbe::from))
         .map_err(DatabaseProblem::from)
+}
+
+/// Read the fiscal schema through a live read-only connection when a
+/// concurrent writer moved the main database file during the private-copy
+/// inspection. Used by the CLI pre-open check so no command skips the schema
+/// and trial-marker guard; the store is never written.
+pub(crate) fn probe_fiscal_schema_live(
+    home: &Path,
+) -> Result<Option<FiscalSchemaProbe>, DatabaseProblem> {
+    let path = fiscal_path(home);
+    if !path.is_file() {
+        return Ok(None);
+    }
+    let conn = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .map_err(|_| DatabaseProblem::Unreadable)?;
+    conn.busy_timeout(std::time::Duration::from_millis(5000))
+        .map_err(|_| DatabaseProblem::Unreadable)?;
+    let version: i32 = conn
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .map_err(|_| DatabaseProblem::Unreadable)?;
+    let table_count: i64 = conn
+        .query_row(
+            "SELECT count(*) FROM sqlite_master \
+             WHERE type = 'table' AND name NOT LIKE 'sqlite_%'",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(|_| DatabaseProblem::Unreadable)?;
+    Ok(Some(FiscalSchemaProbe {
+        version,
+        table_count,
+    }))
 }
 
 /// Name the outbox submissions whose latest attempt has no definite outcome

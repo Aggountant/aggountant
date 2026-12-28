@@ -392,12 +392,14 @@ While the version is 0.x, a minor version bump may contain breaking changes.
 - **Parallel reads no longer fail the pre-open store check.** The non-mutating
   schema inspection compared the database file and its SQLite side files before
   and after, so a reader creating or removing `-wal`/`-shm` beside another
-  reader produced `STORE_INSPECTION_FAILED`. Only a change to the main database
-  file invalidates the snapshot; side files managed by SQLite under its locks
-  may appear, grow, shrink or disappear during a read. The CLI pre-open check
-  falls through to the live open's own version check when a concurrent writer
-  really moves the main file. The refusal of an idle old store still leaves the
-  home byte for byte unchanged. No store migration.
+  reader produced `STORE_INSPECTION_FAILED`. A snapshot is invalidated by a
+  change to the main database file, a reset or overwrite of a WAL generation
+  already being copied, or a changed rollback journal; side files that merely
+  appear, grow or shrink under SQLite's locks no longer fail a reader. When a
+  concurrent writer really moves the main file, the CLI pre-open check reads
+  the schema through a live read-only connection so the schema and trial guards
+  still run. The refusal of an idle old store still leaves the home byte for
+  byte unchanged. No store migration.
 - Primary and secondary workplaces now use official Finnish municipality
   codes: Helsinki and Helsingfors no longer count as different places. If an
   trip needs an older workplace's municipality for comparison and the name

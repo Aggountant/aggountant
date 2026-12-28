@@ -1759,12 +1759,14 @@ pub(crate) fn trial_store_guard(home: &Path, probe: Option<(i32, i64)>) -> Resul
 fn check_initialized_store(home: &Path) -> Result<(), CliError> {
     // The probe is a check, not a lock. If another connection changed the main
     // database while it was read (a concurrent writer checkpointing the WAL),
-    // fall through to the live open's own schema check instead of calling a
-    // busy store unreadable. An idle old store is still refused before any
-    // live connection touches the home.
+    // read the schema from a live read-only connection so every command still
+    // runs the schema and trial-marker guards. An idle old store is still
+    // refused before any live connection touches the home.
     let probe = match crate::doctor::probe_fiscal_schema(home) {
         Ok(probe) => probe,
-        Err(crate::doctor::DatabaseProblem::Changed) => return Ok(()),
+        Err(crate::doctor::DatabaseProblem::Changed) => {
+            crate::doctor::probe_fiscal_schema_live(home).map_err(|problem| problem.cli_error())?
+        }
         Err(problem) => return Err(problem.cli_error()),
     };
     let trial = trial_store_guard(home, probe.as_ref().map(|p| (p.version, p.table_count)))?;

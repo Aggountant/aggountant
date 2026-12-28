@@ -18,16 +18,20 @@ readers may create or remove an empty WAL/SHM, and a writer appends to the WAL
 while committed transactions grow it. Only a checkpoint, rollback recovery or a
 rollback-mode write changes the main database file. Therefore a copy of the
 main database file taken while that file's stamp is unchanged, together with
-whatever valid WAL prefix or journal was observed, is a consistent SQLite
-snapshot; a torn trailing WAL frame is ignored by SQLite's own validation. The
-inspection checks the main database stamp, not the side-file stamps.
+whatever valid WAL prefix was observed, is a consistent SQLite snapshot; a torn
+trailing WAL frame is ignored by SQLite's own validation. The inspection checks
+the main database stamp, and for a WAL that existed when copying, that the
+copied bytes are still a prefix of the current WAL: append-only growth is
+benign, while a reset or overwrite of the WAL generation is refused rather than
+mixing two generations with one main database. A rollback journal keeps its
+stamp check, because it is not append-only.
 
 `doctor` shares this corrected inspection: it keeps the strict refusal when the
 main database really changed during inspection, and no longer calls a busy
-reader a broken store. The pre-open check in the CLI falls through to the live
-open's own version check when the main file did change during inspection, as
-the library preflight already does; an idle old store is still refused before
-any live connection touches the home.
+reader a broken store. When the main file did change during the CLI pre-open
+check (a concurrent writer checkpointing), the schema and trial-marker guards
+read the schema through a live read-only connection instead of being skipped;
+an idle old store is still refused before any live connection touches the home.
 
 ## Verification
 
