@@ -121,6 +121,18 @@ hyväksyntä sen sitoo; näytä se käyttäjälle, älä omaa yhteenvetoasi muis
 4. **Laskelmat** (`ApproveStatements`). Vertaa tuloslaskelmaa ja tasetta tekijän
    tilinpäätökseen ennen kuin pyydät hyväksyntää. Erilainen rivijako tai pyöristys
    ei haittaa, kunhan ero on selitetty; selittämätön ero selvitetään ensin.
+   Uudet laskelmat käyttävät PMA:n (1753/2015, Finlex) liitteitä I ja V.
+   `presentation.parent` kertoo alarivin ryhmän ja `presentation.subtotal`
+   tunnistaa summan: älä laske ryhmäriviä uudelleen mukaan sen alarivien
+   kanssa. Tarkista erityisesti liikevoitto, tulos ennen tilinpäätössiirtoja
+   ja veroja, tilikauden tulos sekä taseen eritelty oma pääoma. `long_term` ja
+   `short_term` ovat osuuksia rivistä, eivät lisättäviä eriä. Lyhennetyn
+   mikroesityksen rivit tunnistaa kentästä `presentation.micro`; hyväksyntä
+   koskee silti ohjelman antamaa koko laskelmaa. Poikkeavan suuntainen saldo
+   (esim. ALV-saaminen velkatilillä tai pankkitilin ylitys) voi olla taseen
+   toisella puolella. Jos ajo antaa `STATEMENTS`-virheen eikä tilille löydy
+   perusteltua riviä, selvitä kirjauksen luonne tekijän kanssa. Älä korjaa
+   lukua muuttamalla laskelmaa tai edellisen vuoden sinetöityä aineistoa.
 
 ## Hylkäys ei peru sinetöityä
 

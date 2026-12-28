@@ -82,6 +82,18 @@ with an accounting firm or a bookkeeper, or by yourself.
    3. the notes (liitetiedot): the depreciation methods and rates
    4. the financial statements: the income statement and the balance sheet
 
+   The year-end run uses the rows in Annexes I and V of the Finnish
+   Government Decree 1753/2015 (PMA, Finlex). Check the operating result,
+   the result before appropriations and taxes, and the profit or loss for
+   the year. Financial items, appropriations, income tax and other direct
+   taxes appear separately. The balance sheet shows the equity items
+   individually and takes the year's result from the income accounts and
+   expenses. It shows a VAT refund as a receivable even if it is on a VAT
+   liability account, and a bank overdraft as a current liability. If the run
+   cannot place a balance reliably, it stops and names the account. Check
+   the classification with the preparer before continuing. The new layout
+   does not change previously sealed statements or the company's chart.
+
    An approval covers exactly the content the agent showed you. The first
    approval seals the depreciation and accrual vouchers into the books
    permanently. Each correction is sealed as a voucher of its own before
