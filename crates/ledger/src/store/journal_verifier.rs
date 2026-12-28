@@ -899,21 +899,23 @@ fn check_foreign_head(
 }
 
 struct GateHistory {
-    period_events: Vec<(i64, String, String)>,
+    period_events: Vec<(i64, String, String, Option<String>)>,
     year_events: Vec<(i64, i32, String)>,
     calendar: FiscalCalendar,
 }
 
 fn load_gate_history(conn: &Connection) -> Result<GateHistory, LedgerError> {
     let period_events = {
-        let mut stmt = conn
-            .prepare("SELECT seq, period_id, to_state FROM period_transition ORDER BY seq ASC")?;
+        let mut stmt = conn.prepare(
+            "SELECT seq, period_id, to_state, owning_run_id FROM period_transition ORDER BY seq ASC",
+        )?;
         let rows = stmt
             .query_map([], |r| {
                 Ok((
                     r.get::<_, i64>(0)?,
                     r.get::<_, String>(1)?,
                     r.get::<_, String>(2)?,
+                    r.get::<_, Option<String>>(3)?,
                 ))
             })?
             .collect::<Result<Vec<_>, _>>()
@@ -970,9 +972,10 @@ fn check_historical_posting_gate(
     id: &str,
     cs: u64,
     body: &VoucherBodyV2,
-    period_states: &BTreeMap<String, (String, bool)>,
+    period_states: &BTreeMap<String, (String, bool, Option<String>)>,
     year_states: &BTreeMap<i32, String>,
     calendar: &FiscalCalendar,
+    closing_authority: Option<&str>,
 ) -> Result<(), LedgerError> {
     let posting = body.posting_date();
     let year = calendar.year_of(posting).map_err(|e| {
@@ -993,19 +996,28 @@ fn check_historical_posting_gate(
         PeriodId::month_containing(posting),
         PeriodId::containing(posting),
     ] {
-        if let Some((state, _)) = period_states.get(&period.to_string()) {
-            if state == "Closing" || state == "Sealed" {
+        if let Some((state, _, owner)) = period_states.get(&period.to_string()) {
+            if state == "Sealed" {
                 return Err(verify_error(format!(
-                    "changeset {cs} voucher {id} posts into {state} period {period}"
+                    "changeset {cs} voucher {id} posts into Sealed period {period}"
                 )));
+            }
+            if state == "Closing" {
+                let owner_ok = closing_authority.is_some()
+                    && owner.as_deref() == closing_authority;
+                if !owner_ok {
+                    return Err(verify_error(format!(
+                        "changeset {cs} voucher {id} posts into Closing period {period} without its owning authority"
+                    )));
+                }
             }
         }
     }
     if let Some(corrected) = body.corrects_vat_period() {
-        let (state, filed) = period_states
+        let (state, filed, _) = period_states
             .get(&corrected.to_string())
             .cloned()
-            .unwrap_or_else(|| ("Open".into(), false));
+            .unwrap_or_else(|| ("Open".into(), false, None));
         if state != "Sealed" || !filed {
             return Err(verify_error(format!(
                 "changeset {cs} voucher {id} corrects VAT period {corrected}, which is \
@@ -1045,7 +1057,7 @@ fn replay_all(
     let mut next_content_seq = 1u64;
     let mut content_head = Hash::zero();
     let mut expected_cs_prev = Hash::zero();
-    let mut period_states: BTreeMap<String, (String, bool)> = BTreeMap::new();
+    let mut period_states: BTreeMap<String, (String, bool, Option<String>)> = BTreeMap::new();
     let mut year_states: BTreeMap<i32, String> = BTreeMap::new();
     let mut period_cursor = 0usize;
     let mut year_cursor = 0usize;
@@ -1085,7 +1097,8 @@ fn replay_all(
                 cs.seq
             )));
         }
-        if expect_str(&header_value, "kind")? != "voucher_change" {
+        let header_kind = expect_str(&header_value, "kind")?;
+        if header_kind != "voucher_change" && header_kind != "period_change" {
             return Err(verify_error(format!(
                 "changeset {} header has wrong kind",
                 cs.seq
@@ -1187,14 +1200,15 @@ fn replay_all(
         while period_cursor < history.period_events.len()
             && history.period_events[period_cursor].0 <= period_prefix_seq
         {
-            let (_, period_id, to_state) = &history.period_events[period_cursor];
+            let (_, period_id, to_state, owner) = &history.period_events[period_cursor];
             let entry = period_states
                 .entry(period_id.clone())
-                .or_insert_with(|| ("Open".into(), false));
+                .or_insert_with(|| ("Open".into(), false, None));
             if entry.0 == "Sealed" && to_state == "Sealed" {
                 entry.1 = true;
             }
             entry.0 = to_state.clone();
+            entry.2 = owner.clone();
             period_cursor += 1;
         }
         let year_prefix_seq = header_value
@@ -1261,6 +1275,15 @@ fn replay_all(
         for op in &cs.ops {
             let payload: Value =
                 serde_json::from_slice(&op.payload).map_err(|e| verify_error(e.to_string()))?;
+            if op.kind == "period.transition" {
+                if op.id.is_some() {
+                    return Err(verify_error(format!(
+                        "changeset {} period.transition has a target voucher id",
+                        cs.seq
+                    )));
+                }
+                continue;
+            }
             let id = op.id.clone().ok_or_else(|| {
                 verify_error(format!(
                     "changeset {} op {} has no target id",
@@ -1374,6 +1397,7 @@ fn replay_all(
                             "create {id} provenance disagrees with the changeset header or keys"
                         )));
                     }
+                    let closing_authority = expect_opt_str(&payload, "closing_authority")?;
                     check_historical_posting_gate(
                         &id,
                         cs.seq,
@@ -1381,6 +1405,7 @@ fn replay_all(
                         &period_states,
                         &year_states,
                         &history.calendar,
+                        closing_authority,
                     )?;
                     let before = payload.get("before").cloned().unwrap_or(Value::Null);
                     if !before.is_null() {
@@ -1542,6 +1567,7 @@ fn replay_all(
                              previous content"
                         )));
                     }
+                    let closing_authority = expect_opt_str(&payload, "closing_authority")?;
                     check_historical_posting_gate(
                         &id,
                         cs.seq,
@@ -1549,6 +1575,7 @@ fn replay_all(
                         &period_states,
                         &year_states,
                         &history.calendar,
+                        closing_authority,
                     )?;
                     check_historical_posting_gate(
                         &id,
@@ -1557,6 +1584,7 @@ fn replay_all(
                         &period_states,
                         &year_states,
                         &history.calendar,
+                        closing_authority,
                     )?;
                     let old_link = replay.links.get(&id).cloned();
                     let logged_before_link =
@@ -1666,6 +1694,7 @@ fn replay_all(
                         &period_states,
                         &year_states,
                         &history.calendar,
+                        None,
                     )?;
                     let old_link = replay.links.get(&id).cloned();
                     if old_link
@@ -1773,6 +1802,7 @@ fn replay_all(
                         &period_states,
                         &year_states,
                         &history.calendar,
+                        None,
                     )?;
                     let old_link = replay.links.get(&id).cloned();
                     if old_link
@@ -1822,6 +1852,68 @@ fn replay_all(
                             content_hash: content.hash,
                         },
                     );
+                    replay.last_op.insert(id.clone(), op.kind.clone());
+                }
+                "number.assigned" => {
+                    let current = replay
+                        .registry
+                        .get(&id)
+                        .ok_or_else(|| {
+                            verify_error(format!(
+                                "changeset {} assigns a number to unknown voucher {id}",
+                                cs.seq
+                            ))
+                        })?
+                        .row
+                        .clone();
+                    if current.final_no.is_some() {
+                        return Err(verify_error(format!(
+                            "changeset {} assigns a second number to {id}",
+                            cs.seq
+                        )));
+                    }
+                    if current.state != "live" {
+                        return Err(verify_error(format!(
+                            "changeset {} assigns a number to {} voucher {id}",
+                            cs.seq, current.state
+                        )));
+                    }
+                    if expect_u64(&payload, "version")? != current.version
+                        || expect_u64(&payload, "content_seq")? != current.content_seq
+                        || parse_hex_hash(expect_str(&payload, "hash")?, "assignment hash")?
+                            != replay
+                                .registry
+                                .get(&id)
+                                .map(|entry| entry.content_hash)
+                                .unwrap_or(Hash::zero())
+                    {
+                        return Err(verify_error(format!(
+                            "changeset {} assignment for {id} disagrees with the registry state",
+                            cs.seq
+                        )));
+                    }
+                    let number = expect_u64(&payload, "number")?;
+                    if number == 0 || number > i64::MAX as u64 {
+                        return Err(verify_error(format!(
+                            "changeset {} assigns out-of-range number {number}",
+                            cs.seq
+                        )));
+                    }
+                    value_matches(
+                        payload.get("before").unwrap_or(&Value::Null),
+                        &current.to_value(),
+                        &format!("assign {id} before state"),
+                    )?;
+                    let mut row = current;
+                    row.final_no = Some(number);
+                    value_matches(
+                        payload.get("after").unwrap_or(&Value::Null),
+                        &row.to_value(),
+                        &format!("assign {id} after state"),
+                    )?;
+                    if let Some(entry) = replay.registry.get_mut(&id) {
+                        entry.row.final_no = Some(number);
+                    }
                     replay.last_op.insert(id.clone(), op.kind.clone());
                 }
                 other => {
@@ -2422,6 +2514,8 @@ pub(crate) fn verify_journal(
     let history = load_gate_history(conn)?;
     let (expected_registry, expected_idempotency, expected_links) =
         replay_all(conn, &changesets, &content_by_seq, &rejections, &history)?;
+
+    crate::store::journal_numbering_verifier::verify_numbering(conn)?;
 
     // Every content row must be claimed by an operation (no orphan content row).
     if replay_all_claimed_count(&changesets, &content_by_seq)? != content_by_seq.len() {

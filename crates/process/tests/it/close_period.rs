@@ -899,3 +899,84 @@ fn a_full_previous_year_gives_balances_with_no_opening_note() {
         .unwrap();
     assert!(preview.content.balance_sheet.opening_note.is_none());
 }
+
+#[test]
+fn journal_close_gate_binds_the_preview_and_assigns_permanent_numbers() {
+    let home = tempfile::tempdir().unwrap();
+    let ledger = aggountant_ledger::Ledger::init_with_gate(
+        home.path(),
+        aggountant_ledger::EditableVouchersGate::Enabled,
+    )
+    .unwrap();
+    let jan = PeriodId::parse("2026-01").unwrap();
+    let created = ledger
+        .create_voucher(&aggountant_ledger::CreateVoucherRequest {
+            change: aggountant_ledger::VoucherChangeMeta {
+                request_id: "create-1".into(),
+                actor: aggountant_ledger::VoucherChangeActor {
+                    kind: "agent".into(),
+                    id: "fictional-agent".into(),
+                },
+                principal: "Esimerkki Oy".into(),
+                reason: "create journal voucher".into(),
+            },
+            draft: {
+                let eur = Currency::new("EUR").unwrap();
+                let posting = |acc: &str, side| Posting {
+                    account: AccountId::new(acc).unwrap(),
+                    amount: Money::parse("12.40", eur.clone()).unwrap(),
+                    side,
+                    vat_code: None,
+                };
+                let d = Date::parse("2026-01-15").unwrap();
+                VoucherDraft::new(
+                    d,
+                    d,
+                    "Esimerkki Oy hosting".into(),
+                    vec![posting("7690", Side::Debit), posting("1910", Side::Credit)],
+                    None,
+                )
+                .unwrap()
+            },
+            natural_keys: vec!["journal:1".into()],
+            producer: "voucher".into(),
+            policy_set: PolicySet::default(),
+            source_fingerprint: None,
+        })
+        .unwrap();
+    let id = created.vouchers[0].id.clone();
+    let engine = ProcessEngine::open_with_gate(
+        home.path(),
+        aggountant_ledger::EditableVouchersGate::Enabled,
+    );
+    let started = engine
+        .start_close_period(&jan, &PolicySet::default())
+        .unwrap();
+    let view = engine
+        .close_period_view(engine.show(&started.run_id).unwrap())
+        .unwrap();
+    let numbering = view
+        .open_gate
+        .as_ref()
+        .unwrap()
+        .content
+        .numbering
+        .as_ref()
+        .expect("journal close content carries a preview");
+    assert_eq!(numbering.old_h, 0);
+    assert_eq!(numbering.members[0].id, id);
+    assert_eq!(
+        numbering.members[0].preview.as_deref(),
+        Some("~2026-01:1")
+    );
+    let done = engine
+        .answer(&started.run_id, "ApproveClose", "approve")
+        .unwrap();
+    assert_eq!(done.status, RunStatus::Completed);
+    let view = ledger
+        .journal_voucher(&aggountant_model::VoucherId::parse(&id).unwrap())
+        .unwrap()
+        .unwrap();
+    assert_eq!(view.final_number, Some(1));
+    assert!(ledger.verify_journal().unwrap().ok);
+}

@@ -53,7 +53,7 @@ impl PeriodState {
 /// A derived, read-only projection of the authoritative `period` row (ADR-6 §6),
 /// for `period show` and for a resuming run to read "where is this period?" with
 /// a single indexed read.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct PeriodView {
     pub period: String,
     pub state: PeriodState,

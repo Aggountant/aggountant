@@ -652,6 +652,7 @@ fn randomized_long_sequence_matches_a_source_document_model() {
         cents: i64,
         live: bool,
         version: u64,
+        final_no: Option<u64>,
     }
     fn amount(cents: i64) -> String {
         format!("{}.{:02}", cents / 100, cents % 100)
@@ -671,7 +672,9 @@ fn randomized_long_sequence_matches_a_source_document_model() {
     let mut next_invoice = 0u64;
     let mut seed = 0x5eed_c0de_u64;
     let mut request_counter = 0u64;
-    for _step in 0..100 {
+    let mut sealed = false;
+    let mut current_auth: Option<aggountant_ledger::ClosingAuthority> = None;
+    for _step in 0..120 {
         let live_indices: Vec<usize> = model
             .iter()
             .enumerate()
@@ -684,19 +687,40 @@ fn randomized_long_sequence_matches_a_source_document_model() {
             .filter(|(_, inv)| !inv.live)
             .map(|(i, _)| i)
             .collect();
-        let mut op = next(&mut seed) % 4;
-        if (op == 1 || op == 2) && live_indices.is_empty() {
-            op = if void_indices.is_empty() || next(&mut seed) % 2 == 0 {
-                0
-            } else {
-                3
-            };
+        let mut op = if sealed {
+            4
+        } else {
+            next(&mut seed) % 5
+        };
+        if op == 1 || op == 2 {
+            if live_indices.is_empty() {
+                op = if void_indices.is_empty() || next(&mut seed) % 2 == 0 {
+                    0
+                } else {
+                    3
+                };
+            }
         }
-        if op == 3 && void_indices.is_empty() {
-            op = if model.len() < 18 { 0 } else { 1 };
+        if op == 3 && (void_indices.is_empty() || sealed) {
+            op = if model.len() < 18 { 0 } else { 4 };
         }
         if op == 0 && model.len() >= 18 {
-            op = if !void_indices.is_empty() { 3 } else { 1 };
+            op = if !void_indices.is_empty() && !sealed { 3 } else { 4 };
+        }
+        if op == 4 && sealed {
+            // Reopen before filing: all assignments stay; later closes only add
+            // numbers for new live unnumbered members.
+            ledger
+                .reopen_period(
+                    &period,
+                    current_auth.as_ref().unwrap(),
+                    aggountant_ledger::PeriodState::Open,
+                    "fuzzer",
+                )
+                .unwrap();
+            sealed = false;
+            assert!(ledger.verify_journal().unwrap().ok, "step {_step} reopen");
+            continue;
         }
         request_counter += 1;
         let request_id = format!("req-{request_counter}");
@@ -722,6 +746,7 @@ fn randomized_long_sequence_matches_a_source_document_model() {
                     cents,
                     live: true,
                     version: 1,
+                    final_no: None,
                 });
             }
             1 => {
@@ -742,6 +767,7 @@ fn randomized_long_sequence_matches_a_source_document_model() {
                     .unwrap();
                 model[index].cents = cents;
                 model[index].version = result.vouchers[0].version;
+                assert_eq!(result.vouchers[0].final_number, model[index].final_no);
             }
             2 => {
                 let pick = (next(&mut seed) as usize) % live_indices.len();
@@ -756,8 +782,9 @@ fn randomized_long_sequence_matches_a_source_document_model() {
                     .unwrap();
                 model[index].live = false;
                 model[index].version = result.vouchers[0].version;
+                assert_eq!(model[index].final_no, result.vouchers[0].final_number);
             }
-            _ => {
+            3 => {
                 let pick = (next(&mut seed) as usize) % void_indices.len();
                 let index = void_indices[pick];
                 let version = model[index].version;
@@ -770,11 +797,74 @@ fn randomized_long_sequence_matches_a_source_document_model() {
                     .unwrap();
                 model[index].live = true;
                 model[index].version = result.vouchers[0].version;
+                assert_eq!(model[index].final_no, result.vouchers[0].final_number);
+            }
+            _ => {
+                // Open: begin a close, then reject it or seal and assign numbers.
+                // The preview must match the source-document model exactly.
+                let auth = ledger
+                    .begin_close(&period, &format!("run-{request_counter}"), "fuzzer")
+                    .unwrap();
+                let h = model.iter().filter_map(|inv| inv.final_no).max().unwrap_or(0);
+                let expected_assignments: Vec<(String, u64)> = model
+                    .iter()
+                    .filter(|inv| inv.live && inv.final_no.is_none())
+                    .enumerate()
+                    .map(|(rank, inv)| (inv.id.as_str().to_string(), h + rank as u64 + 1))
+                    .collect();
+                let preview = ledger.period_close_preview(&period).unwrap();
+                let preview_live: Vec<(String, String)> = preview
+                    .members
+                    .iter()
+                    .filter_map(|m| {
+                        m.preview
+                            .as_ref()
+                            .map(|label| (m.id.clone(), label.clone()))
+                    })
+                    .collect();
+                let expected_preview: Vec<(String, String)> = expected_assignments
+                    .iter()
+                    .map(|(id, number)| (id.clone(), format!("~2026-01:{number}")))
+                    .collect();
+                assert_eq!(preview_live, expected_preview, "step {_step}");
+                if next(&mut seed) % 4 == 0 {
+                    ledger.reject_close(&period, &auth, "fuzzer").unwrap();
+                } else {
+                    let approval = ledger.period_close_approval(&period).unwrap();
+                    let closed = ledger
+                        .seal_period_with_approval(
+                            &period,
+                            &auth,
+                            &approval,
+                            &meta(&format!("{request_id}-close"), "random close"),
+                        )
+                        .unwrap();
+                    assert_eq!(
+                        closed
+                            .assignments
+                            .iter()
+                            .map(|a| (a.id.clone(), a.number))
+                            .collect::<Vec<_>>(),
+                        expected_assignments,
+                        "step {_step}"
+                    );
+                    let mut cursor = 0usize;
+                    for invoice in &mut model {
+                        if invoice.live && invoice.final_no.is_none() {
+                            invoice.final_no = Some(expected_assignments[cursor].1);
+                            cursor += 1;
+                        }
+                    }
+                    assert_eq!(cursor, expected_assignments.len());
+                    sealed = true;
+                    current_auth = Some(auth);
+                }
             }
         }
 
         // The source-document model is the oracle: an invoice nobody cancelled
-        // is in the books exactly once, with its latest amount.
+        // is in the books exactly once, with its latest amount and permanent
+        // number when a close has numbered it.
         assert!(ledger.verify_journal().unwrap().ok, "step {_step}");
         let live = ledger.list_journal_live().unwrap();
         let expected_live: Vec<&Invoice> = model.iter().filter(|inv| inv.live).collect();
@@ -784,6 +874,7 @@ fn randomized_long_sequence_matches_a_source_document_model() {
         for invoice in &model {
             let view = ledger.journal_voucher(&invoice.id).unwrap().unwrap();
             assert_eq!(view.version, invoice.version, "step {_step}");
+            assert_eq!(view.final_number, invoice.final_no, "step {_step}");
             assert_eq!(view.state, if invoice.live { "live" } else { "void" });
             if invoice.live {
                 assert!(live_ids.contains(invoice.id.as_str()), "step {_step}");
@@ -798,6 +889,9 @@ fn randomized_long_sequence_matches_a_source_document_model() {
                     amount(invoice.cents),
                     "step {_step}"
                 );
+                if sealed {
+                    assert!(view.preview.is_none(), "step {_step}");
+                }
             } else {
                 assert!(!live_ids.contains(invoice.id.as_str()), "step {_step}");
             }
@@ -940,16 +1034,19 @@ fn export_and_report_use_stable_journal_ids_not_shifted_ordinals() {
 }
 
 #[test]
-fn unmigrated_legacy_mutations_refuse_on_a_journal_home_without_poisoning_it() {
+fn legacy_seal_and_unmigrated_year_mutations_refuse_on_a_journal_home() {
     let home = tempfile::tempdir().unwrap();
     let ledger = init_journal(home.path());
     create(&ledger, "req-1", "synthetic:1", "100.00");
     let period = PeriodId::parse("2026-01").unwrap();
-    let err = ledger
-        .begin_close(&period, "close-run", "test")
-        .unwrap_err();
-    assert_eq!(err.error_code(), "JOURNAL_NOT_ENABLED");
-    assert!(ledger.verify_journal().unwrap().ok);
+    // Period transitions are open in R3 and each records a changeset boundary.
+    let before = ledger.verify_journal().unwrap().changeset_count;
+    let auth = ledger.begin_close(&period, "close-run", "test").unwrap();
+    assert_eq!(ledger.verify_journal().unwrap().changeset_count, before + 1);
+    let view = ledger.reject_close(&period, &auth, "test").unwrap();
+    assert_eq!(view.state, aggountant_ledger::PeriodState::Open);
+    assert_eq!(ledger.verify_journal().unwrap().changeset_count, before + 2);
+    // The legacy seal path and fiscal-year sealing remain refused.
     let seal_err = ledger
         .seal(
             &draft("Legacy seal on journal", "100.00", "2026-01-15"),
@@ -961,6 +1058,14 @@ fn unmigrated_legacy_mutations_refuse_on_a_journal_home_without_poisoning_it() {
         )
         .unwrap_err();
     assert_eq!(seal_err.error_code(), "JOURNAL_NOT_ENABLED");
+    let year_err = ledger
+        .define_fiscal_year(
+            Date::parse("2026-01-01").unwrap(),
+            Date::parse("2026-12-31").unwrap(),
+            "test",
+        )
+        .unwrap_err();
+    assert_eq!(year_err.error_code(), "JOURNAL_NOT_ENABLED");
     assert_eq!(ledger.rejection_count().unwrap(), 0);
     assert!(ledger.verify_journal().unwrap().ok);
 }

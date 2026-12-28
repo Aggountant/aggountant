@@ -84,7 +84,9 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 
 use aggountant_domain::PolicySet;
-use aggountant_ledger::{Ledger, PeriodState};
+use aggountant_ledger::{
+    EditableVouchersGate, Ledger, PeriodState, VoucherChangeActor, VoucherChangeMeta,
+};
 use aggountant_model::{Instant, PeriodId};
 
 pub use error::ProcessError;
@@ -672,6 +674,9 @@ pub struct ProcessEngine {
     /// The workflow version this engine's code implements. Overridable in tests to
     /// exercise `WORKFLOW_VERSION_MISMATCH` without recompiling.
     workflow_version: String,
+    /// Journal gate for fiscal opens. Defaults to Disabled so every CLI path and
+    /// real v9 home stays on the legacy store until R7/R8.
+    gate: EditableVouchersGate,
 }
 
 impl ProcessEngine {
@@ -679,6 +684,17 @@ impl ProcessEngine {
         ProcessEngine {
             home: home.to_path_buf(),
             workflow_version: current_workflow_version(),
+            gate: EditableVouchersGate::Disabled,
+        }
+    }
+
+    /// Open the engine against the gated editable-voucher journal store. Only
+    /// library callers and tests use this; no CLI command enables the gate.
+    pub fn open_with_gate(home: &Path, gate: EditableVouchersGate) -> Self {
+        ProcessEngine {
+            home: home.to_path_buf(),
+            workflow_version: current_workflow_version(),
+            gate,
         }
     }
 
@@ -688,7 +704,12 @@ impl ProcessEngine {
         ProcessEngine {
             home: home.to_path_buf(),
             workflow_version: workflow_version.into(),
+            gate: EditableVouchersGate::Disabled,
         }
+    }
+
+    fn open_ledger(&self) -> Result<Ledger, ProcessError> {
+        Ok(Ledger::open_with_gate(&self.home, self.gate)?)
     }
 
     fn process_root(&self) -> PathBuf {
@@ -732,7 +753,7 @@ impl ProcessEngine {
     ) -> Result<RunView, ProcessError> {
         // Start from one verified read: a broken chain refuses the close before a
         // run is created, and the content the gate shows comes from that snapshot.
-        let ledger = Ledger::open(&self.home)?;
+        let ledger = self.open_ledger()?;
         let book = ledger.verified_snapshot()?;
         self.refuse_open_obligations(period)?;
         // Build the content the gate will show before anything changes, so a
@@ -793,6 +814,15 @@ impl ProcessEngine {
         // persisted; the seal step re-acquires it from authoritative fiscal state.
         drop(auth);
 
+        // On the journal store the content binds the preview snapshot head, which
+        // changed when the Open→Closing transition appended its changeset. Rebuild
+        // the content from the post-transition state before opening the gate.
+        let content = if ledger.journal_enabled() {
+            let book = ledger.verified_snapshot()?;
+            self.close_period_content_in(&ledger, &book, period)?
+        } else {
+            content
+        };
         self.open_close_gate_with_content(&journal, &ledger, period, &content)?;
 
         let events = journal.read_all()?;
@@ -846,7 +876,7 @@ impl ProcessEngine {
             // content also reads earlier periods' balances and the period's
             // obligations, so it is recomputed and compared. A gate opened by an
             // older version bound only the period lock; it is checked as it was.
-            let ledger = Ledger::open(&self.home)?;
+            let ledger = self.open_ledger()?;
             let book = ledger.verified_snapshot()?;
             if self.snapshot_hash(&ledger, &period, None)? != gate.snapshot_hash {
                 let content = self.close_period_content_in(&ledger, &book, &period)?;
@@ -899,7 +929,7 @@ impl ProcessEngine {
         self.check_version(&f, "close-period")?;
 
         let period = self.period_of(&f)?;
-        let ledger = Ledger::open(&self.home)?;
+        let ledger = self.open_ledger()?;
         let fiscal = ledger.period_view(&period)?;
         let owns = fiscal.owning_run_id.as_deref() == Some(run_id);
 
@@ -1220,7 +1250,7 @@ impl ProcessEngine {
         journal: &journal::Journal,
         period: &PeriodId,
     ) -> Result<(), ProcessError> {
-        let ledger = Ledger::open(&self.home)?;
+        let ledger = self.open_ledger()?;
         let content = self.close_period_content(&ledger, period)?;
         self.open_close_gate_with_content(journal, &ledger, period, &content)
     }
@@ -1247,14 +1277,58 @@ impl ProcessEngine {
         run_id: &str,
         period: &PeriodId,
     ) -> Result<(), ProcessError> {
-        let ledger = Ledger::open(&self.home)?;
+        let ledger = self.open_ledger()?;
         // Re-derive authority from authoritative fiscal state (never from memory).
         let auth = ledger.acquire_authority(period, run_id)?;
         journal.append(EventPayload::EffectExecuting {
             effect_key: EFFECT_SEAL.to_string(),
         })?;
-        match ledger.seal_period(period, &auth, ACTOR) {
-            Ok(_) => {
+        let sealed = if ledger.journal_enabled() {
+            let f = fold(run_id, &journal.read_all()?)?;
+            let gate_hash = f
+                .gate(GATE_APPROVE_CLOSE)
+                .map(|g| g.snapshot_hash.clone())
+                .ok_or_else(|| {
+                    ProcessError::JournalCorrupt(format!(
+                        "approved close run {run_id} has no {GATE_APPROVE_CLOSE} gate"
+                    ))
+                })?;
+            let book = ledger.verified_snapshot()?;
+            let content = self.close_period_content_in(&ledger, &book, period)?;
+            let recomputed = self.snapshot_hash(&ledger, period, Some(&content.content_hash()))?;
+            if recomputed != gate_hash {
+                let error = ProcessError::CloseContentChanged(format!(
+                    "what ApproveClose of run {run_id} showed for period {period} has changed \
+                     (bound {gate_hash}, now {recomputed}); reject this close and start a new one \
+                     so the user approves what the books now say"
+                ));
+                journal.append(EventPayload::EffectRejected {
+                    effect_key: EFFECT_SEAL.to_string(),
+                    error_code: error.error_code().to_string(),
+                })?;
+                return Err(error);
+            }
+            let mut approval = ledger.period_close_approval(period)?;
+            approval.close_inputs_hash = Some(content.content_hash());
+            let meta = VoucherChangeMeta {
+                request_id: format!("process-close-seal:{run_id}"),
+                actor: VoucherChangeActor {
+                    kind: "process".into(),
+                    id: ACTOR.into(),
+                },
+                principal: ACTOR.into(),
+                reason: format!("approve close of period {period}"),
+            };
+            ledger
+                .seal_period_with_approval(period, &auth, &approval, &meta)
+                .map(|_| ())
+        } else {
+            ledger
+                .seal_period(period, &auth, ACTOR)
+                .map(|_| ())
+        };
+        match sealed {
+            Ok(()) => {
                 journal.append(EventPayload::EffectSucceeded {
                     effect_key: EFFECT_SEAL.to_string(),
                     note: format!("period {period} → Sealed"),
@@ -1289,7 +1363,7 @@ impl ProcessEngine {
                 effect_type: "RejectClose".to_string(),
             })?;
         }
-        let ledger = Ledger::open(&self.home)?;
+        let ledger = self.open_ledger()?;
         let fiscal = ledger.period_view(period)?;
         if fiscal.state != PeriodState::Closing || fiscal.owning_run_id.as_deref() != Some(run_id) {
             journal.append(EventPayload::EffectReconciled {

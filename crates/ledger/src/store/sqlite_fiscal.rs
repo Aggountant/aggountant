@@ -1328,328 +1328,32 @@ impl FiscalStore for SqliteFiscalStore {
 
     fn transition_period(&self, req: &TransitionRequest) -> Result<PeriodRow, LedgerError> {
         if self.is_journal() {
-            return Err(journal_legacy_write_refusal("period transition"));
+            return crate::store::voucher_numbering::apply_period_transition_request(self, req);
         }
         let mut guard = self.conn.lock().unwrap();
         // Same BEGIN IMMEDIATE writer lock as the seal — seals and transitions
         // serialize here (ADR-6 §2).
         let tx = guard.transaction_with_behavior(TransactionBehavior::Immediate)?;
-
-        // S6: once the containing fiscal year or a later one is Sealed, no subperiod
-        // may transition (the reopen edge would otherwise let a sealed year diverge
-        // from its bound `statements_hash`, and closing a period of an earlier year
-        // kept in the old system would turn its boundary opening voucher into a kept
-        // year's activity). Checked inside the same writer lock as the year seal, so
-        // there is no window. The VAT-filing self-edge (`Sealed→Sealed`) is exempt —
-        // filing does not change the ledger figures the year seal bound.
-        if !(req.from == PeriodState::Sealed && req.to == PeriodState::Sealed) {
-            let calendar = load_calendar(&tx)?;
-            for year in fiscal_years_of_period(&calendar, &req.period_id)? {
-                if let Some(sealed) = first_sealed_year_in(&tx, year, i32::MAX)? {
-                    let err = LedgerError::PeriodTransitionConflict(format!(
-                        "period {} cannot transition {}→{}: fiscal year {sealed} is Sealed",
-                        req.period_id,
-                        req.from.as_str(),
-                        req.to.as_str()
-                    ));
-                    insert_rejection(
-                        &tx,
-                        &RejectionRecord {
-                            reason_code: err.error_code().to_string(),
-                            request_hash: String::new(),
-                            actor: req.actor.clone(),
-                            target: format!("fiscal:period:{}", req.period_id),
-                            note: err.to_string(),
-                        },
-                    )?;
-                    tx.commit()?;
-                    return Err(err);
-                }
+        match transition_period_in_tx(&tx, req)? {
+            PeriodTransitionOutcome::Applied(applied) => {
+                tx.commit()?;
+                Ok(applied.row)
+            }
+            PeriodTransitionOutcome::Refused { error, target } => {
+                insert_rejection(
+                    &tx,
+                    &RejectionRecord {
+                        reason_code: error.error_code().to_string(),
+                        request_hash: String::new(),
+                        actor: req.actor.clone(),
+                        target,
+                        note: error.to_string(),
+                    },
+                )?;
+                tx.commit()?;
+                Err(error)
             }
         }
-
-        let requested = PeriodId::parse(&req.period_id).map_err(|error| {
-            LedgerError::Store(format!(
-                "invalid requested period_id {:?}: {error}",
-                req.period_id
-            ))
-        })?;
-        // A fiscal year that is not a calendar year closes by month, and a calendar
-        // year cannot mix active months and quarters (below), so a quarter may only
-        // become active in a calendar year that is wholly one calendar fiscal year.
-        // Otherwise a closed and VAT-filed quarter would leave its fiscal year
-        // impossible to seal.
-        if req.to != PeriodState::Open
-            && !requested.is_month()
-            && !quarters_allowed_in(&load_calendar(&tx)?, requested.year())?
-        {
-            let err = LedgerError::PeriodTransitionConflict(format!(
-                "period {} cannot transition {}→{}: calendar year {} is not one calendar fiscal \
-                 year, and a fiscal year that is not a calendar year is closed by month",
-                req.period_id,
-                req.from.as_str(),
-                req.to.as_str(),
-                requested.year()
-            ));
-            insert_rejection(
-                &tx,
-                &RejectionRecord {
-                    reason_code: err.error_code().to_string(),
-                    request_hash: String::new(),
-                    actor: req.actor.clone(),
-                    target: format!("fiscal:period:{}", req.period_id),
-                    note: err.to_string(),
-                },
-            )?;
-            tx.commit()?;
-            return Err(err);
-        }
-
-        let existing = read_period_row_opt(&tx, &req.period_id)?;
-        let cur = existing
-            .clone()
-            .unwrap_or_else(|| implicit_open(&req.period_id));
-
-        // CAS guards: current state must equal `from`; Seal/Reopen additionally
-        // require the presented run to still own the period (fencing re-check);
-        // Reopen requires the VAT return not yet filed (ADR-6 §5).
-        let state_ok = cur.state == req.from;
-        let owner_ok =
-            !req.match_owner || cur.owning_run_id.as_deref() == Some(req.run_id.as_str());
-        let filed_ok = !req.require_unfiled || !cur.vat_filed;
-        // A filing event is either the first return (`set_filed`) or a replacement
-        // of exactly the filings recorded so far; no other `Sealed→Sealed` exists.
-        let self_edge = req.from == PeriodState::Sealed && req.to == PeriodState::Sealed;
-        if self_edge != (req.set_filed || req.replaces_filings.is_some())
-            || (req.set_filed && req.replaces_filings.is_some())
-        {
-            return Err(LedgerError::Store(
-                "a Sealed→Sealed transition is a first VAT filing or a replacement, and \
-                 nothing else is"
-                    .into(),
-            ));
-        }
-        let filed_ok = filed_ok
-            && match req.replaces_filings {
-                None => true,
-                Some(replaces) => {
-                    cur.vat_filed
-                        && replaces >= 1
-                        && filing_events(&tx, &req.period_id)?.len() as u64 == replaces
-                }
-            };
-
-        if !(state_ok && owner_ok && filed_ok) {
-            let err = if state_ok && filed_ok && req.match_owner && !owner_ok {
-                // Right state, but the presented authority does not own the period:
-                // a stale/foreign token (ADR-6 §Biggest risk). Fenced.
-                LedgerError::VoucherNotInRun(format!(
-                    "period {} is owned by {:?}, not run {} — {}→{} refused",
-                    req.period_id,
-                    cur.owning_run_id,
-                    req.run_id,
-                    req.from.as_str(),
-                    req.to.as_str()
-                ))
-            } else {
-                LedgerError::PeriodTransitionConflict(format!(
-                    "period {} is {} (expected {}), filed={}: {}→{} CAS matched no row",
-                    req.period_id,
-                    cur.state.as_str(),
-                    req.from.as_str(),
-                    cur.vat_filed,
-                    req.from.as_str(),
-                    req.to.as_str()
-                ))
-            };
-            // Log the refusal in the rejection namespace INSIDE the same
-            // transaction, COMMIT, and return Refused (ADR-6 §2 failure path).
-            insert_rejection(
-                &tx,
-                &RejectionRecord {
-                    reason_code: err.error_code().to_string(),
-                    request_hash: String::new(),
-                    actor: req.actor.clone(),
-                    target: format!("fiscal:period:{}", req.period_id),
-                    note: err.to_string(),
-                },
-            )?;
-            tx.commit()?;
-            return Err(err);
-        }
-
-        // A calendar year uses one active coverage granularity at a time. Ignore
-        // reopened Open remnants so a deliberate month↔quarter switch is possible,
-        // but reject activating any month alongside any active quarter in that year,
-        // even when they do not overlap (Q1 + October would make year close impossible).
-        // Parsing every stored id here also fails visibly on malformed fiscal state.
-        if req.to != PeriodState::Open {
-            for other in read_all_period_rows(&tx)? {
-                if other.period_id == req.period_id {
-                    continue;
-                }
-                let other_id = PeriodId::parse(&other.period_id).map_err(|error| {
-                    LedgerError::Store(format!(
-                        "invalid period_id {:?} in fiscal store: {error}",
-                        other.period_id
-                    ))
-                })?;
-                let mixed_active = requested.year() == other_id.year()
-                    && requested.is_month() != other_id.is_month()
-                    && (other.state != PeriodState::Open || other.vat_filed);
-                if mixed_active {
-                    let err = LedgerError::PeriodTransitionConflict(format!(
-                        "period {} cannot transition {}→{} while {} is {}: calendar year {} cannot mix active month and quarter coverage",
-                        req.period_id,
-                        req.from.as_str(),
-                        req.to.as_str(),
-                        other.period_id,
-                        other.state.as_str(),
-                        requested.year()
-                    ));
-                    insert_rejection(
-                        &tx,
-                        &RejectionRecord {
-                            reason_code: err.error_code().to_string(),
-                            request_hash: String::new(),
-                            actor: req.actor.clone(),
-                            target: format!("fiscal:period:{}", req.period_id),
-                            note: err.to_string(),
-                        },
-                    )?;
-                    tx.commit()?;
-                    return Err(err);
-                }
-            }
-        }
-
-        // Receipt fields are an all-or-nothing consequence of a complete HTTP 200.
-        if req.receipt_unique_identifier.is_some() != req.receipt_accepted_timestamp.is_some() {
-            return Err(LedgerError::Store(
-                "VAT filing receipt fields must be stored together".into(),
-            ));
-        }
-        if req.manual_channel.is_some() != req.manual_evidence_ref.is_some()
-            || (req.manual_channel.is_none() && req.remote_status_evidence_ref.is_some())
-            || (req.manual_channel.is_some() && req.sent_hash.is_some())
-            || (req.manual_channel.is_some() && req.receipt_unique_identifier.is_some())
-        {
-            return Err(LedgerError::Store(
-                "manual VAT filing requires channel + evidence only, with optional remote-status evidence".into(),
-            ));
-        }
-
-        // Success: append one immutable transition event, advance the row by CAS.
-        let new_seq = cur
-            .head_seq
-            .checked_add(1)
-            .ok_or_else(|| LedgerError::Store("period transition sequence overflow".into()))?;
-        let ts = Instant::now().to_string();
-        let hash = period_transition_hash(
-            &cur.head_hash,
-            &req.period_id,
-            new_seq,
-            req.from.as_str(),
-            req.to.as_str(),
-            Some(req.run_id.as_str()),
-            req.sent_hash.as_deref(),
-            req.receipt_unique_identifier.as_deref(),
-            req.receipt_accepted_timestamp.as_deref(),
-            req.manual_channel.as_deref(),
-            req.manual_evidence_ref.as_deref(),
-            req.remote_status_evidence_ref.as_deref(),
-            &req.actor,
-            &ts,
-        );
-        tx.execute(
-            "INSERT INTO period_transition(period_id, period_seq, prev_hash, from_state,
-                                           to_state, owning_run_id, sent_hash,
-                                           receipt_unique_identifier, receipt_accepted_timestamp,
-                                           manual_channel, manual_evidence_ref,
-                                           remote_status_evidence_ref, actor, ts, hash)
-             VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
-            params![
-                req.period_id,
-                new_seq,
-                cur.head_hash.as_bytes().as_slice(),
-                req.from.as_str(),
-                req.to.as_str(),
-                req.run_id,
-                req.sent_hash,
-                req.receipt_unique_identifier,
-                req.receipt_accepted_timestamp,
-                req.manual_channel,
-                req.manual_evidence_ref,
-                req.remote_status_evidence_ref,
-                req.actor,
-                ts,
-                hash.as_bytes().as_slice(),
-            ],
-        )?;
-
-        let new_row = PeriodRow {
-            period_id: req.period_id.clone(),
-            state: req.to,
-            owning_run_id: Some(req.run_id.clone()),
-            vat_filed: cur.vat_filed || req.set_filed,
-            head_seq: new_seq,
-            head_hash: hash,
-        };
-
-        if existing.is_some() {
-            // A real CAS on the row: pin state=from (+ owner/unfiled guards) so a
-            // logic error surfaces as rowcount 0 rather than a silent overwrite.
-            let new_state_str = req.to.as_str();
-            let from_str = req.from.as_str();
-            let head_hash_blob = new_row.head_hash.as_bytes().to_vec();
-            // The VAT-filing self-edge additionally flips vat_filed 0→1 in the same
-            // CAS, so the flag and its audit event are one atomic write.
-            let set_filed_clause = if req.set_filed { ", vat_filed=1" } else { "" };
-            let mut sql = format!(
-                "UPDATE period SET state=?1, owning_run_id=?2, head_seq=?3, head_hash=?4{set_filed_clause} \
-                 WHERE period_id=?5 AND state=?6",
-            );
-            let mut sql_params: Vec<&dyn ToSql> = vec![
-                &new_state_str,
-                &new_row.owning_run_id,
-                &new_row.head_seq,
-                &head_hash_blob,
-                &req.period_id,
-                &from_str,
-            ];
-            if req.match_owner {
-                sql.push_str(" AND owning_run_id=?7");
-                sql_params.push(&req.run_id);
-            }
-            if req.require_unfiled {
-                sql.push_str(" AND vat_filed=0");
-            }
-            let n = tx.execute(&sql, sql_params.as_slice())?;
-            if n != 1 {
-                return Err(LedgerError::CasConflict(format!(
-                    "period {} row moved under the writer lock during {}→{}",
-                    req.period_id,
-                    req.from.as_str(),
-                    req.to.as_str()
-                )));
-            }
-        } else {
-            // No physical row yet (implicit Open) → this is the first BeginClose.
-            tx.execute(
-                "INSERT INTO period(period_id, state, owning_run_id, vat_filed, head_seq, head_hash)
-                 VALUES(?1, ?2, ?3, 0, ?4, ?5)",
-                params![
-                    req.period_id,
-                    req.to.as_str(),
-                    req.run_id,
-                    new_seq,
-                    new_row.head_hash.as_bytes().as_slice(),
-                ],
-            )?;
-        }
-
-        tx.commit()?;
-        Ok(new_row)
     }
 
     fn period_filings(&self, period_id: &str) -> Result<Vec<StoredPeriodTransition>, LedgerError> {
@@ -2275,7 +1979,7 @@ impl FiscalStore for SqliteFiscalStore {
 }
 
 /// A period's VAT-filing events, oldest first.
-fn filing_events(
+pub(crate) fn filing_events(
     conn: &Connection,
     period_id: &str,
 ) -> Result<Vec<StoredPeriodTransition>, LedgerError> {
@@ -2356,6 +2060,314 @@ fn read_period_transitions(
     Ok(out)
 }
 
+/// Result of one period transition executed inside an open writer transaction.
+pub(crate) struct AppliedPeriodTransition {
+    pub(crate) row: PeriodRow,
+    pub(crate) transition_seq: u64,
+    pub(crate) prev_hash: Hash,
+    pub(crate) hash: Hash,
+    pub(crate) ts: String,
+}
+
+/// Domain outcome of a period transition that does not touch the rejection log.
+/// The caller logs a `Refused` in its own transaction (legacy commits it; the
+/// journal writer rolls back its savepoint and appends a journal rejection).
+pub(crate) enum PeriodTransitionOutcome {
+    Applied(AppliedPeriodTransition),
+    Refused { error: LedgerError, target: String },
+}
+
+fn period_refusal(error: LedgerError, period_id: &str) -> PeriodTransitionOutcome {
+    PeriodTransitionOutcome::Refused {
+        error,
+        target: format!("fiscal:period:{period_id}"),
+    }
+}
+
+/// Validate and apply one period CAS transition inside `tx` without committing
+/// or logging a rejection. Shared by the legacy store method and the journal
+/// writer so both accept and refuse exactly the same period edges.
+pub(crate) fn transition_period_in_tx(
+    tx: &Connection,
+    req: &TransitionRequest,
+) -> Result<PeriodTransitionOutcome, LedgerError> {
+    // S6: once the containing fiscal year or a later one is Sealed, no subperiod
+    // may transition (the reopen edge would otherwise let a sealed year diverge
+    // from its bound `statements_hash`, and closing a period of an earlier year
+    // kept in the old system would turn its boundary opening voucher into a kept
+    // year's activity). Checked inside the same writer lock as the year seal, so
+    // there is no window. The VAT-filing self-edge (`Sealed→Sealed`) is exempt —
+    // filing does not change the ledger figures the year seal bound.
+    if !(req.from == PeriodState::Sealed && req.to == PeriodState::Sealed) {
+        let calendar = load_calendar(tx)?;
+        for year in fiscal_years_of_period(&calendar, &req.period_id)? {
+            if let Some(sealed) = first_sealed_year_in(tx, year, i32::MAX)? {
+                let err = LedgerError::PeriodTransitionConflict(format!(
+                    "period {} cannot transition {}→{}: fiscal year {sealed} is Sealed",
+                    req.period_id,
+                    req.from.as_str(),
+                    req.to.as_str()
+                ));
+                return Ok(period_refusal(err, &req.period_id));
+            }
+        }
+    }
+
+    let requested = PeriodId::parse(&req.period_id).map_err(|error| {
+        LedgerError::Store(format!(
+            "invalid requested period_id {:?}: {error}",
+            req.period_id
+        ))
+    })?;
+    // A fiscal year that is not a calendar year closes by month, and a calendar
+    // year cannot mix active months and quarters (below), so a quarter may only
+    // become active in a calendar year that is wholly one calendar fiscal year.
+    // Otherwise a closed and VAT-filed quarter would leave its fiscal year
+    // impossible to seal.
+    if req.to != PeriodState::Open
+        && !requested.is_month()
+        && !quarters_allowed_in(&load_calendar(tx)?, requested.year())?
+    {
+        let err = LedgerError::PeriodTransitionConflict(format!(
+            "period {} cannot transition {}→{}: calendar year {} is not one calendar fiscal \
+             year, and a fiscal year that is not a calendar year is closed by month",
+            req.period_id,
+            req.from.as_str(),
+            req.to.as_str(),
+            requested.year()
+        ));
+        return Ok(period_refusal(err, &req.period_id));
+    }
+
+    let existing = read_period_row_opt(tx, &req.period_id)?;
+    let cur = existing
+        .clone()
+        .unwrap_or_else(|| implicit_open(&req.period_id));
+
+    // CAS guards: current state must equal `from`; Seal/Reopen additionally
+    // require the presented run to still own the period (fencing re-check);
+    // Reopen requires the VAT return not yet filed (ADR-6 §5).
+    let state_ok = cur.state == req.from;
+    let owner_ok =
+        !req.match_owner || cur.owning_run_id.as_deref() == Some(req.run_id.as_str());
+    let filed_ok = !req.require_unfiled || !cur.vat_filed;
+    // A filing event is either the first return (`set_filed`) or a replacement
+    // of exactly the filings recorded so far; no other `Sealed→Sealed` exists.
+    let self_edge = req.from == PeriodState::Sealed && req.to == PeriodState::Sealed;
+    if self_edge != (req.set_filed || req.replaces_filings.is_some())
+        || (req.set_filed && req.replaces_filings.is_some())
+    {
+        return Err(LedgerError::Store(
+            "a Sealed→Sealed transition is a first VAT filing or a replacement, and \
+             nothing else is"
+                .into(),
+        ));
+    }
+    let filed_ok = filed_ok
+        && match req.replaces_filings {
+            None => true,
+            Some(replaces) => {
+                cur.vat_filed
+                    && replaces >= 1
+                    && filing_events(tx, &req.period_id)?.len() as u64 == replaces
+            }
+        };
+
+    if !(state_ok && owner_ok && filed_ok) {
+        let err = if state_ok && filed_ok && req.match_owner && !owner_ok {
+            // Right state, but the presented authority does not own the period:
+            // a stale/foreign token (ADR-6 §Biggest risk). Fenced.
+            LedgerError::VoucherNotInRun(format!(
+                "period {} is owned by {:?}, not run {} — {}→{} refused",
+                req.period_id,
+                cur.owning_run_id,
+                req.run_id,
+                req.from.as_str(),
+                req.to.as_str()
+            ))
+        } else {
+            LedgerError::PeriodTransitionConflict(format!(
+                "period {} is {} (expected {}), filed={}: {}→{} CAS matched no row",
+                req.period_id,
+                cur.state.as_str(),
+                req.from.as_str(),
+                cur.vat_filed,
+                req.from.as_str(),
+                req.to.as_str()
+            ))
+        };
+        return Ok(period_refusal(err, &req.period_id));
+    }
+
+    // A calendar year uses one active coverage granularity at a time. Ignore
+    // reopened Open remnants so a deliberate month↔quarter switch is possible,
+    // but reject activating any month alongside any active quarter in that year,
+    // even when they do not overlap (Q1 + October would make year close impossible).
+    // Parsing every stored id here also fails visibly on malformed fiscal state.
+    if req.to != PeriodState::Open {
+        for other in read_all_period_rows(tx)? {
+            if other.period_id == req.period_id {
+                continue;
+            }
+            let other_id = PeriodId::parse(&other.period_id).map_err(|error| {
+                LedgerError::Store(format!(
+                    "invalid period_id {:?} in fiscal store: {error}",
+                    other.period_id
+                ))
+            })?;
+            let mixed_active = requested.year() == other_id.year()
+                && requested.is_month() != other_id.is_month()
+                && (other.state != PeriodState::Open || other.vat_filed);
+            if mixed_active {
+                let err = LedgerError::PeriodTransitionConflict(format!(
+                    "period {} cannot transition {}→{} while {} is {}: calendar year {} cannot mix active month and quarter coverage",
+                    req.period_id,
+                    req.from.as_str(),
+                    req.to.as_str(),
+                    other.period_id,
+                    other.state.as_str(),
+                    requested.year()
+                ));
+                return Ok(period_refusal(err, &req.period_id));
+            }
+        }
+    }
+
+    // Receipt fields are an all-or-nothing consequence of a complete HTTP 200.
+    if req.receipt_unique_identifier.is_some() != req.receipt_accepted_timestamp.is_some() {
+        return Err(LedgerError::Store(
+            "VAT filing receipt fields must be stored together".into(),
+        ));
+    }
+    if req.manual_channel.is_some() != req.manual_evidence_ref.is_some()
+        || (req.manual_channel.is_none() && req.remote_status_evidence_ref.is_some())
+        || (req.manual_channel.is_some() && req.sent_hash.is_some())
+        || (req.manual_channel.is_some() && req.receipt_unique_identifier.is_some())
+    {
+        return Err(LedgerError::Store(
+            "manual VAT filing requires channel + evidence only, with optional remote-status evidence".into(),
+        ));
+    }
+
+    // Success: append one immutable transition event, advance the row by CAS.
+    let new_seq = cur
+        .head_seq
+        .checked_add(1)
+        .ok_or_else(|| LedgerError::Store("period transition sequence overflow".into()))?;
+    let ts = Instant::now().to_string();
+    let hash = period_transition_hash(
+        &cur.head_hash,
+        &req.period_id,
+        new_seq,
+        req.from.as_str(),
+        req.to.as_str(),
+        Some(req.run_id.as_str()),
+        req.sent_hash.as_deref(),
+        req.receipt_unique_identifier.as_deref(),
+        req.receipt_accepted_timestamp.as_deref(),
+        req.manual_channel.as_deref(),
+        req.manual_evidence_ref.as_deref(),
+        req.remote_status_evidence_ref.as_deref(),
+        &req.actor,
+        &ts,
+    );
+    tx.execute(
+        "INSERT INTO period_transition(period_id, period_seq, prev_hash, from_state,
+                                       to_state, owning_run_id, sent_hash,
+                                       receipt_unique_identifier, receipt_accepted_timestamp,
+                                       manual_channel, manual_evidence_ref,
+                                       remote_status_evidence_ref, actor, ts, hash)
+         VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+        params![
+            req.period_id,
+            new_seq,
+            cur.head_hash.as_bytes().as_slice(),
+            req.from.as_str(),
+            req.to.as_str(),
+            req.run_id,
+            req.sent_hash,
+            req.receipt_unique_identifier,
+            req.receipt_accepted_timestamp,
+            req.manual_channel,
+            req.manual_evidence_ref,
+            req.remote_status_evidence_ref,
+            req.actor,
+            ts,
+            hash.as_bytes().as_slice(),
+        ],
+    )?;
+    let transition_seq: i64 = tx.query_row("SELECT last_insert_rowid()", [], |r| r.get(0))?;
+
+    let new_row = PeriodRow {
+        period_id: req.period_id.clone(),
+        state: req.to,
+        owning_run_id: Some(req.run_id.clone()),
+        vat_filed: cur.vat_filed || req.set_filed,
+        head_seq: new_seq,
+        head_hash: hash,
+    };
+
+    if existing.is_some() {
+        // A real CAS on the row: pin state=from (+ owner/unfiled guards) so a
+        // logic error surfaces as rowcount 0 rather than a silent overwrite.
+        let new_state_str = req.to.as_str();
+        let from_str = req.from.as_str();
+        let head_hash_blob = new_row.head_hash.as_bytes().to_vec();
+        // The VAT-filing self-edge additionally flips vat_filed 0→1 in the same
+        // CAS, so the flag and its audit event are one atomic write.
+        let set_filed_clause = if req.set_filed { ", vat_filed=1" } else { "" };
+        let mut sql = format!(
+            "UPDATE period SET state=?1, owning_run_id=?2, head_seq=?3, head_hash=?4{set_filed_clause} \
+             WHERE period_id=?5 AND state=?6",
+        );
+        let mut sql_params: Vec<&dyn ToSql> = vec![
+            &new_state_str,
+            &new_row.owning_run_id,
+            &new_row.head_seq,
+            &head_hash_blob,
+            &req.period_id,
+            &from_str,
+        ];
+        if req.match_owner {
+            sql.push_str(" AND owning_run_id=?7");
+            sql_params.push(&req.run_id);
+        }
+        if req.require_unfiled {
+            sql.push_str(" AND vat_filed=0");
+        }
+        let n = tx.execute(&sql, sql_params.as_slice())?;
+        if n != 1 {
+            return Err(LedgerError::CasConflict(format!(
+                "period {} row moved under the writer lock during {}→{}",
+                req.period_id,
+                req.from.as_str(),
+                req.to.as_str()
+            )));
+        }
+    } else {
+        // No physical row yet (implicit Open) → this is the first BeginClose.
+        tx.execute(
+            "INSERT INTO period(period_id, state, owning_run_id, vat_filed, head_seq, head_hash)
+             VALUES(?1, ?2, ?3, 0, ?4, ?5)",
+            params![
+                req.period_id,
+                req.to.as_str(),
+                req.run_id,
+                new_seq,
+                new_row.head_hash.as_bytes().as_slice(),
+            ],
+        )?;
+    }
+
+    Ok(PeriodTransitionOutcome::Applied(AppliedPeriodTransition {
+        row: new_row,
+        transition_seq: transition_seq as u64,
+        prev_hash: cur.head_hash,
+        hash,
+        ts,
+    }))
+}
+
 /// Read the authoritative `period` row, synthesizing the implicit `Open` state
 /// for a period that has never transitioned (ADR-6 §1).
 pub(crate) fn read_period_row(
@@ -2365,7 +2377,7 @@ pub(crate) fn read_period_row(
     Ok(read_period_row_opt(conn, period_id)?.unwrap_or_else(|| implicit_open(period_id)))
 }
 
-fn read_all_period_rows(conn: &Connection) -> Result<Vec<PeriodRow>, LedgerError> {
+pub(crate) fn read_all_period_rows(conn: &Connection) -> Result<Vec<PeriodRow>, LedgerError> {
     let mut stmt = conn.prepare(
         "SELECT period_id, state, owning_run_id, vat_filed, head_seq, head_hash \
          FROM period ORDER BY period_id ASC",
@@ -2525,7 +2537,7 @@ fn read_attribution(
 /// (issue `closeyear-adjustment-attribution`). Drives the seal-guards that keep a
 /// voucher, a period transition or an attribution out of a year at or before a
 /// sealed one (`hi = i32::MAX`).
-fn first_sealed_year_in(conn: &Connection, lo: i32, hi: i32) -> Result<Option<i32>, LedgerError> {
+pub(crate) fn first_sealed_year_in(conn: &Connection, lo: i32, hi: i32) -> Result<Option<i32>, LedgerError> {
     let y: Option<i64> = conn
         .query_row(
             "SELECT year FROM fiscal_year
@@ -2580,7 +2592,7 @@ fn latest_attribution_hash(conn: &Connection) -> Result<Hash, LedgerError> {
 /// fiscal-year-sealed transition guard). `None` if the shape is unexpected.
 /// The labels of every fiscal year a period overlaps (a calendar quarter can straddle
 /// two non-calendar years). Days outside any fiscal year contribute nothing.
-fn fiscal_years_of_period(
+pub(crate) fn fiscal_years_of_period(
     calendar: &FiscalCalendar,
     period_id: &str,
 ) -> Result<Vec<i32>, LedgerError> {
@@ -2602,7 +2614,7 @@ fn fiscal_years_of_period(
 /// Whether calendar year `year` may carry active quarter coverage: every one of its
 /// months lies in one calendar fiscal year. The define path and the period-transition
 /// path both ask this, so neither order of operations can strand a quarter.
-fn quarters_allowed_in(calendar: &FiscalCalendar, year: i32) -> Result<bool, LedgerError> {
+pub(crate) fn quarters_allowed_in(calendar: &FiscalCalendar, year: i32) -> Result<bool, LedgerError> {
     for month in 1..=12 {
         let day = Date::from_ymd(year, month, 1)?;
         if !calendar
@@ -2651,7 +2663,7 @@ fn implicit_open_year(year: i32) -> FiscalYearRow {
     }
 }
 
-fn implicit_open(period_id: &str) -> PeriodRow {
+pub(crate) fn implicit_open(period_id: &str) -> PeriodRow {
     PeriodRow {
         period_id: period_id.to_string(),
         state: PeriodState::Open,

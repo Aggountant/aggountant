@@ -21,7 +21,7 @@ use aggountant_model::{
 };
 
 use crate::error::LedgerError;
-use crate::period::{FiscalYearState, PeriodState};
+use crate::period::{ClosingAuthority, FiscalYearState, PeriodState};
 use crate::store::sqlite_fiscal::{
     hash_from_blob, insert_rejection, load_calendar, posting_gate_refusal, SqliteFiscalStore,
     StoreFlavor,
@@ -50,7 +50,7 @@ pub(crate) fn set_crash_point(point: u8) {
 }
 
 #[cfg(test)]
-fn crash_at(point: u8) -> Result<(), LedgerError> {
+pub(crate) fn crash_at(point: u8) -> Result<(), LedgerError> {
     if CRASH_POINT.with(|cell| cell.get()) == point {
         return Err(LedgerError::Store(format!(
             "simulated crash at writer boundary {point}"
@@ -61,7 +61,7 @@ fn crash_at(point: u8) -> Result<(), LedgerError> {
 
 #[cfg(not(test))]
 #[inline]
-fn crash_at(_point: u8) -> Result<(), LedgerError> {
+pub(crate) fn crash_at(_point: u8) -> Result<(), LedgerError> {
     Ok(())
 }
 
@@ -97,12 +97,12 @@ fn lock_path(path: &Path) -> PathBuf {
 /// checkpoint promotion. SQLite's own write lock covers the transaction, not
 /// the post-commit checkpoint publication, so the sidecar lock is held across
 /// the whole operation and by readers that inspect the checkpoint.
-struct JournalLock {
+pub(crate) struct JournalLock {
     file: File,
 }
 
 impl JournalLock {
-    fn acquire(store_path: &Path) -> Result<Self, LedgerError> {
+    pub(crate) fn acquire(store_path: &Path) -> Result<Self, LedgerError> {
         let path = lock_path(store_path);
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).map_err(|error| {
@@ -457,6 +457,8 @@ pub struct JournalVoucherView {
     pub version: u64,
     pub state: String,
     pub final_number: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub preview: Option<crate::store::voucher_numbering::VoucherNumberPreview>,
     pub content_seq: u64,
     pub content_hash: String,
     pub producer: String,
@@ -733,7 +735,7 @@ pub(crate) fn recover_checkpoint(conn: &Connection, store_path: &Path) -> Result
     Ok(())
 }
 
-fn publish_checkpoint(
+pub(crate) fn publish_checkpoint(
     _conn: &Connection,
     store_path: &Path,
     intended: &Checkpoint,
@@ -744,7 +746,7 @@ fn publish_checkpoint(
     Ok(())
 }
 
-fn promote_checkpoint(store_path: &Path) -> Result<(), LedgerError> {
+pub(crate) fn promote_checkpoint(store_path: &Path) -> Result<(), LedgerError> {
     let cp_path = checkpoint_path(store_path);
     let p = pending_path(store_path);
     let cp = read_secret_checkpoint(&p)?.ok_or_else(|| {
@@ -782,7 +784,7 @@ pub(crate) fn frame_hash(tag: &str, parts: &[&[u8]]) -> Hash {
     Hash::from_bytes(out)
 }
 
-fn canonical_json(value: &Value) -> Result<Vec<u8>, LedgerError> {
+pub(crate) fn canonical_json(value: &Value) -> Result<Vec<u8>, LedgerError> {
     Ok(aggountant_wire::canonical_bytes(value)?)
 }
 
@@ -790,7 +792,7 @@ fn sha256_hex(bytes: &[u8]) -> String {
     hex::encode(Sha256::digest(bytes))
 }
 
-fn op_digest(kind: &str, id: Option<&str>, payload: &[u8]) -> Hash {
+pub(crate) fn op_digest(kind: &str, id: Option<&str>, payload: &[u8]) -> Hash {
     let present = if id.is_some() {
         b"1".as_slice()
     } else {
@@ -807,7 +809,7 @@ fn op_digest(kind: &str, id: Option<&str>, payload: &[u8]) -> Hash {
     )
 }
 
-fn changeset_hash(prev: &Hash, seq: u64, header: &[u8], op_digests: &[Hash]) -> Hash {
+pub(crate) fn changeset_hash(prev: &Hash, seq: u64, header: &[u8], op_digests: &[Hash]) -> Hash {
     let mut parts: Vec<Vec<u8>> = Vec::with_capacity(3 + op_digests.len());
     parts.push(prev.as_bytes().to_vec());
     parts.push(seq.to_be_bytes().to_vec());
@@ -833,6 +835,7 @@ pub(crate) enum JournalInternalChange<'a> {
         policy_set: &'a PolicySet,
         source_fingerprint: Option<&'a str>,
         chart_version: &'a str,
+        closing_authority: Option<&'a ClosingAuthority>,
     },
     Revise {
         change: &'a VoucherChangeMeta,
@@ -841,6 +844,7 @@ pub(crate) enum JournalInternalChange<'a> {
         draft: &'a VoucherDraft,
         policy_set: &'a PolicySet,
         chart_version: &'a str,
+        closing_authority: Option<&'a ClosingAuthority>,
     },
     Void {
         change: &'a VoucherChangeMeta,
@@ -892,6 +896,7 @@ impl JournalInternalChange<'_> {
                 producer,
                 policy_set,
                 source_fingerprint,
+                closing_authority,
                 ..
             } => {
                 let mut value = base("voucher.create");
@@ -900,6 +905,16 @@ impl JournalInternalChange<'_> {
                 obj.insert("producer".into(), json!(producer));
                 obj.insert("policy_set".into(), json!(policy_set.id));
                 obj.insert("source_fingerprint".into(), json!(source_fingerprint));
+                obj.insert(
+                    "closing_authority".into(),
+                    match closing_authority {
+                        Some(authority) => json!({
+                            "run_id": authority.run_id(),
+                            "period": authority.period().to_string(),
+                        }),
+                        None => Value::Null,
+                    },
+                );
                 obj.insert(
                     "draft".into(),
                     serde_json::to_value(draft)
@@ -912,6 +927,7 @@ impl JournalInternalChange<'_> {
                 base_version,
                 draft,
                 policy_set,
+                closing_authority,
                 ..
             } => {
                 let mut value = base("voucher.revise");
@@ -919,6 +935,16 @@ impl JournalInternalChange<'_> {
                 obj.insert("id".into(), json!(id.as_str()));
                 obj.insert("base_version".into(), json!(base_version));
                 obj.insert("policy_set".into(), json!(policy_set.id));
+                obj.insert(
+                    "closing_authority".into(),
+                    match closing_authority {
+                        Some(authority) => json!({
+                            "run_id": authority.run_id(),
+                            "period": authority.period().to_string(),
+                        }),
+                        None => Value::Null,
+                    },
+                );
                 obj.insert(
                     "draft".into(),
                     serde_json::to_value(draft)
@@ -946,7 +972,7 @@ impl JournalInternalChange<'_> {
     }
 }
 
-fn validate_meta(change: &VoucherChangeMeta) -> Result<(), LedgerError> {
+pub(crate) fn validate_meta(change: &VoucherChangeMeta) -> Result<(), LedgerError> {
     if change.request_id.trim().is_empty() || change.request_id.len() > 200 {
         return Err(LedgerError::InvalidChangeRequest(
             "request_id must be non-blank and at most 200 bytes".into(),
@@ -1196,7 +1222,7 @@ fn content_chain_head(conn: &Connection) -> Result<(u64, Hash), LedgerError> {
     Ok((seq as u64, hash_from_blob(&hash)?))
 }
 
-fn changeset_head(conn: &Connection) -> Result<(u64, Hash), LedgerError> {
+pub(crate) fn changeset_head(conn: &Connection) -> Result<(u64, Hash), LedgerError> {
     let raw = conn
         .query_row(
             "SELECT seq, hash FROM changeset ORDER BY seq DESC LIMIT 1",
@@ -1210,7 +1236,7 @@ fn changeset_head(conn: &Connection) -> Result<(u64, Hash), LedgerError> {
     }
 }
 
-fn rejection_head(conn: &Connection) -> Result<(u64, Hash), LedgerError> {
+pub(crate) fn rejection_head(conn: &Connection) -> Result<(u64, Hash), LedgerError> {
     let raw = conn
         .query_row(
             "SELECT seq, hash FROM rejections ORDER BY seq DESC LIMIT 1",
@@ -1224,7 +1250,7 @@ fn rejection_head(conn: &Connection) -> Result<(u64, Hash), LedgerError> {
     }
 }
 
-fn log_head(conn: &Connection, table: &str) -> Result<(u64, Hash), LedgerError> {
+pub(crate) fn log_head(conn: &Connection, table: &str) -> Result<(u64, Hash), LedgerError> {
     let sql = match table {
         "period_transition" => {
             "SELECT COUNT(*), (SELECT hash FROM period_transition ORDER BY seq DESC LIMIT 1) FROM period_transition"
@@ -1401,6 +1427,7 @@ fn reconstruction_view(
             .ok_or_else(|| LedgerError::Store("changeset result has no state".into()))?
             .to_string(),
         final_number: final_no,
+        preview: None,
         content_seq,
         content_hash: content.hash.to_hex(),
         producer: after
@@ -1437,20 +1464,20 @@ fn reconstruction_view(
 // Changeset reader for replay and history
 // ---------------------------------------------------------------------------
 
-struct StoredChangeset {
-    seq: u64,
-    request_id: String,
-    header: Vec<u8>,
-    hash: Hash,
-    ops: Vec<StoredOp>,
+pub(crate) struct StoredChangeset {
+    pub(crate) seq: u64,
+    pub(crate) request_id: String,
+    pub(crate) header: Vec<u8>,
+    pub(crate) hash: Hash,
+    pub(crate) ops: Vec<StoredOp>,
 }
 
-struct StoredOp {
-    id: Option<String>,
-    payload: Vec<u8>,
+pub(crate) struct StoredOp {
+    pub(crate) id: Option<String>,
+    pub(crate) payload: Vec<u8>,
 }
 
-fn read_changeset_by_request_id(
+pub(crate) fn read_changeset_by_request_id(
     conn: &Connection,
     request_id: &str,
 ) -> Result<Option<StoredChangeset>, LedgerError> {
@@ -1494,7 +1521,7 @@ fn read_changeset(conn: &Connection, seq: u64) -> Result<StoredChangeset, Ledger
     })
 }
 
-fn header_request_digest(header: &[u8]) -> Result<String, LedgerError> {
+pub(crate) fn header_request_digest(header: &[u8]) -> Result<String, LedgerError> {
     let value: Value = serde_json::from_slice(header)
         .map_err(|error| LedgerError::Store(format!("changeset header is not JSON: {error}")))?;
     value
@@ -1534,12 +1561,12 @@ fn replay_result_from_changeset(
 // Writer
 // ---------------------------------------------------------------------------
 
-struct Reject {
-    error: LedgerError,
-    target: String,
+pub(crate) struct Reject {
+    pub(crate) error: LedgerError,
+    pub(crate) target: String,
 }
 
-fn record_rejection_in_tx(
+pub(crate) fn record_rejection_in_tx(
     tx: &Connection,
     meta: &VoucherChangeMeta,
     request_hash: &str,
@@ -1557,11 +1584,11 @@ fn record_rejection_in_tx(
     )
 }
 
-fn pending_checkpoint_from_conn(conn: &Connection) -> Result<Checkpoint, LedgerError> {
+pub(crate) fn pending_checkpoint_from_conn(conn: &Connection) -> Result<Checkpoint, LedgerError> {
     db_heads(conn)
 }
 
-fn insert_changeset_row(
+pub(crate) fn insert_changeset_row(
     tx: &Connection,
     seq: u64,
     request_id: &str,
@@ -1583,7 +1610,7 @@ fn insert_changeset_row(
     Ok(())
 }
 
-fn insert_op_row(
+pub(crate) fn insert_op_row(
     tx: &Connection,
     cs: u64,
     idx: u64,
@@ -1598,7 +1625,7 @@ fn insert_op_row(
     Ok(())
 }
 
-fn is_storage_failure(error: &LedgerError) -> bool {
+pub(crate) fn is_storage_failure(error: &LedgerError) -> bool {
     matches!(
         error,
         LedgerError::Store(_)
@@ -1851,7 +1878,11 @@ pub(crate) fn apply_change(
         .and_then(Value::as_str)
         .or(op_id.as_deref())
         .ok_or_else(|| LedgerError::Store("changeset op has no target id".into()))?;
-    let view = reconstruction_view(&guard, view_id, &payload_value["after"], None)?;
+    let mut view = reconstruction_view(&guard, view_id, &payload_value["after"], None)?;
+    crate::store::voucher_numbering::attach_vouchers_previews(
+        &guard,
+        std::slice::from_mut(&mut view),
+    )?;
     Ok(JournalChangeResult {
         changeset_seq: cs_seq,
         changeset_hash: cs_hash.to_hex(),
@@ -1900,6 +1931,7 @@ fn build_and_apply_op(
             policy_set,
             source_fingerprint,
             chart_version,
+            closing_authority,
             ..
         } => {
             validate_token(producer, "producer").map_err(|error| {
@@ -1934,7 +1966,7 @@ fn build_and_apply_op(
             })?;
             let gate = PeriodGate {
                 posting_date: draft.posting_date(),
-                authority: None,
+                authority: *closing_authority,
                 corrects_vat_period: draft.corrects_vat_period(),
             };
             if let Some((refusal, target)) = posting_gate_refusal(tx, &gate).map_err(|error| {
@@ -2133,6 +2165,7 @@ fn build_and_apply_op(
                 "policy_set": policy_set.id,
                 "software_version": crate::SOFTWARE_VERSION,
                 "sent_hash": Value::Null,
+                "closing_authority": closing_authority.map(|authority| authority.run_id()),
                 "before": Value::Null,
                 "after": registry.to_value(),
                 "link_before": Value::Null,
@@ -2146,6 +2179,7 @@ fn build_and_apply_op(
             draft,
             policy_set,
             chart_version,
+            closing_authority,
             ..
         } => {
             validate(draft, chart_version).map_err(|error| {
@@ -2268,7 +2302,7 @@ fn build_and_apply_op(
             }
             let old_gate = PeriodGate {
                 posting_date: old_body.posting_date(),
-                authority: None,
+                authority: *closing_authority,
                 corrects_vat_period: old_body.corrects_vat_period(),
             };
             if let Some((refusal, target)) =
@@ -2292,7 +2326,7 @@ fn build_and_apply_op(
             }
             let new_gate = PeriodGate {
                 posting_date: draft.posting_date(),
-                authority: None,
+                authority: *closing_authority,
                 corrects_vat_period: draft.corrects_vat_period(),
             };
             if let Some((refusal, target)) =
@@ -2509,6 +2543,7 @@ fn build_and_apply_op(
                 "policy_set": policy_set.id,
                 "software_version": crate::SOFTWARE_VERSION,
                 "sent_hash": Value::Null,
+                "closing_authority": closing_authority.map(|authority| authority.run_id()),
                 "before": registry.to_value(),
                 "after": after.to_value(),
                 "link_before": old_link.as_ref().map(LinkRow::to_value).unwrap_or(Value::Null),
@@ -2973,6 +3008,7 @@ fn view_from_rows(
         version: registry.version,
         state: registry.state.clone(),
         final_number: registry.final_no,
+        preview: None,
         content_seq: registry.content_seq,
         content_hash: content.hash.to_hex(),
         producer: registry.producer.clone(),
@@ -3001,7 +3037,12 @@ pub(crate) fn read_voucher_by_id(
         ))
     })?;
     let body = read_v2_body(&content)?;
-    Ok(Some(view_from_rows(&registry, &content, body)?))
+    let mut view = view_from_rows(&registry, &content, body)?;
+    crate::store::voucher_numbering::attach_vouchers_previews(
+        &guard,
+        std::slice::from_mut(&mut view),
+    )?;
+    Ok(Some(view))
 }
 
 /// All vouchers (live and void) in creation order.
@@ -3047,6 +3088,7 @@ pub(crate) fn list_vouchers(
         let body = read_v2_body(&content)?;
         out.push(view_from_rows(&registry, &content, body)?);
     }
+    crate::store::voucher_numbering::attach_vouchers_previews(&guard, &mut out)?;
     Ok(out)
 }
 
@@ -3795,7 +3837,6 @@ mod journal_crash_tests {
 #[cfg(test)]
 mod review_fix_tests {
     use super::*;
-    use crate::store::sqlite_fiscal::period_transition_hash;
     use crate::{
         CreateVoucherRequest, EditableVouchersGate, Ledger, ReviseVoucherRequest,
         VoidVoucherRequest,
@@ -4018,6 +4059,7 @@ mod review_fix_tests {
             policy_set: &policy,
             source_fingerprint: None,
             chart_version: "chart@v1",
+            closing_authority: None,
         };
         let two = JournalInternalChange::Create {
             change: &change,
@@ -4027,70 +4069,40 @@ mod review_fix_tests {
             policy_set: &policy,
             source_fingerprint: None,
             chart_version: "chart@v2",
+            closing_authority: None,
         };
         assert_eq!(one.intent_digest().unwrap(), two.intent_digest().unwrap());
     }
 
-    fn seed_filed_period(home: &Path) {
-        let conn = Connection::open(home.join("fiscal.sqlite")).unwrap();
-        let mut prev = Hash::zero();
-        let transitions = [
-            ("Open", "Closing", None::<&str>),
-            ("Closing", "Sealed", None),
-            ("Sealed", "Sealed", Some("sent-hash")),
-        ];
-        for (i, (from, to, sent)) in transitions.iter().enumerate() {
-            let seq = i as u64 + 1;
-            let hash = period_transition_hash(
-                &prev,
-                "2026-01",
-                seq,
-                from,
-                to,
-                Some("close-run"),
-                *sent,
-                None,
-                None,
-                None,
-                None,
-                None,
-                "test",
-                "2026-01-31T00:00:00Z",
-            );
-            conn.execute(
-                "INSERT INTO period_transition(period_id, period_seq, prev_hash, from_state,
-                    to_state, owning_run_id, sent_hash, receipt_unique_identifier,
-                    receipt_accepted_timestamp, manual_channel, manual_evidence_ref,
-                    remote_status_evidence_ref, actor, ts, hash)
-                 VALUES('2026-01', ?1, ?2, ?3, ?4, 'close-run', ?5, NULL, NULL, NULL, NULL,
-                    NULL, 'test', '2026-01-31T00:00:00Z', ?6)",
-                params![
-                    seq,
-                    prev.as_bytes().as_slice(),
-                    from,
-                    to,
-                    sent,
-                    hash.as_bytes().as_slice()
-                ],
-            )
+    fn seed_filed_period(ledger: &Ledger) {
+        let period = PeriodId::parse("2026-01").unwrap();
+        let auth = ledger.begin_close(&period, "close-run", "test").unwrap();
+        let approval = ledger.period_close_approval(&period).unwrap();
+        let change = VoucherChangeMeta {
+            request_id: "seed-close".into(),
+            actor: VoucherChangeActor {
+                kind: "system".into(),
+                id: "test".into(),
+            },
+            principal: "Esimerkki Oy".into(),
+            reason: "seed filed period".into(),
+        };
+        ledger
+            .seal_period_with_approval(&period, &auth, &approval, &change)
             .unwrap();
-            prev = hash;
-        }
-        conn.execute(
-            "INSERT INTO period(period_id, state, owning_run_id, vat_filed, head_seq, head_hash)
-             VALUES('2026-01', 'Sealed', 'close-run', 1, 3, ?1)",
-            params![prev.as_bytes().as_slice()],
-        )
-        .unwrap();
+        let filing = ledger
+            .acquire_filing_authority(&period, "file-run")
+            .unwrap();
+        ledger
+            .file_vat(&period, &filing, "sent-hash", "test")
+            .unwrap();
     }
 
     #[test]
     fn vat_corrections_are_creation_only_and_period_state_is_verified() {
         let home = tempfile::tempdir().unwrap();
         let ledger = Ledger::init_with_gate(home.path(), EditableVouchersGate::Enabled).unwrap();
-        drop(ledger);
-        seed_filed_period(home.path());
-        let ledger = Ledger::open_with_gate(home.path(), EditableVouchersGate::Enabled).unwrap();
+        seed_filed_period(&ledger);
         assert!(ledger.verify_journal().unwrap().ok);
 
         let period = PeriodId::parse("2026-01").unwrap();

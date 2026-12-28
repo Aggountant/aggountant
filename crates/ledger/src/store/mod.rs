@@ -11,12 +11,14 @@
 pub(crate) mod cipher;
 pub(crate) mod fs_artifact;
 pub(crate) mod git_masterdata;
+pub(crate) mod journal_numbering_verifier;
 pub(crate) mod journal_verifier;
 pub(crate) mod migrations;
 pub(crate) mod read_only;
 pub(crate) mod sqlite_fiscal;
 pub(crate) mod sqlite_pii;
 pub(crate) mod voucher_journal;
+pub(crate) mod voucher_numbering;
 
 use aggountant_domain::workplace::{ClaimantFact, FactChange, NewFact, Place};
 use aggountant_model::{

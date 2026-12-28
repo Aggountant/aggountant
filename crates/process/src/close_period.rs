@@ -20,7 +20,7 @@ use aggountant_domain::{
     compute_statements, kpa_policy, kpa_policy_version, tase_erittelyt, PolicySet,
     StatementProvenance, StatementRow,
 };
-use aggountant_ledger::{BookSnapshot, Ledger, PeriodState};
+use aggountant_ledger::{BookSnapshot, Ledger, PeriodClosePreview, PeriodState};
 use aggountant_model::{Date, PeriodId};
 
 use crate::close_year::map_domain;
@@ -85,6 +85,10 @@ pub struct ClosePeriodContent {
     /// The monthly report with the same figures and their vouchers (months only).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub report_command: Option<String>,
+    /// Conditional permanent-number preview on the gated journal store. Absent
+    /// on legacy homes, so their content and gate hashes stay byte-identical.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub numbering: Option<PeriodClosePreview>,
 }
 
 impl ClosePeriodContent {
@@ -255,6 +259,11 @@ impl ProcessEngine {
         .map_err(map_domain)?;
 
         let numbers = in_period.iter().map(|v| v.number());
+        let numbering = if ledger.journal_enabled() {
+            Some(ledger.period_close_preview(period)?)
+        } else {
+            None
+        };
         let open_obligations = self.obligations().open_for_period(period)?;
         Ok(ClosePeriodContent {
             period: period.to_string(),
@@ -296,6 +305,7 @@ impl ProcessEngine {
             report_command: period.is_month().then(|| {
                 format!("aggountant report statements --period {period} --company \"<company>\"")
             }),
+            numbering,
         })
     }
 
@@ -305,7 +315,7 @@ impl ProcessEngine {
         &self,
         period: &PeriodId,
     ) -> Result<ClosePeriodPreview, ProcessError> {
-        let ledger = Ledger::open(&self.home)?;
+        let ledger = self.open_ledger()?;
         let book = ledger.verified_snapshot()?;
         let view = book.period_view(period);
         let content = self.close_period_content_in(&ledger, &book, period)?;
@@ -387,7 +397,7 @@ impl ProcessEngine {
         let period = PeriodId::parse(&run.period).map_err(|e| {
             ProcessError::JournalCorrupt(format!("bad period {:?}: {e}", run.period))
         })?;
-        let ledger = Ledger::open(&self.home)?;
+        let ledger = self.open_ledger()?;
         let content = self.close_period_content(&ledger, &period)?;
         let content_hash = content.content_hash();
         let bound =

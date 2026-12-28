@@ -78,6 +78,10 @@ pub use store::voucher_journal::{
     JournalVoucherEvent, JournalVoucherView, RestoreVoucherRequest, ReviseVoucherRequest,
     VoidVoucherRequest, VoucherChangeActor, VoucherChangeMeta,
 };
+pub use store::voucher_numbering::{
+    JournalPeriodChangeResult, NumberAssignment, PeriodCloseApproval, PeriodCloseMember,
+    PeriodClosePreview, PeriodClosePreviewMember, VoucherNumberPreview,
+};
 pub use voucher_read::{
     VoucherListQuery, VoucherListView, VoucherProvenanceView, VoucherSummary, VoucherView,
 };
@@ -812,10 +816,29 @@ impl Ledger {
     }
 
     /// Create a voucher through the one journal writer. The ID is generated
-    /// inside the writer lock; no final number is assigned in R2.
+    /// inside the writer lock; no final number is assigned before a period close.
     pub fn create_voucher(
         &self,
         req: &CreateVoucherRequest,
+    ) -> Result<JournalChangeResult, LedgerError> {
+        self.create_voucher_inner(req, None)
+    }
+
+    /// Create a voucher in a `Closing` period on behalf of the close owner that
+    /// holds its `ClosingAuthority`. The authority is recorded in the journal op
+    /// and replayed by the verifier against the historical period owner.
+    pub fn create_voucher_with_authority(
+        &self,
+        req: &CreateVoucherRequest,
+        authority: &ClosingAuthority,
+    ) -> Result<JournalChangeResult, LedgerError> {
+        self.create_voucher_inner(req, Some(authority))
+    }
+
+    fn create_voucher_inner(
+        &self,
+        req: &CreateVoucherRequest,
+        authority: Option<&ClosingAuthority>,
     ) -> Result<JournalChangeResult, LedgerError> {
         self.require_journal()?;
         let chart_version = self.masterdata.chart_version()?;
@@ -836,6 +859,7 @@ impl Ledger {
             policy_set: &req.policy_set,
             source_fingerprint: req.source_fingerprint.as_deref(),
             chart_version: &chart_version,
+            closing_authority: authority,
         };
         store::voucher_journal::apply_change(&self.fiscal, change, &validate)
     }
@@ -844,6 +868,23 @@ impl Ledger {
     pub fn revise_voucher(
         &self,
         req: &ReviseVoucherRequest,
+    ) -> Result<JournalChangeResult, LedgerError> {
+        self.revise_voucher_inner(req, None)
+    }
+
+    /// Revise a live voucher in a `Closing` period on behalf of its owner.
+    pub fn revise_voucher_with_authority(
+        &self,
+        req: &ReviseVoucherRequest,
+        authority: &ClosingAuthority,
+    ) -> Result<JournalChangeResult, LedgerError> {
+        self.revise_voucher_inner(req, Some(authority))
+    }
+
+    fn revise_voucher_inner(
+        &self,
+        req: &ReviseVoucherRequest,
+        authority: Option<&ClosingAuthority>,
     ) -> Result<JournalChangeResult, LedgerError> {
         self.require_journal()?;
         let chart_version = self.masterdata.chart_version()?;
@@ -863,6 +904,7 @@ impl Ledger {
             draft: &req.draft,
             policy_set: &req.policy_set,
             chart_version: &chart_version,
+            closing_authority: authority,
         };
         store::voucher_journal::apply_change(&self.fiscal, change, &validate)
     }
@@ -925,6 +967,47 @@ impl Ledger {
     ) -> Result<Vec<JournalVoucherEvent>, LedgerError> {
         self.require_journal()?;
         store::voucher_journal::voucher_history(&self.fiscal, id)
+    }
+
+    /// Conditional number preview for one posting period on a journal home.
+    pub fn period_close_preview(
+        &self,
+        period: &PeriodId,
+    ) -> Result<PeriodClosePreview, LedgerError> {
+        self.require_journal()?;
+        store::voucher_numbering::period_close_preview(&self.fiscal, period)
+    }
+
+    /// Approval binding for a `Closing → Sealed` close: period predecessor, old
+    /// maximum H and ordered live membership (including numbered members).
+    pub fn period_close_approval(
+        &self,
+        period: &PeriodId,
+    ) -> Result<PeriodCloseApproval, LedgerError> {
+        self.require_journal()?;
+        store::voucher_numbering::period_close_approval(&self.fiscal, period)
+    }
+
+    /// Seal a Closing period on a journal home with the caller's preview-bound
+    /// approval. A stale approval or changed membership refuses without writing a
+    /// transition or any number; an exact request-ID retry returns the recorded
+    /// transition and assignments.
+    pub fn seal_period_with_approval(
+        &self,
+        period: &PeriodId,
+        authority: &ClosingAuthority,
+        approval: &PeriodCloseApproval,
+        change: &VoucherChangeMeta,
+    ) -> Result<JournalPeriodChangeResult, LedgerError> {
+        self.check_authority_period(period, authority)?;
+        self.require_journal()?;
+        store::voucher_numbering::seal_period_with_approval_request(
+            &self.fiscal,
+            period,
+            authority,
+            approval,
+            change,
+        )
     }
 
     /// Independently verify the journal store's content, changesets, replay,

@@ -127,6 +127,10 @@ pub enum LedgerError {
     /// A change to a voucher was refused because a live correction names it.
     #[error("CORRECTION_TARGET_PROTECTED: {0}")]
     CorrectionTargetProtected(String),
+    /// A period close refused because its approval image was stale, its ordered
+    /// membership or previous maximum differed, or numbering would overflow.
+    #[error("NUMBER_ASSIGNMENT_CONFLICT: {0}")]
+    NumberAssignmentConflict(String),
     /// A store is older than this binary and must be migrated explicitly by
     /// `aggountant home migrate` (which backs up and verifies the home first).
     #[error("STORE_MIGRATION_REQUIRED: {0}")]
@@ -185,6 +189,7 @@ impl LedgerError {
             LedgerError::VoucherStateConflict(_) => "VOUCHER_STATE_CONFLICT",
             LedgerError::StaleCorrectionTarget(_) => "STALE_CORRECTION_TARGET",
             LedgerError::CorrectionTargetProtected(_) => "CORRECTION_TARGET_PROTECTED",
+            LedgerError::NumberAssignmentConflict(_) => "NUMBER_ASSIGNMENT_CONFLICT",
             LedgerError::StoreMigrationRequired(_) => "STORE_MIGRATION_REQUIRED",
             LedgerError::BackupFailed(_) => "BACKUP_FAILED",
             LedgerError::BackupUnverified(_) => "BACKUP_UNVERIFIED",
