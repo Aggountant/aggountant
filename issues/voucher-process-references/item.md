@@ -9,6 +9,7 @@ lane: voucher-model
 lane_seq: 90
 collision: [crates/process]
 preparation: ready
+blocked_by: ['@voucher-reversal-conversion']
 ---
 
 # Receipts, payroll and year close refer to vouchers by ID (R5)
