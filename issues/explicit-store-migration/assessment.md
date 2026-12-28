@@ -1,13 +1,15 @@
 # Assessment: explicit store migration
 
-Source: [focused review](review.md). Reviewed snapshots: `b3fcf21..4e5f385`
-and `b3fcf21..464844f` with the exact diff; final fix `be19358`.
+Source: [focused review](review.md). Reviewed snapshots: originally
+`b3fcf21..4e5f385` and `b3fcf21..464844f` with the exact diff; final fix
+`be19358`. After rebase onto `feature/voucher-model` the same commits are
+`d1667aa..7b6b718`, with fixes `98bcacd`, `b8b0729`, `ce972bc`, `17467bb`.
 
 | # | Finding | Conf | Like | Read | Arch | Confidence | Recommendation |
 |---|---|---|---|---|---|---|---|
-| F1 | Library refusal paths could checkpoint WAL or create sidecars on an old home | CONFIRMED | OCCASIONAL | IMPROVES | MODERATE | HIGH | FIX (applied `e362f07`) |
-| F2 | Legacy journal-only unresolved submissions were absent from the dry run | CONFIRMED | OCCASIONAL | IMPROVES | MODERATE | HIGH | FIX (applied `464844f`) |
-| F3 | A pre-created empty fiscal file was refused as needing migration | CONFIRMED | OCCASIONAL | NEUTRAL | MINOR | HIGH | FIX (applied `be19358`) |
+| F1 | Library refusal paths could checkpoint WAL or create sidecars on an old home | CONFIRMED | OCCASIONAL | IMPROVES | MODERATE | HIGH | FIX (applied `98bcacd`) |
+| F2 | Legacy journal-only unresolved submissions were absent from the dry run | CONFIRMED | OCCASIONAL | IMPROVES | MODERATE | HIGH | FIX (applied `b8b0729`) |
+| F3 | A pre-created empty fiscal file was refused as needing migration | CONFIRMED | OCCASIONAL | NEUTRAL | MINOR | HIGH | FIX (applied `ce972bc`) |
 
 F1 affected a real refusal guarantee: after a crash with committed WAL frames,
 a library call could mutate the old home even though it returned
@@ -22,7 +24,7 @@ file while read-only opens keep their refusal, covered by a unit test.
 
 A later local gate run exposed one consequence of F1's fix: a writer changing
 the home during the preflight made ordinary concurrent opens fail with
-`Changed`. `230b6bc` falls through to the live version check on that race while
+`Changed`. `17467bb` falls through to the live version check on that race while
 keeping read-only live checks; the concurrent tests passed repeatedly. This was
 local verification, not a fourth review finding.
 

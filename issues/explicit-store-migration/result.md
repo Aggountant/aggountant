@@ -101,12 +101,13 @@ verification before the version stamp. No new store version is introduced.
   the home change while it reads (another command writing), it falls through to
   the live open's own version check rather than refusing a current store; an
   idle old home is still refused before any live connection. The final gate's
-  concurrent seal tests identified the race; fixed in `230b6bc` and verified by
+  concurrent seal tests identified the race; fixed in `17467bb` and verified by
   repeating those five tests.
-- **Unrelated toolchain lint:** `crates/model/src/newtype.rs` changed one OR
-  pattern to a range to satisfy stable Clippy 1.101's
-  `manual_range_patterns`, which otherwise failed the required Clippy gate on
-  the source branch. It is behavioural no-op.
+- **Unrelated toolchain lint:** stable Clippy 1.101 initially flagged
+  `manual_range_patterns` in `crates/model/src/newtype.rs` on the branch base;
+  the branch carried a one-line fix, and after rebasing onto the updated
+  `feature/voucher-model` source branch that equivalent change was already
+  there, so the final diff carries no model change.
 
 ## Review
 
@@ -115,8 +116,8 @@ prompt, both recovered and logged, plus one same-thread continuation with the
 exact diff) and local adjudication. Findings F1 (library refusal could touch an
 old home's WAL), F2 (legacy run-journal unresolved submissions omitted) and F3
 (pre-created empty fiscal file refused) were confirmed locally and fixed in
-`e362f07`, `464844f`, `be19358`; the final gate then exposed the concurrent
-writer race fixed in `230b6bc`; see [review.md](review.md) and
+`98bcacd`, `b8b0729`, `ce972bc`; the final gate then exposed the concurrent
+writer race fixed in `17467bb`; see [review.md](review.md) and
 [assessment.md](assessment.md). Assessment receipt
 `2026-12-28-llm-review-explicit-store-migration` verified for all three call
 IDs. No independent verifier was called; local snapshot and unit tests settled
@@ -125,7 +126,7 @@ all three findings.
 ## How it was verified
 
 - `scripts/ci-local.sh` passed on Linux with `CARGO_TARGET_DIR` under
-  `history/` (exit 0 after all fixes, including `230b6bc`): fmt, Clippy
+  `history/` (exit 0 after all fixes, including `17467bb`): fmt, Clippy
   `-D warnings`, cargo-deny, stable and Rust 1.89.0 builds and full workspace
   tests, and the user-guide check (bilingual links, site build, practice
   month).
