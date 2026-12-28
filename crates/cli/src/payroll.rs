@@ -1,7 +1,11 @@
 use std::fmt::Write as _;
-use std::path::Path;
+use std::fs::{self, OpenOptions};
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
 
-use aggountant_domain::hourly_pay;
+use aggountant_broker::read_vero_profile;
+use aggountant_broker::tulorekisteri::read_wage_profile;
+use aggountant_domain::{hourly_pay, payslip};
 use aggountant_ledger::{Ledger, LedgerError, VoucherProposalContext};
 use clap::Subcommand;
 use serde_json::{json, Value};
@@ -11,14 +15,21 @@ use crate::{read_stdin_json, CliError};
 #[derive(Debug, Subcommand)]
 pub(crate) enum PayrollCmd {
     /// Calculate a Finnish TyEL employee's hourly or weekly cash wage from JSON on stdin.
+    /// Add --payslip to write the employee's personal payslip HTML under <home>/payslips.
     #[command(after_help = crate::input_help::PAYROLL_COMPUTE)]
-    Compute,
+    Compute {
+        /// Write the employee's payslip for this calculation as a private HTML file under <home>/payslips.
+        #[arg(long)]
+        payslip: bool,
+    },
 }
 
 pub(crate) fn run(cmd: &PayrollCmd, home: &Path) -> Result<Value, CliError> {
     match cmd {
-        PayrollCmd::Compute => {
-            let input = read_stdin_json()?;
+        PayrollCmd::Compute {
+            payslip: write_payslip,
+        } => {
+            let input: hourly_pay::Input = read_stdin_json()?;
             let context = Ledger::voucher_proposal_context(home)?;
             let mut calculation = hourly_pay::compute(
                 &input,
@@ -27,11 +38,244 @@ pub(crate) fn run(cmd: &PayrollCmd, home: &Path) -> Result<Value, CliError> {
                 &context.calendar,
             )?;
             check_proposals(&mut calculation, &context)?;
-            Ok(
-                json!({"schema_version": 1, "chart_version": context.chart_version, "calculation": calculation}),
-            )
+            let payslip_info = if *write_payslip {
+                let home_facts = home_employer_facts(home);
+                let rendered = payslip::render(&calculation, input.payslip.as_ref(), &home_facts)?;
+                let path = write_payslip_file(home, &rendered)?;
+                Some(json!({
+                    "path": path.display().to_string(),
+                    "calculation_id": rendered.calculation_id,
+                }))
+            } else {
+                None
+            };
+            let mut output = json!({
+                "schema_version": 1,
+                "chart_version": context.chart_version,
+                "calculation": calculation,
+            });
+            if let Some(info) = payslip_info {
+                output["payslip"] = info;
+            }
+            Ok(output)
         }
     }
+}
+
+fn home_employer_facts(home: &Path) -> payslip::HomeEmployerFacts {
+    let mut facts = payslip::HomeEmployerFacts::default();
+    if let Ok(profile) = read_wage_profile(home) {
+        facts.business_ids.push(payslip::HomeFact {
+            source: ".aggountant/tulorekisteri.json",
+            value: profile.business_id.as_str().to_string(),
+        });
+        if let Some(report) = profile.employer_report {
+            facts.contacts.push(payslip::HomeFact {
+                source: ".aggountant/tulorekisteri.json employer_report",
+                value: format!(
+                    "{}, {}",
+                    report.contact_name.as_str(),
+                    report.contact_phone.as_str()
+                ),
+            });
+        }
+    }
+    if let Ok(profile) = read_vero_profile(home) {
+        if let Some(id) = profile.business_id {
+            facts.business_ids.push(payslip::HomeFact {
+                source: "vero-filing.json",
+                value: id.as_str().to_string(),
+            });
+        }
+        if let (Some(name), Some(phone)) = (profile.contact_name, profile.contact_phone) {
+            facts.contacts.push(payslip::HomeFact {
+                source: "vero-filing.json",
+                value: format!("{}, {}", name.as_str(), phone.as_str()),
+            });
+        }
+    }
+    facts
+}
+
+fn write_payslip_file(
+    home: &Path,
+    rendered: &payslip::RenderedPayslip,
+) -> Result<PathBuf, CliError> {
+    let dir = home.join("payslips");
+    create_private_dir(&dir)?;
+    ensure_ignored(&dir)?;
+    let target = dir.join(&rendered.file_name);
+    let temporary = write_private_temp(&dir, &rendered.file_name, rendered.html.as_bytes())?;
+    if let Err(error) = fs::rename(&temporary, &target) {
+        let _ = fs::remove_file(&temporary);
+        return Err(CliError::system(
+            "OUTPUT_WRITE_ERROR",
+            format!(
+                "could not move the payslip into place at {}: {error}",
+                target.display()
+            ),
+        ));
+    }
+    sync_dir(&dir)?;
+    Ok(target)
+}
+
+fn create_private_dir(dir: &Path) -> Result<(), CliError> {
+    match fs::metadata(dir) {
+        Ok(meta) if meta.is_dir() => {}
+        Ok(_) => {
+            return Err(CliError::system(
+                "OUTPUT_WRITE_ERROR",
+                format!("{} exists and is not a directory", dir.display()),
+            ))
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            let mut builder = fs::DirBuilder::new();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::DirBuilderExt;
+                builder.mode(0o700);
+            }
+            builder.create(dir).map_err(|error| {
+                CliError::system(
+                    "OUTPUT_WRITE_ERROR",
+                    format!(
+                        "could not create payslip directory {}: {error}",
+                        dir.display()
+                    ),
+                )
+            })?;
+        }
+        Err(error) => {
+            return Err(CliError::system(
+                "OUTPUT_WRITE_ERROR",
+                format!(
+                    "could not read payslip directory {}: {error}",
+                    dir.display()
+                ),
+            ))
+        }
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).map_err(|error| {
+            CliError::system(
+                "OUTPUT_WRITE_ERROR",
+                format!(
+                    "could not make payslip directory private {}: {error}",
+                    dir.display()
+                ),
+            )
+        })?;
+    }
+    Ok(())
+}
+
+/// The directory's own `.gitignore`, created or extended so that its last
+/// rule ignores everything. A home's root `.gitignore` may predate payslips;
+/// operator rules above it are kept.
+fn ensure_ignored(dir: &Path) -> Result<(), CliError> {
+    const IGNORE_RULE: &str = "*";
+    let path = dir.join(".gitignore");
+    let current = match fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(error) => {
+            return Err(CliError::system(
+                "OUTPUT_WRITE_ERROR",
+                format!("could not read {}: {error}", path.display()),
+            ))
+        }
+    };
+    if current.lines().rfind(|line| !line.trim().is_empty()) == Some(IGNORE_RULE) {
+        return Ok(());
+    }
+    let mut file = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+        .map_err(|error| {
+            CliError::system(
+                "OUTPUT_WRITE_ERROR",
+                format!("could not write {}: {error}", path.display()),
+            )
+        })?;
+    let separator = if current.is_empty() || current.ends_with('\n') {
+        ""
+    } else {
+        "\n"
+    };
+    write!(
+        file,
+        "{separator}# aggountant: payslips hold personal data and never go to git.\n{IGNORE_RULE}\n"
+    )
+    .and_then(|()| file.sync_all())
+    .map_err(|error| {
+        CliError::system(
+            "OUTPUT_WRITE_ERROR",
+            format!("could not write {}: {error}", path.display()),
+        )
+    })
+}
+
+fn write_private_temp(dir: &Path, file_name: &str, bytes: &[u8]) -> Result<PathBuf, CliError> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SEQUENCE: AtomicU64 = AtomicU64::new(0);
+    for _ in 0..100 {
+        let n = SEQUENCE.fetch_add(1, Ordering::Relaxed);
+        let temporary = dir.join(format!(".{}.{}.{}.tmp", file_name, std::process::id(), n));
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        match options.open(&temporary) {
+            Ok(mut file) => {
+                if let Err(error) = file.write_all(bytes).and_then(|()| file.sync_all()) {
+                    let _ = fs::remove_file(&temporary);
+                    return Err(CliError::system(
+                        "OUTPUT_WRITE_ERROR",
+                        format!("could not write {}: {error}", temporary.display()),
+                    ));
+                }
+                return Ok(temporary);
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => {
+                return Err(CliError::system(
+                    "OUTPUT_WRITE_ERROR",
+                    format!("could not create {}: {error}", temporary.display()),
+                ))
+            }
+        }
+    }
+    Err(CliError::system(
+        "OUTPUT_WRITE_ERROR",
+        "could not create a temporary payslip file".to_string(),
+    ))
+}
+
+#[cfg(unix)]
+fn sync_dir(dir: &Path) -> Result<(), CliError> {
+    fs::File::open(dir)
+        .and_then(|file| file.sync_all())
+        .map_err(|error| {
+            CliError::system(
+                "OUTPUT_WRITE_ERROR",
+                format!(
+                    "could not sync payslip directory {}: {error}",
+                    dir.display()
+                ),
+            )
+        })
+}
+
+#[cfg(not(unix))]
+fn sync_dir(_dir: &Path) -> Result<(), CliError> {
+    Ok(())
 }
 
 fn check_proposals(
@@ -170,6 +414,14 @@ pub(crate) fn human_line(value: &Value) -> String {
                 let _ = writeln!(out, "Matching accrual {key} is already sealed; only the payment voucher is proposed.");
             }
         }
+    }
+    if let Some(payslip) = value["payslip"].as_object() {
+        let _ = writeln!(
+            out,
+            "Payslip written to {} (calculation {}). Give the HTML file to the employee; the program sent nothing.",
+            payslip["path"].as_str().unwrap_or("?"),
+            payslip["calculation_id"].as_str().unwrap_or("?")
+        );
     }
     out.push_str("Nothing was posted, paid or filed.");
     out

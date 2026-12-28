@@ -72,6 +72,20 @@ While the version is 0.x, a minor version bump may contain breaking changes.
   tax card blank. The terminal check reduces
   accidental exposure in captured output or agent conversations. It does not
   block programs running as you; the register is not encrypted.
+- **Payslip for a computed wage.** `payroll compute --payslip` writes the
+  employee's payslip as one self-contained Finnish HTML file in the Maksu
+  layout, from the same calculation that proposes the vouchers. It explains
+  each deduction in words, splits withholding at the income ceiling, shows the
+  year's totals after the payment, and gives weekly and partial-week lines
+  their own wording. Employer name, address and pension insurer and employee
+  name, number and employment dates come from the input; the Business ID and
+  contact fall back to the home's existing profiles. Missing facts are refused
+  by name; a personal identity code or bank account number is refused and never
+  shown, and holiday compensation is refused rather than approximated. The file
+  goes to `<home>/payslips/<reference>-<calculation id>.html` with owner-only
+  permissions and its own `.gitignore`; the calculation id in the name and
+  footer gives a corrected wage its own payslip. The program sends nothing.
+  Guide: calculate an hourly or weekly wage (fi, en), `tuntipalkka` skill.
 - **A bank import can rule out an account marked by a mistaken import.**
   An account counts as an imported bank account once the import has sealed
   a voucher with its bank leg on it, and that mark never clears, so a

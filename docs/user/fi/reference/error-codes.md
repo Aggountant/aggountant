@@ -135,6 +135,10 @@ Vero.fi-valmiuden esteiden koodit (`VERO_…`) ovat omalla sivullaan:
 | `PAYROLL_ACCOUNT_INVALID` | tili puuttuu, on väärää tyyppiä, on ALV-roolissa tai on yhteinen yhteensopimattomille rooleille | valitse tilit tehtävän mukaan käytössä olevasta tilikartasta ja tarkista tilinumerot ja -nimet |
 | `PAYROLL_FISCAL_YEARS_UNSUPPORTED` | ansainta ulottuu usealle tilikaudelle tai maksu ei osu ansaintatilikauteen tai seuraavaan tilikauteen | selvitä kirjanpitäjän kanssa, miten palkka kirjataan |
 | `PAYROLL_ACCRUAL_ALREADY_SEALED` | samalle tilikaudelle laskettu maksutosite kirjaisi saman palkan sinetöidyllä jaksotuksella jo kirjatut kulut uudelleen | täsmäytä jaksotus kirjanpitäjän kanssa ennen maksun kirjaamista, älä kirjaa kulua kahdesti |
+| `PAYSLIP_CALCULATION_UNSUPPORTED` | laskelmasta puuttuu tieto, jota palkkalaskelma tarvitsee, eikä laskelmaa voi näyttää sellaisenaan | laske palkka uudelleen; jos virhe toistuu, älä toimita laskelmaa vaan ilmoita siitä |
+| `PAYSLIP_FACT_CONFLICT` | kodin profiilit antavat eri Y-tunnuksen palkkalaskelmalle | anna oikea Y-tunnus syötteessä tai korjaa profiilit, jotka ovat ristiriidassa |
+| `PAYSLIP_FACT_MISSING` | palkkalaskelman tarvitsema tieto puuttuu syötteestä eikä sitä löydy kodista | anna viestissä nimetty tieto palkkalaskelman syötteeseen |
+| `PAYSLIP_INPUT_INVALID` | palkkalaskelman teksti, Y-tunnus tai päivämäärä on väärää muotoa tai teksti sisältää henkilötunnuksen tai tilinumeron | korjaa viestissä nimetty kenttä; älä anna henkilötunnusta tai tilinumeroa |
 | `ACCIDENT_RATE_MISSING` | `payroll compute` näyttää palkkasummat, muttei tositteita tai työnantajan kokonaiskulua | varmista vakuuttajalta kattavuus ja maksuprosentti |
 | `PERIOD_CLOSING` | kauden sulku on kesken | jos tosite kuuluu tälle kaudelle, hylkää sulku ja kirjaa se; muuten kirjaa seuraavalle kaudelle ([Sulje kuukausi](../tasks/close-month.md)) |
 | `PERIOD_NOT_ENDED` | kuukautta tai neljännestä yritettiin sulkea viimeisenä päivänä tai ennen sitä; mitään ei muutettu | sulje vasta, kun kausi on päättynyt; viesti nimeää ensimmäisen mahdollisen päivän ([Sulje kuukausi](../tasks/close-month.md)) |

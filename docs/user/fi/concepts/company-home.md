@@ -112,6 +112,7 @@ sisällä.
 | `integration/*.json` | esimerkiksi viimeksi haetun tapahtuman tunniste | kyllä, jos lisätty |
 | `intake/*.json` | kohdistusehdokkaat ja viittaukset liitteisiin | kyllä, jos lisätty |
 | `intake/expense-claims/` | kululaskujen luonnokset; kansio rajaa luonnokset gitistä | **ei** |
+| `payslips/` | työntekijöiden palkkalaskelmat; kansio rajataan gitistä ja vain omistaja voi lukea sen | **ei** |
 | `archive/` | suljettujen tilikausien arkisto | kyllä, jos lisätty |
 
 Osa hakemistoista syntyy vasta, kun niitä tarvitaan.

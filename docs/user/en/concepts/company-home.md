@@ -116,6 +116,7 @@ home.
 | `integration/*.json` | for example, the ID of the last transaction fetched | yes, if added |
 | `intake/*.json` | proposed matches and links to attachments | yes, if added |
 | `intake/expense-claims/` | expense claim drafts; the folder excludes its drafts from git | **no** |
+| `payslips/` | employees' payslips; the folder is excluded from git and readable only by its owner | **no** |
 | `archive/` | closed-year archives | yes, if added |
 
 Some directories are created only when they are needed.

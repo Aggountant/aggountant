@@ -134,6 +134,10 @@ The Vero.fi readiness blocker codes (`VERO_…`) have their own page:
 | `PAYROLL_ACCOUNT_INVALID` | an account is absent, of the wrong kind, has a VAT role or is shared by incompatible payroll roles | choose accounts by role from the active company chart and review the resulting IDs and names |
 | `PAYROLL_FISCAL_YEARS_UNSUPPORTED` | earnings span multiple fiscal years or payment is not in the earnings year or its successor | ask the bookkeeper how to record the wage |
 | `PAYROLL_ACCRUAL_ALREADY_SEALED` | a same-year recalculation would book expenses already recorded by the sealed accrual for this wage | reconcile the accrual with the bookkeeper before recording the payment; do not duplicate the expense |
+| `PAYSLIP_CALCULATION_UNSUPPORTED` | the calculation lacks a field the payslip needs and cannot be shown as it is | recalculate the wage; if the error repeats, do not hand over the calculation and report it |
+| `PAYSLIP_FACT_CONFLICT` | the home's profiles give different Business IDs for the payslip | give the correct Business ID in the input or fix the profiles that disagree |
+| `PAYSLIP_FACT_MISSING` | a fact the payslip needs is missing from the input and is not in the home | give the fact named in the message in the payslip input |
+| `PAYSLIP_INPUT_INVALID` | the payslip text, Business ID or date has the wrong shape, or the text contains a personal identity code or account number | correct the field named in the message; do not give a personal identity code or account number |
 | `ACCIDENT_RATE_MISSING` | `payroll compute` returns wage figures but cannot propose vouchers or total employer cost | confirm coverage and the premium rate with the insurer |
 | `PERIOD_CLOSING` | the period's close is in progress | if the voucher belongs to this period, reject the close and record it; otherwise record it in the next period ([Close the month](../tasks/close-month.md)) |
 | `PERIOD_NOT_ENDED` | a month or quarter was to be closed on its last day or earlier; nothing was changed | close only after the period has ended; the message names the first possible day ([Close the month](../tasks/close-month.md)) |

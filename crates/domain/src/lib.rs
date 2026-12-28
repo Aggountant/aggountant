@@ -25,6 +25,7 @@ pub mod eligibility;
 pub mod expense_claim;
 pub mod hourly_pay;
 pub mod payroll;
+pub mod payslip;
 pub mod statements;
 pub mod travel;
 pub mod vat;
