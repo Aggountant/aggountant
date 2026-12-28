@@ -356,7 +356,7 @@ impl VoucherIdPrefix {
         let mut found: Option<&VoucherId> = None;
         for id in ids {
             if self.matches(id) {
-                if found.is_some() {
+                if found.is_some_and(|previous| previous != id) {
                     return Err(ModelError::AmbiguousVoucherIdPrefix(format!(
                         "prefix {} matches more than one voucher ID; give more digits",
                         self.0
@@ -466,6 +466,9 @@ pub struct VoucherDraft {
     /// multi-line receipt. See [`expansions_to_wire`] for the stored form.
     vat_expansions: Vec<VatExpansion>,
     corrects_vat_period: Option<PeriodId>,
+    /// The exact other voucher version this voucher corrects, when it is a
+    /// structured correction. Separate from `corrects_vat_period`.
+    corrects: Option<VoucherSnapshot>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -485,6 +488,8 @@ struct VoucherDraftWire {
     vat_expansion_lines: Vec<VatExpansion>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     corrects_vat_period: Option<PeriodId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    corrects: Option<VoucherSnapshot>,
 }
 
 /// How a voucher's VAT expansions are stored. One expansion keeps the
@@ -539,6 +544,7 @@ impl VoucherDraft {
             buyer_vat_id: None,
             vat_expansions: Vec::new(),
             corrects_vat_period: None,
+            corrects: None,
         })
     }
 
@@ -568,6 +574,11 @@ impl VoucherDraft {
     pub fn corrects_vat_period(&self) -> Option<&PeriodId> {
         self.corrects_vat_period.as_ref()
     }
+    /// The exact other voucher version this voucher corrects, when linked as a
+    /// structured correction rather than a VAT-period correction.
+    pub fn corrects(&self) -> Option<&VoucherSnapshot> {
+        self.corrects.as_ref()
+    }
 
     /// Mark the voucher as a correction to the VAT return of an earlier, already
     /// filed period: its VAT then belongs to that period's return and not to the
@@ -581,6 +592,19 @@ impl VoucherDraft {
             ));
         }
         self.corrects_vat_period = Some(period);
+        Ok(self)
+    }
+
+    /// Bind this voucher to the exact version of the voucher it corrects.
+    /// Whether that target is live is the Ledger's check under lock; here only
+    /// the snapshot is carried, once.
+    pub fn with_corrects(mut self, corrects: VoucherSnapshot) -> Result<Self, ModelError> {
+        if self.corrects.is_some() {
+            return Err(ModelError::InvalidVoucherBody(
+                "corrects is already set".into(),
+            ));
+        }
+        self.corrects = Some(corrects);
         Ok(self)
     }
 
@@ -643,6 +667,7 @@ impl Serialize for VoucherDraft {
             vat_expansion,
             vat_expansion_lines,
             corrects_vat_period: self.corrects_vat_period.clone(),
+            corrects: self.corrects.clone(),
         }
         .serialize(s)
     }
@@ -674,6 +699,10 @@ impl<'de> Deserialize<'de> for VoucherDraft {
             Some(period) => draft.with_corrects_vat_period(period),
             None => Ok(draft),
         })
+        .and_then(|draft| match w.corrects {
+            Some(corrects) => draft.with_corrects(corrects),
+            None => Ok(draft),
+        })
         .map_err(D::Error::custom)
     }
 }
@@ -696,6 +725,7 @@ pub struct VoucherFields {
     buyer_vat_id: Option<String>,
     vat_expansions: Vec<VatExpansion>,
     corrects_vat_period: Option<PeriodId>,
+    corrects: Option<VoucherSnapshot>,
 }
 
 impl VoucherFields {
@@ -710,6 +740,7 @@ impl VoucherFields {
         buyer_vat_id: Option<String>,
         vat_expansions: Vec<VatExpansion>,
         corrects_vat_period: Option<PeriodId>,
+        corrects: Option<VoucherSnapshot>,
     ) -> Result<Self, ModelError> {
         if description.trim().is_empty() {
             return Err(ModelError::EmptyDescription(
@@ -739,6 +770,7 @@ impl VoucherFields {
             buyer_vat_id,
             vat_expansions,
             corrects_vat_period,
+            corrects,
         })
     }
 
@@ -754,6 +786,7 @@ impl VoucherFields {
             draft.buyer_vat_id.clone(),
             draft.vat_expansions.clone(),
             draft.corrects_vat_period.clone(),
+            draft.corrects.clone(),
         )
     }
 
@@ -786,6 +819,11 @@ impl VoucherFields {
     pub fn corrects_vat_period(&self) -> Option<&PeriodId> {
         self.corrects_vat_period.as_ref()
     }
+    /// The exact other voucher version this voucher corrects, when linked as a
+    /// structured correction.
+    pub fn corrects(&self) -> Option<&VoucherSnapshot> {
+        self.corrects.as_ref()
+    }
 
     /// Whether the voucher's VAT belongs to the return of `period`: the period it
     /// is posted in, unless it was sealed as a correction to an earlier period's
@@ -816,6 +854,7 @@ impl VoucherFields {
             buyer_vat_id: self.buyer_vat_id.clone(),
             vat_expansions: self.vat_expansions.clone(),
             corrects_vat_period: self.corrects_vat_period.clone(),
+            corrects: self.corrects.clone(),
         }
     }
 }
@@ -905,6 +944,7 @@ impl VoucherBody {
             buyer_vat_id,
             vat_expansions,
             corrects_vat_period,
+            None,
         )?;
         Ok(VoucherBody {
             wire_version,
@@ -921,6 +961,11 @@ impl VoucherBody {
         number: u64,
         chart_version: String,
     ) -> Result<Self, ModelError> {
+        if draft.corrects().is_some() {
+            return Err(ModelError::InvalidVoucherBody(
+                "the legacy numbered body cannot carry a structured correction target".into(),
+            ));
+        }
         VoucherBody::new(
             WIRE_VERSION,
             SCHEMA_VERSION_VOUCHER,
@@ -985,6 +1030,10 @@ impl VoucherBody {
     /// The filed VAT period this voucher corrects, when it is such a correction.
     pub fn corrects_vat_period(&self) -> Option<&PeriodId> {
         self.fields.corrects_vat_period()
+    }
+    /// Structured correction targets are carried only by the numberless body.
+    pub fn corrects(&self) -> Option<&VoucherSnapshot> {
+        self.fields.corrects()
     }
 
     /// Whether the voucher's VAT belongs to the return of `period`: the period it
@@ -1095,6 +1144,8 @@ struct VoucherBodyV2Wire {
     vat_expansion_lines: Vec<VatExpansion>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     corrects_vat_period: Option<PeriodId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    corrects: Option<VoucherSnapshot>,
 }
 
 impl VoucherBodyV2 {
@@ -1112,6 +1163,7 @@ impl VoucherBodyV2 {
         buyer_vat_id: Option<String>,
         vat_expansions: Vec<VatExpansion>,
         corrects_vat_period: Option<PeriodId>,
+        corrects: Option<VoucherSnapshot>,
     ) -> Result<Self, ModelError> {
         if wire_version != WIRE_VERSION {
             return Err(ModelError::InvalidVoucherBody(format!(
@@ -1133,7 +1185,13 @@ impl VoucherBodyV2 {
             buyer_vat_id,
             vat_expansions,
             corrects_vat_period,
+            corrects,
         )?;
+        if fields.corrects().is_some_and(|target| target.id() == &id) {
+            return Err(ModelError::InvalidVoucherBody(
+                "a voucher cannot correct itself".into(),
+            ));
+        }
         Ok(VoucherBodyV2 {
             wire_version,
             schema_version,
@@ -1162,6 +1220,7 @@ impl VoucherBodyV2 {
             draft.buyer_vat_id.clone(),
             draft.vat_expansions.clone(),
             draft.corrects_vat_period.clone(),
+            draft.corrects.clone(),
         )
     }
 
@@ -1212,6 +1271,9 @@ impl VoucherBodyV2 {
     pub fn corrects_vat_period(&self) -> Option<&PeriodId> {
         self.fields.corrects_vat_period()
     }
+    pub fn corrects(&self) -> Option<&VoucherSnapshot> {
+        self.fields.corrects()
+    }
     pub fn in_vat_period(&self, period: &PeriodId) -> bool {
         self.fields.in_vat_period(period)
     }
@@ -1238,6 +1300,7 @@ impl Serialize for VoucherBodyV2 {
             vat_expansion,
             vat_expansion_lines,
             corrects_vat_period: self.fields.corrects_vat_period.clone(),
+            corrects: self.fields.corrects.clone(),
         }
         .serialize(s)
     }
@@ -1266,6 +1329,7 @@ impl<'de> Deserialize<'de> for VoucherBodyV2 {
             expansions_from_wire(w.vat_expansion, w.vat_expansion_lines)
                 .map_err(D::Error::custom)?,
             w.corrects_vat_period,
+            w.corrects,
         )
         .map_err(D::Error::custom)
     }

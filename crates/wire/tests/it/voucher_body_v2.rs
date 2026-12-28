@@ -246,6 +246,15 @@ fn v2_codec_shares_all_accounting_fields_including_vat_and_correction() {
     .with_vat_expansion(expansion)
     .unwrap()
     .with_corrects_vat_period(PeriodId::new_month(2026, 1).unwrap())
+    .unwrap()
+    .with_corrects(
+        VoucherSnapshot::new(
+            VoucherId::legacy(3).unwrap(),
+            2,
+            Hash::from_bytes([0x44; 32]),
+        )
+        .unwrap(),
+    )
     .unwrap();
     let id = VoucherId::legacy(12).unwrap();
     let body = VoucherBodyV2::from_draft(&draft, id.clone(), "chart@v1".into()).unwrap();
@@ -260,6 +269,39 @@ fn v2_codec_shares_all_accounting_fields_including_vat_and_correction() {
         decoded.corrects_vat_period().unwrap().to_string(),
         "2026-01"
     );
+    assert_eq!(
+        decoded.corrects().unwrap().id(),
+        &VoucherId::legacy(3).unwrap()
+    );
+    assert_eq!(decoded.corrects().unwrap().version(), 2);
     assert_eq!(decoded.chart_version(), "chart@v1");
     assert_eq!(decoded.draft(), draft);
+
+    let changed_draft = VoucherDraft::new(
+        draft.document_date(),
+        draft.posting_date(),
+        draft.description().to_owned(),
+        draft.postings().to_vec(),
+        draft.attachment_ref(),
+    )
+    .unwrap()
+    .with_buyer_vat_id(draft.buyer_vat_id().unwrap().to_owned())
+    .unwrap()
+    .with_vat_expansion(draft.vat_expansions()[0].clone())
+    .unwrap()
+    .with_corrects_vat_period(draft.corrects_vat_period().unwrap().clone())
+    .unwrap()
+    .with_corrects(
+        VoucherSnapshot::new(
+            VoucherId::legacy(4).unwrap(),
+            2,
+            Hash::from_bytes([0x44; 32]),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let changed = VoucherBodyV2::from_draft(&changed_draft, id, "chart@v1".into()).unwrap();
+    let (changed_bytes, changed_hash) = seal_voucher_body_v2(&Hash::zero(), &changed).unwrap();
+    assert_ne!(changed_bytes, bytes);
+    assert_ne!(changed_hash, hash);
 }

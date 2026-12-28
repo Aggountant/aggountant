@@ -194,7 +194,7 @@ fn prefix_lookup_needs_eight_digits_and_refuses_ambiguity() {
     let second = VoucherId::parse("v-abcdef12b00000000000000000000002").unwrap();
     let other = VoucherId::parse("v-12345678000000000000000000000000").unwrap();
     let legacy = VoucherId::legacy(1).unwrap();
-    let history = vec![first.clone(), second.clone(), other.clone(), legacy];
+    let history = vec![first.clone(), second.clone(), other.clone(), legacy.clone()];
 
     let ambiguous = VoucherIdPrefix::parse("v-abcdef12").unwrap();
     let err = ambiguous.resolve(history.iter()).unwrap_err();
@@ -214,6 +214,24 @@ fn prefix_lookup_needs_eight_digits_and_refuses_ambiguity() {
 
     let full = VoucherIdPrefix::parse(second.as_str()).unwrap();
     assert_eq!(full.resolve(history.iter()).unwrap(), second);
+
+    let repeated = vec![first.clone(), first.clone(), legacy.clone()];
+    assert_eq!(
+        VoucherIdPrefix::parse("v-abcdef12a")
+            .unwrap()
+            .resolve(repeated.iter())
+            .unwrap(),
+        first,
+        "the same ID repeated in history is not an ambiguous match"
+    );
+    let repeated_with_distinct = vec![first.clone(), first.clone(), second.clone()];
+    assert_eq!(
+        ambiguous
+            .resolve(repeated_with_distinct.iter())
+            .unwrap_err()
+            .error_code(),
+        "AMBIGUOUS_VOUCHER_ID_PREFIX"
+    );
 }
 
 #[test]
@@ -276,4 +294,42 @@ fn both_bodies_share_the_same_validated_accounting_fields() {
     assert_eq!(fields, *body_v2.fields());
     assert_eq!(fields.own_vat_period(), body_v2.own_vat_period());
     assert!(fields.in_vat_period(&PeriodId::new(2026, 1).unwrap()));
+}
+
+#[test]
+fn structured_correction_target_is_part_of_the_numberless_body_only() {
+    let target_id = VoucherId::legacy(3).unwrap();
+    let target = VoucherSnapshot::new(target_id.clone(), 2, Hash::from_bytes([0x44; 32])).unwrap();
+    let correction_draft = draft().with_corrects(target.clone()).unwrap();
+    assert_eq!(correction_draft.corrects(), Some(&target));
+    assert_eq!(
+        correction_draft
+            .clone()
+            .with_corrects(target.clone())
+            .unwrap_err()
+            .error_code(),
+        "INVALID_VOUCHER_BODY"
+    );
+
+    let err = VoucherBody::from_draft(&correction_draft, 9, "chart@v1".into()).unwrap_err();
+    assert_eq!(err.error_code(), "INVALID_VOUCHER_BODY");
+    assert!(err.to_string().contains("structured correction"));
+
+    let id = VoucherId::generate().unwrap();
+    let body = VoucherBodyV2::from_draft(&correction_draft, id, "chart@v1".into()).unwrap();
+    assert_eq!(body.corrects(), Some(&target));
+    assert_eq!(body.fields().corrects(), Some(&target));
+    let bytes = serde_json::to_vec(&body).unwrap();
+    assert_eq!(
+        serde_json::from_slice::<VoucherBodyV2>(&bytes).unwrap(),
+        body
+    );
+
+    let self_correction =
+        VoucherSnapshot::new(body.id().clone(), 1, Hash::from_bytes([0x55; 32])).unwrap();
+    let self_draft = draft().with_corrects(self_correction).unwrap();
+    let err =
+        VoucherBodyV2::from_draft(&self_draft, body.id().clone(), "chart@v1".into()).unwrap_err();
+    assert_eq!(err.error_code(), "INVALID_VOUCHER_BODY");
+    assert!(err.to_string().contains("cannot correct itself"));
 }
