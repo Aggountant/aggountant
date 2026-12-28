@@ -578,7 +578,14 @@ impl FiscalInspection {
     }
 
     pub fn verify(&self) -> Result<VerifyReport, LedgerError> {
-        Ledger::verify_snapshot(self.0.verification_snapshot()?)
+        Ledger::verify_snapshot(&self.0.verification_snapshot()?)
+    }
+
+    /// Check the home's chart selection against its fiscal years and sealed
+    /// vouchers, as opening the home does.
+    pub fn verify_chart_selection(&self, home: &Path) -> Result<(), LedgerError> {
+        let masterdata = GitMasterDataRefStore::open(&home.join("masterdata"))?;
+        Ledger::validate_selection(&masterdata, &self.0.verification_snapshot()?)
     }
 
     pub fn vat_filing_count(&self, period: &PeriodId) -> Result<usize, LedgerError> {
@@ -698,9 +705,9 @@ impl Ledger {
             pii,
         };
         let snapshot = ledger.fiscal.verification_snapshot()?;
-        ledger.validate_selection_against_calendar(&snapshot.calendar)?;
+        Self::validate_selection_against_calendar(&ledger.masterdata, &snapshot.calendar)?;
         if ledger.masterdata.is_selection_document() {
-            ledger.validate_sealed_pins(&snapshot)?;
+            Self::validate_sealed_pins(&ledger.masterdata, &snapshot)?;
         }
         Ok(ledger)
     }
@@ -724,9 +731,9 @@ impl Ledger {
             pii,
         };
         let snapshot = ledger.fiscal.verification_snapshot()?;
-        ledger.validate_selection_against_calendar(&snapshot.calendar)?;
+        Self::validate_selection_against_calendar(&ledger.masterdata, &snapshot.calendar)?;
         if ledger.masterdata.is_selection_document() {
-            ledger.validate_sealed_pins(&snapshot)?;
+            Self::validate_sealed_pins(&ledger.masterdata, &snapshot)?;
         }
         Ok(ledger)
     }
@@ -906,15 +913,15 @@ impl Ledger {
     }
 
     fn selection_chain_for_year(
-        &self,
+        masterdata: &GitMasterDataRefStore,
         calendar: &FiscalCalendar,
         year: i32,
     ) -> Result<(String, Vec<String>), LedgerError> {
         let fiscal_year = calendar.year(year)?;
-        let base = self.masterdata.chart_base_version();
+        let base = masterdata.chart_base_version();
         let mut chain = vec![base.clone()];
         let mut selected = base;
-        for change in self.masterdata.chart_schedule() {
+        for change in masterdata.chart_schedule() {
             if change.start <= fiscal_year.start() {
                 selected = change.version.clone();
                 chain.push(change.version.clone());
@@ -925,11 +932,13 @@ impl Ledger {
         Ok((selected, chain))
     }
 
+    /// These three take the masterdata alone, so that diagnostics can check a
+    /// selection without opening the other stores of the home.
     fn validate_selection_against_calendar(
-        &self,
+        masterdata: &GitMasterDataRefStore,
         calendar: &FiscalCalendar,
     ) -> Result<(), LedgerError> {
-        for change in self.masterdata.chart_schedule() {
+        for change in masterdata.chart_schedule() {
             let fiscal_year = calendar.year(change.year).map_err(|error| {
                 LedgerError::MasterDataCorrupt(format!(
                     "chart selection boundary names fiscal year {} (start {}), which is missing or skipped in the home's fiscal calendar: {error}",
@@ -946,7 +955,10 @@ impl Ledger {
         Ok(())
     }
 
-    fn validate_sealed_pins(&self, snapshot: &store::FiscalSnapshot) -> Result<(), LedgerError> {
+    fn validate_sealed_pins(
+        masterdata: &GitMasterDataRefStore,
+        snapshot: &store::FiscalSnapshot,
+    ) -> Result<(), LedgerError> {
         for stored in &snapshot.vouchers {
             // Corrupt non-canonical bytes are reported by `verify` and voucher
             // reads; open still validates the selector against every readable row.
@@ -955,7 +967,7 @@ impl Ledger {
             };
             let posting_year = snapshot.calendar.year_of(body.posting_date())?.year();
             let (selected, chain) =
-                self.selection_chain_for_year(&snapshot.calendar, posting_year)?;
+                Self::selection_chain_for_year(masterdata, &snapshot.calendar, posting_year)?;
             if !chain.iter().any(|version| version == body.chart_version()) {
                 return Err(LedgerError::MasterDataCorrupt(format!(
                     "voucher {} is pinned to chart_version {}, which is not fiscal year {}'s selected chart {} or a proven predecessor ({})",
@@ -966,7 +978,7 @@ impl Ledger {
                     chain.join(", ")
                 )));
             }
-            let accounts = self.masterdata.list_accounts_at(body.chart_version())?;
+            let accounts = masterdata.list_accounts_at(body.chart_version())?;
             let known: std::collections::BTreeSet<&str> =
                 accounts.iter().map(|account| account.id.as_str()).collect();
             for posting in body.postings() {
@@ -2076,7 +2088,9 @@ impl Ledger {
         let current = self.fiscal_calendar()?;
         if !current.defined().contains(&year) {
             let proposed = current.with_definition(year)?;
-            if let Err(error) = self.validate_selection_against_calendar(&proposed) {
+            if let Err(error) =
+                Self::validate_selection_against_calendar(&self.masterdata, &proposed)
+            {
                 let message = match error {
                     LedgerError::MasterDataCorrupt(message) => message,
                     other => other.to_string(),
@@ -3083,10 +3097,24 @@ impl Ledger {
     /// with the relational row; the stored `chain_head` matches the final
     /// voucher; and the append-only rejection log's own hash chain is intact.
     pub fn verify(&self) -> Result<VerifyReport, LedgerError> {
-        Self::verify_snapshot(self.fiscal.verification_snapshot()?)
+        let snapshot = self.fiscal.verification_snapshot()?;
+        let report = Self::verify_snapshot(&snapshot)?;
+        Self::validate_selection(&self.masterdata, &snapshot)?;
+        Ok(report)
     }
 
-    fn verify_snapshot(snapshot: store::FiscalSnapshot) -> Result<VerifyReport, LedgerError> {
+    fn validate_selection(
+        masterdata: &GitMasterDataRefStore,
+        snapshot: &store::FiscalSnapshot,
+    ) -> Result<(), LedgerError> {
+        Self::validate_selection_against_calendar(masterdata, &snapshot.calendar)?;
+        if masterdata.is_selection_document() {
+            Self::validate_sealed_pins(masterdata, snapshot)?;
+        }
+        Ok(())
+    }
+
+    fn verify_snapshot(snapshot: &store::FiscalSnapshot) -> Result<VerifyReport, LedgerError> {
         let mut prev = Hash::zero();
         for (i, v) in snapshot.vouchers.iter().enumerate() {
             let expected_number = (i as u64) + 1;
@@ -3168,21 +3196,16 @@ impl Ledger {
         // period. Walk each period's own hash chain (genesis zero, prev ← last),
         // recompute every event hash, check from/to continuity, and compare the
         // folded terminal state to the materialized current-state row.
-        let period_count = verify_periods(&snapshot)?;
+        let period_count = verify_periods(snapshot)?;
 
         // S6 defense-in-depth: fold(fiscal_year_transition) == fiscal_year, per year.
-        let fiscal_year_count = verify_fiscal_years(&snapshot)?;
+        let fiscal_year_count = verify_fiscal_years(snapshot)?;
 
         // Issue `closeyear-adjustment-attribution`: walk the attribution chain so a
         // tampered/reordered attribution (which would silently move a voucher between
         // statement years, changing a projected — and possibly sealed — result) fails
         // verification exactly as a tampered voucher or period transition does.
-        let attribution_count = verify_attributions(&snapshot)?;
-
-        self.validate_selection_against_calendar(&snapshot.calendar)?;
-        if self.masterdata.is_selection_document() {
-            self.validate_sealed_pins(&snapshot)?;
-        }
+        let attribution_count = verify_attributions(snapshot)?;
 
         let mut software_version_spans: Vec<SoftwareVersionSpan> = Vec::new();
         for voucher in &snapshot.vouchers {

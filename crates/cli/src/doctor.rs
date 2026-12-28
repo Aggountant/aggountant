@@ -474,7 +474,13 @@ fn chart(ctx: &mut Context<'_>) -> Check {
     let Some(home) = ctx.home else {
         return Check::skipped(ID, "home.initialized");
     };
-    match Ledger::check_masterdata(home) {
+    // Without a readable fiscal store the selection cannot be compared with the
+    // fiscal years and sealed vouchers; store.fiscal has then already failed.
+    let checked = Ledger::check_masterdata(home).and_then(|()| match &ctx.fiscal {
+        Some(fiscal) => fiscal.value.verify_chart_selection(home),
+        None => Ok(()),
+    });
+    match checked {
         Ok(()) => Check::ok(ID, "Active chart and VAT roles validated."),
         Err(error) => Check::problem(ID, Status::Fail, format!("Active chart or VAT roles could not be loaded ({}).", error.error_code()),
             "Run `aggountant home upgrade --dry-run` to check for bundled additions; otherwise inspect the chart against a verified backup."),

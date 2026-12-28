@@ -443,3 +443,47 @@ fn help_documents_modes_expect_and_the_additive_rule() {
     .unwrap();
     assert!(help.contains("before its first durable use"));
 }
+
+#[test]
+fn doctor_reports_a_selection_that_does_not_match_the_sealed_vouchers() {
+    let home = tempfile::tempdir().unwrap();
+    crate::legacy_a_home::init_a_home(home.path());
+    let activate = |mode: &[&str]| {
+        let mut args = vec!["chart", "activate", "--from-year", "2027", "--version"];
+        args.push(B_VERSION);
+        args.extend(mode);
+        let (code, value, stderr) = run(home.path(), &args, "");
+        assert_eq!(code, 0, "{stderr}");
+        value
+    };
+    let plan = activate(&["--dry-run"]);
+    activate(&["--apply", "--expect", plan["plan_hash"].as_str().unwrap()]);
+    let input = seal_input("2027-01-05", "on-b", "1910", "2000", "10.00");
+    let (code, _, stderr) = run(home.path(), &["voucher", "seal"], &input);
+    assert_eq!(code, 0, "{stderr}");
+    let selection_check = || {
+        let (_, report, _) = run(home.path(), &["doctor"], "");
+        let checks = report["checks"].as_array().unwrap();
+        let find = |id: &str| {
+            checks
+                .iter()
+                .find(|check| check["id"] == id)
+                .unwrap_or_else(|| panic!("{id} missing: {report}"))["status"]
+                .clone()
+        };
+        (find("ledger.chart_vat_roles"), find("ledger.voucher_chain"))
+    };
+    assert_eq!(selection_check(), ("ok".into(), "ok".into()));
+
+    // A selection copied from elsewhere: valid in itself, but the voucher
+    // sealed in 2027 is on the edition it selects only from 2028.
+    let selector = home.path().join("masterdata/reference/chart_version");
+    let text = std::fs::read_to_string(&selector).unwrap();
+    let moved = text
+        .replace("2027-01-01", "2028-01-01")
+        .replace("\"year\":2027", "\"year\":2028")
+        .replace("\"year\": 2027", "\"year\": 2028");
+    assert_ne!(moved, text);
+    std::fs::write(&selector, moved).unwrap();
+    assert_eq!(selection_check(), ("fail".into(), "ok".into()));
+}
