@@ -3,11 +3,13 @@ created: 2026-12-28
 updated: 2026-12-28
 type: bug
 reporter: akonan
-status: in-progress
+status: fixed
 priority: high
 related: ['@run-lease-before-journal-check']
 lane: process-runs
 lane_seq: 1
+closed: 2026-12-28
+closed_by: agent
 ---
 
 # A run directory with files but no journal blocks file-vat status and start
@@ -56,3 +58,9 @@ From the review: the error says what to do (keep the directory as evidence, move
 - [x] A run directory whose only entries are `lease` and dotfiles is treated as an empty directory, not as a Run.
 - [x] `error-codes.md` (en and fi) describes the case and the next step.
 - [x] Tests cover a state file without a journal and a lone `.DS_Store`, for `file-vat status`, `file-vat start` and `doctor`.
+
+## Resolution
+
+### 2026-12-28T17:07:13Z · @agent
+
+A run directory without a journal is still refused, now naming the directory and a working next step; lease and dotfiles alone no longer make a Run. Documented JOURNAL_CORRUPT and covered status, start and doctor.
