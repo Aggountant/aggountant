@@ -198,6 +198,8 @@ pub struct CloseYearPreview {
     pub warnings: Vec<CloseYearWarning>,
     /// The next open period the adjustments would be posted in, when there is one.
     pub adjustment_period: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub maturity_notice: Option<aggountant_domain::PmaMaturityNotice>,
     pub message: String,
 }
 
@@ -1090,6 +1092,7 @@ impl ProcessEngine {
         }
         // The remaining checks need the period the adjustments would be posted in.
         let mut adjustment_period_id = None;
+        let mut maturity_notice = None;
         match next_open_result {
             Ok(next_open) => {
                 let state = build_state(
@@ -1104,6 +1107,17 @@ impl ProcessEngine {
                     blockers.push(blocked_message(error)?);
                 }
                 adjustment_period_id = Some(next_open.to_string());
+                // The notice describes the projected closing position, not a
+                // guess about a year whose balances cannot yet be derived. The
+                // actual statements and their refusal belong to the approval path.
+                match self.project_year_statements(&state, true) {
+                    Ok(statements) => maturity_notice = statements.maturity_notice,
+                    Err(ProcessError::Ledger(
+                        aggountant_ledger::LedgerError::PeriodNotSealed(_)
+                        | aggountant_ledger::LedgerError::Statements(_),
+                    )) => {}
+                    Err(error) => return Err(error),
+                }
             }
             Err(error) => blockers.push(blocked_message(error)?),
         }
@@ -1133,6 +1147,7 @@ impl ProcessEngine {
             corrections: input.corrections.clone(),
             warnings,
             adjustment_period: adjustment_period_id,
+            maturity_notice,
             message,
         })
     }
@@ -2119,7 +2134,8 @@ impl ProcessEngine {
         if include_pending_adjustments {
             // Reject unclassifiable figures before recording the approval. A
             // refusal after approval would leave no gate at which to reject the
-            // run. Corrections are already sealed by the approval precondition.
+            // run. Unlike an actual approval, a dry run can include corrections
+            // that are not yet sealed.
             let mut covered = std::collections::BTreeSet::new();
             for attribution in ledger.adjustment_attributions_for_year(state.year)? {
                 covered.insert(
@@ -2132,11 +2148,11 @@ impl ProcessEngine {
             // Use the effective date directly, like the ledger's read projection
             // of sealed adjustments. These bodies are never sealed or displayed.
             let date = data.fiscal_year.end();
-            let mut append = |key, draft: Result<_, _>| -> Result<(), ProcessError> {
+            let mut append = |key, draft: Result<_, ProcessError>| -> Result<(), ProcessError> {
                 if !covered.contains(&key) {
                     data.vouchers.push(
                         aggountant_model::VoucherBody::from_draft(
-                            &draft.map_err(map_domain)?,
+                            &draft?,
                             1,
                             provenance.chart_version.clone(),
                         )
@@ -2148,13 +2164,19 @@ impl ProcessEngine {
             for line in self.depreciation_lines(state)? {
                 append(
                     depreciation_natural_key(state.year, &line.asset_id),
-                    depreciation_voucher(&line, date, date),
+                    depreciation_voucher(&line, date, date).map_err(map_domain),
                 )?;
             }
             for accrual in &state.input.accruals {
                 append(
                     accrual_natural_key(state.year, &accrual.accrual_id),
-                    accrual_voucher(accrual, date, date),
+                    accrual_voucher(accrual, date, date).map_err(map_domain),
+                )?;
+            }
+            for correction in &state.input.corrections {
+                append(
+                    correction_natural_key(state.year, &correction.correction_id),
+                    build_correction_draft(correction, date, date),
                 )?;
             }
         }

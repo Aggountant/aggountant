@@ -21,6 +21,23 @@ pub struct PmaRowPresentation {
     pub short_term: Option<String>,
 }
 
+/// Closing balances for which the chart gives no noncurrent portion.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PmaMaturityNotice {
+    pub code: String,
+    pub message: String,
+    pub accounts: Vec<PmaCurrentBalance>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PmaCurrentBalance {
+    pub account: String,
+    pub row_id: String,
+    pub amount: String,
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Row {
@@ -186,6 +203,7 @@ pub(super) fn project(
         })
         .collect();
     let mut figures: BTreeMap<&str, Figure> = BTreeMap::new();
+    let mut current = Vec::new();
     for (account, signed) in balances {
         let Some(&kind) = chart.get(account.as_str()) else {
             return Err(DomainError::Statements(format!(
@@ -237,6 +255,15 @@ pub(super) fn project(
         figure.amount += amount;
         if policy.long_term.contains(account) {
             figure.long += amount;
+        } else if target.starts_with("BS-A-BII") || target.starts_with(LIABILITIES) {
+            // Annex V discloses maturity in receivables (B II) and debt (D),
+            // not cash, investments, appropriations, or provisions. Use the
+            // destination row so an overdraft also appears in this notice.
+            current.push(PmaCurrentBalance {
+                account: account.clone(),
+                row_id: target.to_string(),
+                amount: statement_amount_str(amount),
+            });
         }
     }
     fold(&mut figures, policy.rows.iter().filter(|row| row.income()));
@@ -304,5 +331,10 @@ pub(super) fn project(
         balanced: assets == funding,
         opening_balance_source: opening.map(|o| o.source().clone()),
         provenance,
+        maturity_notice: (!current.is_empty()).then(|| PmaMaturityNotice {
+            code: "STATEMENTS_MATURITY_ASSUMED_CURRENT".into(),
+            message: "The listed balances are presented as due within one year of fiscal year-end based on their accounts. Check the due dates before approving. Reclassify any long-term portion to a suitable long-term account of the same nature. If the chart lacks one (for example for long-term trade receivables), arrange its separate statutory presentation with the preparer; do not move it to an unrelated account.".into(),
+            accounts: current,
+        }),
     })
 }

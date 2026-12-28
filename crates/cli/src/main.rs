@@ -536,7 +536,8 @@ enum CloseYearCmd {
     /// depreciation and accruals, tase-erittelyt, liitetiedot or the statements,
     /// exactly as the gate's `snapshot_hash` binds them, with any non-blocking
     /// warnings. New year-end statements use PMA 1753/2015 Annexes I and V;
-    /// earlier sealed statements retain their layout.
+    /// earlier sealed statements retain their layout. In JSON, the statements'
+    /// `maturity_notice` lists balances presented as current.
     Show {
         /// The run to show (`cy-…`).
         #[arg(long)]
