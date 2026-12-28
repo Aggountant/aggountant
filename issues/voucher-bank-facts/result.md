@@ -59,7 +59,7 @@
 
 ## How it was verified
 
-- `cargo test -p aggountant-ledger`: full suite (212 passed, 1 ignored cost
+- `cargo test -p aggountant-ledger`: full suite on the final rebased tree (224 passed, 1 ignored cost
   measurement), including the new `voucher_bank_facts` integration suite with
   the R4 required cases (two equal legs require distinct matches, two bank
   accounts, stale negative match, different booking date, absent source,
@@ -79,12 +79,12 @@
 - Focused review by `gpt-6-astra` (call `874c67999abe4fec8b8d314b742ea49e`,
   report `history/review-voucher-bank-facts.md`, assessment
   `history/assessment-voucher-bank-facts.{json,md}`) found nine confirmed
-  defects; all fixed in `9d279fb` with regression tests.
+  defects; all fixed in `046baf9` with regression tests.
 - Independent second review by `claude-opus-5-6` of the writer, verifier and
   gate parts after the first fixes (call `7434b8a577094a85a9bc61e8b44c4dd4`,
   report `history/review-voucher-bank-facts-opus.md`, assessment
   `history/assessment-voucher-bank-facts-opus.{json,md}`) found seven further
-  confirmed defects; all fixed in `f2f4f0d` with regression tests.
+  confirmed defects; all fixed in `4e264c5` with regression tests.
 - Both model-performance calls were recorded and `status` shows `logged` for
   both with receipt `2026-12-28-llm-review-voucher-bank-facts`.
 - Final gate: `scripts/ci-local.sh` via the queued heavy runner on the final
