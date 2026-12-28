@@ -106,6 +106,27 @@ pub enum LedgerError {
     /// input-format failure, distinct from a store error or a projection failure.
     #[error("INVALID_HASH: {0}")]
     InvalidHash(String),
+    /// The editable-voucher journal store is not enabled for this home.
+    #[error("JOURNAL_NOT_ENABLED: {0}")]
+    JournalNotEnabled(String),
+    /// A journal change request was malformed (missing request id, actor or reason).
+    #[error("INVALID_CHANGE_REQUEST: {0}")]
+    InvalidChangeRequest(String),
+    /// A journal write named a base version that is no longer the voucher's current
+    /// version (or a state change that its current state forbids).
+    #[error("STALE_BASE_VERSION: {0}")]
+    StaleBaseVersion(String),
+    /// A journal change was refused because the voucher's current state does not
+    /// allow that operation (for example restoring a voucher not voided standalone).
+    #[error("VOUCHER_STATE_CONFLICT: {0}")]
+    VoucherStateConflict(String),
+    /// A structured correction named a target that is not currently live at the
+    /// exact snapshot the correction bound.
+    #[error("STALE_CORRECTION_TARGET: {0}")]
+    StaleCorrectionTarget(String),
+    /// A change to a voucher was refused because a live correction names it.
+    #[error("CORRECTION_TARGET_PROTECTED: {0}")]
+    CorrectionTargetProtected(String),
     /// A store is older than this binary and must be migrated explicitly by
     /// `aggountant home migrate` (which backs up and verifies the home first).
     #[error("STORE_MIGRATION_REQUIRED: {0}")]
@@ -158,6 +179,12 @@ impl LedgerError {
             LedgerError::EmployeeNotFound(_) => "EMPLOYEE_NOT_FOUND",
             LedgerError::Claimant(e) => e.error_code(),
             LedgerError::Statements(e) => e.error_code(),
+            LedgerError::JournalNotEnabled(_) => "JOURNAL_NOT_ENABLED",
+            LedgerError::InvalidChangeRequest(_) => "INVALID_CHANGE_REQUEST",
+            LedgerError::StaleBaseVersion(_) => "STALE_BASE_VERSION",
+            LedgerError::VoucherStateConflict(_) => "VOUCHER_STATE_CONFLICT",
+            LedgerError::StaleCorrectionTarget(_) => "STALE_CORRECTION_TARGET",
+            LedgerError::CorrectionTargetProtected(_) => "CORRECTION_TARGET_PROTECTED",
             LedgerError::StoreMigrationRequired(_) => "STORE_MIGRATION_REQUIRED",
             LedgerError::BackupFailed(_) => "BACKUP_FAILED",
             LedgerError::BackupUnverified(_) => "BACKUP_UNVERIFIED",

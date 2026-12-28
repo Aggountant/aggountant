@@ -70,8 +70,14 @@ pub use snapshot::BookSnapshot;
 #[doc(hidden)]
 pub use snapshot::{read_operation_counts, reset_read_operation_counts, ReadOperationCounts};
 pub use store::git_masterdata::{MasterdataUpgrade, UpgradeItem, UpgradeResource, UpgradeState};
+pub use store::journal_verifier::JournalVerifyReport;
 pub use store::migrations::{StoreMigrationApplied, StoreMigrationPlan, StoreMigrationStep};
 pub use store::read_only::{inspect_store_read_only, StoreInspection, StoreInspectionError};
+pub use store::voucher_journal::{
+    CreateVoucherRequest, EditableVouchersGate, JournalChangeResult, JournalCorrectionTarget,
+    JournalVoucherEvent, JournalVoucherView, RestoreVoucherRequest, ReviseVoucherRequest,
+    VoidVoucherRequest, VoucherChangeActor, VoucherChangeMeta,
+};
 pub use voucher_read::{
     VoucherListQuery, VoucherListView, VoucherProvenanceView, VoucherSummary, VoucherView,
 };
@@ -241,6 +247,9 @@ pub const SOFTWARE_VERSION: &str = env!("AGGOUNTANT_SOFTWARE_VERSION");
 /// The fiscal store schema version (`PRAGMA user_version`) this binary migrates
 /// a home to; a home written at a newer version is refused.
 pub const FISCAL_STORE_SCHEMA_VERSION: i32 = store::sqlite_fiscal::SCHEMA_VERSION;
+/// The gated editable-voucher journal schema version (R2; enabled only through
+/// [`EditableVouchersGate::Enabled`] until R8).
+pub const EDITABLE_VOUCHERS_SCHEMA_VERSION: i32 = store::voucher_journal::SCHEMA_VERSION;
 
 /// The personal-data store schema version this binary migrates a home to; a
 /// home written at a newer version is refused.
@@ -503,6 +512,19 @@ fn voucher_request_hash(draft: &VoucherDraft) -> Result<String, LedgerError> {
     Ok(sha256_hex(&aggountant_wire::canonical_bytes(draft)?))
 }
 
+/// Legacy validation bodies cannot carry the structured correction target.
+/// Strip it only for the local VAT-expansion check; the journal body keeps it.
+fn validation_draft_without_corrects(draft: &VoucherDraft) -> Result<VoucherDraft, LedgerError> {
+    if draft.corrects().is_none() {
+        return Ok(draft.clone());
+    }
+    let mut value = serde_json::to_value(draft).map_err(|e| LedgerError::Store(e.to_string()))?;
+    if let Some(obj) = value.as_object_mut() {
+        obj.remove("corrects");
+    }
+    serde_json::from_value(value).map_err(|e| LedgerError::Store(e.to_string()))
+}
+
 /// Narrow fiscal reader for diagnostics, with no migrations, write API, or
 /// dependency on the artifact, masterdata or PII stores.
 pub struct FiscalInspection(SqliteFiscalStore);
@@ -520,6 +542,27 @@ impl FiscalInspection {
     }
 
     pub fn verify(&self) -> Result<VerifyReport, LedgerError> {
+        if self.0.is_journal() {
+            let path = self.0.checkpoint_path.clone().and_then(|p| {
+                p.to_string_lossy()
+                    .strip_suffix(".journal-checkpoint")
+                    .map(std::path::PathBuf::from)
+            });
+            if let Some(path) = path {
+                let guard = self.0.conn.lock().unwrap();
+                let report = store::journal_verifier::verify_journal(&guard, &path)?;
+                return Ok(VerifyReport {
+                    ok: true,
+                    voucher_count: report.voucher_count,
+                    head_number: report.changeset_seq,
+                    head_hash: report.changeset_head,
+                    software_version_spans: Vec::new(),
+                    period_count: 0,
+                    fiscal_year_count: 0,
+                    attribution_count: 0,
+                });
+            }
+        }
         let snapshot = self.0.verification_snapshot()?;
         Ledger::verify_snapshot(&snapshot)
     }
@@ -709,8 +752,38 @@ impl Ledger {
     /// the same `home` — the concurrency test relies on independent connections
     /// racing on the fiscal file.
     pub fn open(home: &Path) -> Result<Ledger, LedgerError> {
+        Self::open_with_gate(home, EditableVouchersGate::Disabled)
+    }
+
+    /// Bootstrap a company home with the editable-voucher journal only when the
+    /// gate is enabled; the disabled path is exactly [`Ledger::init`].
+    pub fn init_with_gate(home: &Path, gate: EditableVouchersGate) -> Result<Ledger, LedgerError> {
+        if gate == EditableVouchersGate::Disabled {
+            return Self::init(home);
+        }
         std::fs::create_dir_all(home).map_err(|e| LedgerError::Store(e.to_string()))?;
-        let fiscal = SqliteFiscalStore::open(&fiscal_path(home))?;
+        let masterdata = GitMasterDataRefStore::init(&home.join("masterdata"))?;
+        write_home_gitignore(home);
+        let fiscal = store::voucher_journal::open_or_init_journal(&fiscal_path(home))?;
+        let artifact = FsArtifactStore::open(&home.join("artifacts"))?;
+        let pii = SqlitePiiStore::open(&pii_path(home))?;
+        Ok(Ledger {
+            fiscal,
+            artifact,
+            masterdata,
+            pii,
+        })
+    }
+
+    /// Open an already-initialized home, choosing the gated journal store only
+    /// when `gate` is enabled. A gate-off home is untouched by the gate-on path.
+    pub fn open_with_gate(home: &Path, gate: EditableVouchersGate) -> Result<Ledger, LedgerError> {
+        std::fs::create_dir_all(home).map_err(|e| LedgerError::Store(e.to_string()))?;
+        let fiscal = if gate == EditableVouchersGate::Enabled {
+            store::voucher_journal::open_or_init_journal(&fiscal_path(home))?
+        } else {
+            SqliteFiscalStore::open(&fiscal_path(home))?
+        };
         let artifact = FsArtifactStore::open(&home.join("artifacts"))?;
         let masterdata = GitMasterDataRefStore::open(&home.join("masterdata"))?;
         let pii = SqlitePiiStore::open(&pii_path(home))?;
@@ -720,6 +793,146 @@ impl Ledger {
             masterdata,
             pii,
         })
+    }
+
+    /// Whether this ledger handle uses the gated editable-voucher journal store.
+    pub fn journal_enabled(&self) -> bool {
+        self.fiscal.is_journal()
+    }
+
+    fn require_journal(&self) -> Result<(), LedgerError> {
+        if self.fiscal.is_journal() {
+            Ok(())
+        } else {
+            Err(LedgerError::JournalNotEnabled(
+                "this home uses the legacy fiscal store; open it with the editable-voucher \
+                 gate enabled to use the journal writer"
+                    .into(),
+            ))
+        }
+    }
+
+    /// Create a voucher through the one journal writer. The ID is generated
+    /// inside the writer lock; no final number is assigned in R2.
+    pub fn create_voucher(
+        &self,
+        req: &CreateVoucherRequest,
+    ) -> Result<JournalChangeResult, LedgerError> {
+        self.require_journal()?;
+        let chart_version = self.masterdata.chart_version()?;
+        let policy_id = req.policy_set.id.clone();
+        let validate = |draft: &VoucherDraft, chart: &str| -> Result<(), LedgerError> {
+            if self.masterdata.chart_version()? != chart {
+                return Err(LedgerError::ChartVersionChanged(format!(
+                    "active chart version changed from {chart:?} while preparing the journal write"
+                )));
+            }
+            self.check_seal_content(draft, &policy_id, chart, None)
+        };
+        let change = store::voucher_journal::JournalInternalChange::Create {
+            change: &req.change,
+            draft: &req.draft,
+            natural_keys: &req.natural_keys,
+            producer: &req.producer,
+            policy_set: &req.policy_set,
+            source_fingerprint: req.source_fingerprint.as_deref(),
+            chart_version: &chart_version,
+        };
+        store::voucher_journal::apply_change(&self.fiscal, change, &validate)
+    }
+
+    /// Revise a live voucher by appending a new content version.
+    pub fn revise_voucher(
+        &self,
+        req: &ReviseVoucherRequest,
+    ) -> Result<JournalChangeResult, LedgerError> {
+        self.require_journal()?;
+        let chart_version = self.masterdata.chart_version()?;
+        let policy_id = req.policy_set.id.clone();
+        let validate = |draft: &VoucherDraft, chart: &str| -> Result<(), LedgerError> {
+            if self.masterdata.chart_version()? != chart {
+                return Err(LedgerError::ChartVersionChanged(format!(
+                    "active chart version changed from {chart:?} while preparing the journal write"
+                )));
+            }
+            self.check_seal_content(draft, &policy_id, chart, None)
+        };
+        let change = store::voucher_journal::JournalInternalChange::Revise {
+            change: &req.change,
+            id: &req.id,
+            base_version: req.base_version,
+            draft: &req.draft,
+            policy_set: &req.policy_set,
+            chart_version: &chart_version,
+        };
+        store::voucher_journal::apply_change(&self.fiscal, change, &validate)
+    }
+
+    /// Void a live voucher (removes it from the live view only).
+    pub fn void_voucher(
+        &self,
+        req: &VoidVoucherRequest,
+    ) -> Result<JournalChangeResult, LedgerError> {
+        self.require_journal()?;
+        let validate = |_draft: &VoucherDraft, _chart: &str| Ok(());
+        let change = store::voucher_journal::JournalInternalChange::Void {
+            change: &req.change,
+            id: &req.id,
+            base_version: req.base_version,
+        };
+        store::voucher_journal::apply_change(&self.fiscal, change, &validate)
+    }
+
+    /// Restore a voucher whose latest operation was a standalone void.
+    pub fn restore_voucher(
+        &self,
+        req: &RestoreVoucherRequest,
+    ) -> Result<JournalChangeResult, LedgerError> {
+        self.require_journal()?;
+        let validate = |_draft: &VoucherDraft, _chart: &str| Ok(());
+        let change = store::voucher_journal::JournalInternalChange::Restore {
+            change: &req.change,
+            id: &req.id,
+            base_version: req.base_version,
+        };
+        store::voucher_journal::apply_change(&self.fiscal, change, &validate)
+    }
+
+    /// Read one voucher (live or void) by full ID.
+    pub fn journal_voucher(
+        &self,
+        id: &aggountant_model::VoucherId,
+    ) -> Result<Option<JournalVoucherView>, LedgerError> {
+        self.require_journal()?;
+        store::voucher_journal::read_voucher_by_id(&self.fiscal, id)
+    }
+
+    /// All live vouchers in the journal store, in creation order.
+    pub fn list_journal_live(&self) -> Result<Vec<JournalVoucherView>, LedgerError> {
+        self.require_journal()?;
+        store::voucher_journal::list_vouchers(&self.fiscal, true)
+    }
+
+    /// All vouchers including void tombstones, in creation order.
+    pub fn list_journal_history(&self) -> Result<Vec<JournalVoucherView>, LedgerError> {
+        self.require_journal()?;
+        store::voucher_journal::list_vouchers(&self.fiscal, false)
+    }
+
+    /// One voucher's change history in changeset order.
+    pub fn journal_history(
+        &self,
+        id: &aggountant_model::VoucherId,
+    ) -> Result<Vec<JournalVoucherEvent>, LedgerError> {
+        self.require_journal()?;
+        store::voucher_journal::voucher_history(&self.fiscal, id)
+    }
+
+    /// Independently verify the journal store's content, changesets, replay,
+    /// registry, keys, links, rejection log and checkpoint.
+    pub fn verify_journal(&self) -> Result<JournalVerifyReport, LedgerError> {
+        self.require_journal()?;
+        store::voucher_journal::verify_journal_store(&self.fiscal)
     }
 
     /// Read the active chart and fiscal calendar for an offline voucher proposal,
@@ -1215,7 +1428,11 @@ impl Ledger {
             }
         }
         if !draft.vat_expansions().is_empty() {
-            let candidate = VoucherBody::from_draft(draft, 1, chart_version.to_string())?;
+            let candidate = VoucherBody::from_draft(
+                &validation_draft_without_corrects(draft)?,
+                1,
+                chart_version.to_string(),
+            )?;
             aggountant_domain::verify_vat_expansion_for_seal_with_role_table(
                 &candidate,
                 self.masterdata.vat_roles(),
@@ -2607,6 +2824,19 @@ impl Ledger {
     /// with the relational row; the stored `chain_head` matches the final
     /// voucher; and the append-only rejection log's own hash chain is intact.
     pub fn verify(&self) -> Result<VerifyReport, LedgerError> {
+        if self.fiscal.is_journal() {
+            let report = self.verify_journal()?;
+            return Ok(VerifyReport {
+                ok: true,
+                voucher_count: report.voucher_count,
+                head_number: report.changeset_seq,
+                head_hash: report.changeset_head,
+                software_version_spans: Vec::new(),
+                period_count: 0,
+                fiscal_year_count: 0,
+                attribution_count: 0,
+            });
+        }
         let snapshot = self.fiscal.verification_snapshot()?;
         Self::verify_snapshot(&snapshot)
     }
@@ -2616,14 +2846,18 @@ impl Ledger {
     /// that report an integrity claim use [`Self::verified_snapshot`].
     pub fn snapshot(&self) -> Result<BookSnapshot, LedgerError> {
         let snapshot = self.fiscal.verification_snapshot()?;
-        let bodies = snapshot
-            .vouchers
-            .iter()
-            .map(|voucher| {
-                snapshot::record_voucher_decode();
-                Ok(aggountant_wire::decode_voucher_body(&voucher.canonical)?)
-            })
-            .collect::<Result<Vec<_>, LedgerError>>()?;
+        let bodies = if self.fiscal.is_journal() {
+            store::voucher_journal::project_live_bodies(&snapshot)?
+        } else {
+            snapshot
+                .vouchers
+                .iter()
+                .map(|voucher| {
+                    snapshot::record_voucher_decode();
+                    Ok(aggountant_wire::decode_voucher_body(&voucher.canonical)?)
+                })
+                .collect::<Result<Vec<_>, LedgerError>>()?
+        };
         Ok(BookSnapshot::new(snapshot, bodies))
     }
 
@@ -2632,6 +2866,14 @@ impl Ledger {
     /// statements compute from this value so all their voucher reads describe
     /// the same state of the books. Not cached: a fresh call reads afresh.
     pub fn verified_snapshot(&self) -> Result<BookSnapshot, LedgerError> {
+        if self.fiscal.is_journal() {
+            snapshot::record_snapshot_read();
+            snapshot::record_chain_verification();
+            let (snapshot, _report) =
+                store::voucher_journal::verified_mapped_snapshot(&self.fiscal)?;
+            let bodies = store::voucher_journal::project_live_bodies(&snapshot)?;
+            return Ok(BookSnapshot::new(snapshot, bodies));
+        }
         let snapshot = self.fiscal.verification_snapshot()?;
         let (_report, bodies) = Self::verify_snapshot_with_bodies(&snapshot)?;
         Ok(BookSnapshot::new(snapshot, bodies))

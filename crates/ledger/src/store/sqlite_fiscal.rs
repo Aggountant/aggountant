@@ -12,7 +12,7 @@
 //! *both* old values) turn any logic bug or corruption into a loud failure
 //! instead of a silent gap or fork.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use aggountant_model::Instant;
@@ -35,7 +35,7 @@ use crate::store::{
     TransitionRequest,
 };
 
-const SERIES: &str = "main";
+pub(crate) const SERIES: &str = "main";
 
 /// Test-only voucher-number offset, read from the environment only in debug
 /// builds. A release build has no code path that reads it, so the offset cannot
@@ -304,14 +304,24 @@ const MIGRATIONS: &[Migration] = &[
     },
 ];
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StoreFlavor {
+    Legacy,
+    Journal,
+}
+
 pub(crate) struct SqliteFiscalStore {
     // `Mutex` (not `RefCell`) so a single `Ledger` is `Send + Sync` and sharing
     // it across threads serializes rather than panicking. Cross-*process*
     // racing (the ADR-1 concurrency bet) still uses independent connections.
-    conn: Mutex<Connection>,
+    pub(crate) conn: Mutex<Connection>,
+    pub(crate) flavor: StoreFlavor,
+    /// The journal checkpoint path; `None` for legacy stores and detached
+    /// read-only inspection connections.
+    pub(crate) checkpoint_path: Option<PathBuf>,
 }
 
-fn hash_from_blob(blob: &[u8]) -> Result<Hash, LedgerError> {
+pub(crate) fn hash_from_blob(blob: &[u8]) -> Result<Hash, LedgerError> {
     let arr: [u8; 32] = blob.try_into().map_err(|_| {
         LedgerError::Store(format!("hash blob is {} bytes, expected 32", blob.len()))
     })?;
@@ -538,8 +548,19 @@ impl SqliteFiscalStore {
         if current < latest {
             return Err(migration_required_error(current, latest));
         }
+        let flavor = if current == crate::store::voucher_journal::SCHEMA_VERSION {
+            StoreFlavor::Journal
+        } else {
+            StoreFlavor::Legacy
+        };
         Ok(Self {
             conn: Mutex::new(conn),
+            flavor,
+            checkpoint_path: if flavor == StoreFlavor::Journal {
+                Some(crate::store::voucher_journal::checkpoint_path(path))
+            } else {
+                None
+            },
         })
     }
 
@@ -588,13 +609,31 @@ impl SqliteFiscalStore {
         // reference vouchers). Must be set outside a transaction — `apply` has
         // committed and returned by now.
         conn.pragma_update(None, "foreign_keys", true)?;
-        Ok(Self::from_connection(conn))
+        Ok(Self {
+            conn: Mutex::new(conn),
+            flavor: StoreFlavor::Legacy,
+            checkpoint_path: None,
+        })
     }
 
     pub(crate) fn from_connection(conn: Connection) -> Self {
+        let version: i32 = conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap_or(0);
+        let flavor = if version == crate::store::voucher_journal::SCHEMA_VERSION {
+            StoreFlavor::Journal
+        } else {
+            StoreFlavor::Legacy
+        };
         Self {
             conn: Mutex::new(conn),
+            flavor,
+            checkpoint_path: None,
         }
+    }
+
+    pub(crate) fn is_journal(&self) -> bool {
+        self.flavor == StoreFlavor::Journal
     }
 }
 
@@ -974,7 +1013,7 @@ fn resolve_bank_event(
 /// Read the complete fiscal snapshot from an existing connection or
 /// transaction. Used both by the read-only verification snapshot and by the
 /// migration's pre-commit chain check, which runs inside its write transaction.
-fn load_snapshot(conn: &Connection) -> Result<FiscalSnapshot, LedgerError> {
+pub(crate) fn load_snapshot(conn: &Connection) -> Result<FiscalSnapshot, LedgerError> {
     let vouchers = {
         let mut stmt = conn.prepare(
             "SELECT number, prev_hash, hash, canonical_bytes, chart_version, sealed_at,
@@ -2192,7 +2231,11 @@ impl FiscalStore for SqliteFiscalStore {
         // One deferred read transaction → all reads share a single WAL snapshot,
         // so a concurrent seal cannot make vouchers and head disagree.
         let tx = guard.transaction_with_behavior(TransactionBehavior::Deferred)?;
-        load_snapshot(&tx)
+        if self.is_journal() {
+            crate::store::voucher_journal::load_mapped_snapshot(&tx)
+        } else {
+            load_snapshot(&tx)
+        }
     }
 
     fn rejection_count(&self) -> Result<u64, LedgerError> {
@@ -2285,7 +2328,10 @@ fn read_period_transitions(
 
 /// Read the authoritative `period` row, synthesizing the implicit `Open` state
 /// for a period that has never transitioned (ADR-6 §1).
-fn read_period_row(conn: &Connection, period_id: &str) -> Result<PeriodRow, LedgerError> {
+pub(crate) fn read_period_row(
+    conn: &Connection,
+    period_id: &str,
+) -> Result<PeriodRow, LedgerError> {
     Ok(read_period_row_opt(conn, period_id)?.unwrap_or_else(|| implicit_open(period_id)))
 }
 
@@ -2323,7 +2369,7 @@ fn read_all_period_rows(conn: &Connection) -> Result<Vec<PeriodRow>, LedgerError
 
 /// Like [`read_period_row`] but distinguishes "no physical row" (`None`) from a
 /// materialized row — the transition path needs that to choose INSERT vs. CAS.
-fn read_period_row_opt(
+pub(crate) fn read_period_row_opt(
     conn: &Connection,
     period_id: &str,
 ) -> Result<Option<PeriodRow>, LedgerError> {
@@ -2541,7 +2587,7 @@ fn quarters_allowed_in(calendar: &FiscalCalendar, year: i32) -> Result<bool, Led
 
 /// The fiscal calendar from the append-only definitions. A row that does not form a
 /// valid calendar fails closed: year attribution must never be guessed.
-fn load_calendar(conn: &Connection) -> Result<FiscalCalendar, LedgerError> {
+pub(crate) fn load_calendar(conn: &Connection) -> Result<FiscalCalendar, LedgerError> {
     let mut stmt = conn
         .prepare("SELECT start_date, end_date FROM fiscal_year_definition ORDER BY start_date")?;
     let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
@@ -2600,7 +2646,7 @@ fn implicit_open(period_id: &str) -> PeriodRow {
 /// A posting date can be governed by either a new calendar-month row or its
 /// retained legacy-quarter row. At most those two canonical ids can contain the
 /// date, so indexed lookups replace a scan of period history.
-fn posting_gate_refusal(
+pub(crate) fn posting_gate_refusal(
     conn: &Connection,
     gate: &PeriodGate<'_>,
 ) -> Result<Option<(LedgerError, String)>, LedgerError> {
@@ -2687,7 +2733,10 @@ fn evaluate_period_gate(prow: &PeriodRow, gate: &PeriodGate<'_>) -> Option<Ledge
 /// Append one entry to the hash-chained rejection log using the caller's
 /// transaction (so a period-transition refusal is logged atomically with the
 /// COMMIT that returns Refused — ADR-6 §2). Does not commit.
-fn insert_rejection(conn: &Connection, rej: &RejectionRecord) -> Result<(), LedgerError> {
+pub(crate) fn insert_rejection(
+    conn: &Connection,
+    rej: &RejectionRecord,
+) -> Result<(), LedgerError> {
     let prev: Option<Vec<u8>> = conn
         .query_row(
             "SELECT hash FROM rejections ORDER BY seq DESC LIMIT 1",
