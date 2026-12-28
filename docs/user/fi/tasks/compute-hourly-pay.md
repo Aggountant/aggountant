@@ -112,12 +112,11 @@ ei koko vuoden tuloja.
    nettopalkkavelkaan. Älä kirjaa palkkakulua uudelleen.
 3. Anna palkkatietoilmoitus Tulorekisteriin viiden kalenteripäivän kuluessa
    maksusta ja työnantajan erillisilmoitus seuraavan kuukauden viidenteen
-   päivään mennessä. Laskelma näyttää määräpäivät ja tulolajit, myös
-   erillisilmoituksen sairausvakuutusmaksun. Lisää työntekijän henkilötiedot ja
-   eläkevakuutus asiointipalvelussa. Varmista tapaturmavakuutuksen tiedot ja
-   ammattiluokka tai soveltuva vakuuttamisen poikkeustieto, sillä puuttuva
-   maksuprosentti ei osoita poikkeusta. Jos työnantaja on työnantajarekisterissä
-   eikä ansaintakuussa ollut maksuja, tarkista myös sen kuukauden erillisilmoitus.
+   päivään mennessä. Vapaapäivälle osuva määräpäivä siirtyy seuraavaan
+   arkipäivään. [Anna palkkatietoilmoitus alla](#anna-palkkatietoilmoitus) ja
+   [tee kuukauden erillisilmoitus](file-employer-report.md). Jos työnantaja on
+   työnantajarekisterissä eikä ansaintakuussa ollut maksuja, tarkista myös sen
+   kuukauden erillisilmoitus.
 4. Tarkista summa ja viite OmaVerosta ja maksa ennakonpidätys ja työnantajan
    sairausvakuutusmaksu kuukausiverokaudella seuraavan kuun 12. päivään mennessä.
    Maksa TyEL-, työttömyys- ja tapaturmavakuutukset laskujen eräpäivinä.
@@ -153,12 +152,55 @@ sekä tiedostonimestä että laskelman jalustasta, joten korjattu palkka saa oma
 palkkalaskelmansa samalla viitteellä eikä kirjoita vanhan päälle. Avaa tiedosto
 selaimessa ja tulosta tai lähetä se työntekijälle itse; ohjelma ei lähetä mitään.
 
+## Anna palkkatietoilmoitus
+
+Jos aiot ilmoittaa aggountantilla, lisää laskelman syötteeseen ennen tositteiden
+sinetöintiä `report_employee_id`: työntekijärekisterin tunniste, ei nimi tai
+henkilötunnus. Käytä ilmoitukseen samaa laskentasyötettä. Agentti tarkistaa, että
+maksu täsmää sinetöityyn tositteeseen. Se ei kirjoita summia uudelleen.
+
+Vahvista toteutunut maksupäivä ja että tuettu palkka on ainoa tähän ilmoitukseen
+kuuluva suoritus työntekijälle kyseisenä päivänä. Anna Tulorekisterin
+viisinumeroinen TK10-ammattiluokka, TyEL-laitoksen tunnus, järjestelynumero ja
+ilmoituksen yhteyshenkilön tiedot. Tarvitset [Tulorekisteri-yhteyden](report-travel-allowances.md#ota-ilmoittaminen-käyttöön-kerran).
+Jos tarvitaan muita vakuuttamistietoja (esimerkiksi useasta
+tapaturmavakuutuksesta), käytä asiointipalvelua.
+
+Tarkista maksupäivä, palkkakausi, vakuutustiedot ja tulolajit esikatselusta.
+Hyväksy vasta sitten lähetys. Jos vastaus katoaa, agentti tarkistaa tilan;
+ilmoitusta ei lähetetä uudelleen. Asiointipalvelu on vaihtoehto, mutta älä anna
+samaa ilmoitusta molempia reittejä pitkin. Jos käytät asiointipalvelua, ota
+laskelmasta summat ja tulolajit ja lisää tunniste- ja vakuutustiedot siellä.
+
+<details>
+<summary>Komennot, joita agentti käyttää</summary>
+
+```sh
+aggountant --json file-wage preview --cash --timestamp <aikaleima> < cash.json
+aggountant --json file-wage start --cash --timestamp <sama-aikaleima> < cash.json
+aggountant --json file-wage approve <ajo> --record-hash-file <hash-tiedosto>
+```
+
+Syötteen kentät ovat `file-wage preview --help` -ohjeessa. Suojaa laskentasyöte
+ja hyväksyntätiedosto, äläkä tallenna niitä gitiin tai lokiin. Ohjelma lukee
+henkilötunnuksen työntekijärekisteristä. Jos jo annetun ilmoituksen summa on
+väärä, korjaa ensin kirjanpito erillisellä purku- ja uudella maksutositteella.
+Käytä sitten `file-wage correction` -komennon korvausta (`--action replace
+--cash`). Jos maksupäivä, palkkakausi, tulonsaaja tai TyEL-tiedot muuttuvat,
+mitätöi ilmoitus ja odota vahvistusta ennen uuden antamista. Uuden syötteen
+`after_cancellation` viittaa mitätöidyn ilmoituksen ajoon. Tarkista myös
+kuukauden erillisilmoitus korjauksen jälkeen.
+</details>
+
 ## Tuetut tilanteet
 
 Maksupäivä vuonna 2026 tai 2027, yksi ansaintakuukausi, rahapalkka vähintään
 100 €, ikä 19–62 vuotta ansainnasta maksuun, tavallinen suomalainen TyEL-vakuutus
-ja ennakonpidätys sekä työnantajalla vain yksi palkanmaksu kyseisenä kuukautena. Arvioidun vuotuisen
-palkkasumman pitää ylittää työttömyysvakuutuksen maksuvelvollisuuden alaraja,
+ja ennakonpidätys. Jos työnantaja maksaa kuussa useita palkkoja, anna
+`report_employee_id` ja jätä `only_payment_in_month` epätodeksi. Tällöin
+laskelman työnantajan sairausvakuutusmaksu ja verojen maksu ovat eräkohtaisia
+arvioita. Täsmäytä pyöristysero kirjanpitoon kuukauden erillisilmoituksesta.
+Arvioidun vuotuisen palkkasumman pitää ylittää työttömyysvakuutuksen maksuvelvollisuuden alaraja,
 mutta pysyä alemmassa maksuluokassa. Hoida muut tilanteet palkanlaskentapalvelussa
 (esimerkiksi edellisen vuoden veroprosentti, puuttuva verokortin kertymä, YEL,
 osaomistus, luontoisedut, ulosotto, lomakorvaus ja ryhmähenkivakuutus).

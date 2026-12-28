@@ -389,14 +389,22 @@ pub enum TulorekisteriReport {
     TyonantajanErillisilmoitus { month: String },
 }
 
-/// The palkkatietoilmoitus filing deadline: 5 calendar days after the payment
-/// (must-spec #4). Deterministic date math.
+/// Act on the Incomes Information System (53/2018), §12, and Act on the
+/// Calculation of Statutory Time Limits (150/1930), §5.
 pub fn palkkatieto_deadline(payment_date: Date) -> Date {
-    let d = payment_date.inner() + 5.days();
+    let d = roll_filing_deadline(payment_date.inner() + 5.days());
     // `payment_date` is already in the valid calendar-year range and +5 days cannot
     // leave it, so this constructor cannot fail.
     Date::from_ymd(i32::from(d.year()), d.month() as u32, d.day() as u32)
         .expect("payment_date + 5 days is a valid date")
+}
+
+fn roll_filing_deadline(date: CivilDate) -> CivilDate {
+    if crate::bank_days::is_finnish_bank_day(date) {
+        date
+    } else {
+        crate::bank_days::next_finnish_bank_day(date)
+    }
 }
 
 /// Build the per-payment report descriptor for a payment made on `payment_date`.
@@ -481,6 +489,10 @@ impl ReportMonth {
     pub fn deadline(&self) -> CivilDate {
         let next = self.next();
         CivilDate::new(next.year as i16, next.month as i8, 5).expect("valid date")
+    }
+    /// Actual filing deadline for a wage month, including the statutory shift.
+    pub fn wage_deadline(&self) -> CivilDate {
+        roll_filing_deadline(self.deadline())
     }
     /// `YYYYMM`, used inside report and delivery references.
     pub fn compact(&self) -> String {

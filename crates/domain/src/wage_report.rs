@@ -1,7 +1,10 @@
-//! The deliberately narrow, tax-free travel-only earnings report. No salary mapping.
+//! Earnings reports for tax-free travel or one ordinary TyEL cash wage.
 use crate::bank_days::{is_finnish_bank_day, next_finnish_bank_day};
 use crate::{resolve_tulolaji, DomainError};
-use aggountant_model::{BusinessId, Date, FilingContactName, FilingContactPhone, Instant};
+use aggountant_model::{BusinessId, Date, FilingContactName, FilingContactPhone, Instant, Money};
+use std::collections::BTreeMap;
+
+use crate::payroll::{palkkatieto_deadline, PensionInsurance};
 use jiff::civil::Date as CivilDate;
 use jiff::ToSpan;
 use rust_decimal::Decimal;
@@ -22,6 +25,119 @@ pub struct WageReport {
     pub contact_name: FilingContactName,
     pub contact_phone: FilingContactPhone,
     pub lines: Vec<TravelLine>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cash: Option<Box<CashWage>>,
+}
+
+/// The cash-only content of one payment, reconstructed from payroll input.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct CashWage {
+    pub voucher_hash: String,
+    pub amounts: BTreeMap<u16, Money>,
+    pub occupational_class: String,
+    pub pension: PensionInsurance,
+    pub payment_voucher: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accrual_voucher: Option<u64>,
+    pub payment_reference: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reversal_voucher: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after_cancellation: Option<String>,
+}
+
+impl CashWage {
+    pub fn gross(&self) -> Decimal {
+        [201, 221]
+            .iter()
+            .filter_map(|code| self.amounts.get(code))
+            .map(Money::amount)
+            .sum()
+    }
+
+    fn validate(&self) -> Result<(), DomainError> {
+        if self.occupational_class.len() != 5
+            || !self.occupational_class.bytes().all(|b| b.is_ascii_digit())
+        {
+            return Err(cash_error(
+                "OCCUPATION_MISSING",
+                "provide a five-digit TK10 occupational class",
+            ));
+        }
+        let prefix = format!("{}-", self.pension.provider_code);
+        let policy = &self.pension.policy_number;
+        if self.pension.validate().is_err()
+            || policy.len() != 11
+            || !policy
+                .strip_prefix(&prefix)
+                .is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric()))
+        {
+            return Err(cash_error("PENSION_DETAILS_MISSING", "provide the TyEL pension provider code and its 11-character arrangement number, including the provider prefix and hyphen"));
+        }
+        if self.payment_voucher == 0
+            || !valid_pay_reference(&self.payment_reference)
+            || ![201, 413, 414]
+                .iter()
+                .all(|code| self.amounts.contains_key(code))
+            || self.amounts.iter().any(|(code, m)| {
+                !matches!(code, 201 | 221 | 402 | 413 | 414)
+                    || m.currency() != &crate::payroll::eur()
+                    || m.amount().scale() > 2
+                    || m.amount() <= Decimal::ZERO
+                    || m.amount() >= Decimal::from(1_000_000_000_000_i64)
+            })
+        {
+            return Err(DomainError::Payroll(
+                "invalid computed cash wage lines or payment voucher reference".into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
+pub(crate) fn valid_pay_reference(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 64
+        && crate::payroll::validate_hetu(value).is_err()
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+}
+
+fn cash_error(code: &'static str, message: impl Into<String>) -> DomainError {
+    DomainError::HourlyPay {
+        code,
+        message: message.into(),
+    }
+}
+
+/// Bind facts that cannot be recovered from the postings (like the split of
+/// a single wage debit into 201 and 221). No HETU, name or tax-card data enters
+/// the commitment. The voucher's ordinary seal binds the postings themselves.
+pub fn cash_payment_description(
+    payment_reference: &str,
+    employee_id: &str,
+    payment_date: Date,
+    earnings_start: Date,
+    earnings_end: Date,
+    amounts: &BTreeMap<u16, Money>,
+) -> String {
+    let body = serde_json::to_vec(&(
+        employee_id,
+        payment_date,
+        earnings_start,
+        earnings_end,
+        amounts,
+    ))
+    .expect("cash wage facts serialize");
+    let mut h = Sha256::new();
+    h.update(b"aggountant/cash-payment/v1\0");
+    h.update(body);
+    format!(
+        "Palkka {payment_reference} [cash-v1:{}]",
+        hex::encode(h.finalize())
+    )
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -185,6 +301,15 @@ impl WageReport {
                 "payment_date must be >= 2019-01-01 and no more than 45 days in the future",
             ));
         }
+        if let Some(cash) = &self.cash {
+            if self.joint_owner || !self.lines.is_empty() || self.period_end > self.payment_date {
+                return Err(bad("a cash report covers only one ordinary employee's computed payment, without travel lines"));
+            }
+            if !valid_pay_reference(&self.employee_id) {
+                return Err(bad("cash reporting uses an opaque employee identifier, never a personal identity code"));
+            }
+            return cash.validate();
+        }
         if self.lines.is_empty() || self.lines.len() > 100 {
             return Err(bad("supply 1..100 travel lines"));
         }
@@ -222,17 +347,22 @@ impl WageReport {
         }
         Ok(())
     }
-    /// The statutory deadline of this report. Every line a `WageReport` can
-    /// carry is a tax-exempt travel reimbursement, so this is
-    /// [`travel_report_deadline`] of the payment date. A report that combines a
-    /// month's payments carries the latest of them as its payment date.
+    /// A report combining a month's travel payments carries the latest date.
     pub fn deadline(&self) -> CivilDate {
-        travel_report_deadline(self.payment_date.inner())
+        if self.cash.is_some() {
+            palkkatieto_deadline(self.payment_date).inner()
+        } else {
+            travel_report_deadline(self.payment_date.inner())
+        }
     }
     /// Full framed natural-key digest retained locally; bounded public references are not payload hashes.
     pub fn identity_hash(&self) -> String {
         let mut h = Sha256::new();
-        h.update(b"aggountant/wage-report/v1");
+        h.update(if self.cash.is_some() {
+            b"aggountant/cash-report/v1"
+        } else {
+            b"aggountant/wage-report/v1"
+        });
         for s in [
             self.business_id.as_str(),
             &self.source_reference,

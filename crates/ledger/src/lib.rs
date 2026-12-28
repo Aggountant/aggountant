@@ -412,7 +412,7 @@ pub struct Ledger {
     fiscal: SqliteFiscalStore,
     artifact: FsArtifactStore,
     masterdata: GitMasterDataRefStore,
-    /// The erasable encrypted PII store (F7 employees). Distinct boundary from the
+    /// The erasable PII store (F7 employees). Distinct boundary from the
     /// git-native reference masterdata.
     pii: SqlitePiiStore,
 }
@@ -424,6 +424,12 @@ pub struct VoucherProposalContext {
     pub vat_roles: aggountant_domain::ChartVatRoles,
     pub calendar: FiscalCalendar,
     fiscal: SqliteFiscalStore,
+}
+
+#[derive(Default)]
+pub struct PayrollVouchers {
+    pub payments: Vec<VoucherView>,
+    pub reversals: Vec<VoucherView>,
 }
 
 impl VoucherProposalContext {
@@ -535,7 +541,7 @@ pub fn artifact_blob_path(home: &Path, addr: &Hash) -> std::path::PathBuf {
     store::fs_artifact::blob_path_in(&home.join("artifacts"), addr)
 }
 
-/// The path of the encrypted PII store within a company home (no I/O).
+/// The path of the separate PII store within a company home (no I/O).
 pub fn pii_path(home: &Path) -> std::path::PathBuf {
     home.join("masterdata").join("pii.sqlite")
 }
@@ -655,10 +661,10 @@ impl Ledger {
         GitMasterDataRefStore::open(&home.join("masterdata")).map(|_| ())
     }
 
-    // --- F7 employee master-data (PII-isolated, encrypted store) ----------
+    // --- F7 employee master-data (PII-isolated store) --------------------
 
     /// Insert or replace an employee's master data (F7 mutation). PII lands only in
-    /// the encrypted store, never in git.
+    /// the separate employee store, never in git.
     pub fn upsert_employee(&self, state: &EmployeeState) -> Result<(), LedgerError> {
         self.pii.upsert(state)
     }
@@ -1300,6 +1306,40 @@ impl Ledger {
                 ))
             })?;
         voucher_read::decode_view(stored)
+    }
+
+    /// Read payroll payment vouchers for a date range and explicitly labelled
+    /// reversals, which may have been posted in a later period. The caller must
+    /// verify the reversal postings; neither a description nor an account is proof.
+    pub fn payroll_vouchers(
+        home: &Path,
+        from: Date,
+        to: Date,
+    ) -> Result<PayrollVouchers, LedgerError> {
+        let fiscal = SqliteFiscalStore::open_read_only(&home.join("fiscal.sqlite"))?;
+        let snapshot = fiscal.verification_snapshot()?;
+        let mut result = PayrollVouchers::default();
+        for stored in &snapshot.vouchers {
+            let view = voucher_read::decode_view(stored)?;
+            let key = &view.provenance.natural_key;
+            if key.starts_with("hourly-pay:")
+                && key.ends_with(":payment")
+                && (from..=to).contains(&view.body.posting_date())
+            {
+                result.payments.push(view);
+            } else if view
+                .body
+                .description()
+                .starts_with("Reverse wage payment voucher #")
+                || view
+                    .body
+                    .description()
+                    .starts_with("Reverse wage accrual voucher #")
+            {
+                result.reversals.push(view);
+            }
+        }
+        Ok(result)
     }
 
     /// List sealed vouchers from one consistent fiscal snapshot, ordered by voucher

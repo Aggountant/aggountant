@@ -154,10 +154,37 @@ fn wage_report_record(
         "<Reports><Report><ReportData>{report_data}</ReportData><IncomeEarner><IncomeEarnerIds>{}</IncomeEarnerIds>",
         id("2", hetu)
     );
+    if let Some(cash) = &report.cash {
+        // Earnings payment report schemas, §§2.19, 2.22; code 1 is
+        // TK10 for Profession.Type and TyEL for PensionActCode.
+        data += &format!(
+            "<Professions><Profession>{}{}</Profession></Professions><PensionInsurance>{}{}{}</PensionInsurance>",
+            e("Type", "1"), e("Code", &cash.occupational_class),
+            e("PensionActCode", "1"), e("PensionProvIdCode", &cash.pension.provider_code.to_string()),
+            e("PensionPolicyNo", &cash.pension.policy_number),
+        );
+    }
     if report.joint_owner {
         data += "<IncomeEarnerOther><IncomeEarnerTypes><IncomeEarnerType>2</IncomeEarnerType></IncomeEarnerTypes></IncomeEarnerOther>";
     }
     data += "</IncomeEarner><Transactions>";
+    if let Some(cash) = &report.cash {
+        for (code, amount) in &cash.amounts {
+            data += &format!(
+                "<Transaction><TransactionBasic>{}{}</TransactionBasic>",
+                e("TransactionCode", &code.to_string()),
+                e("Amount", &format!("{:.2}", amount.amount())),
+            );
+            if matches!(code, 201 | 221) {
+                data += &format!(
+                    "<EarningPeriods><EarningPeriod>{}{}</EarningPeriod></EarningPeriods>",
+                    e("StartDate", &report.period_start.to_string()),
+                    e("EndDate", &report.period_end.to_string())
+                );
+            }
+            data += "</Transaction>";
+        }
+    }
     for line in &report.lines {
         data += &format!(
             "<Transaction><TransactionBasic>{}{}</TransactionBasic>",

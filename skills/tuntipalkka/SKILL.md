@@ -2,7 +2,8 @@
 name: tuntipalkka
 description: >-
   Laske Suomessa TyEL-vakuutetun työntekijän tunti- tai viikkopalkka ja tarkista sen
-  tositteet, kun käyttäjä pyytää rahapalkan laskemista tai kirjaamista.
+  tositteet ja Tulorekisteri-ilmoitukset, kun käyttäjä pyytää rahapalkan
+  laskemista, kirjaamista tai ilmoittamista.
   Ei matka- tai kulukorvauksiin eikä yrityksille, jotka eivät maksa palkkaa.
 cli_version: "0.3.0"
 schema_version: 1
@@ -34,9 +35,10 @@ Varmista maksuvuoden verokortti ja saman maksajan siihen jo laskema kertymä.
 Muutosverokortin kertymä ei ole sama kuin palkkalaskelman maksuvuoden kertymä.
 Älä oleta nollaa. Hae TyEL-kokonaisprosentti maksuvuoden vakuutussopimuksesta
 (tai kysy vakuuttajalta); keskimääräinen prosentti ei kuvaa tätä vakuutusta.
-Varmista `only_payment_in_month` koko työnantajalta, ei vain työntekijältä:
-muuten laskelmasta ei saa koko kuukauden sairausvakuutusmaksua. Jos ehto ei
-pidä, käytä palkanlaskentapalvelua. Älä käytä esimerkin vakuutusprosentteja.
+Varmista `only_payment_in_month` koko työnantajalta, ei vain työntekijältä.
+Jos maksuja on useita, käytä `report_employee_id`-tunnistetta ja jätä
+`only_payment_in_month` epätodeksi. Eräkohtainen sairausvakuutusmaksu on silloin
+arvio. Älä käytä esimerkin vakuutusprosentteja.
 
 Valitse tilit yrityksen tilikartan ja kirjauskäytännön mukaan, ei esimerkin
 numeroilla. Tarkista tuloksen tilinimet kirjanpitäjän kanssa: komennon tarkistus
@@ -49,7 +51,32 @@ jaksotusta ole, kirjanpitäjä ratkaisee, miten kulu kirjataan. Jos sinetöity
 jaksotus poikkeaa laskelmasta, sitä on korjattu tai purettu erillisellä
 tositteella, tai maksukausi on suljettu, selvitä kirjaus kirjanpitäjän kanssa.
 Tarkista myös jaksotus, jos maksupäivä muuttuu. Älä muuta sinetöityä tositetta. Kirjauksen este ei siirrä
-palkanmaksua. Käyttäjä hoitaa maksun ja rahapalkan ilmoitukset erikseen.
+palkanmaksua. Käyttäjä hoitaa maksun erikseen.
+
+Kun ilmoitat ohjelmalla, lisää laskelman syötteeseen ennen sinetöintiä
+`report_employee_id`, työntekijärekisterin tunniste ilman nimeä tai
+henkilötunnusta. Käytä samaa laskentasyötettä `file-wage preview --cash`
+-komennolle. Sen `--help` kertoo syötteen muut kentät. Varmista toteutunut
+maksu, viisinumeroinen TK10, TyEL-laitoksen tunnus ja järjestelynumero ja että
+rajaus yhteen tuettuun palkkaan kyseisenä päivänä pitää. Älä pyydä
+henkilötunnusta syötteeseen: ohjelma lukee sen työntekijärekisteristä. Älä
+jaa laskentasyötettä tai hyväksyntätarkistetta lokeihin, argumentteihin tai
+gitiin. Käytä hyväksyntään `--record-hash-file`.
+
+Esikatsele, avaa ajo `file-wage start --cash` samalla syötteellä ja aikaleimalla,
+pyydä käyttäjän hyväksyntä ja lähetä kerran. Selvitä epäselvä vastaus
+`file-wage reconcile` -komennolla; älä lähetä uudelleen. Korjaus käyttää
+`file-wage correction` -reittiä ja tarvittaessa erillisiä korjaustositteita.
+Asiointipalvelu on vaihtoehto. Älä koskaan ilmoita samaa palkkaa molempia
+reittejä pitkin.
+
+Työnantajarekisteriin kuuluvalle työnantajalle esikatsele päättyneen kuukauden
+`file-wage employer-report --payments wages` (`preview` ja `submit`, katso
+`--help`). Täsmäytä ensin kaikki palkanmaksut pankkiin ja palkka-aineistoon
+sekä hyväksyttyihin ilmoituksiin. Anna niiden ajotunnisteet, älä summia.
+Ohjelma laskee maksun kerran kuukauden yhteispohjasta; täsmäytä mahdollinen
+senttiero kirjanpitoon. Jos kaikkia eriä ei voi todentaa, anna koko
+kuukauden ilmoitus asiointipalvelussa.
 
 Jos käyttäjä haluaa palkkalaskelman, aja `payroll compute --payslip`. Anna
 syötteen `payslip`-osassa työnantajan nimi, osoite ja eläkevakuuttaja sekä

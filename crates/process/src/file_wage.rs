@@ -1,4 +1,4 @@
-//! A single own-organisation travel report; shared journal/gates/outbox, no new engine.
+//! A single own-organisation earnings report; shared journal/gates/outbox.
 //! Start/preview are offline. State contains NO HETU or XML: re-resolve PII and
 //! re-bind exact unsigned canonical bytes at approval. The PII-derived full hash
 //! is an ephemeral caller token, never part of git-native process state. Once dispatch is journalled,
@@ -71,10 +71,15 @@ impl ProcessEngine {
         report: &WageReport,
         timestamp: Instant,
     ) -> Result<WageRequest, ProcessError> {
-        report
-            .validate(timestamp.utc_date())
-            .map_err(|e| invalid(&e.to_string()))?;
+        report.validate(timestamp.utc_date()).map_err(|e| {
+            if report.cash.is_some() {
+                crate::cash_wage::refused(e.error_code(), e.to_string())
+            } else {
+                invalid(&e.to_string())
+            }
+        })?;
         let ledger = Ledger::open(&self.home)?;
+        self.check_new_cash_report(report, &ledger)?;
         let employee = ledger.get_employee(&report.employee_id)?;
         Ok(WageRequest {
             report: report.clone(),
@@ -145,7 +150,12 @@ impl ProcessEngine {
                 workflow: "file-wage".into(),
                 workflow_version: version(),
                 git_commit: crate::git_commit(),
-                policy_set: "travel-only-2026".into(),
+                policy_set: if report.cash.is_some() {
+                    "tyel-cash-wage-v1"
+                } else {
+                    "travel-only-2026"
+                }
+                .into(),
                 period: report.payment_date.to_string(),
             })?;
         }

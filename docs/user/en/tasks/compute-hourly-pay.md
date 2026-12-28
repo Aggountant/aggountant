@@ -110,11 +110,9 @@ counted under that card, not the whole year's total.
    salary expense again.
 3. File the earnings payment report in the Incomes Register within five calendar
    days of payment. File the employer's separate report by the fifth of the
-   following month. The calculation shows the dates and income type codes,
-   including the health insurance contribution for the separate report. Add
-   the employee identity and pension policy in the e-service. Confirm accident
-   insurance details and the occupational class or the applicable insurance
-   exception; a missing premium rate does not prove an exception. If the
+   following month. A deadline that falls on a non-working day moves to the
+   next working day. [File the earnings payment report below](#file-the-earnings-payment-report)
+   and [file the employer's separate report](file-employer-report.md). If the
    employer is registered and had no payments in the accrual month, check the
    separate report for that month too.
 4. Check the amount and reference in OmaVero and pay withholding and the
@@ -154,13 +152,56 @@ footer, so a corrected wage gets its own payslip under the same reference
 instead of another one overwriting it. Open the file in a browser and print or
 send it to the employee yourself; the program sends nothing.
 
+## File the earnings payment report
+
+If you plan to file through aggountant, set `report_employee_id` before sealing
+any voucher: use the opaque employee record ID, not a name or personal identity
+code. Reuse the same calculation input for the report. The agent checks that
+the computed payment matches the sealed voucher. It does not retype amounts.
+
+Confirm the payment date and that this supported wage covers all wages to
+report for the employee on that payday. Give the five-digit Incomes Register
+TK10 occupational class, the TyEL provider code and policy number, and the
+reporting contact. You need the [Tulorekisteri connection](report-travel-allowances.md#set-up-reporting-once).
+Use the e-service if other insurance details are required (for example with
+more than one accident insurance policy).
+
+Check the payment date, pay period, insurance and income types in the preview
+before approving the send. If the reply is lost, the agent checks the status
+without resending. The e-service remains an alternative, but do not file the
+same report both ways. If you use the e-service, take the amounts and income
+types from the calculation and add identifiers and insurance details there.
+
+<details>
+<summary>Commands the agent runs</summary>
+
+```sh
+aggountant --json file-wage preview --cash --timestamp <timestamp> < cash.json
+aggountant --json file-wage start --cash --timestamp <same-timestamp> < cash.json
+aggountant --json file-wage approve <run> --record-hash-file <hash-file>
+```
+
+See `file-wage preview --help` for the JSON fields. Keep calculation input and
+the approval file private and out of git and logs. The program reads the
+personal identity code from the employee store. If an amount already reported
+is wrong, first correct the books with a separate reversal and a new payment
+voucher, then use `file-wage correction` to replace the report (`--action
+replace --cash`). If you need to change the payment date, pay period, earner
+or TyEL details, cancel the report and wait for confirmation before filing a
+new one. Its `after_cancellation` field names the cancelled report's run.
+Check the employer's separate report again after a correction.
+</details>
+
 ## Supported cases
 
 Payment dates in 2026 or 2027, one earnings month, cash pay of at least €100,
 ages 19–62 throughout earning and payment, ordinary Finnish TyEL coverage
-and ordinary Finnish tax withholding, and one wage payment for the employer
-that month. The annual unemployment
-payroll estimate must be above the billing threshold but within the ordinary
+and ordinary Finnish tax withholding. If the employer has multiple wage
+payments in the month, set `report_employee_id` and leave
+`only_payment_in_month` false. The calculation's employer health contribution
+and tax payment are then per-payment estimates. Use the month's separate
+report to reconcile rounding in the books. The annual unemployment payroll
+estimate must be above the billing threshold but within the ordinary
 lower bracket. For cases outside these limits (including a previous-year tax
 rate, missing card earnings counter, YEL, part-ownership, benefits in kind,
 distraint, holiday compensation or group life insurance), use a payroll

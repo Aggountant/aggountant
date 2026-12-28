@@ -25,6 +25,92 @@ fn run(home: &std::path::Path, args: &[&str], input: &str) -> (i32, String, Stri
     )
 }
 #[test]
+fn cash_preview_and_start_take_calculation_not_retyped_lines() {
+    let home = tempfile::tempdir().unwrap();
+    let h = home.path();
+    Ledger::init(h)
+        .unwrap()
+        .upsert_employee(&EmployeeState {
+            employee_id: "emp-1".into(),
+            name: "Fictional Employee".into(),
+            hetu: "010101A123N".into(),
+            iban: "FI2112345600000785".into(),
+            tax_card: TaxCard {
+                withholding_pct: "0".into(),
+            },
+        })
+        .unwrap();
+    std::fs::create_dir_all(h.join(".aggountant")).unwrap();
+    std::fs::write(h.join(".aggountant/tulorekisteri.json"), json!({
+        "schema_version":1,"mode":"production","business_id":"1234567-1","reporting_permission_active":true,"credentials_file":null
+    }).to_string()).unwrap();
+    let mut calculation: Value =
+        serde_json::from_str(include_str!("../../data/hourly-pay-example.json")).unwrap();
+    calculation["report_employee_id"] = json!("emp-1");
+    calculation["payment_date"] = json!("2027-01-12"); // +5 days is a Sunday.
+    let (code, out, err) = run(h, &["payroll", "compute"], &calculation.to_string());
+    assert_eq!(code, 0, "{err}");
+    let computed: Value = serde_json::from_str(&out).unwrap();
+    for p in computed["calculation"]["voucher_proposals"]
+        .as_array()
+        .unwrap()
+    {
+        let input = json!({"draft":p["draft"],"natural_key":p["natural_key"]});
+        let (code, _, err) = run(h, &["voucher", "seal"], &input.to_string());
+        assert_eq!(code, 0, "{err}");
+    }
+    let input = json!({"calculation":calculation,"occupational_class":"25120","pension":{"provider_code":46,"policy_number":"46-00123456"},"contact_name":"Fictional Contact","contact_phone":"+358 40 1234567","confirm_supported_payment":true}).to_string();
+    let args = |verb| {
+        [
+            "file-wage",
+            verb,
+            "--cash",
+            "--timestamp",
+            "2027-01-12T12:00:00Z",
+        ]
+    };
+    let (code, out, err) = run(h, &args("preview"), &input);
+    assert_eq!(code, 0, "{err}");
+    let preview: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(preview["deadline"], "2027-01-18");
+    assert!(!out.contains("010101A123N"));
+    assert!(!out.contains("Fictional Employee"));
+    assert!(!h.join("process").exists());
+    let (code, _, err) = run(
+        h,
+        &[
+            "file-wage",
+            "preview",
+            "--timestamp",
+            "2027-01-12T12:00:00Z",
+        ],
+        &preview["report"].to_string(),
+    );
+    assert_eq!(code, 1, "{err}");
+    assert!(err.contains("use --cash"));
+    let (code, out, err) = run(h, &args("start"), &input);
+    assert_eq!(code, 0, "{err}");
+    let started: Value = serde_json::from_str(&out).unwrap();
+    let (code, _, err) = run(
+        h,
+        &[
+            "file-wage",
+            "approve",
+            started["run_id"].as_str().unwrap(),
+            "--record-hash",
+            "not-an-approval",
+        ],
+        "",
+    );
+    assert_eq!(code, 1, "{err}");
+    assert!(
+        err.contains("cash wage approval requires --record-hash-file"),
+        "{err}"
+    );
+    assert!(!err.contains("not-an-approval"));
+}
+
+#[test]
 fn offline_preview_start_dryrun_approval_guard_and_manual_fallback() {
     let home = tempfile::tempdir().unwrap();
     let ledger = Ledger::init(home.path()).unwrap();
@@ -435,7 +521,16 @@ fn employer_report_preview_missing_manual_evidence_and_offline_guards() {
     let hash = p["record_hash"].as_str().unwrap().to_string();
     let mut wages = preview;
     wages[6] = "wages";
-    assert_eq!(fails(&wages), "EMPLOYER_REPORT_WAGES_UNSUPPORTED");
+    let (exit, _, error) = run(
+        h,
+        &wages,
+        r#"{"all_payments_confirmed":false,"wage_runs":[]}"#,
+    );
+    assert_eq!(exit, 1);
+    assert_eq!(
+        serde_json::from_str::<Value>(&error).unwrap()["error_code"],
+        "MONTH_INCOMPLETE"
+    );
 
     let mut submit: Vec<&str> = preview.to_vec();
     submit[2] = "submit";

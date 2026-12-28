@@ -169,6 +169,249 @@ fn wage_broker(
     }
     (Broker::new(h, v, r), send, read)
 }
+pub(super) fn cash_home() -> tempfile::TempDir {
+    let h = home();
+    std::fs::create_dir_all(h.path().join(".aggountant")).unwrap();
+    std::fs::write(h.path().join(".aggountant/tulorekisteri.json"), json!({
+        "schema_version":1,"mode":"production","business_id":"1234567-1","reporting_permission_active":true,"credentials_file":null,
+        "employer_report":{"registered_from":"2026-07","contact_name":"Fictional Contact","contact_phone":"+358 40 1234567","pension_insurances":[]}
+    }).to_string()).unwrap();
+    h
+}
+
+pub(super) fn cash_input() -> serde_json::Value {
+    let mut calculation: serde_json::Value =
+        serde_json::from_str(include_str!("../../../cli/data/hourly-pay-example.json")).unwrap();
+    calculation["report_employee_id"] = json!("emp-1");
+    json!({"calculation": calculation, "occupational_class":"25120", "pension":{"provider_code":46,"policy_number":"46-00123456"},"contact_name":"Fictional Contact","contact_phone":"+358 40 1234567","confirm_supported_payment":true})
+}
+
+pub(super) fn prepare_cash(
+    engine: &ProcessEngine,
+    input: &serde_json::Value,
+) -> Result<WageReport, aggountant_process::ProcessError> {
+    engine.prepare_cash_wage(&serde_json::from_value(input.clone()).unwrap())
+}
+
+pub(super) fn seal_cash(home: &std::path::Path, input: &serde_json::Value) {
+    let context = Ledger::voucher_proposal_context(home).unwrap();
+    let calculation = serde_json::from_value(input["calculation"].clone()).unwrap();
+    let computed = aggountant_domain::hourly_pay::compute(
+        &calculation,
+        &context.chart,
+        &context.vat_roles,
+        &context.calendar,
+    )
+    .unwrap();
+    let ledger = Ledger::open(home).unwrap();
+    for proposal in computed.voucher_proposals {
+        ledger
+            .seal(
+                &proposal.draft,
+                &aggountant_ledger::SealRequest {
+                    natural_key: proposal.natural_key,
+                    actor: "test".into(),
+                    policy_set: Default::default(),
+                },
+            )
+            .unwrap();
+    }
+}
+
+#[test]
+fn computed_cash_wage_and_month_share_the_exact_sealed_payment() {
+    use aggountant_domain::payroll::{MonthPayments, ReportMonth};
+    use aggountant_process::{EmployerReportInput, WageMonthInput};
+    let h = cash_home();
+    let e = ProcessEngine::open(h.path());
+    let input = cash_input();
+    for (field, code) in [
+        ("occupational_class", "OCCUPATION_MISSING"),
+        ("pension", "PENSION_DETAILS_MISSING"),
+    ] {
+        let mut incomplete = input.clone();
+        incomplete[field] = serde_json::Value::Null;
+        assert_eq!(
+            prepare_cash(&e, &incomplete).unwrap_err().error_code(),
+            code
+        );
+    }
+    let mut incomplete = input.clone();
+    incomplete["pension"]["policy_number"] = serde_json::Value::Null;
+    assert_eq!(
+        prepare_cash(&e, &incomplete).unwrap_err().error_code(),
+        "PENSION_DETAILS_MISSING"
+    );
+    assert_eq!(
+        prepare_cash(&e, &input).unwrap_err().error_code(),
+        "CASH_WAGE_VOUCHER_MISMATCH"
+    );
+    seal_cash(h.path(), &input);
+    let mut edited = input.clone();
+    edited["calculation"]["tax_card"]["basic_percent"] = json!("13");
+    assert_eq!(
+        prepare_cash(&e, &edited).unwrap_err().error_code(),
+        "CASH_WAGE_VOUCHER_MISMATCH"
+    );
+    let report = prepare_cash(&e, &input).unwrap();
+    let at = "2027-01-08T12:00:00Z".parse().unwrap();
+    let preview = e.preview_wage(&report, at).unwrap();
+    assert_eq!(preview.deadline, "2027-01-13");
+    let amounts = &report.cash.as_ref().unwrap().amounts;
+    assert_eq!(amounts.len(), 5);
+    for (code, amount) in [
+        (201, "500.00"),
+        (221, "500.00"),
+        (402, "125.00"),
+        (413, "73.00"),
+        (414, "7.40"),
+    ] {
+        assert_eq!(format!("{:.2}", amounts[&code].amount()), amount);
+    }
+    let run = e.start_wage(&report, at).unwrap();
+    let (b, sends, _) = broker(h.path(), false);
+    let mut changed = report.clone();
+    changed.cash.as_mut().unwrap().occupational_class = "25110".into();
+    let different_hash = e.preview_wage(&changed, at).unwrap().record_hash;
+    assert!(e.approve_wage(&run.run_id, &different_hash, &b).is_err());
+    assert_eq!(sends.load(Ordering::SeqCst), 0);
+    e.approve_wage(&run.run_id, &preview.record_hash, &b)
+        .unwrap();
+    let raw = std::fs::read_to_string(
+        h.path()
+            .join("process/runs")
+            .join(&run.run_id)
+            .join("wage.json"),
+    )
+    .unwrap();
+    let journal = serde_json::to_string(&e.journal(&run.run_id).unwrap()).unwrap();
+    let fiscal = std::fs::read(h.path().join("fiscal.sqlite")).unwrap();
+    let outbox = std::fs::read(h.path().join("integration/outbox/outbox.db")).unwrap();
+    for value in [
+        "010101A123N",
+        "Fictional Employee",
+        "Example employee",
+        "tax_card",
+        "FI2112345600000785",
+        &preview.record_hash,
+    ] {
+        assert!(!raw.contains(value));
+        assert!(!journal.contains(value));
+        assert!(!String::from_utf8_lossy(&fiscal).contains(value));
+        assert!(!String::from_utf8_lossy(&outbox).contains(value));
+    }
+    let month = EmployerReportInput {
+        month: ReportMonth::parse("2027-01").unwrap(),
+        payments: MonthPayments::Wages,
+        wage_month: Some(WageMonthInput {
+            all_payments_confirmed: true,
+            wage_runs: vec![run.run_id],
+        }),
+        replace: false,
+        previous_pension_insurances: None,
+    };
+    let summary = e
+        .preview_employer_report(month, "2027-02-01T10:00:00Z".parse().unwrap())
+        .unwrap();
+    assert_eq!(summary.deadline.to_string(), "2027-02-05");
+    let totals = summary.wage_totals.unwrap();
+    assert_eq!(totals.contribution_eur, "18.70");
+    assert_eq!(totals.tax_payment_eur, "143.70");
+}
+
+#[test]
+fn month_refuses_an_omitted_payment_and_rounds_once_when_complete() {
+    use aggountant_domain::payroll::{MonthPayments, ReportMonth};
+    use aggountant_process::{EmployerReportInput, WageMonthInput};
+    let h = cash_home();
+    let e = ProcessEngine::open(h.path());
+    let (b, _, _) = broker(h.path(), false);
+    let mut wage_runs = vec![];
+    let month = |ids: &[String], all_payments_confirmed| EmployerReportInput {
+        month: ReportMonth::parse("2027-01").unwrap(),
+        payments: MonthPayments::Wages,
+        wage_month: Some(WageMonthInput {
+            all_payments_confirmed,
+            wage_runs: ids.to_vec(),
+        }),
+        replace: false,
+        previous_pension_insurances: None,
+    };
+    let report_at = "2027-02-02T10:00:00Z".parse().unwrap();
+    for day in [8, 15] {
+        let mut input = cash_input();
+        let date = format!("2027-01-{day:02}");
+        input["calculation"]["payment_date"] = json!(date);
+        input["calculation"]["pay_reference"] = json!(format!("payment-{day}"));
+        input["calculation"]["only_payment_in_month"] = json!(false);
+        input["calculation"]["lines"] = json!([{"hours":"1","hourly_eur":"100.25"}]);
+        seal_cash(h.path(), &input);
+        if !wage_runs.is_empty() {
+            assert_eq!(
+                e.preview_employer_report(month(&wage_runs, true), report_at)
+                    .unwrap_err()
+                    .error_code(),
+                "MONTH_INCOMPLETE"
+            );
+        }
+        let report = prepare_cash(&e, &input).unwrap();
+        let at = format!("{date}T12:00:00Z").parse().unwrap();
+        let p = e.preview_wage(&report, at).unwrap();
+        let run = e.start_wage(&report, at).unwrap();
+        e.approve_wage(&run.run_id, &p.record_hash, &b).unwrap();
+        wage_runs.push(run.run_id);
+    }
+    assert_eq!(
+        e.preview_employer_report(month(&wage_runs, false), report_at)
+            .unwrap_err()
+            .error_code(),
+        "MONTH_INCOMPLETE"
+    );
+    let totals = e
+        .preview_employer_report(month(&wage_runs, true), report_at)
+        .unwrap()
+        .wage_totals
+        .unwrap();
+    assert_eq!(totals.gross_eur, "200.50");
+    assert_eq!(totals.contribution_eur, "3.75");
+}
+
+#[test]
+fn cash_recovery_never_redrives_on_loss_duplicate_or_rejection() {
+    use aggountant_process::WageReportState;
+    for (lost, rejected, duplicate, expected) in [
+        (true, false, None, WageReportState::Accepted),
+        (false, false, Some(false), WageReportState::OutcomeUnknown),
+        (true, true, None, WageReportState::Rejected),
+    ] {
+        let h = cash_home();
+        let e = ProcessEngine::open(h.path());
+        let input = cash_input();
+        seal_cash(h.path(), &input);
+        let report = prepare_cash(&e, &input).unwrap();
+        let at = "2027-01-08T12:00:00Z".parse().unwrap();
+        let p = e.preview_wage(&report, at).unwrap();
+        let run = e.start_wage(&report, at).unwrap();
+        let (b, sends, reads) = scripted_broker(h.path(), lost, rejected, duplicate);
+        e.approve_wage(&run.run_id, &p.record_hash, &b).unwrap();
+        assert_eq!(
+            e.wage_report_status(&run.run_id).unwrap().state,
+            WageReportState::OutcomeUnknown
+        );
+        if duplicate.is_none() {
+            e.reconcile_wage(&run.run_id, &b, at).unwrap();
+        }
+        let e = ProcessEngine::open(h.path());
+        e.approve_wage(&run.run_id, &p.record_hash, &b).unwrap();
+        assert_eq!(e.wage_report_status(&run.run_id).unwrap().state, expected);
+        assert_eq!(sends.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            reads.load(Ordering::SeqCst),
+            usize::from(duplicate.is_none())
+        );
+    }
+}
+
 #[test]
 fn restored_home_parks_duplicate_wage_report_until_manual_evidence() {
     let report = report();

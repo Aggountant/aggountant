@@ -273,6 +273,7 @@ fn a_month_known_only_from_a_transcript_is_neither_resent_nor_replaced() {
     let input = |replace| EmployerReportInput {
         month: month("2025-01"),
         payments: MonthPayments::None,
+        wage_month: None,
         replace,
         previous_pension_insurances: None,
     };
@@ -350,6 +351,7 @@ fn transcripts_that_disagree_make_a_visible_conflict_whatever_the_import_order()
                 EmployerReportInput {
                     month: month("2025-02"),
                     payments: MonthPayments::None,
+                    wage_month: None,
                     replace: false,
                     previous_pension_insurances: None,
                 },

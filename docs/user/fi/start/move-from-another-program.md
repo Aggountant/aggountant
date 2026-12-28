@@ -157,7 +157,8 @@ myöhemmin toisessa istunnossa:
   annetut kuukaudet Tulorekisterin raportista 630
   ([Kun aiempi palkanlaskija on antanut ilmoituksia](../tasks/file-employer-report.md#kun-aiempi-palkanlaskija-on-antanut-ilmoituksia)),
   ja te sovitte vanhan ilmoittajan kanssa, kuka ilmoittaa vaihtokuukauden
-  maksut. Rahapalkkoja aggountant ei ilmoita.
+  maksut. Aggountant ilmoittaa [tuetut rahapalkat](../tasks/compute-hourly-pay.md)
+  sinetöidyistä maksutositteista. Älä ilmoita jo toisella reitillä annettua erää uudelleen.
 - **Matka- ja kululaskut** koskevat vain yritystä, joka maksaa niitä.
   Vanhat laskut jäävät arkistoon tositteidensa mukana. Mukaan siirtyvät
   vaihtopäivänä hyväksytyt mutta maksamattomat laskut, ilmoittamattomat

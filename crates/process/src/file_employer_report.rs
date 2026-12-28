@@ -72,6 +72,7 @@ fn store(e: impl std::fmt::Display) -> ProcessError {
 pub struct EmployerReportInput {
     pub month: ReportMonth,
     pub payments: MonthPayments,
+    pub wage_month: Option<crate::WageMonthInput>,
     pub replace: bool,
     /// The pension insurances of the report being replaced, as the user read
     /// them from the Incomes Register e-service. Given only when that report was
@@ -261,6 +262,8 @@ pub struct EmployerReportPreview {
     pub delivery_id: String,
     /// SHA-256 of the exact unsigned record. `submit` sends only these bytes.
     pub record_hash: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wage_totals: Option<crate::WageMonthTotals>,
     /// Facts the approver should look at; they do not block the report.
     pub warnings: Vec<String>,
 }
@@ -487,12 +490,28 @@ impl ProcessEngine {
                 "a month is reported during or after it, never in advance",
             ));
         }
-        let content = EmployerReportContent::for_payments(input.payments).ok_or_else(|| {
-            refused(
-                "EMPLOYER_REPORT_WAGES_UNSUPPORTED",
-                "a month with wages needs the health insurance contribution computed from its wages; aggountant does not compute it yet, so give this month's report in the Incomes Register e-service",
-            )
-        })?;
+        let wage_vouchers = self.sealed_payroll_vouchers(month)?;
+        let wage_totals = if input.payments == MonthPayments::Wages {
+            Some(self.wage_month_totals(
+                month,
+                &business_id,
+                timestamp,
+                input.wage_month.as_ref(),
+                wage_vouchers,
+            )?)
+        } else {
+            if !wage_vouchers.payments.is_empty() || input.wage_month.is_some() {
+                return Err(refused("EMPLOYER_REPORT_PAYMENTS_CONFLICT", "payroll vouchers or wage-month input exist; do not file a no-payment or travel-only report"));
+            }
+            None
+        };
+        let content = match &wage_totals {
+            Some(totals) => EmployerReportContent::HealthInsuranceContribution {
+                total: totals.contribution_eur.clone(),
+            },
+            None => EmployerReportContent::for_payments(input.payments)
+                .expect("wages produce separate totals"),
+        };
         let mut warnings = Vec::new();
         let travel_paid = self.wage_payment_months()?.contains(&month);
         match input.payments {
@@ -675,12 +694,17 @@ impl ProcessEngine {
         Ok(Plan {
             preview: EmployerReportPreview {
                 month,
-                deadline: month.deadline(),
+                deadline: if wage_totals.is_some() {
+                    month.wage_deadline()
+                } else {
+                    month.deadline()
+                },
                 payments: input.payments,
                 timestamp,
                 delivery_id: report.delivery_id(timestamp),
                 report,
                 record_hash: record_hash(&xml),
+                wage_totals,
                 warnings,
             },
             sequence,

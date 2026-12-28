@@ -1666,6 +1666,10 @@ fn new_run_id_with(prefix: &str) -> String {
     format!("{prefix}-{nanos:x}-{pid:x}-{n:x}")
 }
 
+mod cash_wage;
+pub use cash_wage::CashWageInput;
+mod wage_month;
+pub use wage_month::{WageMonthInput, WageMonthTotals};
 mod file_wage;
 pub use file_wage::{WagePreview, WagePreviewSensitive};
 mod file_wage_correction;

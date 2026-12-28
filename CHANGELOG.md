@@ -111,6 +111,12 @@ While the version is 0.x, a minor version bump may contain breaking changes.
   permissions and its own `.gitignore`; the calculation id in the name and
   footer gives a corrected wage its own payslip. The program sends nothing.
   Guide: calculate an hourly or weekly wage (fi, en), `tuntipalkka` skill.
+- **File computed TyEL cash wages with Tulorekisteri.** `file-wage preview
+  --cash` derives the income and deduction lines from `payroll compute` input
+  and checks the sealed payment voucher before approval. It uses the existing
+  status, replacement and cancellation paths. For a reconciled wage month,
+  `file-wage employer-report --payments wages` calculates the contribution
+  once from the total base. It refuses to file a partial month.
 - **A bank import can rule out an account marked by a mistaken import.**
   An account counts as an imported bank account once the import has sealed
   a voucher with its bank leg on it, and that mark never clears, so a

@@ -156,6 +156,7 @@ fn input(m: &str, payments: MonthPayments) -> EmployerReportInput {
     EmployerReportInput {
         month: month(m),
         payments,
+        wage_month: None,
         replace: false,
         previous_pension_insurances: None,
     }
@@ -392,10 +393,7 @@ fn month_with_wages_and_out_of_range_months_are_refused_before_anything_is_writt
     let e = ProcessEngine::open(h.path());
     let at = t("2026-11-02T08:00:00Z");
     let cases = [
-        (
-            input("2026-10", MonthPayments::Wages),
-            "EMPLOYER_REPORT_WAGES_UNSUPPORTED",
-        ),
+        (input("2026-10", MonthPayments::Wages), "MONTH_INCOMPLETE"),
         (
             input("2026-06", MonthPayments::None),
             "EMPLOYER_REPORT_BEFORE_REGISTRATION",

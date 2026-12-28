@@ -23,6 +23,127 @@ const IR_DELIVERY: &str = "11111111222233334444555555555555";
 const IR_REPORT: &str = "22222222222233334444555555555555";
 const IR_CORRECTION_DELIVERY: &str = "33333333222233334444555555555555";
 
+#[test]
+fn cash_replacement_and_cancel_then_new_use_the_same_cash_workflow() {
+    use super::file_wage::{cash_home, cash_input, prepare_cash, seal_cash};
+    use aggountant_model::{Side, VoucherDraft};
+    let h = cash_home();
+    let e = ProcessEngine::open(h.path());
+    let (b, seen) = broker(h.path(), Answer::Accept);
+    let at = "2027-01-08T12:00:00Z".parse().unwrap();
+    let after = "2027-01-09T12:00:00Z".parse().unwrap();
+    let mut input = cash_input();
+    input["calculation"]["earnings_start"] = json!("2027-01-01");
+    input["calculation"]["earnings_end"] = json!("2027-01-07");
+    seal_cash(h.path(), &input);
+    let report = prepare_cash(&e, &input).unwrap();
+    let preview = e.preview_wage(&report, at).unwrap();
+    let run = e.start_wage(&report, at).unwrap().run_id;
+    e.approve_wage(&run, &preview.record_hash, &b).unwrap();
+
+    let replacement = |input: &serde_json::Value| {
+        replace(
+            e.prepare_cash_replacement(&run, &serde_json::from_value(input.clone()).unwrap())
+                .unwrap(),
+        )
+    };
+    let mut changed = input.clone();
+    changed["pension"] = json!({"provider_code":54,"policy_number":"54-00123456"});
+    assert_eq!(
+        e.preview_wage_correction(&run, &replacement(&changed), after)
+            .unwrap_err()
+            .error_code(),
+        "WAGE_CORRECTION_REPLACEMENT_NOT_ALLOWED"
+    );
+
+    let ledger = Ledger::open(h.path()).unwrap();
+    let old = ledger
+        .voucher(report.cash.unwrap().payment_voucher)
+        .unwrap();
+    let reversed = old
+        .body
+        .postings()
+        .iter()
+        .cloned()
+        .map(|mut p| {
+            p.side = match p.side {
+                Side::Debit => Side::Credit,
+                Side::Credit => Side::Debit,
+            };
+            p
+        })
+        .collect();
+    let date = old.body.posting_date();
+    let draft = VoucherDraft::new(
+        date,
+        date,
+        format!("Reverse wage payment voucher #{}", old.number),
+        reversed,
+        None,
+    )
+    .unwrap();
+    let reversal = ledger
+        .seal(
+            &draft,
+            &aggountant_ledger::SealRequest {
+                natural_key: "synthetic-reversal-1".into(),
+                actor: "test".into(),
+                policy_set: Default::default(),
+            },
+        )
+        .unwrap();
+    input["calculation"]["pay_reference"] = json!("corrected-pay");
+    input["calculation"]["tax_card"]["basic_percent"] = json!("13");
+    seal_cash(h.path(), &input);
+    assert_eq!(
+        e.preview_wage_correction(&run, &replacement(&input), after)
+            .unwrap_err()
+            .error_code(),
+        "CASH_WAGE_VOUCHER_MISMATCH"
+    );
+    input["reversal_voucher"] = json!(reversal.number);
+    let replace = replacement(&input);
+    let approval = e.preview_wage_correction(&run, &replace, after).unwrap();
+    assert!(e
+        .submit_wage_correction(&run, &replace, after, &preview.record_hash, &b, after)
+        .is_err());
+    assert!(seen.lock().unwrap().sends.is_empty());
+    let status = e
+        .submit_wage_correction(&run, &replace, after, &approval.record_hash, &b, after)
+        .unwrap();
+    assert_eq!(status.state, WageReportState::Replaced);
+    assert_eq!(
+        format!("{:.2}", status.report.cash.unwrap().amounts[&402].amount()),
+        "130.00"
+    );
+
+    input["pension"] = changed["pension"].clone();
+    input["after_cancellation"] = json!(&run);
+    let new = prepare_cash(&e, &input).unwrap();
+    assert_eq!(
+        e.preview_wage(&new, after).err().unwrap().error_code(),
+        "CASH_WAGE_CORRECTION_REQUIRED"
+    );
+    let cancel = cancel();
+    let cancel_at = "2027-01-10T12:00:00Z".parse().unwrap();
+    let approval = e.preview_wage_correction(&run, &cancel, cancel_at).unwrap();
+    let status = e
+        .submit_wage_correction(
+            &run,
+            &cancel,
+            cancel_at,
+            &approval.record_hash,
+            &b,
+            cancel_at,
+        )
+        .unwrap();
+    assert_eq!(status.state, WageReportState::Cancelled);
+    let new = e.preview_wage(&new, after).unwrap();
+    assert_ne!(preview.report_id, new.report_id);
+    assert_ne!(preview.delivery_id, new.delivery_id);
+    assert_eq!(seen.lock().unwrap().sends.len(), 2);
+}
+
 fn report() -> WageReport {
     serde_json::from_value(json!({"business_id":"1234567-1","source_reference":"test-expense","employee_id":"emp-1","payment_date":"2026-10-25","period_start":"2026-09-01","period_end":"2026-09-30","joint_owner":true,"contact_name":"Fictional Contact","contact_phone":"+358 40 1234567","lines":[{"income_type":"311","amount":"120.00","kilometers":200}]})).unwrap()
 }

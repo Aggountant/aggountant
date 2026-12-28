@@ -23,6 +23,8 @@ pub struct Input {
     pub earnings_start: Date,
     pub earnings_end: Date,
     pub employee_label: String,
+    /// Opaque identifier in the employee store, not a name or identity code.
+    pub report_employee_id: Option<String>,
     pub pay_reference: String,
     pub age_at_earnings_start: u8,
     pub age_at_payment: u8,
@@ -757,7 +759,7 @@ fn check_scope(input: &Input, rates: &Edition) -> Result<Decimal, DomainError> {
     {
         return Err(refuse("CONTRIBUTION_AGE_UNSUPPORTED", "this command supports ages 19–62 throughout the earnings period and through payment; handle contribution-age boundaries separately"));
     }
-    if !input.only_payment_in_month {
+    if !input.only_payment_in_month && input.report_employee_id.is_none() {
         return Err(refuse("MULTIPLE_MONTHLY_PAYMENTS_UNSUPPORTED", "calculate the monthly health contribution and reconcile rounding outside this command when the employer has multiple wage payments in the month"));
     }
     let annual = input.estimated_annual_unemployment_payroll.as_deref().ok_or_else(|| refuse("UNEMPLOYMENT_PAYROLL_MISSING", "provide the employer's estimated annual unemployment-insurable payroll, including this payment"))?;
@@ -818,15 +820,8 @@ fn year_totals(
     })
 }
 
-pub fn compute<'a>(
-    input: &'a Input,
-    chart: &[Account],
-    vat_roles: &ChartVatRoles,
-    calendar: &FiscalCalendar,
-) -> Result<Output<'a>, DomainError> {
-    let table = rate_table();
-    let payment = input.payment_date;
-    let rates = table
+fn edition_for(payment: Date) -> Result<&'static Edition, DomainError> {
+    rate_table()
         .editions
         .iter()
         .find(|r| (r.valid_from..=r.valid_to).contains(&payment))
@@ -835,7 +830,30 @@ pub fn compute<'a>(
                 "RATE_UNCONFIRMED",
                 format!("no confirmed hourly pay rates cover {payment}"),
             )
-        })?;
+        })
+}
+
+/// The employer's monthly health insurance contribution, rounded once from
+/// the confirmed total base (Tax Administration VH/6401/00.01.00/2026, see the
+/// detailed guidance 'Työnantajan sairausvakuutusmaksu').
+pub fn monthly_health(
+    month: crate::payroll::ReportMonth,
+    gross: Decimal,
+) -> Result<Money, DomainError> {
+    let payment = Date::parse(&month.first_day().to_string()).expect("valid report month");
+    let rates = edition_for(payment)?;
+    Ok(money(pct_of(gross, rates.employer_health.confirmed()?)))
+}
+
+pub fn compute<'a>(
+    input: &'a Input,
+    chart: &[Account],
+    vat_roles: &ChartVatRoles,
+    calendar: &FiscalCalendar,
+) -> Result<Output<'a>, DomainError> {
+    let table = rate_table();
+    let payment = input.payment_date;
+    let rates = edition_for(payment)?;
     if input.earnings_start > input.earnings_end || input.earnings_end > payment {
         return Err(refuse(
             "INVALID_HOURLY_PAY",
@@ -853,14 +871,16 @@ pub fn compute<'a>(
     if input.employee_label.trim() != input.employee_label
         || input.employee_label.is_empty()
         || input.employee_label.chars().any(char::is_control)
-        || input.pay_reference.is_empty()
-        || input.pay_reference.len() > 64
-        || !input
-            .pay_reference
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+        || !crate::wage_report::valid_pay_reference(&input.pay_reference)
     {
         return Err(refuse("INVALID_HOURLY_PAY", "provide a plain employee_label and a non-personal pay_reference (1–64 ASCII letters, digits, hyphens or underscores)"));
+    }
+    if input
+        .report_employee_id
+        .as_deref()
+        .is_some_and(|id| !crate::wage_report::valid_pay_reference(id))
+    {
+        return Err(refuse("INVALID_HOURLY_PAY", "report_employee_id must be an opaque employee identifier, never a personal identity code"));
     }
     let annual_unemployment_payroll = check_scope(input, rates)?;
     let accounts = validate_accounts(&input.accounts, chart, vat_roles)?;
@@ -939,6 +959,9 @@ pub fn compute<'a>(
     let other_costs = accident.map(|a| a + employer_health + employer_unemployment);
     let tax_payment = withholding.amount.amount() + employer_health;
     let mut warnings = Vec::new();
+    if !input.only_payment_in_month {
+        warnings.push("Employer health contribution and tax payment figures are per-payment estimates only. Compute the contribution once for the whole month and reconcile any rounding difference in the books.".into());
+    }
     if !is_finnish_bank_day(payment.inner()) {
         warnings.push("The payment date is not a Finnish bank day. Check the contractual due date and the date funds are available; recalculate if the payment date changes.".into());
     }
@@ -985,6 +1008,21 @@ pub fn compute<'a>(
         percent: pct.to_string(),
         source,
     };
+    let earnings_report_lines = report
+        .into_iter()
+        .map(|(code, n)| (code, money(n)))
+        .collect();
+    let description = match &input.report_employee_id {
+        Some(employee_id) => crate::wage_report::cash_payment_description(
+            &input.pay_reference,
+            employee_id,
+            payment,
+            input.earnings_start,
+            input.earnings_end,
+            &earnings_report_lines,
+        ),
+        None => format!("Palkka {}", input.pay_reference),
+    };
     let voucher_proposals = match (other_costs, accident) {
         (Some(other), Some(accident)) => vouchers(
             input,
@@ -996,6 +1034,7 @@ pub fn compute<'a>(
                 employer_health,
                 tyel_total + employee_unemployment + employer_unemployment + accident,
             ],
+            description,
         )?,
         _ => Vec::new(),
     };
@@ -1038,11 +1077,8 @@ pub fn compute<'a>(
         unemployment_invoice_estimate: money(employee_unemployment + employer_unemployment),
         tax_payment: money(tax_payment),
         tax_payment_due: due(next_month + 11.days()),
-        earnings_report_due: due(payment.inner() + 5.days()),
-        earnings_report_lines: report
-            .into_iter()
-            .map(|(code, n)| (code, money(n)))
-            .collect(),
+        earnings_report_due: crate::payroll::palkkatieto_deadline(payment),
+        earnings_report_lines,
         employer_report_due: due(next_month + 4.days()),
         employer_report_month: format!("{:04}-{:02}", payment.year(), payment.month()),
         employer_report_lines: BTreeMap::from([(102, money(employer_health))]),
@@ -1143,6 +1179,7 @@ fn vouchers(
     accrual_date: Option<Date>,
     debits: [Decimal; 3],
     credits: [Decimal; 4],
+    payment_description: String,
 ) -> Result<Vec<VoucherProposal>, DomainError> {
     let a = &input.accounts;
     let expenses = [&a.wages, &a.pension_expense, &a.other_employer_expense];
@@ -1195,7 +1232,7 @@ fn vouchers(
         draft: VoucherDraft::new(
             input.payment_date,
             input.payment_date,
-            format!("Palkka {}", input.pay_reference),
+            payment_description,
             expense,
             None,
         )?,

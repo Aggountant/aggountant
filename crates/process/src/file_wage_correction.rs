@@ -453,6 +453,16 @@ impl ProcessEngine {
                         "a replacement keeps business_id, employee_id, source_reference, payment_date, period_start and period_end of the accepted report; to change the payer, the income earner, the payment date or the pay period, cancel the report (--action cancel) and send a new one with `file-wage start`",
                     ));
                 }
+                match (&previous.cash, &report.cash) {
+                    (Some(before), Some(after)) if before.pension == after.pension
+                        && before.after_cancellation == after.after_cancellation => {
+                        let ledger = Ledger::open(&self.home)?;
+                        self.check_cash_dispatch(report, &ledger, run_id)?;
+                        self.check_cash_revision(before, after, &ledger)?;
+                    }
+                    (None, None) => {}
+                    _ => return Err(refused("WAGE_CORRECTION_REPLACEMENT_NOT_ALLOWED", "a replacement cannot change report type or TyEL pension details; cancel and submit a new report when permitted")),
+                }
                 if status.report_is_current && *report == previous {
                     return Err(refused(
                         "WAGE_CORRECTION_UNCHANGED",
@@ -481,9 +491,16 @@ impl ProcessEngine {
             ir_report_id: receipt.ir_report_id.clone(),
             corrects_version: receipt.version,
         };
-        correction
-            .validate(timestamp.utc_date())
-            .map_err(|e| refused("WAGE_CORRECTION_INVALID", e.to_string()))?;
+        correction.validate(timestamp.utc_date()).map_err(|e| {
+            refused(
+                if correction.report.cash.is_some() {
+                    e.error_code()
+                } else {
+                    "WAGE_CORRECTION_INVALID"
+                },
+                e.to_string(),
+            )
+        })?;
         let delivery_id = correction.delivery_id(timestamp);
         let invalid = |_| {
             refused("WAGE_CORRECTION_INVALID", "the record could not be built from the report and the income earner's stored identity code")

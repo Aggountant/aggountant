@@ -159,7 +159,8 @@ months later in another session:
   the months already reported from the Incomes Register's report 630
   ([When an earlier payroll service filed reports](../tasks/file-employer-report.md#when-an-earlier-payroll-service-filed-reports)),
   and you agree with the previous reporter who reports the payments of the
-  cutover month. aggountant does not report cash wages.
+  cutover month. aggountant reports [supported cash wages](../tasks/compute-hourly-pay.md)
+  from sealed payment vouchers. Do not file a payment already reported through another channel.
 - **Travel and expense claims** apply only to a company that pays them. Old
   claims stay in the archive with their vouchers. What carries over is the
   claims approved but unpaid on the cutover date, unreported reimbursements

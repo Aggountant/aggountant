@@ -120,14 +120,20 @@ aggountant file-wage employer-report registration
      diems), the report gives the employer's health insurance contribution as
      €0.00. According to Tulorekisteri's guidance "No wages payable" is not
      correct then, because payments were made.
-   - If you paid wages, file the report in Tulorekisteri's e-service.
-     aggountant
-     [does not yet compute the health insurance contribution](../reference/status.md#tulorekisteri-and-employees),
-     so it does not file such a month (`EMPLOYER_REPORT_WAGES_UNSUPPORTED`).
+   - If you paid [supported cash wages](compute-hourly-pay.md), reconcile
+     every payment in the finished month against bank and payroll records,
+     including payments made outside aggountant. The program checks the
+     payments against sealed vouchers and accepted earnings reports. It
+     rounds the employer's health insurance contribution once on the total
+     base. If not every payment can be accounted for this way
+     (`MONTH_INCOMPLETE`), file the whole report in the e-service, not part of
+     it in each channel.
 
 3. **The agent previews the report.** The preview uses no network connection
    and saves nothing. It shows the month, the content, the contact person, any
-   pension insurances, the deadline and the report checksum.
+   pension insurances, the deadline and the report checksum. For a wage
+   month it also shows the payment vouchers, gross pay, withholding, employer
+   health insurance contribution and their combined tax payment total.
 
 4. **Check and approve** the month and the content. The report is final once
    Tulorekisteri has accepted it, and after that it is corrected with a
@@ -150,8 +156,10 @@ aggountant file-wage employer-report status --month 2026-10
 ```
 
 `--payments` is `none`, `tax-free-reimbursements-only` or `wages`. The
-preview and the submit get the same options and the same timestamp. The
-timestamp also becomes the report's reporting date.
+`wages` option takes JSON on stdin with `all_payments_confirmed: true` and
+`wage_runs`: the list of `wr-` run IDs for all accepted cash wage reports in
+the month. See `preview --help` for the shape. Give preview and submit the
+same input, options and timestamp. The timestamp sets the reporting date.
 </details>
 
 ## Missing months

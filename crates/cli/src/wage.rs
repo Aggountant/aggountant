@@ -9,7 +9,8 @@ use aggountant_domain::{
 };
 use aggountant_model::{Date, FilingContactName, FilingContactPhone, Instant};
 use aggountant_process::{
-    EmployerReportInput, EmployerReportReceipt, RegistrationCheck, WageCorrectionInput,
+    CashWageInput, EmployerReportInput, EmployerReportReceipt, RegistrationCheck,
+    WageCorrectionInput,
 };
 
 #[derive(Subcommand, Debug)]
@@ -19,12 +20,18 @@ pub enum WageCmd {
     Preview {
         #[arg(long)]
         timestamp: Instant,
+        /// Use the computed cash wage input instead of travel allowance lines.
+        #[arg(long)]
+        cash: bool,
     },
     /// Persist the offline proposal and open approval gate. Use the preview timestamp. Example: file-wage start --timestamp 2026-10-25T12:00:00Z < report.json
     #[command(after_help = crate::input_help::FILE_WAGE_REPORT)]
     Start {
         #[arg(long)]
         timestamp: Instant,
+        /// Use the computed cash wage input instead of travel allowance lines.
+        #[arg(long)]
+        cash: bool,
         #[arg(long)]
         dry_run: bool,
     },
@@ -54,7 +61,7 @@ pub enum WageCmd {
         #[arg(long)]
         dry_run: bool,
     },
-    /// Correct an accepted travel report: a replacement report or a cancellation, previewed, approved by record hash and sent once; settle an unknown outcome; record a correction that was made in the e-service.
+    /// Correct an accepted earnings report: a replacement report or a cancellation, previewed, approved by record hash and sent once; settle an unknown outcome; record a correction that was made in the e-service.
     #[command(subcommand)]
     Correction(CorrectionCmd),
     /// Monthly employer's separate report (työnantajan erillisilmoitus): preview, approve-and-submit once, settle an unknown outcome, list missing months, check the employer-register start in YTJ, import transcript 630 of months reported elsewhere.
@@ -89,15 +96,48 @@ pub struct CorrectionArgs {
     /// Record creation time. Use the same value in preview and submit.
     #[arg(long)]
     timestamp: Instant,
+    /// Replace a cash wage report from its calculation input. Omit for cancellation.
+    #[arg(long)]
+    cash: bool,
+}
+
+fn read_wage_input(
+    engine: &ProcessEngine,
+    cash: bool,
+    replacement: Option<&str>,
+) -> Result<WageReport, CliError> {
+    if cash {
+        let input: CashWageInput = read_stdin_json()?;
+        return Ok(match replacement {
+            Some(id) => engine.prepare_cash_replacement(id, &input)?,
+            None => engine.prepare_cash_wage(&input)?,
+        });
+    }
+    let report: WageReport = read_stdin_json()?;
+    if report.cash.is_some() {
+        return Err(CliError::user(
+            "INVALID_INPUT",
+            "cash reports come from the payroll calculation: use --cash",
+        ));
+    }
+    Ok(report)
 }
 
 impl CorrectionArgs {
     /// A replacement reads the corrected report on stdin; a cancellation reads nothing.
-    fn input(&self) -> Result<WageCorrectionInput, CliError> {
+    fn input(&self, engine: &ProcessEngine) -> Result<WageCorrectionInput, CliError> {
+        if self.cash && matches!(self.action, CorrectionAction::Cancel) {
+            return Err(CliError::user(
+                "INVALID_INPUT",
+                "cancellation takes no --cash input",
+            ));
+        }
         Ok(WageCorrectionInput {
             action: self.action.into(),
             report: match self.action {
-                CorrectionAction::Replace => Some(read_stdin_json()?),
+                CorrectionAction::Replace => {
+                    Some(read_wage_input(engine, self.cash, Some(&self.run_id))?)
+                }
                 CorrectionAction::Cancel => None,
             },
         })
@@ -146,14 +186,14 @@ pub enum CorrectionCmd {
     },
 }
 
-/// What was paid in the month. A month with wages is refused: its contribution is not computed yet.
+/// What was paid in the month.
 #[derive(clap::ValueEnum, Clone, Copy, Debug)]
 pub enum Payments {
     /// Nothing at all: reported as "No wages payable".
     None,
     /// Only tax-free reimbursements (kilometre or daily allowances): EUR 0 health insurance contribution.
     TaxFreeReimbursementsOnly,
-    /// Wages or other pay; refused with EMPLOYER_REPORT_WAGES_UNSUPPORTED.
+    /// Computed cash wages. Read the confirmed complete month's earnings-report runs on stdin.
     Wages,
 }
 
@@ -181,11 +221,13 @@ pub struct EmployerReportArgs {
 #[derive(Subcommand, Debug)]
 pub enum EmployerReportCmd {
     /// Offline, writes nothing: the exact report, its deadline and the record_hash an approval names. Example: file-wage employer-report preview --month 2026-10 --payments none --timestamp 2026-11-02T08:00:00Z
+    #[command(after_help = crate::input_help::EMPLOYER_REPORT_WAGE_MONTH)]
     Preview {
         #[command(flatten)]
         args: EmployerReportArgs,
     },
     /// Approve the previewed record_hash and send once. Refused when the month already has an accepted report or an unsettled send. This record_hash holds no personal data, so --record-hash is fine; --record-hash-file works as in the other approvals. Example: file-wage employer-report submit --month 2026-10 --payments none --timestamp 2026-11-02T08:00:00Z --record-hash HASH
+    #[command(after_help = crate::input_help::EMPLOYER_REPORT_WAGE_MONTH)]
     Submit {
         #[command(flatten)]
         args: EmployerReportArgs,
@@ -265,7 +307,7 @@ pub enum EmployerReportCmd {
 }
 
 /// The record_hash an approval names, from argv or read from a file or stdin.
-/// A travel report's hash is derived from the income earner's identity code, so
+/// An earnings report's hash is derived from the income earner's identity code, so
 /// the file form keeps it out of shell history, process listings and transcripts.
 #[derive(clap::Args, Debug)]
 #[group(required = true, multiple = false)]
@@ -279,6 +321,13 @@ pub struct RecordHash {
 }
 
 impl RecordHash {
+    fn require_file(&self) -> Result<(), CliError> {
+        if self.record_hash_file.is_none() {
+            return Err(CliError::user("INVALID_INPUT", "cash wage approval requires --record-hash-file; never give an identity-derived hash in argv"));
+        }
+        Ok(())
+    }
+
     /// The hash, read when it comes from a file. `stdin_carries` names what the
     /// command already reads on stdin, which then cannot also carry the hash.
     /// Errors never contain what was read.
@@ -401,19 +450,24 @@ fn configure_settings(
 }
 
 impl EmployerReportArgs {
-    fn input(&self) -> EmployerReportInput {
-        EmployerReportInput {
+    fn input(&self) -> Result<EmployerReportInput, CliError> {
+        Ok(EmployerReportInput {
             month: self.month,
             payments: match self.payments {
                 Payments::None => MonthPayments::None,
                 Payments::TaxFreeReimbursementsOnly => MonthPayments::TaxFreeReimbursementsOnly,
                 Payments::Wages => MonthPayments::Wages,
             },
+            wage_month: if matches!(self.payments, Payments::Wages) {
+                Some(read_stdin_json()?)
+            } else {
+                None
+            },
             replace: self.replace,
             previous_pension_insurances: (self.previous_no_pension_insurance
                 || !self.previous_pension_insurance.is_empty())
             .then(|| self.previous_pension_insurance.clone()),
-        }
+        })
     }
 }
 
@@ -421,7 +475,7 @@ fn employer_report(cmd: &EmployerReportCmd, home: &Path) -> Result<Value, CliErr
     let engine = ProcessEngine::open(home);
     let value = match cmd {
         EmployerReportCmd::Preview { args } => {
-            serde_json::to_value(engine.preview_employer_report(args.input(), args.timestamp)?)
+            serde_json::to_value(engine.preview_employer_report(args.input()?, args.timestamp)?)
         }
         EmployerReportCmd::Submit {
             args,
@@ -429,14 +483,15 @@ fn employer_report(cmd: &EmployerReportCmd, home: &Path) -> Result<Value, CliErr
             dry_run,
         } => {
             let record_hash = &approval.resolve(None)?;
-            let preview = engine.preview_employer_report(args.input(), args.timestamp)?;
+            let input = args.input()?;
+            let preview = engine.preview_employer_report(input.clone(), args.timestamp)?;
             if *dry_run {
                 return Ok(
                     json!({"dry_run":true,"would":[{"action":"submit","resource":"file-wage employer-report","matches_approval":preview.record_hash == *record_hash,"preview":preview}]}),
                 );
             }
             serde_json::to_value(engine.submit_employer_report(
-                args.input(),
+                input,
                 args.timestamp,
                 record_hash,
                 &broker(home)?,
@@ -554,7 +609,7 @@ fn correction(cmd: &CorrectionCmd, home: &Path) -> Result<Value, CliError> {
     let value = match cmd {
         CorrectionCmd::Preview { args } => serde_json::to_value(engine.preview_wage_correction(
             &args.run_id,
-            &args.input()?,
+            &args.input(&engine)?,
             args.timestamp,
         )?),
         CorrectionCmd::Submit {
@@ -562,11 +617,14 @@ fn correction(cmd: &CorrectionCmd, home: &Path) -> Result<Value, CliError> {
             approval,
             dry_run,
         } => {
+            if args.cash {
+                approval.require_file()?;
+            }
             let record_hash = &approval.resolve(match args.action {
                 CorrectionAction::Replace => Some("the replacement report"),
                 CorrectionAction::Cancel => None,
             })?;
-            let input = args.input()?;
+            let input = args.input(&engine)?;
             let preview = engine.preview_wage_correction(&args.run_id, &input, args.timestamp)?;
             if *dry_run {
                 return Ok(
@@ -631,11 +689,15 @@ pub fn execute(cmd: &WageCmd, home: &Path) -> Result<Value, CliError> {
     let engine = ProcessEngine::open(home);
     let value = match cmd {
         WageCmd::EmployerReport(_) | WageCmd::Correction(_) => unreachable!("handled above"),
-        WageCmd::Preview { timestamp } => serde_json::to_value(
-            engine.preview_wage(&read_stdin_json::<WageReport>()?, *timestamp)?,
+        WageCmd::Preview { timestamp, cash } => serde_json::to_value(
+            engine.preview_wage(&read_wage_input(&engine, *cash, None)?, *timestamp)?,
         ),
-        WageCmd::Start { timestamp, dry_run } => {
-            let report: WageReport = read_stdin_json()?;
+        WageCmd::Start {
+            timestamp,
+            cash,
+            dry_run,
+        } => {
+            let report = read_wage_input(&engine, *cash, None)?;
             if *dry_run {
                 return Ok(
                     json!({"schema_version":1,"dry_run":true,"would":[{"action":"create","resource":"file-wage","preview":engine.preview_wage(&report,*timestamp)?}]}),
@@ -649,6 +711,11 @@ pub fn execute(cmd: &WageCmd, home: &Path) -> Result<Value, CliError> {
             dry_run,
         } => {
             refuse_dry_run(*dry_run)?;
+            if approval.record_hash_file.is_none()
+                && engine.wage_report_status(run_id)?.report.cash.is_some()
+            {
+                approval.require_file()?;
+            }
             let record_hash = approval.resolve(None)?;
             serde_json::to_value(engine.approve_wage(run_id, &record_hash, &broker(home)?)?)
         }

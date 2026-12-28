@@ -86,7 +86,14 @@ The Vero.fi readiness blocker codes (`VERO_…`) have their own page:
 | `EMPLOYER_REPORT_REPLACEMENT_NOT_ALLOWED` | a replacement report would change the pension insurance details | cancel the report in the e-service and send a new one there |
 | `EMPLOYER_REPORT_STATUS_UNKNOWN` | Tulorekisteri gave no final state | ask again later or check the e-service; do not send again |
 | `EMPLOYER_REPORT_TRANSCRIPT_CONFLICT` | imported transcripts 630 disagree about the month | check the month in the e-service and record the report reference (`complete-manual`) |
-| `EMPLOYER_REPORT_WAGES_UNSUPPORTED` | wages were paid in the month, and the separate-report filing command does not compute the health insurance contribution | file the report in the e-service ([What is ready and what is not](status.md#tulorekisteri-and-employees)) |
+| `MONTH_INCOMPLETE` | not every wage in the finished month was confirmed and reconciled to sealed vouchers and current reports | reconcile the whole month or file the whole report in the e-service ([File the employer's separate report](../tasks/file-employer-report.md)) |
+| `OCCUPATION_MISSING` | the five-digit Incomes Register TK10 occupational class is missing or malformed | check the code in the Incomes Register's TK10 classification |
+| `PENSION_DETAILS_MISSING` | the TyEL provider code or policy number is missing or malformed | check the provider code and the 11-character policy number in the policy |
+| `CASH_WAGE_EMPLOYEE_MISSING` | the calculation lacks the employee record ID | give `report_employee_id` without a name or personal identity code |
+| `CASH_WAGE_SCOPE_UNCONFIRMED` | payment and the scope of the report were not confirmed | verify the actual payment and all wages to report for that employee and payday before previewing |
+| `CASH_WAGE_PAYER_MISSING` | the Tulorekisteri profile cannot be read or its payer no longer matches | check the profile and company home before previewing again |
+| `CASH_WAGE_VOUCHER_MISMATCH` | the calculation does not match a valid sealed payment voucher | reconcile the calculation and books; correct the books with a separate voucher if needed ([Calculate an hourly or weekly wage](../tasks/compute-hourly-pay.md)) |
+| `CASH_WAGE_CORRECTION_REQUIRED` | a run already exists for this wage or cancellation has not been confirmed | inspect and correct the existing report; do not send a new one before checking |
 | `EXPORT_RANGE_SPANS_FISCAL_YEARS` | the quarter to export falls on two fiscal years, and one export cannot cover both | export the quarter's months separately ([Export the books to hledger](../tasks/export-journal.md)) |
 | `FISCAL_YEAR_CONFLICT` | a fiscal-year definition would move recorded vouchers or a closed year to another fiscal year | read the message; a definition cannot change what has already been recorded |
 | `FISCAL_YEAR_UNDEFINED` | the date is before the company's first fiscal year, or no fiscal year ends in the given year | check the date or the year; `fiscal-year list` shows the definitions |
