@@ -3,8 +3,10 @@ created: 2026-12-28
 updated: 2026-12-28
 type: bug
 reporter: akonan
-status: in-progress
+status: fixed
 priority: normal
+closed: 2026-12-28
+closed_by: agent
 ---
 
 # Run inventory errors do not name the entry, and doctor drops the resend warning
@@ -47,3 +49,9 @@ Put the entry's path (relative to the home) into the `PROCESS_STORE` message. In
 - [x] A `PROCESS_STORE` error from the run inventory names the entry it could not read.
 - [x] `doctor` with an unreadable entry does not report `process.unknown_filings` as skipped; it says filing outcomes are unverified and not to resend.
 - [x] Tests cover a dangling link next to an unknown-outcome VAT run.
+
+## Resolution
+
+### 2026-12-28T17:09:07Z · @agent
+
+Run inventory PROCESS_STORE errors now name the entry, and doctor fails process.unknown_filings with an unverified-outcomes do-not-resend message instead of skipping it; covered by dangling-link and non-UTF-8 tests.
