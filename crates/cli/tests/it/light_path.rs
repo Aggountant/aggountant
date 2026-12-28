@@ -289,21 +289,13 @@ fn chart_list_at_selects_by_posting_date_and_bare_list_requires_at_on_a_schedule
     assert_eq!(error["error_code"], "CHART_SELECTION_REQUIRED");
     assert!(error["message"].as_str().unwrap().contains("--at"));
 
-    let (code, stdout, stderr) = run(
-        home,
-        &["chart", "list", "--at", "2026-06-01"],
-        "",
-    );
+    let (code, stdout, stderr) = run(home, &["chart", "list", "--at", "2026-06-01"], "");
     assert_eq!(code, 0, "{stderr}");
     let old: Value = serde_json::from_str(&stdout).unwrap();
     assert_eq!(old["chart_version"], A);
     assert_eq!(old["accounts"].as_array().unwrap().len(), 98);
 
-    let (code, stdout, stderr) = run(
-        home,
-        &["chart", "list", "--at", "2027-06-01"],
-        "",
-    );
+    let (code, stdout, stderr) = run(home, &["chart", "list", "--at", "2027-06-01"], "");
     assert_eq!(code, 0, "{stderr}");
     let new: Value = serde_json::from_str(&stdout).unwrap();
     assert_eq!(new["chart_version"], B);

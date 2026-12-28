@@ -488,9 +488,7 @@ impl Ledger {
         let mut request_hashes = Vec::with_capacity(batch.entries.len());
         let mut request_chart_versions: Vec<String> = Vec::with_capacity(batch.entries.len());
         for (index, entry) in batch.entries.iter().enumerate() {
-            let booked_voucher = self
-                .fiscal
-                .read_voucher_by_natural_key(&entry.event_key)?;
+            let booked_voucher = self.fiscal.read_voucher_by_natural_key(&entry.event_key)?;
             let booked = booked_voucher.is_some();
             let (request_hash, projection, bind, gate, chart_version) = match &entry.booking {
                 BankEventBooking::New { draft, .. } => {
@@ -527,11 +525,7 @@ impl Ledger {
                             return Err(refusal(err, &request_hash));
                         }
                     }
-                    warnings.push(self.untagged_vat_warnings(
-                        draft,
-                        &chart_version,
-                        &accounts,
-                    )?);
+                    warnings.push(self.untagged_vat_warnings(draft, &chart_version, &accounts)?);
                     let gate = PeriodGate {
                         posting_date: draft.posting_date(),
                         authority: None,
@@ -697,8 +691,7 @@ impl Ledger {
                 ))
             })?;
             let chart_version = request_chart_versions[index].clone();
-            let body =
-                aggountant_model::VoucherBody::from_draft(draft, number, chart_version)?;
+            let body = aggountant_model::VoucherBody::from_draft(draft, number, chart_version)?;
             let (canonical, hash) = aggountant_wire::seal_voucher(prev, &body)?;
             Ok(BuiltVoucher {
                 body,

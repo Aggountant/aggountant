@@ -2216,7 +2216,11 @@ fn a_statement_spanning_two_chart_editions_binds_each_entry_chart_and_replays_at
         {"account":"8910","amount":{"amount":"40.00","currency":"EUR"}}]}
     ]}"#;
     let file_a = write_export(home, "span-a.xml", &export("SPAN-A", &entries));
-    let (code, preview, stderr) = run(home, &["import", "camt", "seal", "--file", &file_a, "--dry-run"], input);
+    let (code, preview, stderr) = run(
+        home,
+        &["import", "camt", "seal", "--file", &file_a, "--dry-run"],
+        input,
+    );
     assert_eq!(code, 0, "{stderr}");
     let preview: Value = serde_json::from_str(&preview).unwrap();
     assert_eq!(preview["new_voucher_count"], 2);
@@ -2226,7 +2230,15 @@ fn a_statement_spanning_two_chart_editions_binds_each_entry_chart_and_replays_at
 
     let (code, sealed, stderr) = run(
         home,
-        &["import", "camt", "seal", "--file", &file_a, "--approved-preparation-hash", &hash],
+        &[
+            "import",
+            "camt",
+            "seal",
+            "--file",
+            &file_a,
+            "--approved-preparation-hash",
+            &hash,
+        ],
         input,
     );
     assert_eq!(code, 0, "{stderr}");

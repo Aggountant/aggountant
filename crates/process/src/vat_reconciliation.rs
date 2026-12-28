@@ -52,10 +52,7 @@ pub(crate) fn reconcile_period(
         .filter(|voucher| voucher.in_vat_period(period))
         .map(|voucher| voucher.chart_version())
     {
-        if kinds
-            .values()
-            .any(|(_, seen)| seen == version)
-        {
+        if kinds.values().any(|(_, seen)| seen == version) {
             continue;
         }
         let accounts = ledger.chart_at_version(version)?;

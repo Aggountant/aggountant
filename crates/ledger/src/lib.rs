@@ -852,7 +852,8 @@ impl Ledger {
                 continue;
             };
             let posting_year = snapshot.calendar.year_of(body.posting_date())?.year();
-            let (selected, chain) = self.selection_chain_for_year(&snapshot.calendar, posting_year)?;
+            let (selected, chain) =
+                self.selection_chain_for_year(&snapshot.calendar, posting_year)?;
             if !chain.iter().any(|version| version == body.chart_version()) {
                 return Err(LedgerError::MasterDataCorrupt(format!(
                     "voucher {} is pinned to chart_version {}, which is not fiscal year {}'s selected chart {} or a proven predecessor ({})",
@@ -1034,10 +1035,8 @@ impl Ledger {
         chart_version: &str,
         accounts: &[Account],
     ) -> Result<ValidationReport, LedgerError> {
-        let known: std::collections::BTreeSet<&str> = accounts
-            .iter()
-            .map(|account| account.id.as_str())
-            .collect();
+        let known: std::collections::BTreeSet<&str> =
+            accounts.iter().map(|account| account.id.as_str()).collect();
         for p in draft.postings() {
             if !known.contains(p.account.as_str()) {
                 return Err(LedgerError::AccountNotFound(format!(
@@ -1422,10 +1421,8 @@ impl Ledger {
         accounts: &[Account],
         pending_artifact: Option<Hash>,
     ) -> Result<(), LedgerError> {
-        let known: std::collections::BTreeSet<&str> = accounts
-            .iter()
-            .map(|account| account.id.as_str())
-            .collect();
+        let known: std::collections::BTreeSet<&str> =
+            accounts.iter().map(|account| account.id.as_str()).collect();
         for p in draft.postings() {
             if !known.contains(p.account.as_str()) {
                 return Err(LedgerError::AccountNotFound(format!(
@@ -1780,10 +1777,9 @@ impl Ledger {
                         AccountKind::Income | AccountKind::Expense => {
                             balance_sheet_only = false;
                             if statement_roles.is_none() {
-                                statement_roles = Some(self.statement_account_roles_for(
-                                    &selected_version,
-                                    &chart,
-                                )?);
+                                statement_roles = Some(
+                                    self.statement_account_roles_for(&selected_version, &chart)?,
+                                );
                             }
                             let retained = &statement_roles.as_ref().expect("resolved").0;
                             *prior_signed

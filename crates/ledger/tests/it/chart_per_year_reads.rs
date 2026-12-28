@@ -5,12 +5,10 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use aggountant_domain::{
-    vat_expand, PolicySet, VatExpandInput, VatTreatment,
-};
+use aggountant_domain::{vat_expand, PolicySet, VatExpandInput, VatTreatment};
 use aggountant_ledger::{
-    BankBatch, BankEntryFacts, BankEventBooking, BankEventEntry, BankEventOutcome,
-    FiscalYearState, JournalRange, Ledger, MonthlyReportOptions, SealRequest,
+    BankBatch, BankEntryFacts, BankEventBooking, BankEventEntry, BankEventOutcome, FiscalYearState,
+    JournalRange, Ledger, MonthlyReportOptions, SealRequest,
 };
 use aggountant_model::{
     AccountId, Currency, Date, Money, OpeningBalanceSource, PeriodId, Posting, Side, VoucherDraft,
@@ -152,13 +150,37 @@ fn chart_selection_resolves_by_fiscal_start_and_bare_list_refuses_multiple_editi
     assert_eq!(ledger.chart_for_year(2026).unwrap().0, A_VERSION);
     assert_eq!(ledger.chart_for_year(2027).unwrap().0, B_VERSION);
     assert_eq!(ledger.chart_for_year(2028).unwrap().0, B_VERSION);
-    assert_eq!(ledger.chart_on(Date::parse("2026-12-31").unwrap()).unwrap().0, A_VERSION);
-    assert_eq!(ledger.chart_on(Date::parse("2027-01-01").unwrap()).unwrap().0, B_VERSION);
+    assert_eq!(
+        ledger
+            .chart_on(Date::parse("2026-12-31").unwrap())
+            .unwrap()
+            .0,
+        A_VERSION
+    );
+    assert_eq!(
+        ledger
+            .chart_on(Date::parse("2027-01-01").unwrap())
+            .unwrap()
+            .0,
+        B_VERSION
+    );
     assert_eq!(ledger.chart_for_year(2026).unwrap().1.len(), 98);
     assert_eq!(ledger.chart_for_year(2027).unwrap().1.len(), 117);
     assert_eq!(ledger.chart_at_version(B_VERSION).unwrap().len(), 117);
-    assert_eq!(ledger.chart_list(Some(Date::parse("2026-06-01").unwrap())).unwrap().len(), 98);
-    assert_eq!(ledger.chart_list(Some(Date::parse("2027-06-01").unwrap())).unwrap().len(), 117);
+    assert_eq!(
+        ledger
+            .chart_list(Some(Date::parse("2026-06-01").unwrap()))
+            .unwrap()
+            .len(),
+        98
+    );
+    assert_eq!(
+        ledger
+            .chart_list(Some(Date::parse("2027-06-01").unwrap()))
+            .unwrap()
+            .len(),
+        117
+    );
     let err = ledger.chart_list(None).unwrap_err();
     assert_eq!(err.error_code(), "CHART_SELECTION_REQUIRED");
     assert!(err.to_string().contains("--at"), "{err}");
@@ -245,19 +267,34 @@ fn extending_b_earlier_keeps_january_pinned_to_b_and_accepts_old_a_vouchers() {
     write_schedule(home.path(), &[(2027, "2027-01-01", B_VERSION)]);
     let ledger = Ledger::open(home.path()).unwrap();
     let january = seal(&ledger, "2027-01-10", "1910", "8020", "50.00", "b-jan");
-    assert_eq!(ledger.voucher(january).unwrap().body.chart_version(), B_VERSION);
+    assert_eq!(
+        ledger.voucher(january).unwrap().body.chart_version(),
+        B_VERSION
+    );
     drop(ledger);
 
     // Hand-extend the last boundary earlier into the still-open prior year after
     // January already used B. Old A pins stay valid predecessors.
     write_schedule(home.path(), &[(2026, "2026-01-01", B_VERSION)]);
     let ledger = Ledger::open(home.path()).unwrap();
-    assert_eq!(ledger.chart_on(Date::parse("2026-06-01").unwrap()).unwrap().0, B_VERSION);
-    assert_eq!(ledger.voucher(january).unwrap().body.chart_version(), B_VERSION);
+    assert_eq!(
+        ledger
+            .chart_on(Date::parse("2026-06-01").unwrap())
+            .unwrap()
+            .0,
+        B_VERSION
+    );
+    assert_eq!(
+        ledger.voucher(january).unwrap().body.chart_version(),
+        B_VERSION
+    );
     assert_eq!(ledger.voucher(1).unwrap().body.chart_version(), A_VERSION);
 
     let later = seal(&ledger, "2026-06-15", "1910", "8020", "75.00", "b-2026");
-    assert_eq!(ledger.voucher(later).unwrap().body.chart_version(), B_VERSION);
+    assert_eq!(
+        ledger.voucher(later).unwrap().body.chart_version(),
+        B_VERSION
+    );
     let data = ledger.fiscal_year_data(2026).unwrap();
     assert_eq!(data.chart_version, B_VERSION);
     assert_eq!(data.chart.len(), 117);
@@ -266,7 +303,10 @@ fn extending_b_earlier_keeps_january_pinned_to_b_and_accepts_old_a_vouchers() {
     // The prior year now closes under B with the old A-pinned voucher accepted as
     // a predecessor, and 2027 still selects B.
     seal_calendar_year(&ledger, 2026);
-    assert_eq!(ledger.fiscal_year_data(2027).unwrap().chart_version, B_VERSION);
+    assert_eq!(
+        ledger.fiscal_year_data(2027).unwrap().chart_version,
+        B_VERSION
+    );
 }
 
 #[test]
@@ -275,7 +315,10 @@ fn mixed_vat_resolves_each_sealed_pin_and_uses_the_combined_role_table() {
     {
         let ledger = Ledger::init(home.path()).unwrap();
         let first = seal_vat_purchase(&ledger, "a-vat", "125.50", "2026-02-10");
-        assert_eq!(ledger.voucher(first).unwrap().body.chart_version(), A_VERSION);
+        assert_eq!(
+            ledger.voucher(first).unwrap().body.chart_version(),
+            A_VERSION
+        );
     }
     write_schedule(home.path(), &[(2027, "2027-01-01", B_VERSION)]);
     drop(Ledger::open(home.path()).unwrap());
@@ -284,14 +327,19 @@ fn mixed_vat_resolves_each_sealed_pin_and_uses_the_combined_role_table() {
     write_schedule(home.path(), &[(2026, "2026-01-01", B_VERSION)]);
     let ledger = Ledger::open(home.path()).unwrap();
     let second = seal_vat_purchase(&ledger, "b-vat", "125.50", "2026-02-15");
-    assert_eq!(ledger.voucher(second).unwrap().body.chart_version(), B_VERSION);
+    assert_eq!(
+        ledger.voucher(second).unwrap().body.chart_version(),
+        B_VERSION
+    );
 
     let period = PeriodId::parse("2026-02").unwrap();
     let vouchers = ledger.vat_period_vouchers(&period).unwrap();
     assert_eq!(vouchers.len(), 2);
     assert_eq!(vouchers[0].chart_version(), A_VERSION);
     assert_eq!(vouchers[1].chart_version(), B_VERSION);
-    let figures = ledger.derive_vat_filing_figures(&period, &vouchers).unwrap();
+    let figures = ledger
+        .derive_vat_filing_figures(&period, &vouchers)
+        .unwrap();
     assert_eq!(figures.purchase_vat.amount_str(), "51.00");
 }
 
@@ -302,17 +350,40 @@ fn attribution_allows_shared_ids_from_b_into_a_and_refuses_b_only_accounts() {
     write_schedule(home.path(), &[(2027, "2027-01-01", B_VERSION)]);
     let ledger = Ledger::open(home.path()).unwrap();
 
-    let b_only = seal(&ledger, "2027-01-10", "8910", "1910", "40.00", "tax-expense");
-    assert_eq!(ledger.voucher(b_only).unwrap().body.chart_version(), B_VERSION);
+    let b_only = seal(
+        &ledger,
+        "2027-01-10",
+        "8910",
+        "1910",
+        "40.00",
+        "tax-expense",
+    );
+    assert_eq!(
+        ledger.voucher(b_only).unwrap().body.chart_version(),
+        B_VERSION
+    );
     let err = ledger
         .attribute_adjustment(b_only, 2026, "close-2026", "test")
         .unwrap_err();
     assert_eq!(err.error_code(), "ACCOUNT_NOT_FOUND");
     let message = err.to_string();
-    assert!(message.contains("8910") && message.contains("2026"), "{message}");
+    assert!(
+        message.contains("8910") && message.contains("2026"),
+        "{message}"
+    );
 
-    let shared = seal(&ledger, "2027-01-11", "7690", "1910", "20.00", "shared-adjustment");
-    assert_eq!(ledger.voucher(shared).unwrap().body.chart_version(), B_VERSION);
+    let shared = seal(
+        &ledger,
+        "2027-01-11",
+        "7690",
+        "1910",
+        "20.00",
+        "shared-adjustment",
+    );
+    assert_eq!(
+        ledger.voucher(shared).unwrap().body.chart_version(),
+        B_VERSION
+    );
     let attributed = ledger
         .attribute_adjustment(shared, 2026, "close-2026", "test")
         .unwrap();
@@ -320,9 +391,10 @@ fn attribution_allows_shared_ids_from_b_into_a_and_refuses_b_only_accounts() {
 
     let data = ledger.fiscal_year_data(2026).unwrap();
     assert_eq!(data.chart_version, A_VERSION);
-    assert!(data.vouchers.iter().any(|voucher| {
-        voucher.number() == shared && voucher.chart_version() == B_VERSION
-    }));
+    assert!(data
+        .vouchers
+        .iter()
+        .any(|voucher| { voucher.number() == shared && voucher.chart_version() == B_VERSION }));
     let report = report_bytes(&ledger, "2026-12");
     assert!(!report.is_empty());
     assert!(ledger.verify().unwrap().ok);
@@ -399,7 +471,14 @@ fn cutover_reconstruction_uses_target_edition_and_refuses_a_split_source() {
     let home = tempfile::tempdir().unwrap();
     {
         let ledger = Ledger::init(home.path()).unwrap();
-        seal(&ledger, "2026-12-31", "1910", "2000", "2500.00", "open-capital");
+        seal(
+            &ledger,
+            "2026-12-31",
+            "1910",
+            "2000",
+            "2500.00",
+            "open-capital",
+        );
         seal(&ledger, "2026-12-31", "1910", "2400", "400.00", "open-loan");
     }
     write_schedule(home.path(), &[(2027, "2027-01-01", B_VERSION)]);
@@ -427,11 +506,25 @@ fn cutover_reconstruction_uses_target_edition_and_refuses_a_split_source() {
     let split = tempfile::tempdir().unwrap();
     {
         let ledger = Ledger::init(split.path()).unwrap();
-        seal(&ledger, "2026-12-31", "1910", "2000", "2500.00", "open-capital");
+        seal(
+            &ledger,
+            "2026-12-31",
+            "1910",
+            "2000",
+            "2500.00",
+            "open-capital",
+        );
     }
     write_schedule(split.path(), &[(2026, "2026-01-01", B_VERSION)]);
     let ledger = Ledger::open(split.path()).unwrap();
-    seal(&ledger, "2026-12-31", "1910", "2400", "400.00", "open-loan-b");
+    seal(
+        &ledger,
+        "2026-12-31",
+        "1910",
+        "2400",
+        "400.00",
+        "open-loan-b",
+    );
     let err = ledger.fiscal_year_data(2027).unwrap_err();
     assert_eq!(err.error_code(), "PERIOD_NOT_SEALED");
     let message = err.to_string();
@@ -447,10 +540,38 @@ fn b_only_accounts_flow_through_report_traces_and_journal_export_names() {
     Ledger::init(home.path()).unwrap();
     write_schedule(home.path(), &[(2027, "2027-01-01", B_VERSION)]);
     let ledger = Ledger::open(home.path()).unwrap();
-    seal(&ledger, "2027-03-02", "1910", "8020", "100.00", "income-8020");
-    seal(&ledger, "2027-03-03", "8310", "1910", "10.00", "late-interest");
-    seal(&ledger, "2027-03-04", "8360", "1910", "20.00", "impair-fixed");
-    seal(&ledger, "2027-03-05", "8370", "1910", "30.00", "impair-current");
+    seal(
+        &ledger,
+        "2027-03-02",
+        "1910",
+        "8020",
+        "100.00",
+        "income-8020",
+    );
+    seal(
+        &ledger,
+        "2027-03-03",
+        "8310",
+        "1910",
+        "10.00",
+        "late-interest",
+    );
+    seal(
+        &ledger,
+        "2027-03-04",
+        "8360",
+        "1910",
+        "20.00",
+        "impair-fixed",
+    );
+    seal(
+        &ledger,
+        "2027-03-05",
+        "8370",
+        "1910",
+        "30.00",
+        "impair-current",
+    );
     seal(&ledger, "2027-03-06", "8910", "1910", "40.00", "prior-tax");
 
     let report = ledger
@@ -496,7 +617,9 @@ fn b_only_accounts_flow_through_report_traces_and_journal_export_names() {
         )));
     }
 
-    let export = ledger.export_journal(&JournalRange::FiscalYear(2027)).unwrap();
+    let export = ledger
+        .export_journal(&JournalRange::FiscalYear(2027))
+        .unwrap();
     let names: std::collections::BTreeMap<String, (String, aggountant_model::AccountKind)> = ledger
         .chart_at_version(B_VERSION)
         .unwrap()
@@ -568,11 +691,17 @@ fn non_calendar_short_extended_and_skipped_boundaries_follow_actual_starts() {
     let ledger = Ledger::open(short.path()).unwrap();
     assert_eq!(ledger.chart_for_year(2026).unwrap().0, B_VERSION);
     assert_eq!(
-        ledger.chart_on(Date::parse("2026-07-01").unwrap()).unwrap().0,
+        ledger
+            .chart_on(Date::parse("2026-07-01").unwrap())
+            .unwrap()
+            .0,
         B_VERSION
     );
     assert_eq!(
-        ledger.chart_on(Date::parse("2026-06-30").unwrap()).unwrap_err().error_code(),
+        ledger
+            .chart_on(Date::parse("2026-06-30").unwrap())
+            .unwrap_err()
+            .error_code(),
         "FISCAL_YEAR_UNDEFINED"
     );
 
@@ -600,7 +729,10 @@ fn non_calendar_short_extended_and_skipped_boundaries_follow_actual_starts() {
     write_schedule(extended.path(), &[(2027, "2026-07-01", B_VERSION)]);
     let ledger = Ledger::open(extended.path()).unwrap();
     assert_eq!(ledger.chart_for_year(2027).unwrap().0, B_VERSION);
-    assert_eq!(ledger.fiscal_year(2026).unwrap_err().error_code(), "FISCAL_YEAR_UNDEFINED");
+    assert_eq!(
+        ledger.fiscal_year(2026).unwrap_err().error_code(),
+        "FISCAL_YEAR_UNDEFINED"
+    );
 }
 
 #[test]
@@ -628,16 +760,10 @@ fn calendar_redefinition_that_moves_a_selection_boundary_is_refused_before_commi
 fn broken_selector_missing_role_and_missing_snapshot_are_refused_and_upgrade_fills_only_missing() {
     let invalid_documents = [
         "{not json".to_string(),
-        format!(
-            r#"{{"schema_version":2,"base":"{A_VERSION}","base":"{A_VERSION}","changes":[]}}"#
-        ),
-        format!(
-            r#"{{"schema_version":2,"base":"{A_VERSION}","changes":[],"extra":true}}"#
-        ),
+        format!(r#"{{"schema_version":2,"base":"{A_VERSION}","base":"{A_VERSION}","changes":[]}}"#),
+        format!(r#"{{"schema_version":2,"base":"{A_VERSION}","changes":[],"extra":true}}"#),
         format!(r#"{{"schema_version":1,"base":"{A_VERSION}","changes":[]}}"#),
-        format!(
-            r#"{{"schema_version":2,"base":"{B_VERSION}","changes":[]}}"#
-        ),
+        format!(r#"{{"schema_version":2,"base":"{B_VERSION}","changes":[]}}"#),
         serde_json::json!({
             "schema_version": 2,
             "base": A_VERSION,
@@ -660,7 +786,11 @@ fn broken_selector_missing_role_and_missing_snapshot_are_refused_and_upgrade_fil
         Ledger::init(home.path()).unwrap();
         fs::write(reference(home.path()).join("chart_version"), document).unwrap();
         let err = Ledger::open(home.path()).map(|_| ()).unwrap_err();
-        assert_eq!(err.error_code(), "MASTERDATA_CORRUPT", "document {index}: {err}");
+        assert_eq!(
+            err.error_code(),
+            "MASTERDATA_CORRUPT",
+            "document {index}: {err}"
+        );
         let upgrade = Ledger::upgrade_masterdata(home.path(), false).unwrap_err();
         assert_eq!(
             upgrade.error_code(),
@@ -678,7 +808,11 @@ fn broken_selector_missing_role_and_missing_snapshot_are_refused_and_upgrade_fil
     assert_eq!(err.error_code(), "MASTERDATA_CORRUPT");
     assert!(err.to_string().contains("sidecar"), "{err}");
     let plan = Ledger::upgrade_masterdata(home.path(), false).unwrap();
-    assert!(plan.masterdata_check.is_none(), "{:?}", plan.masterdata_check);
+    assert!(
+        plan.masterdata_check.is_none(),
+        "{:?}",
+        plan.masterdata_check
+    );
     Ledger::upgrade_masterdata(home.path(), true).unwrap();
     Ledger::open(home.path()).unwrap();
 
@@ -696,7 +830,11 @@ fn broken_selector_missing_role_and_missing_snapshot_are_refused_and_upgrade_fil
     assert_eq!(err.error_code(), "MASTERDATA_CORRUPT");
     assert!(err.to_string().contains("snapshot"), "{err}");
     let plan = Ledger::upgrade_masterdata(home.path(), false).unwrap();
-    assert!(plan.masterdata_check.is_none(), "{:?}", plan.masterdata_check);
+    assert!(
+        plan.masterdata_check.is_none(),
+        "{:?}",
+        plan.masterdata_check
+    );
     let applied = Ledger::upgrade_masterdata(home.path(), true).unwrap();
     assert_eq!(applied.base_chart_version, A_VERSION);
     assert_eq!(applied.chart_schedule.len(), 1);
@@ -747,14 +885,15 @@ fn pre_schedule_reader_fence_survives_changes_and_undo_empty_schedule() {
     }
 }
 
-
 #[test]
 fn one_statement_spanning_new_year_books_each_entry_on_its_selected_edition_and_replays() {
     let home = tempfile::tempdir().unwrap();
     Ledger::init(home.path()).unwrap();
     write_schedule(home.path(), &[(2027, "2027-01-01", B_VERSION)]);
     let ledger = Ledger::open(home.path()).unwrap();
-    let statement = ledger.attach_artifact(b"<statement spanning New Year/>").unwrap();
+    let statement = ledger
+        .attach_artifact(b"<statement spanning New Year/>")
+        .unwrap();
 
     let make_entry = |bank_ref: &str, date: &str, account: &str, amount: &str| {
         let day = Date::parse(date).unwrap();
@@ -817,13 +956,22 @@ fn one_statement_spanning_new_year_books_each_entry_on_its_selected_edition_and_
     let second = report.results[1].voucher.as_ref().unwrap();
     assert_eq!(first.chart_version, A_VERSION);
     assert_eq!(second.chart_version, B_VERSION);
-    assert_eq!(ledger.voucher(first.number).unwrap().body.chart_version(), A_VERSION);
-    assert_eq!(ledger.voucher(second.number).unwrap().body.chart_version(), B_VERSION);
+    assert_eq!(
+        ledger.voucher(first.number).unwrap().body.chart_version(),
+        A_VERSION
+    );
+    assert_eq!(
+        ledger.voucher(second.number).unwrap().body.chart_version(),
+        B_VERSION
+    );
 
     // Replaying the same overlapping statement records observations only.
     let replay = ledger.seal_bank_batch(&batch).unwrap();
     assert!(replay.written);
-    assert_eq!(replay.count(BankEventOutcome::DuplicateSourceObservation), 2);
+    assert_eq!(
+        replay.count(BankEventOutcome::DuplicateSourceObservation),
+        2
+    );
     assert_eq!(replay.count(BankEventOutcome::NewVoucher), 0);
     assert_eq!(ledger.verify().unwrap().voucher_count, 2);
 }
@@ -860,7 +1008,6 @@ fn a_selected_successor_is_proved_against_the_homes_own_role_overrides() {
     assert_eq!(ledger.chart_for_year(2027).unwrap().0, B_VERSION);
 }
 
-
 #[test]
 fn legacy_single_version_keeps_reads_available_while_a_v2_schedule_checks_pins() {
     // A legacy single-version home keeps opening and verifying even when an old
@@ -878,7 +1025,11 @@ fn legacy_single_version_keeps_reads_available_while_a_v2_schedule_checks_pins()
         let b = seal(&ledger, "2027-01-05", "1910", "3000", "200.00", "old-b");
         assert_eq!(ledger.voucher(b).unwrap().body.chart_version(), B_VERSION);
     }
-    fs::write(reference(home.path()).join("chart_version"), format!("{A_VERSION}\n")).unwrap();
+    fs::write(
+        reference(home.path()).join("chart_version"),
+        format!("{A_VERSION}\n"),
+    )
+    .unwrap();
     let ledger = Ledger::open(home.path()).unwrap();
     assert!(ledger.verify().unwrap().ok);
     assert_eq!(ledger.voucher(2).unwrap().body.chart_version(), B_VERSION);

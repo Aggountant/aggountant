@@ -165,12 +165,8 @@ fn prepare<'a>(
             }
         })
         .collect();
-    let preparation_hash = import_preparation_hash(
-        &input.actor,
-        &policy_set,
-        &attachment,
-        &bindings,
-    );
+    let preparation_hash =
+        import_preparation_hash(&input.actor, &policy_set, &attachment, &bindings);
     Ok(PreparedImport {
         attachment,
         chart_versions,

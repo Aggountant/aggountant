@@ -686,8 +686,7 @@ fn a_committed_receipt_replays_on_its_original_pin_while_an_uncommitted_approval
     let committed = attached(&ledger, input(json!({"type": "no-vat"})));
     let prepared = prepare_structured_receipt(&ledger, &committed).unwrap();
     assert_eq!(prepared.chart_version, A);
-    let first =
-        record_structured_receipt(&ledger, &committed, &prepared.preparation_hash).unwrap();
+    let first = record_structured_receipt(&ledger, &committed, &prepared.preparation_hash).unwrap();
     assert_eq!(first.chart_version, A);
 
     // An approval prepared but not yet committed before the selection moved.

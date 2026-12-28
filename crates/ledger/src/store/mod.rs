@@ -17,8 +17,7 @@ pub(crate) mod sqlite_pii;
 
 use aggountant_domain::workplace::{ClaimantFact, FactChange, NewFact, Place};
 use aggountant_model::{
-    Account, Date, FiscalCalendar, FiscalYear, Hash, Instant, Money, PeriodId,
-    VoucherBody,
+    Account, Date, FiscalCalendar, FiscalYear, Hash, Instant, Money, PeriodId, VoucherBody,
 };
 
 use crate::bank_event::BankEventConflictCode;

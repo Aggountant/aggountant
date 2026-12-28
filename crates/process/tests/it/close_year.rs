@@ -5487,11 +5487,17 @@ fn a_previous_year_comparison_uses_the_previous_years_own_chart_selection() {
             &PolicySet::default(),
         )
         .unwrap();
-    assert_eq!(approve_all(&engine, &started.run.run_id).status, RunStatus::Completed);
+    assert_eq!(
+        approve_all(&engine, &started.run.run_id).status,
+        RunStatus::Completed
+    );
     let archive_2026 = home.path().join("archive/2026/tilinpaatos.json");
     let before_2026 = fs::read(&archive_2026).unwrap();
     let archived: serde_json::Value = serde_json::from_slice(&before_2026).unwrap();
-    assert_eq!(archived["statements"]["provenance"]["chart_version"], EDITION_A);
+    assert_eq!(
+        archived["statements"]["provenance"]["chart_version"],
+        EDITION_A
+    );
 
     write_edition_schedule(home.path(), &[(2027, "2027-01-01", EDITION_B)]);
     {
@@ -5504,15 +5510,24 @@ fn a_previous_year_comparison_uses_the_previous_years_own_chart_selection() {
     let started = engine
         .start_close_year(&simple_close_input(2027, None), &PolicySet::default())
         .unwrap();
-    assert_eq!(approve_all(&engine, &started.run.run_id).status, RunStatus::Completed);
+    assert_eq!(
+        approve_all(&engine, &started.run.run_id).status,
+        RunStatus::Completed
+    );
 
     let after_2026 = fs::read(&archive_2026).unwrap();
-    assert_eq!(after_2026, before_2026, "the earlier year's archive is unchanged");
+    assert_eq!(
+        after_2026, before_2026,
+        "the earlier year's archive is unchanged"
+    );
     let archived: serde_json::Value = serde_json::from_slice(
         &fs::read(home.path().join("archive/2027/tilinpaatos.json")).unwrap(),
     )
     .unwrap();
-    assert_eq!(archived["statements"]["provenance"]["chart_version"], EDITION_B);
+    assert_eq!(
+        archived["statements"]["provenance"]["chart_version"],
+        EDITION_B
+    );
     assert_eq!(archived["statements"]["result"], "450.00");
     let comparison = &archived["statements"]["comparison"];
     assert_eq!(comparison["kind"], "sealed");
@@ -5543,14 +5558,20 @@ fn a_shared_account_adjustment_may_post_in_b_and_attribute_to_a() {
     let started = engine
         .start_close_year(&input, &PolicySet::default())
         .unwrap();
-    assert_eq!(approve_all(&engine, &started.run.run_id).status, RunStatus::Completed);
+    assert_eq!(
+        approve_all(&engine, &started.run.run_id).status,
+        RunStatus::Completed
+    );
     let ledger = Ledger::open(home.path()).unwrap();
     let adjustment = ledger
         .voucher_by_natural_key("closeyear:2026:acc:shared")
         .unwrap()
         .unwrap();
     assert_eq!(adjustment.body.chart_version(), EDITION_B);
-    assert_eq!(adjustment.body.posting_date(), Date::parse("2027-01-01").unwrap());
+    assert_eq!(
+        adjustment.body.posting_date(),
+        Date::parse("2027-01-01").unwrap()
+    );
     assert_eq!(
         ledger
             .adjustment_attribution(adjustment.number)
@@ -5563,7 +5584,10 @@ fn a_shared_account_adjustment_may_post_in_b_and_attribute_to_a() {
         &fs::read(home.path().join("archive/2026/tilinpaatos.json")).unwrap(),
     )
     .unwrap();
-    assert_eq!(archived["statements"]["provenance"]["chart_version"], EDITION_A);
+    assert_eq!(
+        archived["statements"]["provenance"]["chart_version"],
+        EDITION_A
+    );
     assert_eq!(archived["statements"]["result"], "990.00");
 }
 
@@ -5597,7 +5621,14 @@ fn a_b_only_account_adjustment_or_correction_is_refused_before_sealing_into_a() 
     assert_eq!(err.error_code(), "ACCOUNT_NOT_FOUND", "{err}");
     assert!(err.to_string().contains("8910"), "{err}");
     assert!(err.to_string().contains("2026"), "{err}");
-    assert_eq!(Ledger::open(home.path()).unwrap().verify().unwrap().voucher_count, 0);
+    assert_eq!(
+        Ledger::open(home.path())
+            .unwrap()
+            .verify()
+            .unwrap()
+            .voucher_count,
+        0
+    );
 
     // A depreciation/accrual adjustment through the same settlement path is
     // refused too.
@@ -5628,8 +5659,18 @@ fn a_b_only_account_adjustment_or_correction_is_refused_before_sealing_into_a() 
         matches!(err.error_code(), "ACCOUNT_NOT_FOUND" | "STATEMENTS"),
         "{err}"
     );
-    assert!(err.to_string().contains("8910") || err.to_string().contains("2761"), "{err}");
-    assert_eq!(Ledger::open(home.path()).unwrap().verify().unwrap().voucher_count, 0);
+    assert!(
+        err.to_string().contains("8910") || err.to_string().contains("2761"),
+        "{err}"
+    );
+    assert_eq!(
+        Ledger::open(home.path())
+            .unwrap()
+            .verify()
+            .unwrap()
+            .voucher_count,
+        0
+    );
 }
 
 #[test]
@@ -5660,10 +5701,7 @@ fn extending_b_into_the_open_prior_year_after_january_use_closes_under_b() {
     write_edition_schedule(home.path(), &[(2026, "2026-01-01", EDITION_B)]);
     {
         let ledger = Ledger::open(home.path()).unwrap();
-        assert_eq!(
-            ledger.chart_for_year(2026).unwrap().0,
-            EDITION_B
-        );
+        assert_eq!(ledger.chart_for_year(2026).unwrap().0, EDITION_B);
         assert_eq!(
             ledger
                 .voucher_by_natural_key("january-b")
@@ -5710,7 +5748,10 @@ fn extending_b_into_the_open_prior_year_after_january_use_closes_under_b() {
         &fs::read(home.path().join("archive/2026/tilinpaatos.json")).unwrap(),
     )
     .unwrap();
-    assert_eq!(archived["statements"]["provenance"]["chart_version"], EDITION_B);
+    assert_eq!(
+        archived["statements"]["provenance"]["chart_version"],
+        EDITION_B
+    );
     assert_eq!(archived["statements"]["result"], "890.00");
     assert!(ledger.verify().unwrap().ok);
 }

@@ -676,10 +676,7 @@ fn mixed_chart_pins_in_one_vat_period_reconcile_each_exact_edition() {
         let ledger = Ledger::init(home.path()).unwrap();
         store_vat_reference(home.path());
         seal(&ledger, "a-pin", sale(Some("sales-domestic-standard")));
-        assert_eq!(
-            ledger.voucher(1).unwrap().body.chart_version(),
-            A
-        );
+        assert_eq!(ledger.voucher(1).unwrap().body.chart_version(), A);
     }
     std::fs::write(
         home.path().join("masterdata/reference/chart_version"),

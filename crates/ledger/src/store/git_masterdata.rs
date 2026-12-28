@@ -483,8 +483,7 @@ impl GitMasterDataRefStore {
     fn open_unhinted(dir: &Path) -> Result<Self, LedgerError> {
         let reference = dir.join("reference");
         prove_registered_editions()?;
-        let (chart, base_version, schedule, selection_document) =
-            read_active_chart(&reference)?;
+        let (chart, base_version, schedule, selection_document) = read_active_chart(&reference)?;
 
         let role_path = reference.join(VAT_ROLES_FILE);
         let role_raw = fs::read_to_string(&role_path).map_err(|e| {
@@ -509,12 +508,8 @@ impl GitMasterDataRefStore {
         )?;
         validate_registered_sidecars(&snapshots, &sidecars)?;
         check_role_table_conflicts(&root_vat, &root_settlement, &sidecars)?;
-        let (vat_roles, settlement_roles) = effective_role_tables(
-            &selected_versions,
-            &root_vat,
-            &root_settlement,
-            &sidecars,
-        )?;
+        let (vat_roles, settlement_roles) =
+            effective_role_tables(&selected_versions, &root_vat, &root_settlement, &sidecars)?;
         validate_chart_vat_roles(&selected_versions, &snapshots, &vat_roles)?;
         validate_chart_settlement_roles(&snapshots, Some(&vat_roles), &settlement_roles)?;
         if !schedule.is_empty() {
@@ -609,7 +604,11 @@ impl GitMasterDataRefStore {
         };
         let roles = match (&root_vat, &root_vat_bytes, role_item.state) {
             (Some(root), Some(bytes), UpgradeState::Create) => {
-                match validate_chart_vat_roles(std::slice::from_ref(&active_version), &snapshots, root) {
+                match validate_chart_vat_roles(
+                    std::slice::from_ref(&active_version),
+                    &snapshots,
+                    root,
+                ) {
                     Ok(()) => {
                         root_creates.push((VAT_ROLES_FILE.to_string(), bytes.clone()));
                         Ok(root.clone())
@@ -645,7 +644,11 @@ impl GitMasterDataRefStore {
                         .is_some_and(|root| retired_vat_roles_extended(&raw, root));
                 if extended {
                     let root = root_vat.as_ref().expect("checked Some");
-                    match validate_chart_vat_roles(std::slice::from_ref(&active_version), &snapshots, root) {
+                    match validate_chart_vat_roles(
+                        std::slice::from_ref(&active_version),
+                        &snapshots,
+                        root,
+                    ) {
                         Ok(()) => {
                             role_item.state = UpgradeState::Update;
                             role_item.detail = Some(
@@ -995,7 +998,8 @@ fn read_active_chart(
         ))
     })?;
     let stored = stored_raw.trim();
-    let (base, changes, selection_document) = if stored.starts_with('{') || stored.starts_with('[') {
+    let (base, changes, selection_document) = if stored.starts_with('{') || stored.starts_with('[')
+    {
         let document: ChartScheduleFile = serde_json::from_str(stored).map_err(|e| {
             LedgerError::MasterDataCorrupt(format!(
                 "{} is not a valid chart selection document: {e}",
@@ -1179,13 +1183,11 @@ fn verify_selected_edges(
                 "chart selection destination {destination_version:?} has no VAT role metadata"
             ))
         })?;
-        let source_settlement = settlement_roles
-            .for_chart(&source_version)
-            .ok_or_else(|| {
-                LedgerError::MasterDataCorrupt(format!(
-                    "chart selection source {source_version:?} has no settlement-account roles"
-                ))
-            })?;
+        let source_settlement = settlement_roles.for_chart(&source_version).ok_or_else(|| {
+            LedgerError::MasterDataCorrupt(format!(
+                "chart selection source {source_version:?} has no settlement-account roles"
+            ))
+        })?;
         let destination_settlement = settlement_roles
             .for_chart(&destination_version)
             .ok_or_else(|| {
@@ -1520,7 +1522,11 @@ fn validate_registered_sidecars(
                 "chart role sidecar {version:?} has no matching immutable chart snapshot"
             ))
         })?;
-        validate_chart_vat_roles(std::slice::from_ref(&version.to_string()), snapshots, &sidecar.vat)?;
+        validate_chart_vat_roles(
+            std::slice::from_ref(&version.to_string()),
+            snapshots,
+            &sidecar.vat,
+        )?;
         validate_chart_settlement_roles(snapshots, Some(&sidecar.vat), &sidecar.settlement)?;
         verify_equivalent_edition_roles(
             version,
@@ -2261,10 +2267,7 @@ mod tests {
         let written = GitMasterDataRefStore::init(&md).unwrap();
         let reopened = GitMasterDataRefStore::open(&md).unwrap();
 
-        assert_eq!(
-            written.chart_base_version(),
-            reopened.chart_base_version()
-        );
+        assert_eq!(written.chart_base_version(), reopened.chart_base_version());
         let base = reopened.chart_base_version();
         assert_eq!(
             written.list_accounts_at(&base).unwrap(),
