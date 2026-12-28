@@ -51,9 +51,10 @@ täysi viikko kummassakaan kuussa. Jos täysiä viikkoja ei ole, anna
 `"weeks":"0"`. Jos vajaita viikkoja ei ole, jätä `partial_weeks` pois. Jos
 maksat saman viikon kahdessa kuussa, vertaa osien summaa sovittuun
 viikkopalkkaan ennen maksua. Eri kuukausina pyöristettyjen osien summa voi
-erota viikkopalkasta sentillä. Viikkoja voi olla enintään ansaintajaksoon
-mahtuva määrä: lyhyt jakso ei hyväksy täysiä viikkoja enempää kuin siihen
-mahtuu. Tuloksessa näkyvät 1 500,00 € kolmelta täydeltä viikolta ja 133,33 €
+erota viikkopalkasta sentillä. Viikkoja voi olla enintään niin
+monta kuin ansaintajakso koskettaa maanantaista sunnuntaihin laskettuja
+kalenteriviikkoja: joulukuussa 2026 viisi. Yhden päivän jaksolla ei voi olla
+täyttä viikkoa. Tuloksessa näkyvät 1 500,00 € kolmelta täydeltä viikolta ja 133,33 €
 vajaalta viikolta sovittuine hintoineen ja tunteineen, tulolajilla 201. Voit
 laskea samassa erässä myös tuntipalkkaa omilla riveillään. Viikkorivi ei laske
 sunnuntai- tai pyhätyökorotuksia eikä ylityötä. Jos niitä pitää maksaa,
