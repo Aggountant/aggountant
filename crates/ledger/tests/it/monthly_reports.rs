@@ -8,7 +8,7 @@ fn eur() -> Currency {
     Currency::new("EUR").unwrap()
 }
 
-fn seal(ledger: &Ledger, date: &str, debit: &str, credit: &str, amount: &str, key: &str) {
+fn seal(ledger: &Ledger, date: &str, debit: &str, credit: &str, amount: &str, key: &str) -> u64 {
     let date = Date::parse(date).unwrap();
     let draft = VoucherDraft::new(
         date,
@@ -40,7 +40,8 @@ fn seal(ledger: &Ledger, date: &str, debit: &str, credit: &str, amount: &str, ke
                 policy_set: PolicySet::default(),
             },
         )
-        .unwrap();
+        .unwrap()
+        .number
 }
 
 fn seal_year(ledger: &Ledger, year: i32) {
@@ -80,7 +81,7 @@ fn month_ytd_balance_opening_and_future_cutoff_share_one_native_result() {
     seal(&ledger, "2025-01-02", "1910", "2000", "1000.00", "capital");
     seal_year(&ledger, 2025);
     seal(&ledger, "2026-01-10", "1910", "3000", "100.00", "jan-sale");
-    seal(&ledger, "2026-07-05", "1910", "3000", "200.00", "july-sale");
+    let july_sale = seal(&ledger, "2026-07-05", "1910", "3000", "200.00", "july-sale");
     seal(
         &ledger,
         "2026-07-20",
@@ -177,9 +178,9 @@ fn month_ytd_balance_opening_and_future_cutoff_share_one_native_result() {
             matches!(
                 source,
                 aggountant_ledger::ReportSourceRef::SealedVoucher {
-                    voucher_number: 3,
+                    voucher_number,
                     ..
-                }
+                } if *voucher_number == july_sale
             )
         })
         .unwrap();
@@ -192,13 +193,13 @@ fn month_ytd_balance_opening_and_future_cutoff_share_one_native_result() {
 fn report_refuses_a_locally_consistent_but_broken_voucher_chain() {
     let home = tempfile::tempdir().unwrap();
     let ledger = Ledger::init(home.path()).unwrap();
-    seal(&ledger, "2026-07-01", "1910", "3000", "10.00", "sale");
+    let sealed = seal(&ledger, "2026-07-01", "1910", "3000", "10.00", "sale");
 
     let connection = rusqlite::Connection::open(home.path().join("fiscal.sqlite")).unwrap();
     let canonical: Vec<u8> = connection
         .query_row(
-            "SELECT canonical_bytes FROM vouchers WHERE number = 1",
-            [],
+            "SELECT canonical_bytes FROM vouchers WHERE number = ?1",
+            [sealed],
             |row| row.get(0),
         )
         .unwrap();
@@ -206,10 +207,11 @@ fn report_refuses_a_locally_consistent_but_broken_voucher_chain() {
     let locally_consistent_hash = aggountant_wire::chain_hash(&false_previous, &canonical);
     connection
         .execute(
-            "UPDATE vouchers SET prev_hash = ?1, hash = ?2 WHERE number = 1",
+            "UPDATE vouchers SET prev_hash = ?1, hash = ?2 WHERE number = ?3",
             rusqlite::params![
                 false_previous.as_bytes().as_slice(),
-                locally_consistent_hash.as_bytes().as_slice()
+                locally_consistent_hash.as_bytes().as_slice(),
+                sealed
             ],
         )
         .unwrap();
@@ -228,7 +230,7 @@ fn report_refuses_a_locally_consistent_but_broken_voucher_chain() {
 fn attributed_projection_preserves_original_sealed_identity() {
     let home = tempfile::tempdir().unwrap();
     let ledger = Ledger::init(home.path()).unwrap();
-    seal(
+    let late_adjustment = seal(
         &ledger,
         "2027-01-15",
         "1910",
@@ -237,7 +239,7 @@ fn attributed_projection_preserves_original_sealed_identity() {
         "late-adjustment",
     );
     ledger
-        .attribute_adjustment(1, 2026, "close-year-2026", "test")
+        .attribute_adjustment(late_adjustment, 2026, "close-year-2026", "test")
         .unwrap();
     let report = ledger
         .monthly_statements_report(
@@ -257,7 +259,7 @@ fn attributed_projection_preserves_original_sealed_identity() {
         source.effective_posting_date,
         Date::parse("2026-12-31").unwrap()
     );
-    assert_eq!(source.voucher_number, 1);
+    assert_eq!(source.voucher_number, late_adjustment);
     assert_eq!(source.voucher_hash.len(), 64);
 }
 

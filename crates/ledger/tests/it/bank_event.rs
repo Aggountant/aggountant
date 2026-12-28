@@ -153,9 +153,15 @@ fn a_home_written_by_the_previous_schema_opens_verifies_and_backfills() {
     let statement_a = ledger.attach_artifact(b"<statement A/>").unwrap();
     let first = draft("2026-12-30", "20.00", "7690", statement_a);
     let second = draft("2026-12-31", "30.00", "7690", statement_a);
-    assert_eq!(seal_legacy(&ledger, "REF-B", &first), 1);
-    assert_eq!(seal_legacy(&ledger, "REF-C", &second), 2);
-    let before: Vec<String> = (1..=2)
+    let first_number = seal_legacy(&ledger, "REF-B", &first);
+    let second_number = seal_legacy(&ledger, "REF-C", &second);
+    assert_eq!(
+        second_number,
+        first_number + 1,
+        "creation assigns consecutive numbers"
+    );
+    let before: Vec<String> = [first_number, second_number]
+        .into_iter()
         .map(|n| ledger.voucher(n).unwrap().voucher_hash)
         .collect();
     drop(ledger);
@@ -170,7 +176,8 @@ fn a_home_written_by_the_previous_schema_opens_verifies_and_backfills() {
     let ledger = Ledger::open(home).unwrap();
     let report = ledger.verify().unwrap();
     assert!(report.ok, "{report:?}");
-    let after: Vec<String> = (1..=2)
+    let after: Vec<String> = [first_number, second_number]
+        .into_iter()
         .map(|n| ledger.voucher(n).unwrap().voucher_hash)
         .collect();
     assert_eq!(before, after, "sealed vouchers changed on migration");
@@ -218,8 +225,14 @@ fn a_home_written_by_the_previous_schema_opens_verifies_and_backfills() {
         1
     );
     assert_eq!(report.count(BankEventOutcome::NewVoucher), 1);
-    assert_eq!(report.results[0].voucher.as_ref().unwrap().number, 1);
-    assert_eq!(report.results[1].voucher.as_ref().unwrap().number, 3);
+    assert_eq!(
+        report.results[0].voucher.as_ref().unwrap().number,
+        first_number
+    );
+    assert_eq!(
+        report.results[1].voucher.as_ref().unwrap().number,
+        second_number + 1
+    );
     assert!(ledger.verify().unwrap().ok);
     assert!(ledger
         .bank_vouchers_without_event(KEY_PREFIX)
@@ -254,6 +267,7 @@ fn a_conflict_late_in_the_batch_writes_nothing_and_is_audited() {
         })
         .unwrap();
     assert_eq!(sealed.count(BankEventOutcome::NewVoucher), 1);
+    let sealed_number = sealed.results[0].voucher.as_ref().unwrap().number;
 
     let statement_b = ledger.attach_artifact(b"<statement B/>").unwrap();
     let rejections = ledger.rejection_count().unwrap();
@@ -291,7 +305,7 @@ fn a_conflict_late_in_the_batch_writes_nothing_and_is_audited() {
         let report = ledger.seal_bank_batch(&request).unwrap();
         assert!(!report.written);
         assert_eq!(report.conflicts[0].code, code);
-        assert_eq!(report.conflicts[0].voucher_number, 1);
+        assert_eq!(report.conflicts[0].voucher_number, sealed_number);
         // The new entry before the conflict was not sealed either.
         assert!(report.results[0].voucher.is_none());
     }

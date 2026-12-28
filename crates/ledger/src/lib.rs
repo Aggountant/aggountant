@@ -2647,10 +2647,30 @@ impl Ledger {
         snapshot: &store::FiscalSnapshot,
     ) -> Result<(VerifyReport, Vec<VoucherBody>), LedgerError> {
         snapshot::record_chain_verification();
+        let count = snapshot.vouchers.len() as u64;
+        // The chain normally starts at voucher #1. A debug build may seed a fresh
+        // test store at a different base; the head still pins that base, so a
+        // leading gap or an inconsistent head is refused in every build.
+        let first_expected = snapshot
+            .head_number
+            .checked_add(1)
+            .and_then(|n| n.checked_sub(count))
+            .ok_or_else(|| {
+                LedgerError::HashChainBroken(format!(
+                    "chain head number {} precedes voucher count {count}",
+                    snapshot.head_number
+                ))
+            })?;
+        let offset = store::sqlite_fiscal::test_number_offset();
+        if first_expected != 1 && first_expected != 1 + offset {
+            return Err(LedgerError::HashChainBroken(format!(
+                "gap or out-of-order: expected first voucher number 1, got {first_expected}"
+            )));
+        }
         let mut decoded = Vec::with_capacity(snapshot.vouchers.len());
         let mut prev = Hash::zero();
         for (i, v) in snapshot.vouchers.iter().enumerate() {
-            let expected_number = (i as u64) + 1;
+            let expected_number = first_expected + (i as u64);
             if v.number != expected_number {
                 return Err(LedgerError::HashChainBroken(format!(
                     "gap or out-of-order: expected number {expected_number}, got {}",
@@ -2687,13 +2707,6 @@ impl Ledger {
         }
 
         // The materialized chain head must match the walked chain exactly.
-        let count = snapshot.vouchers.len() as u64;
-        if snapshot.head_number != count {
-            return Err(LedgerError::HashChainBroken(format!(
-                "chain head number {} != voucher count {count}",
-                snapshot.head_number
-            )));
-        }
         if snapshot.head_hash != prev {
             return Err(LedgerError::HashChainBroken(format!(
                 "chain head hash {} != final voucher hash {}",
@@ -2740,7 +2753,7 @@ impl Ledger {
         // tampered/reordered attribution (which would silently move a voucher between
         // statement years, changing a projected — and possibly sealed — result) fails
         // verification exactly as a tampered voucher or period transition does.
-        let attribution_count = verify_attributions(snapshot)?;
+        let attribution_count = verify_attributions(snapshot, first_expected)?;
 
         let mut software_version_spans: Vec<SoftwareVersionSpan> = Vec::new();
         for voucher in &snapshot.vouchers {
@@ -2910,13 +2923,17 @@ fn redate_into_year(
 /// `seq`, and that each event references a sealed voucher exactly once. A tamper to
 /// `effective_year` (silently reattributing a voucher, changing a projected result) or
 /// any reordering breaks the chain. Returns the number of verified events.
-fn verify_attributions(snapshot: &store::FiscalSnapshot) -> Result<u64, LedgerError> {
+fn verify_attributions(
+    snapshot: &store::FiscalSnapshot,
+    first_number: u64,
+) -> Result<u64, LedgerError> {
     use std::collections::BTreeSet;
 
     let mut prev = Hash::zero();
     let mut seen: BTreeSet<u64> = BTreeSet::new();
-    // Vouchers were already proven gapless `1..=head_number` earlier in `verify`, so a
-    // valid `voucher_number` is exactly one in that range — no per-number set needed.
+    // Vouchers were already proven gapless from `first_number` to `head_number`
+    // earlier in `verify`, so a valid `voucher_number` is exactly one in that
+    // range — no per-number set needed.
     let head_number = snapshot.head_number;
     for (i, a) in snapshot.attributions.iter().enumerate() {
         // Contiguous logical height 1,2,3,… (a gap or reorder — including a deleted
@@ -2940,7 +2957,7 @@ fn verify_attributions(snapshot: &store::FiscalSnapshot) -> Result<u64, LedgerEr
                 a.seq, a.voucher_number
             )));
         }
-        if a.voucher_number < 1 || a.voucher_number > head_number {
+        if a.voucher_number < first_number || a.voucher_number > head_number {
             return Err(LedgerError::HashChainBroken(format!(
                 "attribution seq {} references voucher {} which is not a sealed voucher",
                 a.seq, a.voucher_number

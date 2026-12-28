@@ -165,13 +165,13 @@ fn seal_refuses_a_mistagged_generic_code_on_a_temp_rate_supply() {
 #[test]
 fn software_version_roundtrips_without_affecting_an_existing_chain() {
     let home = tempfile::tempdir().unwrap();
-    let (first_hash, second_hash) = {
+    let (first_hash, second_hash, first_number, second_number) = {
         let ledger = Ledger::init(home.path()).unwrap();
         let first = ledger.seal(&draft("10.00"), &req("version:1")).unwrap();
         let second = ledger.seal(&draft("20.00"), &req("version:2")).unwrap();
         assert_eq!(first.software_version, SOFTWARE_VERSION);
         assert_eq!(second.software_version, SOFTWARE_VERSION);
-        (first.hash, second.hash)
+        (first.hash, second.hash, first.number, second.number)
     };
 
     // Provenance is deliberately outside canonical_bytes/the hash preimage. Change
@@ -179,8 +179,8 @@ fn software_version_roundtrips_without_affecting_an_existing_chain() {
     let conn = rusqlite::Connection::open(home.path().join("fiscal.sqlite")).unwrap();
     conn.execute(
         "UPDATE vouchers SET software_version = CASE number
-             WHEN 1 THEN 'old-commit-a' ELSE 'old-commit-b-dirty' END",
-        [],
+             WHEN ?1 THEN 'old-commit-a' ELSE 'old-commit-b-dirty' END",
+        rusqlite::params![first_number],
     )
     .unwrap();
     drop(conn);
@@ -196,13 +196,13 @@ fn software_version_roundtrips_without_affecting_an_existing_chain() {
         report.software_version_spans,
         vec![
             SoftwareVersionSpan {
-                first_number: 1,
-                last_number: 1,
+                first_number,
+                last_number: first_number,
                 software_version: "old-commit-a".into(),
             },
             SoftwareVersionSpan {
-                first_number: 2,
-                last_number: 2,
+                first_number: second_number,
+                last_number: second_number,
                 software_version: "old-commit-b-dirty".into(),
             },
         ]
@@ -219,13 +219,11 @@ fn software_version_roundtrips_without_affecting_an_existing_chain() {
 #[test]
 fn a_valid_v2_chain_migrates_byte_identically_and_continues() {
     let home = tempfile::tempdir().unwrap();
-    let old_head = {
+    let (old_head, first_number, second_number) = {
         let ledger = Ledger::init(home.path()).unwrap();
-        ledger.seal(&draft("10.00"), &req("migration:1")).unwrap();
-        ledger
-            .seal(&draft("20.00"), &req("migration:2"))
-            .unwrap()
-            .hash
+        let first = ledger.seal(&draft("10.00"), &req("migration:1")).unwrap();
+        let second = ledger.seal(&draft("20.00"), &req("migration:2")).unwrap();
+        (second.hash, first.number, second.number)
     };
 
     let db = home.path().join("fiscal.sqlite");
@@ -287,8 +285,8 @@ fn a_valid_v2_chain_migrates_byte_identically_and_continues() {
     assert_eq!(
         report.software_version_spans,
         vec![SoftwareVersionSpan {
-            first_number: 1,
-            last_number: 2,
+            first_number,
+            last_number: second_number,
             software_version: "unknown-legacy".into(),
         }]
     );
@@ -418,15 +416,15 @@ fn source_fingerprint_presence_transitions_do_not_rewrite_or_bypass_provenance()
 #[test]
 fn a_valid_v3_chain_adds_source_column_without_changing_chain_bytes() {
     let home = tempfile::tempdir().unwrap();
-    let old_head = {
+    let (old_head, first_number) = {
         let ledger = Ledger::init(home.path()).unwrap();
-        ledger
+        let first = ledger
             .seal(&draft("10.00"), &req("source-migration:1"))
             .unwrap();
-        ledger
+        let second = ledger
             .seal(&draft("20.00"), &req("source-migration:2"))
-            .unwrap()
-            .hash
+            .unwrap();
+        (second.hash, first.number)
     };
     let db = home.path().join("fiscal.sqlite");
     let (rows_before, head_before) = {
@@ -510,8 +508,8 @@ fn a_valid_v3_chain_adds_source_column_without_changing_chain_bytes() {
         .unwrap();
     let legacy_fingerprint: Option<String> = conn
         .query_row(
-            "SELECT source_fingerprint FROM vouchers WHERE number=1",
-            [],
+            "SELECT source_fingerprint FROM vouchers WHERE number=?1",
+            rusqlite::params![first_number],
             |r| r.get(0),
         )
         .unwrap();
@@ -596,7 +594,7 @@ fn artifact_attach_roundtrips_and_gates_seal() {
     let report = ledger.validate(&with_attachment).unwrap();
     assert!(report.attachment_present);
     let sealed = ledger.seal(&with_attachment, &req("co:att")).unwrap();
-    assert_eq!(sealed.number, 1);
+    assert_eq!(ledger.voucher(sealed.number).unwrap().number, sealed.number);
 }
 
 #[test]
@@ -606,7 +604,7 @@ fn idempotency_conflict_on_natural_key_reuse() {
 
     // Same natural_key, DIFFERENT draft content → must be refused, not a silent
     // replay of the old voucher (silent data loss).
-    ledger.seal(&draft("100.00"), &req("acme:key")).unwrap();
+    let first = ledger.seal(&draft("100.00"), &req("acme:key")).unwrap();
     let err = ledger.seal(&draft("999.00"), &req("acme:key")).unwrap_err();
     assert_eq!(err.error_code(), "IDEMPOTENCY_KEY_REUSE");
     // The refusal is logged, and no second voucher was written.
@@ -616,7 +614,7 @@ fn idempotency_conflict_on_natural_key_reuse() {
     // Same key + same content still replays cleanly.
     let replay = ledger.seal(&draft("100.00"), &req("acme:key")).unwrap();
     assert!(replay.replayed);
-    assert_eq!(replay.number, 1);
+    assert_eq!(replay.number, first.number);
 }
 
 #[test]
@@ -646,26 +644,26 @@ fn verify_detects_tampered_chain_head_hash() {
 #[test]
 fn verify_detects_tampered_canonical_bytes() {
     let home = tempfile::tempdir().unwrap();
-    {
+    let number = {
         let ledger = Ledger::init(home.path()).unwrap();
-        ledger.seal(&draft("10.00"), &req("k:1")).unwrap();
-    }
+        ledger.seal(&draft("10.00"), &req("k:1")).unwrap().number
+    };
     // Reorder/whitespace the stored canonical bytes: still valid JSON, but not
     // byte-equal to the frozen encoding → NON_CANONICAL_WIRE (ADR-2 read path).
     {
         let conn = rusqlite::Connection::open(home.path().join("fiscal.sqlite")).unwrap();
         let bytes: Vec<u8> = conn
             .query_row(
-                "SELECT canonical_bytes FROM vouchers WHERE number = 1",
-                [],
+                "SELECT canonical_bytes FROM vouchers WHERE number = ?1",
+                [number],
                 |r| r.get(0),
             )
             .unwrap();
         let mut tampered = b"  ".to_vec();
         tampered.extend_from_slice(&bytes);
         conn.execute(
-            "UPDATE vouchers SET canonical_bytes = ?1 WHERE number = 1",
-            rusqlite::params![tampered],
+            "UPDATE vouchers SET canonical_bytes = ?1 WHERE number = ?2",
+            rusqlite::params![tampered, number],
         )
         .unwrap();
     }
@@ -774,11 +772,11 @@ fn validate_seal_predicts_replay_and_conflict_without_writing() {
     let fresh = ledger.validate_seal(&draft("100.00"), "co:key").unwrap();
     assert!(fresh.warnings.is_empty());
 
-    ledger.seal(&draft("100.00"), &req("co:key")).unwrap();
+    let sealed = ledger.seal(&draft("100.00"), &req("co:key")).unwrap();
     let replay = ledger.validate_seal(&draft("100.00"), "co:key").unwrap();
     assert_eq!(replay.warnings.len(), 1);
     assert_eq!(replay.warnings[0].code, "NATURAL_KEY_ALREADY_SEALED");
-    assert_eq!(replay.warnings[0].voucher_number, Some(1));
+    assert_eq!(replay.warnings[0].voucher_number, Some(sealed.number));
 
     let err = ledger
         .validate_seal(&draft("999.00"), "co:key")

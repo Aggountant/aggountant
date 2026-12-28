@@ -35,20 +35,23 @@ fn draft(number: u64) -> VoucherDraft {
     .unwrap()
 }
 
-fn seed(ledger: &Ledger, count: u64) {
+fn seed(ledger: &Ledger, count: u64) -> Vec<u64> {
     let policy = PolicySet::default();
-    for number in 1..=count {
-        ledger
-            .seal(
-                &draft(number),
-                &SealRequest {
-                    natural_key: format!("synthetic:{number}"),
-                    actor: "test".into(),
-                    policy_set: policy.clone(),
-                },
-            )
-            .unwrap();
-    }
+    (1..=count)
+        .map(|number| {
+            ledger
+                .seal(
+                    &draft(number),
+                    &SealRequest {
+                        natural_key: format!("synthetic:{number}"),
+                        actor: "test".into(),
+                        policy_set: policy.clone(),
+                    },
+                )
+                .unwrap()
+                .number
+        })
+        .collect()
 }
 
 fn measure(n: u64) -> (ReadOperationCounts, ReadOperationCounts) {
@@ -103,11 +106,12 @@ fn report_and_export_verify_once_whatever_the_ledger_size() {
 fn single_voucher_reads_decode_only_that_voucher() {
     let home = tempfile::tempdir().unwrap();
     let ledger = Ledger::init(home.path()).unwrap();
-    seed(&ledger, 20);
+    let numbers = seed(&ledger, 20);
+    let tenth = numbers[9];
 
     reset_read_operation_counts();
-    let shown = ledger.voucher(10).unwrap();
-    assert_eq!(shown.number, 10);
+    let shown = ledger.voucher(tenth).unwrap();
+    assert_eq!(shown.number, tenth);
     let by_number = read_operation_counts();
     assert_eq!(by_number.snapshot_reads, 0, "{by_number:?}");
     assert_eq!(by_number.chain_verifications, 0, "{by_number:?}");
@@ -115,7 +119,7 @@ fn single_voucher_reads_decode_only_that_voucher() {
 
     let context = Ledger::voucher_proposal_context(home.path()).unwrap();
     reset_read_operation_counts();
-    assert_eq!(context.sealed_number("synthetic:10").unwrap(), Some(10));
+    assert_eq!(context.sealed_number("synthetic:10").unwrap(), Some(tenth));
     let by_natural_key = read_operation_counts();
     assert_eq!(by_natural_key.snapshot_reads, 0, "{by_natural_key:?}");
     assert_eq!(by_natural_key.chain_verifications, 0, "{by_natural_key:?}");
@@ -128,18 +132,19 @@ fn single_voucher_reads_decode_only_that_voucher() {
 #[test]
 fn close_year_keys_refuse_a_corrupt_attributed_voucher() {
     let home = tempfile::tempdir().unwrap();
-    {
+    let number = {
         let ledger = Ledger::init(home.path()).unwrap();
-        seed(&ledger, 1);
+        let number = seed(&ledger, 1)[0];
         ledger
-            .attribute_adjustment(1, 2026, "close-year-2026", "test")
+            .attribute_adjustment(number, 2026, "close-year-2026", "test")
             .unwrap();
-    }
+        number
+    };
     let connection = rusqlite::Connection::open(home.path().join("fiscal.sqlite")).unwrap();
     connection
         .execute(
-            "UPDATE vouchers SET prev_hash = ?1 WHERE number = 1",
-            rusqlite::params![vec![7u8; 32]],
+            "UPDATE vouchers SET prev_hash = ?1 WHERE number = ?2",
+            rusqlite::params![vec![7u8; 32], number],
         )
         .unwrap();
     drop(connection);
@@ -153,28 +158,32 @@ fn close_year_keys_refuse_a_corrupt_attributed_voucher() {
 
 #[test]
 fn export_and_year_snapshot_refuse_a_tampered_voucher() {
-    for (mutation, expected) in [
-        (
-            "UPDATE vouchers SET prev_hash = ?1 WHERE number = 1",
-            "HASH_CHAIN_BROKEN",
-        ),
-        (
-            "UPDATE vouchers SET canonical_bytes = CAST('  ' || CAST(canonical_bytes AS TEXT) AS BLOB) WHERE number = 1",
-            "NON_CANONICAL_WIRE",
-        ),
-    ] {
+    for tamper_prev_hash in [true, false] {
+        let expected = if tamper_prev_hash {
+            "HASH_CHAIN_BROKEN"
+        } else {
+            "NON_CANONICAL_WIRE"
+        };
         let home = tempfile::tempdir().unwrap();
-        {
+        let number = {
             let ledger = Ledger::init(home.path()).unwrap();
-            seed(&ledger, 2);
-        }
+            seed(&ledger, 2)[0]
+        };
         let connection = rusqlite::Connection::open(home.path().join("fiscal.sqlite")).unwrap();
-        if mutation.contains("prev_hash") {
+        if tamper_prev_hash {
             connection
-                .execute(mutation, rusqlite::params![vec![7u8; 32]])
+                .execute(
+                    "UPDATE vouchers SET prev_hash = ?1 WHERE number = ?2",
+                    rusqlite::params![vec![7u8; 32], number],
+                )
                 .unwrap();
         } else {
-            connection.execute(mutation, []).unwrap();
+            connection
+                .execute(
+                    "UPDATE vouchers SET canonical_bytes = CAST('  ' || CAST(canonical_bytes AS TEXT) AS BLOB) WHERE number = ?1",
+                    rusqlite::params![number],
+                )
+                .unwrap();
         }
         drop(connection);
 

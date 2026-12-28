@@ -23,7 +23,7 @@ fn eur() -> Currency {
     Currency::new("EUR").unwrap()
 }
 
-fn seal(ledger: &Ledger, date: &str, debit: &str, credit: &str, amount: &str, nk: &str) {
+fn seal(ledger: &Ledger, date: &str, debit: &str, credit: &str, amount: &str, nk: &str) -> u64 {
     let d = Date::parse(date).unwrap();
     let postings = vec![
         Posting {
@@ -49,7 +49,8 @@ fn seal(ledger: &Ledger, date: &str, debit: &str, credit: &str, amount: &str, nk
                 policy_set: PolicySet::default(),
             },
         )
-        .unwrap();
+        .unwrap()
+        .number
 }
 
 type HashedVoucherRow = (u64, Vec<u8>, Vec<u8>, Vec<u8>);
@@ -332,8 +333,8 @@ fn net_zero_prior_activity_does_not_bypass_the_seal_precondition() {
 
 /// Books that start at the turn of the fiscal year: the old system's closing position
 /// is one opening voucher dated its last day, 31.12.2025.
-fn seal_boundary_opening(ledger: &Ledger) {
-    seal(
+fn seal_boundary_opening(ledger: &Ledger) -> (u64, u64) {
+    let capital = seal(
         ledger,
         "2025-12-31",
         "1910",
@@ -341,14 +342,15 @@ fn seal_boundary_opening(ledger: &Ledger) {
         "2500.00",
         "open-capital",
     );
-    seal(ledger, "2025-12-31", "1910", "2400", "400.00", "open-loan");
+    let loan = seal(ledger, "2025-12-31", "1910", "2400", "400.00", "open-loan");
+    (capital, loan)
 }
 
 #[test]
 fn a_year_boundary_opening_voucher_opens_the_first_year_without_sealing_the_old_one() {
     let home = init_home();
     let ledger = Ledger::open(home.path()).unwrap();
-    seal_boundary_opening(&ledger);
+    let (_capital, last_opening) = seal_boundary_opening(&ledger);
     seal(&ledger, "2026-01-15", "1910", "3000", "100.00", "sale");
 
     let data = ledger.fiscal_year_data(2026).unwrap();
@@ -376,10 +378,10 @@ fn a_year_boundary_opening_voucher_opens_the_first_year_without_sealing_the_old_
     assert_eq!(live_period, &PeriodId::parse("2026-01").unwrap());
     assert_eq!(source_chart_version, &ledger.chart_version().unwrap());
     assert_eq!(target_chart_version, &ledger.chart_version().unwrap());
-    // Bound to the chain hash of the last opening voucher (number 2).
+    // Bound to the chain hash of the last opening voucher.
     assert_eq!(
         source_head_hash.to_hex(),
-        ledger.voucher(2).unwrap().voucher_hash
+        ledger.voucher(last_opening).unwrap().voucher_hash
     );
 
     // The issue's reproduction: the first month's report now produces statements.
@@ -395,7 +397,7 @@ fn a_year_boundary_opening_voucher_opens_the_first_year_without_sealing_the_old_
 fn a_boundary_started_year_closes_and_opens_the_next_from_the_sealed_year() {
     let home = init_home();
     let ledger = Ledger::open(home.path()).unwrap();
-    seal_boundary_opening(&ledger);
+    let (first_opening, _last_opening) = seal_boundary_opening(&ledger);
     seal(&ledger, "2026-01-15", "1910", "3000", "100.00", "sale");
 
     seal_fiscal_year(&ledger, 2026);
@@ -461,7 +463,7 @@ fn a_boundary_started_year_closes_and_opens_the_next_from_the_sealed_year() {
     let err = ledger.begin_close(&q4, "late-close", "test").unwrap_err();
     assert_eq!(err.error_code(), "PERIOD_TRANSITION_CONFLICT", "{err}");
     let err = ledger
-        .attribute_adjustment(1, 2024, "late-attribution", "test")
+        .attribute_adjustment(first_opening, 2024, "late-attribution", "test")
         .unwrap_err();
     assert_eq!(err.error_code(), "PERIOD_TRANSITION_CONFLICT", "{err}");
     let first_year = ledger.fiscal_year_data(2026).unwrap();

@@ -218,7 +218,7 @@ fn owning_authority_may_write_into_its_closing_period() {
     let sealed = ledger
         .seal_with_authority(&draft_on("2026-03-01", "7.00"), &req("k:own"), Some(&auth))
         .unwrap();
-    assert_eq!(sealed.number, 1);
+    assert_eq!(ledger.voucher(sealed.number).unwrap().number, sealed.number);
 }
 
 #[test]
@@ -533,7 +533,7 @@ fn july_close_does_not_lock_august() {
     let august = ledger
         .seal(&draft_on("2026-08-01", "8.00"), &req("august:1"))
         .unwrap();
-    assert_eq!(august.number, 1);
+    assert_eq!(ledger.voucher(august.number).unwrap().number, august.number);
     let error = ledger
         .seal(&draft_on("2026-07-31", "7.00"), &req("july:late"))
         .unwrap_err();
@@ -605,7 +605,10 @@ fn monthly_reopen_to_closing_keeps_the_existing_correction_route() {
             Some(&authority),
         )
         .unwrap();
-    assert_eq!(correction.number, 1);
+    assert_eq!(
+        ledger.voucher(correction.number).unwrap().number,
+        correction.number
+    );
     ledger.seal_period(&july, &authority, "closer").unwrap();
     assert!(ledger.verify().unwrap().ok);
 }

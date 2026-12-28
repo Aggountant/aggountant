@@ -546,10 +546,23 @@ fn verify_fiscal_backup_chain(conn: &Connection) -> Result<usize, String> {
         .map_err(|e| e.to_string())?;
     let mut prev = Hash::zero();
     let mut count = 0u64;
+    let offset = super::sqlite_fiscal::test_number_offset();
+    let mut first_number: Option<u64> = None;
     for row in rows {
         let (number, prev_blob, stored_hash, canonical, chart_version) =
             row.map_err(|e| e.to_string())?;
-        let expected_number = count + 1;
+        let expected_number = match first_number {
+            None => {
+                if number != 1 && number != 1 + offset {
+                    return Err(format!(
+                        "gap or out-of-order: expected first voucher 1, found {number}"
+                    ));
+                }
+                first_number = Some(number);
+                number
+            }
+            Some(first) => first + count,
+        };
         if number != expected_number {
             return Err(format!(
                 "gap or out-of-order: expected voucher {expected_number}, found {number}"
@@ -587,9 +600,19 @@ fn verify_fiscal_backup_chain(conn: &Connection) -> Result<usize, String> {
         )
         .map_err(|e| e.to_string())?;
     let head_hash = hash_blob(&head_blob)?;
-    if head_num != count || head_hash != prev {
+    let expected_head = match first_number {
+        Some(first) => first + count - 1,
+        None if head_num == 0 || head_num == offset => head_num,
+        None => {
+            return Err(format!(
+                "chain head ({head_num}, {}) does not match an empty chain",
+                head_hash.to_hex()
+            ))
+        }
+    };
+    if head_num != expected_head || head_hash != prev {
         return Err(format!(
-            "chain head ({head_num}, {}) does not match the walked chain ({count}, {})",
+            "chain head ({head_num}, {}) does not match the walked chain ({expected_head}, {})",
             head_hash.to_hex(),
             prev.to_hex()
         ));

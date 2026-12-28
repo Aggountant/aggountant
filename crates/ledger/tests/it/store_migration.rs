@@ -212,7 +212,7 @@ fn wal_content_in_the_backup_restores_to_the_same_books() {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().join("company");
     let ledger = Ledger::init(&home).unwrap();
-    seal(&ledger, "receipt-1", "100.00");
+    let first_number = seal(&ledger, "receipt-1", "100.00");
     seal(&ledger, "receipt-2", "200.00");
     let expected = ledger.verify().unwrap();
     drop(ledger);
@@ -267,10 +267,10 @@ fn wal_content_in_the_backup_restores_to_the_same_books() {
     assert_eq!(restored_report.voucher_count, expected.voucher_count);
     let restored_ledger = Ledger::open(&restored).unwrap();
     assert_eq!(
-        restored_ledger.voucher(1).unwrap().voucher_hash,
+        restored_ledger.voucher(first_number).unwrap().voucher_hash,
         Ledger::open(&home)
             .unwrap()
-            .voucher(1)
+            .voucher(first_number)
             .unwrap()
             .voucher_hash
     );
@@ -344,7 +344,7 @@ fn read_only_and_proposal_paths_refuse_an_old_store_without_changing_it() {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().join("company");
     let ledger = Ledger::init(&home).unwrap();
-    seal(&ledger, "receipt-1", "100.00");
+    let number = seal(&ledger, "receipt-1", "100.00");
     drop(ledger);
     downgrade_to_v8(&home);
 
@@ -360,7 +360,10 @@ fn read_only_and_proposal_paths_refuse_an_old_store_without_changing_it() {
     {
         let writer = Connection::open(home.join("fiscal.sqlite")).unwrap();
         writer
-            .execute_batch("UPDATE vouchers SET sent_hash = 'wal-frame' WHERE number = 1;")
+            .execute(
+                "UPDATE vouchers SET sent_hash = 'wal-frame' WHERE number = ?1;",
+                rusqlite::params![number],
+            )
             .unwrap();
     }
     drop(reader);

@@ -37,6 +37,25 @@ use crate::store::{
 
 const SERIES: &str = "main";
 
+/// Test-only voucher-number offset, read from the environment only in debug
+/// builds. A release build has no code path that reads it, so the offset cannot
+/// be switched on in shipped software. Tests set it to prove that voucher
+/// numbers are taken from responses rather than written down.
+#[cfg(debug_assertions)]
+pub(crate) fn test_number_offset() -> u64 {
+    match std::env::var("AGGOUNTANT_TEST_VOUCHER_NUMBER_OFFSET") {
+        Ok(value) => value
+            .parse()
+            .expect("AGGOUNTANT_TEST_VOUCHER_NUMBER_OFFSET must be an unsigned integer"),
+        Err(_) => 0,
+    }
+}
+
+#[cfg(not(debug_assertions))]
+pub(crate) fn test_number_offset() -> u64 {
+    0
+}
+
 /// The `fiscal` DB schema, as an ordered `PRAGMA user_version` migration list
 /// (see [`migrations`]). **v1 is the baseline**: the full schema as it stood when
 /// migrations were introduced, plus the single-series seed rows (`counter`,
@@ -534,7 +553,8 @@ impl SqliteFiscalStore {
         let latest = SCHEMA_VERSION;
         let current: i32 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
         migrations::check_version_range("fiscal", current, latest)?;
-        if current == 0 && application_table_count(&conn)? > 0 {
+        let fresh = current == 0 && application_table_count(&conn)? == 0;
+        if current == 0 && !fresh {
             return Err(migrations::pre_framework_error("fiscal"));
         }
         if current > 0 && current < latest {
@@ -549,6 +569,21 @@ impl SqliteFiscalStore {
              PRAGMA synchronous=FULL;",
         )?;
         migrations::apply_with_verifier(&mut conn, "fiscal", MIGRATIONS, &verify_chain_connection)?;
+        if fresh {
+            let offset = test_number_offset();
+            if offset > 0 {
+                let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+                tx.execute(
+                    "UPDATE counter SET next_number = ?1 WHERE series = 'main' AND next_number = 1",
+                    params![1 + offset],
+                )?;
+                tx.execute(
+                    "UPDATE chain_head SET head_num = ?1 WHERE series = 'main' AND head_num = 0",
+                    params![offset],
+                )?;
+                tx.commit()?;
+            }
+        }
         // Enforce foreign keys for all runtime writes (the idempotency/outbox rows
         // reference vouchers). Must be set outside a transaction — `apply` has
         // committed and returned by now.

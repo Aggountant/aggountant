@@ -302,7 +302,7 @@ fn a_calendar_company_changes_to_july_with_a_short_year() {
 fn definitions_that_would_move_recorded_bookkeeping_are_refused() {
     let home = init_home();
     let ledger = Ledger::open(home.path()).unwrap();
-    seal(&ledger, "2026-08-01", "1910", "2000", "2500.00", "capital");
+    let capital = seal(&ledger, "2026-08-01", "1910", "2000", "2500.00", "capital");
 
     // A calendar home with an August 2026 voucher: making 1.7.2026 the start would
     // move it from fiscal year 2026 to 2027.
@@ -311,7 +311,11 @@ fn definitions_that_would_move_recorded_bookkeeping_are_refused() {
         .define_fiscal_year(d("2026-07-01"), d("2027-06-30"), "test")
         .unwrap_err();
     assert_eq!(err.error_code(), "FISCAL_YEAR_CONFLICT");
-    assert!(err.to_string().contains("sealed voucher 1"), "{err}");
+    assert!(
+        err.to_string()
+            .contains(&format!("sealed voucher {capital}")),
+        "{err}"
+    );
     assert_eq!(ledger.rejection_count().unwrap(), before + 1);
 
     // Starting after the voucher's year is fine, and replays idempotently.

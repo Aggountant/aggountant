@@ -25,7 +25,13 @@ fn draft(document: &str, posting_date: &str, attachment_ref: Option<Hash>) -> Vo
     .unwrap()
 }
 
-fn seal(ledger: &Ledger, key: &str, document: &str, posting_date: &str, attachment: Option<Hash>) {
+fn seal(
+    ledger: &Ledger,
+    key: &str,
+    document: &str,
+    posting_date: &str,
+    attachment: Option<Hash>,
+) -> u64 {
     ledger
         .seal(
             &draft(document, posting_date, attachment),
@@ -35,7 +41,8 @@ fn seal(ledger: &Ledger, key: &str, document: &str, posting_date: &str, attachme
                 policy_set: PolicySet::default(),
             },
         )
-        .unwrap();
+        .unwrap()
+        .number
 }
 
 fn query(
@@ -90,7 +97,7 @@ fn list_filters_with_and_semantics_keeps_shared_attachment_candidates_ordered() 
     let ledger = Ledger::init(home.path()).unwrap();
     let shared = ledger.attach_artifact(b"fictional shared source").unwrap();
     let other = ledger.attach_artifact(b"fictional other source").unwrap();
-    seal(
+    let first = seal(
         &ledger,
         "fictional:1",
         "2026-01-01",
@@ -104,7 +111,7 @@ fn list_filters_with_and_semantics_keeps_shared_attachment_candidates_ordered() 
         "2026-02-02",
         Some(other),
     );
-    seal(
+    let third = seal(
         &ledger,
         "fictional:3",
         "2026-03-01",
@@ -123,7 +130,7 @@ fn list_filters_with_and_semantics_keeps_shared_attachment_candidates_ordered() 
             .iter()
             .map(|row| row.number)
             .collect::<Vec<_>>(),
-        vec![1, 3]
+        vec![first, third]
     );
     assert!(shared_rows
         .vouchers
@@ -139,7 +146,7 @@ fn list_filters_with_and_semantics_keeps_shared_attachment_candidates_ordered() 
         ))
         .unwrap();
     assert_eq!(and_rows.count, 1);
-    assert_eq!(and_rows.vouchers[0].number, 3);
+    assert_eq!(and_rows.vouchers[0].number, third);
 
     let zero = ledger
         .list_vouchers(&query(
@@ -158,23 +165,25 @@ fn list_filters_with_and_semantics_keeps_shared_attachment_candidates_ordered() 
 fn list_limit_is_bounded_and_truncation_is_truthful() {
     let home = tempfile::tempdir().unwrap();
     let ledger = Ledger::init(home.path()).unwrap();
-    for number in 1..=101 {
-        seal(
-            &ledger,
-            &format!("fictional:{number}"),
-            "2026-04-01",
-            "2026-04-02",
-            None,
-        );
-    }
+    let numbers: Vec<u64> = (1..=101)
+        .map(|number| {
+            seal(
+                &ledger,
+                &format!("fictional:{number}"),
+                "2026-04-01",
+                "2026-04-02",
+                None,
+            )
+        })
+        .collect();
     let result = ledger
         .list_vouchers(&query(None, Some("2026-04-01"), Some("2026-04-30"), 100))
         .unwrap();
     assert_eq!(result.count, 100);
     assert_eq!(result.vouchers.len(), 100);
     assert!(result.truncated);
-    assert_eq!(result.vouchers.first().unwrap().number, 1);
-    assert_eq!(result.vouchers.last().unwrap().number, 100);
+    assert_eq!(result.vouchers.first().unwrap().number, numbers[0]);
+    assert_eq!(result.vouchers.last().unwrap().number, numbers[99]);
 }
 
 #[test]
@@ -215,21 +224,34 @@ fn invalid_queries_and_missing_voucher_are_read_only() {
 
 #[test]
 fn corrupt_or_missing_canonical_fields_fail_as_source_invariants() {
-    for mutation in [
-        "UPDATE vouchers SET canonical_bytes = CAST(json_remove(CAST(canonical_bytes AS TEXT), '$.posting_date') AS BLOB) WHERE number = 1",
-        "UPDATE vouchers SET canonical_bytes = CAST(replace(CAST(canonical_bytes AS TEXT), '\"number\":1', '\"number\":2') AS BLOB) WHERE number = 1",
-    ] {
+    for drop_posting_date in [true, false] {
         let home = tempfile::tempdir().unwrap();
-        {
+        let number = {
             let ledger = Ledger::init(home.path()).unwrap();
-            seal(&ledger, "fictional:corrupt", "2026-06-01", "2026-06-02", None);
-        }
+            seal(
+                &ledger,
+                "fictional:corrupt",
+                "2026-06-01",
+                "2026-06-02",
+                None,
+            )
+        };
+        let mutation = if drop_posting_date {
+            format!(
+                "UPDATE vouchers SET canonical_bytes = CAST(json_remove(CAST(canonical_bytes AS TEXT), '$.posting_date') AS BLOB) WHERE number = {number}"
+            )
+        } else {
+            format!(
+                "UPDATE vouchers SET canonical_bytes = CAST(replace(CAST(canonical_bytes AS TEXT), '\"number\":{number}', '\"number\":{}') AS BLOB) WHERE number = {number}",
+                number + 1
+            )
+        };
         let connection = rusqlite::Connection::open(home.path().join("fiscal.sqlite")).unwrap();
-        connection.execute(mutation, []).unwrap();
+        connection.execute(&mutation, []).unwrap();
         drop(connection);
 
         let ledger = Ledger::open(home.path()).unwrap();
-        let error = ledger.voucher(1).unwrap_err();
+        let error = ledger.voucher(number).unwrap_err();
         assert_eq!(error.error_code(), "VOUCHER_READ_CORRUPT");
         assert!(matches!(error, LedgerError::VoucherReadCorrupt(_)));
     }
@@ -254,16 +276,18 @@ fn sealed_at_keeps_its_written_form() {
     }
     let home = tempfile::tempdir().unwrap();
     let ledger = Ledger::init(home.path()).unwrap();
-    for n in 0..20 {
-        seal(
-            &ledger,
-            &format!("fictional:{n}"),
-            "2026-01-14",
-            "2026-01-14",
-            None,
-        );
-    }
-    for number in 1..=20 {
+    let numbers: Vec<u64> = (0..20)
+        .map(|n| {
+            seal(
+                &ledger,
+                &format!("fictional:{n}"),
+                "2026-01-14",
+                "2026-01-14",
+                None,
+            )
+        })
+        .collect();
+    for number in numbers {
         let shown = ledger.voucher(number).unwrap();
         assert!(
             written_form(&shown.provenance.sealed_at),
