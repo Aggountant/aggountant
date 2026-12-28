@@ -6,6 +6,8 @@
 mod tests;
 
 use super::*;
+use aggountant_model::AccountId;
+use std::collections::BTreeSet;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -42,9 +44,9 @@ pub struct PmaCurrentBalance {
     pub amount: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Row {
+pub(crate) struct Row {
     id: String,
     label: String,
     nature: RowNature,
@@ -59,9 +61,9 @@ struct Row {
     detail: bool,
 }
 
-#[derive(Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Policy {
+pub(crate) struct Policy {
     #[serde(rename = "source")]
     _source: String,
     version: String,
@@ -80,7 +82,7 @@ const ASSETS: &str = "BS-A";
 const FUNDING: &str = "BS-L";
 const LIABILITIES: &str = "BS-LD";
 
-fn policy() -> &'static Policy {
+pub(crate) fn policy() -> &'static Policy {
     static POLICY: OnceLock<Policy> = OnceLock::new();
     POLICY.get_or_init(|| {
         let policy: Policy = serde_json::from_str(include_str!("../../data/pma-rows.json"))
@@ -223,6 +225,281 @@ fn is_under(policy: &Policy, row_id: &str, ancestor: &str) -> bool {
             .and_then(|row| row.parent.as_deref());
     }
     false
+}
+
+fn find_row<'a>(policy: &'a Policy, account: &str) -> Option<&'a Row> {
+    policy
+        .rows
+        .iter()
+        .find(|row| row.accounts.iter().any(|id| id == account))
+}
+
+fn validate_pma_shape(policy: &Policy) -> Result<(), DomainError> {
+    let mut ids = BTreeSet::new();
+    let mut row_positions = BTreeMap::new();
+    let mut accounts = BTreeSet::new();
+    for (index, row) in policy.rows.iter().enumerate() {
+        if !ids.insert(row.id.as_str()) {
+            return Err(DomainError::Statements(format!(
+                "duplicate PMA row {}",
+                row.id
+            )));
+        }
+        row_positions.insert(row.id.as_str(), index);
+        if let Some(parent) = row.parent.as_deref() {
+            if !row_positions.contains_key(parent) || parent == row.id {
+                return Err(DomainError::Statements(format!(
+                    "PMA row {} has invalid parent {parent}",
+                    row.id
+                )));
+            }
+        }
+        for account in &row.accounts {
+            if !accounts.insert(account.as_str()) {
+                return Err(DomainError::Statements(format!(
+                    "duplicate PMA account {account}"
+                )));
+            }
+            if policy.refused.contains_key(account) {
+                return Err(DomainError::Statements(format!(
+                    "ambiguous PMA account {account}"
+                )));
+            }
+        }
+    }
+    for (account, opposite) in &policy.opposite {
+        let normal = find_row(policy, account).ok_or_else(|| {
+            DomainError::Statements(format!("PMA opposite key {account} has no normal row"))
+        })?;
+        let opposite_row = policy
+            .rows
+            .iter()
+            .find(|row| &row.id == opposite)
+            .ok_or_else(|| {
+                DomainError::Statements(format!(
+                    "PMA opposite row {opposite} for {account} does not exist"
+                ))
+            })?;
+        if !matches!(
+            (normal.nature, opposite_row.nature),
+            (RowNature::Assets, RowNature::EquityLiabilities)
+                | (RowNature::EquityLiabilities, RowNature::Assets)
+        ) {
+            return Err(DomainError::Statements(format!(
+                "PMA opposite mapping {account} -> {opposite} does not cross sides"
+            )));
+        }
+    }
+    for account in &policy.contra {
+        let row = find_row(policy, account).ok_or_else(|| {
+            DomainError::Statements(format!("PMA contra account {account} has no row"))
+        })?;
+        if !matches!(row.nature, RowNature::Assets) {
+            return Err(DomainError::Statements(format!(
+                "PMA contra account {account} is not an asset contra account"
+            )));
+        }
+    }
+    for account in policy.refused.keys() {
+        if accounts.contains(account.as_str()) {
+            return Err(DomainError::Statements(format!(
+                "PMA refused account {account} is also mapped"
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn row_definition(row: &Row) -> (&str, &str, RowNature, Option<&str>, bool, bool, bool) {
+    (
+        row.id.as_str(),
+        row.label.as_str(),
+        row.nature,
+        row.parent.as_deref(),
+        row.required,
+        row.running,
+        row.detail,
+    )
+}
+
+/// Prove that `destination` preserves every old PMA meaning and gives each new
+/// account exactly one compatible destination row. `source_policy` and
+/// `destination_policy` are separate so the proof also catches a changed row
+/// definition or an old account moved between rows.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn verify_extension_with_policies(
+    source_policy: &Policy,
+    destination_policy: &Policy,
+    source_version: &str,
+    destination_version: &str,
+    source_accounts: &[Account],
+    destination_accounts: &[Account],
+    source_retained: &AccountId,
+    destination_retained: &AccountId,
+) -> Result<(), DomainError> {
+    validate_pma_shape(source_policy)?;
+    validate_pma_shape(destination_policy)?;
+    if !source_policy.charts.contains(&source_version.to_string()) {
+        return Err(DomainError::Statements(format!(
+            "PMA policy does not list source chart {source_version}"
+        )));
+    }
+    if !destination_policy
+        .charts
+        .contains(&destination_version.to_string())
+    {
+        return Err(DomainError::Statements(format!(
+            "PMA policy does not list destination chart {destination_version}"
+        )));
+    }
+    if source_policy.rows.len() != destination_policy.rows.len()
+        || source_policy
+            .rows
+            .iter()
+            .zip(&destination_policy.rows)
+            .any(|(old, new)| row_definition(old) != row_definition(new))
+    {
+        return Err(DomainError::Statements(
+            "PMA row definitions or order changed between editions".into(),
+        ));
+    }
+    let source_ids: BTreeSet<&str> = source_accounts.iter().map(|a| a.id.as_str()).collect();
+    for account in source_accounts {
+        let id = account.id.as_str();
+        let source_row = find_row(source_policy, id);
+        let destination_row = find_row(destination_policy, id);
+        match (source_row, destination_row) {
+            (Some(source_row), Some(destination_row)) => {
+                if source_row.id != destination_row.id {
+                    return Err(DomainError::Statements(format!(
+                        "PMA mapping for old account {id} moved from {} to {}",
+                        source_row.id, destination_row.id
+                    )));
+                }
+                if !source_row.accepts(account.kind) || !destination_row.accepts(account.kind) {
+                    return Err(DomainError::Statements(format!(
+                        "old account {id} ({:?}) is incompatible with PMA row {}",
+                        account.kind, destination_row.id
+                    )));
+                }
+                if source_policy.refused.contains_key(id)
+                    || destination_policy.refused.contains_key(id)
+                {
+                    return Err(DomainError::Statements(format!(
+                        "old account {id} is both mapped and refused"
+                    )));
+                }
+            }
+            (None, None) => {
+                let source_reason = source_policy.refused.get(id);
+                let destination_reason = destination_policy.refused.get(id);
+                if source_reason.is_none() || source_reason != destination_reason {
+                    return Err(DomainError::Statements(format!(
+                        "old account {id} has no PMA row and its refusal reason changed or is missing"
+                    )));
+                }
+            }
+            _ => {
+                return Err(DomainError::Statements(format!(
+                    "old account {id} changed between a mapped row and refusal"
+                )))
+            }
+        }
+        if source_policy.contra.iter().any(|a| a == id)
+            != destination_policy.contra.iter().any(|a| a == id)
+        {
+            return Err(DomainError::Statements(format!(
+                "PMA contra treatment changed for old account {id}"
+            )));
+        }
+        if source_policy.opposite.get(id) != destination_policy.opposite.get(id) {
+            return Err(DomainError::Statements(format!(
+                "PMA opposite treatment changed for old account {id}"
+            )));
+        }
+        if source_policy.long_term.iter().any(|a| a == id)
+            != destination_policy.long_term.iter().any(|a| a == id)
+        {
+            return Err(DomainError::Statements(format!(
+                "PMA maturity treatment changed for old account {id}"
+            )));
+        }
+    }
+    for account in destination_accounts {
+        let id = account.id.as_str();
+        if source_ids.contains(id) {
+            continue;
+        }
+        if destination_policy.refused.contains_key(id) {
+            return Err(DomainError::Statements(format!(
+                "new account {id} is refused instead of mapped"
+            )));
+        }
+        let row = find_row(destination_policy, id).ok_or_else(|| {
+            DomainError::Statements(format!("new account {id} maps to no PMA destination row"))
+        })?;
+        if !row.accepts(account.kind) {
+            return Err(DomainError::Statements(format!(
+                "new account {id} ({:?}) is incompatible with PMA row {}",
+                account.kind, row.id
+            )));
+        }
+    }
+    for retained in [source_retained, destination_retained] {
+        let id = retained.as_str();
+        let row = find_row(destination_policy, id).ok_or_else(|| {
+            DomainError::Statements(format!("retained earnings account {id} has no PMA row"))
+        })?;
+        if row.id != RETAINED_EARNINGS || !row.accounts.iter().any(|a| a == id) {
+            return Err(DomainError::Statements(format!(
+                "retained earnings account {id} is not on the retained-earnings PMA row {RETAINED_EARNINGS}"
+            )));
+        }
+    }
+    if source_retained != destination_retained {
+        return Err(DomainError::Statements(format!(
+            "retained earnings role changed from {source_retained} to {destination_retained}"
+        )));
+    }
+    if find_row(destination_policy, "2251").is_some()
+        || !destination_policy.refused.contains_key("2251")
+    {
+        return Err(DomainError::Statements(
+            "current-year result account 2251 must stay refused and derived".into(),
+        ));
+    }
+    for account in &destination_policy.long_term {
+        let row = find_row(destination_policy, account).ok_or_else(|| {
+            DomainError::Statements(format!("PMA long-term account {account} has no row"))
+        })?;
+        if !(row.id.starts_with("BS-A-BII") || row.id.starts_with(LIABILITIES)) {
+            return Err(DomainError::Statements(format!(
+                "PMA long-term account {account} is on a row without maturity disclosure ({})",
+                row.id
+            )));
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn verify_chart_extension(
+    source_version: &str,
+    destination_version: &str,
+    source_accounts: &[Account],
+    destination_accounts: &[Account],
+    source_retained: &AccountId,
+    destination_retained: &AccountId,
+) -> Result<(), DomainError> {
+    verify_extension_with_policies(
+        policy(),
+        policy(),
+        source_version,
+        destination_version,
+        source_accounts,
+        destination_accounts,
+        source_retained,
+        destination_retained,
+    )
 }
 
 pub(super) fn project(

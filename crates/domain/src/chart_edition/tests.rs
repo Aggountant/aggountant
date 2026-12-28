@@ -1,0 +1,701 @@
+use super::*;
+use crate::statements::{
+    compute_statements, kpa_policy, kpa_policy_for_chart, kpa_policy_version_for_chart,
+    validate_kpa_policy, RowNature, StatementProvenance, StatementRow, Statements,
+};
+use aggountant_model::{
+    AccountId, Currency, Date, FiscalYear, Money, Posting, Side, VoucherBody, VoucherDraft,
+};
+use rust_decimal::Decimal;
+use serde::Deserialize;
+
+const A_VERSION: &str =
+    "fi-general-2026@dd5d3f339cebfbc670f55cbd0942c775904c58523d9b07ad8eb48b589c79b63b";
+const B_VERSION: &str =
+    "fi-general-2026@78e58a8c564b4249568d19ad30af377a25172f3588cb6fe51becd438e5751e7c";
+
+const A_JSON: &str = include_str!("../../../ledger/data/fi-general-2026.json");
+const B_JSON: &str = include_str!("../../../ledger/data/fi-general-2026-02.json");
+
+fn eur() -> Currency {
+    Currency::new("EUR").expect("EUR")
+}
+
+fn accounts(json: &str) -> Vec<Account> {
+    #[derive(Deserialize)]
+    struct Chart {
+        accounts: Vec<Account>,
+    }
+    serde_json::from_str::<Chart>(json).unwrap().accounts
+}
+
+fn retained() -> AccountId {
+    AccountId::new("2250").unwrap()
+}
+
+fn tables(version: &str) -> (VatAccountRoleTable, SettlementAccountRoleTable) {
+    (
+        VatAccountRoleTable::bundled().for_chart(version).unwrap(),
+        SettlementAccountRoleTable::bundled()
+            .for_chart(version)
+            .unwrap(),
+    )
+}
+
+fn mutate_table<T: serde::Serialize>(
+    table: &T,
+    mutate: impl FnOnce(&mut serde_json::Value),
+) -> String {
+    let mut value = serde_json::to_value(table).unwrap();
+    mutate(&mut value);
+    serde_json::to_string(&value).unwrap()
+}
+
+#[allow(clippy::too_many_arguments)]
+fn proof(
+    source_accounts: &[Account],
+    source_vat: &VatAccountRoleTable,
+    source_settlement: &SettlementAccountRoleTable,
+    source_retained: &AccountId,
+    destination_accounts: &[Account],
+    destination_vat: &VatAccountRoleTable,
+    destination_settlement: &SettlementAccountRoleTable,
+    destination_retained: &AccountId,
+) -> Result<(), DomainError> {
+    verify_additive_edition(
+        A_VERSION,
+        source_accounts,
+        source_vat,
+        source_settlement,
+        source_retained,
+        B_VERSION,
+        destination_accounts,
+        destination_vat,
+        destination_settlement,
+        destination_retained,
+    )
+}
+
+fn baseline() -> (
+    Vec<Account>,
+    VatAccountRoleTable,
+    SettlementAccountRoleTable,
+    Vec<Account>,
+    VatAccountRoleTable,
+    SettlementAccountRoleTable,
+) {
+    let (a_vat, a_settle) = tables(A_VERSION);
+    let (b_vat, b_settle) = tables(B_VERSION);
+    (
+        accounts(A_JSON),
+        a_vat,
+        a_settle,
+        accounts(B_JSON),
+        b_vat,
+        b_settle,
+    )
+}
+
+#[test]
+fn bundled_registry_proves_a_to_b_and_pins_the_versions() {
+    assert_eq!(accounts(A_JSON).len(), 98);
+    assert_eq!(accounts(B_JSON).len(), 117);
+    let (a, av, aset, b, bv, bset) = baseline();
+    proof(&a, &av, &aset, &retained(), &b, &bv, &bset, &retained())
+        .expect("registered pair proves");
+    // Every namespace character of the digest is pinned in the bundled data.
+    let (_, _) = (A_VERSION, B_VERSION);
+}
+
+#[test]
+fn proof_refuses_a_chart_that_is_not_a_strict_unchanged_superset() {
+    let (a, av, aset, b, bv, bset) = baseline();
+    let refuse = |changed: Vec<Account>| {
+        let error = proof(
+            &a,
+            &av,
+            &aset,
+            &retained(),
+            &changed,
+            &bv,
+            &bset,
+            &retained(),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(
+            error.contains("removes old account")
+                || error.contains("changes old account")
+                || error.contains("strict superset")
+                || error.contains("duplicate account"),
+            "{error}"
+        );
+    };
+    // Not strictly larger.
+    refuse(a.clone());
+    // Old account removed.
+    let mut removed = b.clone();
+    removed.retain(|account| account.id.as_str() != "1910");
+    refuse(removed);
+    // Old name changed.
+    let mut renamed = b.clone();
+    renamed
+        .iter_mut()
+        .find(|account| account.id.as_str() == "1910")
+        .unwrap()
+        .name = "Käyttötili".into();
+    refuse(renamed);
+    // Old kind changed.
+    let mut kind = b.clone();
+    kind.iter_mut()
+        .find(|account| account.id.as_str() == "1700")
+        .unwrap()
+        .kind = AccountKind::Liability;
+    refuse(kind);
+    // Duplicate id.
+    let mut duplicate = b.clone();
+    duplicate.push(duplicate[0].clone());
+    refuse(duplicate);
+}
+
+#[test]
+fn proof_refuses_changed_or_missing_vat_roles() {
+    let (a, av, aset, b, bv, bset) = baseline();
+    // Missing eu-goods target.
+    let json = mutate_table(&bv, |value| {
+        value["charts"][0]["reverse_charge_targets"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|target| target["scope"] != "eu-goods");
+    });
+    let changed = VatAccountRoleTable::from_json(&json).unwrap();
+    assert!(proof(
+        &a,
+        &av,
+        &aset,
+        &retained(),
+        &b,
+        &changed,
+        &bset,
+        &retained()
+    )
+    .is_err());
+
+    // Changed mistag guard.
+    let json = mutate_table(&bv, |value| {
+        value["charts"][0]["mistag_guards"][0]["account"] = serde_json::json!("7020");
+    });
+    let changed = VatAccountRoleTable::from_json(&json).unwrap();
+    assert!(proof(
+        &a,
+        &av,
+        &aset,
+        &retained(),
+        &b,
+        &changed,
+        &bset,
+        &retained()
+    )
+    .is_err());
+
+    // Incomplete coverage.
+    let json = mutate_table(&bv, |value| {
+        value["charts"][0]["accounts"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|role| role["role"] != "tagged-only");
+        value["charts"][0]["reverse_charge_targets"] = serde_json::json!([]);
+        value["charts"][0]["domestic_input_account"] = serde_json::json!("1763");
+    });
+    let changed = VatAccountRoleTable::from_json(&json).unwrap();
+    assert!(proof(
+        &a,
+        &av,
+        &aset,
+        &retained(),
+        &b,
+        &changed,
+        &bset,
+        &retained()
+    )
+    .is_err());
+
+    // New account carrying a VAT role.
+    let json = mutate_table(&bv, |value| {
+        value["charts"][0]["accounts"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!({"account": "1210", "role": "input-vat"}));
+    });
+    let changed = VatAccountRoleTable::from_json(&json).unwrap();
+    assert!(proof(
+        &a,
+        &av,
+        &aset,
+        &retained(),
+        &b,
+        &changed,
+        &bset,
+        &retained()
+    )
+    .is_err());
+}
+
+#[test]
+fn proof_refuses_missing_changed_or_new_settlement_roles() {
+    let (a, av, aset, b, bv, bset) = baseline();
+    // Missing settlement evidence is refused and points at upgrade.
+    let missing = SettlementAccountRoleTable::empty();
+    let error = proof(&a, &av, &aset, &retained(), &b, &bv, &missing, &retained())
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("home upgrade"), "{error}");
+
+    // Changed settlement set.
+    let json = mutate_table(&bset, |value| {
+        value["charts"][0]["accounts"] = serde_json::json!(["1910"]);
+    });
+    let changed = SettlementAccountRoleTable::from_json(&json).unwrap();
+    assert!(proof(&a, &av, &aset, &retained(), &b, &bv, &changed, &retained()).is_err());
+
+    // New account carrying a settlement role.
+    let json = mutate_table(&bset, |value| {
+        value["charts"][0]["accounts"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!("1210"));
+    });
+    let changed = SettlementAccountRoleTable::from_json(&json).unwrap();
+    let error = proof(&a, &av, &aset, &retained(), &b, &bv, &changed, &retained())
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("new account 1210"), "{error}");
+}
+
+#[test]
+fn proof_refuses_retained_result_changes_and_unrefused_current_result() {
+    let (a, av, aset, b, bv, bset) = baseline();
+    assert!(proof(&a, &av, &aset, &retained(), &b, &bv, &bset, &retained()).is_ok());
+    // Different retained account (still equity, but not on the retained-earnings row).
+    let other = AccountId::new("2000").unwrap();
+    assert!(proof(&a, &av, &aset, &retained(), &b, &bv, &bset, &other).is_err());
+    // Current-year result account is never a role target.
+    let current = AccountId::new("2251").unwrap();
+    assert!(proof(&a, &av, &aset, &current, &b, &bv, &bset, &current).is_err());
+    // Non-equity account.
+    let liability = AccountId::new("1910").unwrap();
+    assert!(proof(&a, &av, &aset, &liability, &b, &bv, &bset, &liability).is_err());
+    // Source and destination role disagreement.
+    assert!(proof(&a, &av, &aset, &retained(), &b, &bv, &bset, &other).is_err());
+}
+
+#[test]
+fn proof_refuses_new_account_without_one_compatible_pma_and_kpa_destination() {
+    let (a, av, aset, b, bv, bset) = baseline();
+    // Extra unmapped account.
+    let mut extra = b.clone();
+    extra.push(Account {
+        id: AccountId::new("9990").unwrap(),
+        name: "Synthetic unmapped".into(),
+        kind: AccountKind::Expense,
+    });
+    assert!(proof(&a, &av, &aset, &retained(), &extra, &bv, &bset, &retained()).is_err());
+    // Kind incompatible with its PMA row (IS-8 is an expense row).
+    let mut wrong_kind = b.clone();
+    wrong_kind
+        .iter_mut()
+        .find(|account| account.id.as_str() == "7791")
+        .unwrap()
+        .kind = AccountKind::Income;
+    assert!(proof(
+        &a,
+        &av,
+        &aset,
+        &retained(),
+        &wrong_kind,
+        &bv,
+        &bset,
+        &retained()
+    )
+    .is_err());
+    // Kind incompatible with its KPA row (financial income row is revenue).
+    let mut wrong_income = b.clone();
+    wrong_income
+        .iter_mut()
+        .find(|account| account.id.as_str() == "8020")
+        .unwrap()
+        .kind = AccountKind::Expense;
+    assert!(proof(
+        &a,
+        &av,
+        &aset,
+        &retained(),
+        &wrong_income,
+        &bv,
+        &bset,
+        &retained()
+    )
+    .is_err());
+}
+
+#[test]
+fn kpa_b_policy_is_scoped_to_b_and_keeps_legacy_for_third_party_charts() {
+    assert_eq!(kpa_policy().version, "2026-01");
+    let b_policy = kpa_policy_for_chart(B_VERSION);
+    assert_eq!(b_policy.version, "2026-02");
+    assert_eq!(kpa_policy_version_for_chart(B_VERSION), "2026-02");
+    assert_eq!(kpa_policy_version_for_chart("third-party@1"), "2026-01");
+
+    for (row_id, account) in [
+        ("IS-RAHOITUS-TUOTOT", "8020"),
+        ("IS-RAHOITUS-KULUT", "8310"),
+        ("IS-RAHOITUS-KULUT", "8360"),
+        ("IS-RAHOITUS-KULUT", "8370"),
+        ("IS-TULOVEROT", "8910"),
+    ] {
+        let row = b_policy
+            .rows
+            .iter()
+            .find(|row| row.row_id == row_id)
+            .unwrap();
+        assert!(
+            row.accounts.iter().any(|a| a == account),
+            "{account} missing from {row_id}"
+        );
+    }
+    // The legacy policy is unchanged.
+    assert!(!kpa_policy()
+        .rows
+        .iter()
+        .any(|row| row.accounts.iter().any(|a| a == "8020")));
+}
+
+#[test]
+fn proof_refuses_kpa_row_and_addition_drift() {
+    let a = accounts(A_JSON);
+    let b = accounts(B_JSON);
+    let source = kpa_policy();
+    let destination = kpa_policy_for_chart(B_VERSION);
+
+    // Uncovered addition: B's financial income row loses the explicit 8020 entry.
+    let mut uncovered = destination.clone();
+    uncovered
+        .rows
+        .iter_mut()
+        .find(|row| row.row_id == "IS-RAHOITUS-TUOTOT")
+        .unwrap()
+        .accounts
+        .retain(|account| account != "8020");
+    assert!(verify_kpa_extension(source, &uncovered, &a, &b).is_err());
+
+    // Changed old row definition.
+    let mut relabelled = destination.clone();
+    relabelled
+        .rows
+        .iter_mut()
+        .find(|row| row.row_id == "IS-LIIKEVAIHTO")
+        .unwrap()
+        .label = "Myynti (muutettu)".into();
+    assert!(verify_kpa_extension(source, &relabelled, &a, &b).is_err());
+
+    // Old account mapping moved: give old 3000 a more specific row in B.
+    let mut moved = destination.clone();
+    moved
+        .rows
+        .iter_mut()
+        .find(|row| row.row_id == "IS-MUUT-TUOTOT")
+        .unwrap()
+        .accounts
+        .push("3000".into());
+    assert!(verify_kpa_extension(source, &moved, &a, &b).is_err());
+
+    // A non-addition account prefix appears on a row.
+    let mut stray = destination.clone();
+    stray
+        .rows
+        .iter_mut()
+        .find(|row| row.row_id == "IS-TULOVEROT")
+        .unwrap()
+        .accounts
+        .push("9999".into());
+    assert!(verify_kpa_extension(source, &stray, &a, &b).is_err());
+
+    // New account has the wrong kind for its row.
+    let mut wrong = b.clone();
+    wrong
+        .iter_mut()
+        .find(|account| account.id.as_str() == "8020")
+        .unwrap()
+        .kind = AccountKind::Expense;
+    assert!(verify_kpa_extension(source, destination, &a, &wrong).is_err());
+}
+
+#[test]
+fn kpa_b_policy_covers_every_b_chart_account() {
+    let b = accounts(B_JSON);
+    let policy = kpa_policy_for_chart(B_VERSION);
+    validate_kpa_policy(policy).unwrap();
+    for account in &b {
+        let statement = if matches!(account.kind, AccountKind::Income | AccountKind::Expense) {
+            crate::statements::StatementKind::Income
+        } else {
+            crate::statements::StatementKind::Balance
+        };
+        let row = crate::statements::row_for_account(policy, statement, account.id.as_str())
+            .unwrap_or_else(|| panic!("KPA B policy misses {}", account.id));
+        let ok = matches!(
+            (account.kind, row.nature),
+            (AccountKind::Income, RowNature::Revenue)
+                | (AccountKind::Expense, RowNature::Expense)
+                | (AccountKind::Asset, RowNature::Assets)
+                | (
+                    AccountKind::Liability | AccountKind::Equity,
+                    RowNature::EquityLiabilities
+                )
+        );
+        assert!(
+            ok,
+            "{} ({:?}) maps to incompatible row {}",
+            account.id, account.kind, row.row_id
+        );
+    }
+}
+
+fn voucher(number: u64, chart_version: &str, legs: &[(&str, i64, i64)]) -> VoucherBody {
+    let day = Date::parse("2026-06-30").unwrap();
+    let postings = legs
+        .iter()
+        .flat_map(|&(id, debit, credit)| {
+            [(debit, Side::Debit), (credit, Side::Credit)]
+                .into_iter()
+                .filter(move |(amount, _)| *amount != 0)
+                .map(move |(amount, side)| Posting {
+                    account: AccountId::new(id).unwrap(),
+                    amount: Money::new(Decimal::from(amount), eur()),
+                    side,
+                    vat_code: None,
+                })
+        })
+        .collect();
+    let draft = VoucherDraft::new(day, day, "Synthetic example".into(), postings, None).unwrap();
+    VoucherBody::from_draft(&draft, number, chart_version.into()).unwrap()
+}
+
+fn b_statements(legs: &[(&str, i64, i64)]) -> Statements {
+    let chart = accounts(B_JSON);
+    let policy = kpa_policy_for_chart(B_VERSION);
+    compute_statements(
+        &FiscalYear::calendar(2026).unwrap(),
+        None,
+        &[voucher(1, B_VERSION, legs)],
+        &chart,
+        policy,
+        StatementProvenance {
+            chart_version: B_VERSION.into(),
+            policy_set: "synthetic".into(),
+            kpa_policy_version: crate::statements::statutory_policy_version().into(),
+        },
+    )
+    .unwrap()
+}
+
+fn figures<'a>(rows: impl IntoIterator<Item = &'a StatementRow>) -> Vec<(&'a str, &'a str)> {
+    rows.into_iter()
+        .map(|row| (row.row_id.as_str(), row.amount.as_str()))
+        .collect()
+}
+
+#[test]
+fn b_pma_rendering_covers_new_accounts_maturity_and_both_impairment_signs() {
+    let s = b_statements(&[
+        ("2000", 0, 1000),
+        ("1910", 1644, 0),
+        ("1210", 100, 0),
+        ("1220", 50, 0),
+        ("1701", 200, 0),
+        ("1720", 40, 0),
+        ("1721", 60, 0),
+        ("1751", 30, 0),
+        ("2510", 0, 300),
+        ("2520", 0, 200),
+        ("2610", 0, 100),
+        ("2730", 0, 50),
+        ("2741", 0, 25),
+        ("2761", 0, 15),
+        ("7791", 10, 0),
+        ("7792", 20, 0),
+        ("3020", 0, 500),
+        ("8020", 0, 30),
+        ("8310", 5, 0),
+        ("8360", 7, 0),
+        ("8370", 3, 0),
+        ("8900", 40, 0),
+        ("8910", 11, 0),
+    ]);
+    let rows = figures(&s.balance);
+    assert!(rows.contains(&("BS-A-AIII3", "100.00")), "{rows:?}");
+    assert!(rows.contains(&("BS-A-AIII4", "50.00")), "{rows:?}");
+    assert!(rows.contains(&("BS-A-BII1", "200.00")), "{rows:?}");
+    assert!(rows.contains(&("BS-A-BII3", "100.00")), "{rows:?}");
+    assert!(rows.contains(&("BS-A-BII7", "30.00")), "{rows:?}");
+    assert!(rows.contains(&("BS-LD-subordinated", "400.00")), "{rows:?}");
+    assert!(rows.contains(&("BS-LD9", "250.00")), "{rows:?}");
+    assert!(rows.contains(&("BS-LD10", "25.00")), "{rows:?}");
+    assert!(rows.contains(&("BS-LD11", "15.00")), "{rows:?}");
+
+    let income = figures(&s.income);
+    assert!(income.contains(&("IS-8", "30.00")), "{income:?}");
+    assert!(income.contains(&("IS-10b", "30.00")), "{income:?}");
+    assert!(income.contains(&("IS-10g", "5.00")), "{income:?}");
+    assert!(income.contains(&("IS-10e", "7.00")), "{income:?}");
+    assert!(income.contains(&("IS-10f", "3.00")), "{income:?}");
+    assert!(income.contains(&("IS-13", "51.00")), "{income:?}");
+
+    // Maturity splits: long-term receivables and debts show their noncurrent part;
+    // short-term accounts remain in the current notice.
+    let by_id = |id: &str| s.balance.iter().find(|row| row.row_id == id).unwrap();
+    assert_eq!(
+        by_id("BS-A-BII1")
+            .presentation
+            .as_ref()
+            .unwrap()
+            .long_term
+            .as_deref(),
+        Some("200.00")
+    );
+    assert_eq!(
+        by_id("BS-A-BII3")
+            .presentation
+            .as_ref()
+            .unwrap()
+            .long_term
+            .as_deref(),
+        Some("60.00")
+    );
+    let liabilities = by_id("BS-LD").presentation.as_ref().unwrap();
+    assert_eq!(liabilities.long_term.as_deref(), Some("500.00"));
+    assert_eq!(liabilities.short_term.as_deref(), Some("190.00"));
+    let current = s.maturity_notice.as_ref().unwrap();
+    let current_accounts: Vec<_> = current
+        .accounts
+        .iter()
+        .map(|a| a.account.as_str())
+        .collect();
+    assert!(current_accounts.contains(&"1720"));
+    assert!(current_accounts.contains(&"2610"));
+    assert!(current_accounts.contains(&"2730"));
+    assert!(current_accounts.contains(&"2741"));
+    assert!(current_accounts.contains(&"2761"));
+    assert!(!current_accounts.contains(&"1701"));
+    assert!(!current_accounts.contains(&"1721"));
+    assert!(!current_accounts.contains(&"2510"));
+    assert!(!current_accounts.contains(&"2520"));
+
+    // Impairment reversals keep their sign on the same rows.
+    let reversed = b_statements(&[
+        ("2000", 0, 1000),
+        ("1910", 1000, 0),
+        ("8360", 0, 7),
+        ("8370", 0, 3),
+        ("1910", 10, 0),
+    ]);
+    let reversed_rows = figures(&reversed.income);
+    assert!(
+        reversed_rows.contains(&("IS-10e", "-7.00")),
+        "{reversed_rows:?}"
+    );
+    assert!(
+        reversed_rows.contains(&("IS-10f", "-3.00")),
+        "{reversed_rows:?}"
+    );
+}
+
+#[test]
+fn b_abridged_micro_keeps_the_separate_capital_loan_presentation() {
+    let s = b_statements(&[
+        ("2000", 0, 1000),
+        ("1910", 1000, 0),
+        ("2510", 0, 300),
+        ("2610", 0, 100),
+        ("1910", 400, 0),
+        ("8020", 0, 30),
+        ("1910", 30, 0),
+    ]);
+    let micro = s.abridged_micro().unwrap();
+    let balance = figures(micro.balance);
+    assert!(
+        balance.contains(&("BS-LD-subordinated", "400.00")),
+        "separate capital-loan detail must survive the abridged view: {balance:?}"
+    );
+    assert!(balance.contains(&("BS-LD", "400.00")), "{balance:?}");
+}
+
+#[test]
+fn b_period_kpa_policy_maps_the_new_income_and_expense_accounts() {
+    let chart = accounts(B_JSON);
+    let policy = kpa_policy_for_chart(B_VERSION);
+    let provenance = StatementProvenance {
+        chart_version: B_VERSION.into(),
+        policy_set: "synthetic".into(),
+        kpa_policy_version: kpa_policy_version_for_chart(B_VERSION).into(),
+    };
+    let s = compute_statements(
+        &FiscalYear::calendar(2026).unwrap(),
+        None,
+        &[voucher(
+            1,
+            B_VERSION,
+            &[
+                ("1910", 1000, 0),
+                ("2000", 0, 552),
+                ("3020", 0, 500),
+                ("8020", 0, 30),
+                ("1910", 30, 0),
+                ("8310", 5, 0),
+                ("8360", 7, 0),
+                ("8370", 3, 0),
+                ("8910", 11, 0),
+                ("1910", 26, 0),
+            ],
+        )],
+        &chart,
+        policy,
+        provenance,
+    )
+    .unwrap();
+    let rows = figures(&s.income);
+    assert!(rows.contains(&("IS-RAHOITUS-TUOTOT", "30.00")), "{rows:?}");
+    assert!(rows.contains(&("IS-RAHOITUS-KULUT", "15.00")), "{rows:?}");
+    assert!(rows.contains(&("IS-TULOVEROT", "11.00")), "{rows:?}");
+}
+
+#[test]
+fn third_party_chart_sharing_a_new_number_does_not_inherit_b_mapping() {
+    let mut third_party = accounts(A_JSON);
+    third_party.push(Account {
+        id: AccountId::new("8020").unwrap(),
+        name: "Synthetic third-party account".into(),
+        kind: AccountKind::Income,
+    });
+    let provenance = StatementProvenance {
+        chart_version: "third-party@1".into(),
+        policy_set: "synthetic".into(),
+        kpa_policy_version: kpa_policy_version_for_chart("third-party@1").into(),
+    };
+    let error = compute_statements(
+        &FiscalYear::calendar(2026).unwrap(),
+        None,
+        &[voucher(
+            1,
+            "third-party@1",
+            &[("1910", 10, 0), ("8020", 0, 10)],
+        )],
+        &third_party,
+        kpa_policy(),
+        provenance,
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(error.contains("8020"), "{error}");
+    assert!(error.contains("no KPA row"), "{error}");
+}

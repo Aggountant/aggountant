@@ -30,6 +30,7 @@ use aggountant_model::{
 use crate::DomainError;
 
 mod pma;
+pub(crate) use pma::verify_chart_extension;
 pub use pma::{statutory_policy_version, PmaCurrentBalance, PmaMaturityNotice, PmaRowPresentation};
 
 /// Which statement a KPA row belongs to.
@@ -81,17 +82,94 @@ pub struct KpaPolicy {
 
 const KPA_ROWS_JSON: &str = include_str!("../data/kpa-rows.json");
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct KpaRowsDocument {
+    policy: String,
+    version: String,
+    rows: Vec<KpaRow>,
+    #[serde(default)]
+    chart_policies: Vec<KpaChartPolicy>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct KpaChartPolicy {
+    charts: Vec<String>,
+    policy: String,
+    version: String,
+    add_accounts: Vec<KpaAccountAddition>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct KpaAccountAddition {
+    row_id: String,
+    accounts: Vec<String>,
+}
+
+struct KpaPolicies {
+    legacy: KpaPolicy,
+    by_chart: Vec<(String, KpaPolicy)>,
+}
+
+fn kpa_policies() -> &'static KpaPolicies {
+    static POLICIES: OnceLock<KpaPolicies> = OnceLock::new();
+    POLICIES.get_or_init(|| {
+        let document: KpaRowsDocument =
+            serde_json::from_str(KPA_ROWS_JSON).expect("bundled kpa-rows.json parses");
+        let legacy = KpaPolicy {
+            policy: document.policy,
+            version: document.version,
+            rows: document.rows,
+        };
+        validate_kpa_policy(&legacy).expect("bundled kpa-rows.json is a valid policy");
+        let mut by_chart = Vec::new();
+        for extension in document.chart_policies {
+            let mut policy = legacy.clone();
+            policy.policy = extension.policy;
+            policy.version = extension.version;
+            for addition in extension.add_accounts {
+                let row = policy
+                    .rows
+                    .iter_mut()
+                    .find(|row| row.row_id == addition.row_id)
+                    .expect("KPA chart-policy addition names an existing row");
+                for account in addition.accounts {
+                    assert!(
+                        !row.accounts.contains(&account),
+                        "KPA chart-policy addition duplicates account {account} in row {}",
+                        row.row_id
+                    );
+                    row.accounts.push(account);
+                }
+            }
+            validate_kpa_policy(&policy).expect("derived KPA chart policy is valid");
+            for chart in extension.charts {
+                by_chart.push((chart, policy.clone()));
+            }
+        }
+        KpaPolicies { legacy, by_chart }
+    })
+}
+
 /// Parse + validate the bundled KPA policy once. Rejects duplicate `row_id`s and a
 /// prefix claimed by two different rows within the same statement (an ambiguous
 /// account→row mapping would make the projection order-dependent).
 pub fn kpa_policy() -> &'static KpaPolicy {
-    static POLICY: OnceLock<KpaPolicy> = OnceLock::new();
-    POLICY.get_or_init(|| {
-        let policy: KpaPolicy =
-            serde_json::from_str(KPA_ROWS_JSON).expect("bundled kpa-rows.json parses");
-        validate_kpa_policy(&policy).expect("bundled kpa-rows.json is a valid policy");
-        policy
-    })
+    &kpa_policies().legacy
+}
+
+/// The KPA policy for one exact chart version. A chart not named by an extension
+/// keeps the legacy policy, so a third-party chart sharing an account number never
+/// inherits another edition's added mapping.
+pub fn kpa_policy_for_chart(chart_version: &str) -> &'static KpaPolicy {
+    kpa_policies()
+        .by_chart
+        .iter()
+        .find(|(chart, _)| chart == chart_version)
+        .map(|(_, policy)| policy)
+        .unwrap_or(&kpa_policies().legacy)
 }
 
 /// The pinned KPA policy version identifier (stamped to statement provenance).
@@ -99,7 +177,12 @@ pub fn kpa_policy_version() -> &'static str {
     &kpa_policy().version
 }
 
-fn validate_kpa_policy(policy: &KpaPolicy) -> Result<(), DomainError> {
+/// The KPA policy version selected for an exact chart version.
+pub fn kpa_policy_version_for_chart(chart_version: &str) -> &'static str {
+    &kpa_policy_for_chart(chart_version).version
+}
+
+pub(crate) fn validate_kpa_policy(policy: &KpaPolicy) -> Result<(), DomainError> {
     let mut seen_ids = std::collections::BTreeSet::new();
     // (statement, prefix) → row_id, to catch a prefix owned by two rows.
     let mut prefix_owner: BTreeMap<(StatementKind, &str), &str> = BTreeMap::new();
@@ -280,7 +363,7 @@ fn account_balance(kind: AccountKind, signed_sum: Decimal) -> Decimal {
 
 /// Find the KPA row for `account` within `statement`: the row whose listed prefix is
 /// the **longest** prefix of the account id. `None` if no row claims it.
-fn row_for_account<'a>(
+pub(crate) fn row_for_account<'a>(
     policy: &'a KpaPolicy,
     statement: StatementKind,
     account: &str,
@@ -416,6 +499,156 @@ fn signed_balances(
     Ok(signed)
 }
 
+fn kpa_row_for_account<'a>(
+    policy: &'a KpaPolicy,
+    kind: AccountKind,
+    account: &str,
+) -> Option<&'a KpaRow> {
+    let statement = match kind {
+        AccountKind::Income | AccountKind::Expense => StatementKind::Income,
+        _ => StatementKind::Balance,
+    };
+    row_for_account(policy, statement, account)
+}
+
+fn kpa_row_accepts(row: &KpaRow, kind: AccountKind) -> bool {
+    matches!(
+        (kind, row.nature),
+        (AccountKind::Income, RowNature::Revenue)
+            | (AccountKind::Expense, RowNature::Expense)
+            | (AccountKind::Asset, RowNature::Assets)
+            | (
+                AccountKind::Liability | AccountKind::Equity,
+                RowNature::EquityLiabilities
+            )
+    )
+}
+
+/// Prove that the destination KPA policy keeps every old account mapping and
+/// row definition while giving each added account one compatible destination.
+pub(crate) fn verify_kpa_extension(
+    source_policy: &KpaPolicy,
+    destination_policy: &KpaPolicy,
+    source_accounts: &[Account],
+    destination_accounts: &[Account],
+) -> Result<(), DomainError> {
+    validate_kpa_policy(source_policy)?;
+    validate_kpa_policy(destination_policy)?;
+    if source_policy.rows.len() != destination_policy.rows.len() {
+        return Err(DomainError::Statements(
+            "KPA row set changed between policy editions".into(),
+        ));
+    }
+    let additions: std::collections::BTreeSet<&str> = destination_accounts
+        .iter()
+        .map(|account| account.id.as_str())
+        .filter(|id| {
+            !source_accounts
+                .iter()
+                .any(|account| account.id.as_str() == *id)
+        })
+        .collect();
+    for (source_row, destination_row) in source_policy.rows.iter().zip(&destination_policy.rows) {
+        if source_row.row_id != destination_row.row_id
+            || source_row.statement != destination_row.statement
+            || source_row.nature != destination_row.nature
+            || source_row.order != destination_row.order
+            || source_row.label != destination_row.label
+        {
+            return Err(DomainError::Statements(format!(
+                "KPA row definition changed for row {}",
+                source_row.row_id
+            )));
+        }
+        for prefix in &source_row.accounts {
+            if !destination_row.accounts.contains(prefix) {
+                return Err(DomainError::Statements(format!(
+                    "KPA row {} lost old account prefix {prefix}",
+                    source_row.row_id
+                )));
+            }
+        }
+        for account in &destination_row.accounts {
+            if source_row.accounts.contains(account) {
+                continue;
+            }
+            if !additions.contains(account.as_str()) {
+                return Err(DomainError::Statements(format!(
+                    "KPA row {} gained non-addition account {account}",
+                    destination_row.row_id
+                )));
+            }
+        }
+    }
+    for account in source_accounts {
+        let id = account.id.as_str();
+        let source_row = kpa_row_for_account(source_policy, account.kind, id);
+        let destination_row = kpa_row_for_account(destination_policy, account.kind, id);
+        match (source_row, destination_row) {
+            (Some(old), Some(new)) => {
+                if old.row_id != new.row_id {
+                    return Err(DomainError::Statements(format!(
+                        "KPA mapping for old account {id} moved from {} to {}",
+                        old.row_id, new.row_id
+                    )));
+                }
+                if !kpa_row_accepts(new, account.kind) {
+                    return Err(DomainError::Statements(format!(
+                        "old account {id} ({:?}) is incompatible with KPA row {}",
+                        account.kind, new.row_id
+                    )));
+                }
+            }
+            (None, None) => {}
+            _ => {
+                return Err(DomainError::Statements(format!(
+                    "old account {id} gained or lost a KPA row"
+                )))
+            }
+        }
+    }
+    for account in destination_accounts {
+        let id = account.id.as_str();
+        if !additions.contains(id) {
+            continue;
+        }
+        let row = kpa_row_for_account(destination_policy, account.kind, id).ok_or_else(|| {
+            DomainError::Statements(format!("new account {id} maps to no KPA destination row"))
+        })?;
+        if !kpa_row_accepts(row, account.kind) {
+            return Err(DomainError::Statements(format!(
+                "new account {id} ({:?}) is incompatible with KPA row {}",
+                account.kind, row.row_id
+            )));
+        }
+        let matching_rows: std::collections::BTreeSet<&str> = destination_policy
+            .rows
+            .iter()
+            .filter(|candidate| {
+                candidate
+                    .accounts
+                    .iter()
+                    .any(|prefix| id.starts_with(prefix.as_str()))
+            })
+            .map(|candidate| candidate.row_id.as_str())
+            .collect();
+        if matching_rows.len() != 1 {
+            return Err(DomainError::Statements(format!(
+                "new account {id} matches KPA prefixes in more than one row: {matching_rows:?}"
+            )));
+        }
+        if let Some(source_row) = kpa_row_for_account(source_policy, account.kind, id) {
+            if source_row.row_id != row.row_id {
+                return Err(DomainError::Statements(format!(
+                    "new account {id} would move from legacy KPA row {} to {}",
+                    source_row.row_id, row.row_id
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Resolve the layout pinned in the statement provenance. The legacy policy
 /// argument is used only for the historical layout, whose wire format is frozen.
 pub fn compute_statements(
@@ -437,12 +670,17 @@ pub fn compute_statements(
     if provenance.kpa_policy_version == statutory_policy_version() {
         return pma::project(fiscal_year, opening_balance, &kind_of, &signed, provenance);
     }
-    if provenance.kpa_policy_version != policy.version {
+    let chart_policy = kpa_policy_for_chart(&provenance.chart_version);
+    let policy = if chart_policy.version == provenance.kpa_policy_version {
+        chart_policy
+    } else if policy.version == provenance.kpa_policy_version {
+        policy
+    } else {
         return Err(DomainError::Statements(format!(
             "unknown statement layout version {}",
             provenance.kpa_policy_version
         )));
-    }
+    };
     validate_kpa_policy(policy)?;
 
     // Fold each account's normal balance into its KPA row (per statement).

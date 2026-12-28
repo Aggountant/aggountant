@@ -92,7 +92,10 @@ fn eur() -> Currency {
 
 const STATEMENT_ACCOUNT_ROLES_JSON: &str = include_str!("../data/statement-account-roles.json");
 
-fn statement_account_roles_hash() -> Hash {
+/// The legacy A evidence hash: the hash of the whole frozen file. Prior-year
+/// openings sealed under A keep exactly this value; never hash a growing registry
+/// into an old close.
+fn legacy_statement_account_roles_hash() -> Hash {
     Hash::parse_hex(&sha256_hex(STATEMENT_ACCOUNT_ROLES_JSON.as_bytes()))
         .expect("sha256_hex produces a model hash")
 }
@@ -111,12 +114,14 @@ struct StatementAccountRoles {
     retained_earnings_account: AccountId,
 }
 
-/// Resolve the retained-earnings semantic role from versioned policy data. The
-/// account number is never a Ledger constant, and an unknown chart fails closed.
-fn retained_earnings_account(
-    chart_version: &str,
-    chart: &[Account],
-) -> Result<AccountId, LedgerError> {
+#[derive(serde::Serialize)]
+struct StatementRoleProjection<'a> {
+    schema_version: u32,
+    chart_version: &'a str,
+    retained_earnings_account: &'a AccountId,
+}
+
+fn legacy_statement_role_account(chart_version: &str) -> Result<Option<AccountId>, LedgerError> {
     static ROLES: OnceLock<StatementAccountRolesFile> = OnceLock::new();
     let roles = ROLES.get_or_init(|| {
         serde_json::from_str(STATEMENT_ACCOUNT_ROLES_JSON)
@@ -137,31 +142,41 @@ fn retained_earnings_account(
             )));
         }
     }
-    let role = roles
+    Ok(roles
         .charts
         .iter()
         .find(|entry| entry.chart_version == chart_version)
-        .ok_or_else(|| {
-            LedgerError::MasterDataCorrupt(format!(
-                "chart_version {chart_version:?} has no retained-earnings role snapshot"
-            ))
-        })?;
-    match chart
-        .iter()
-        .find(|account| account.id == role.retained_earnings_account)
-    {
-        Some(account) if account.kind == AccountKind::Equity => {
-            Ok(role.retained_earnings_account.clone())
-        }
-        Some(account) => Err(LedgerError::MasterDataCorrupt(format!(
+        .map(|entry| entry.retained_earnings_account.clone()))
+}
+
+fn require_equity_retained_account(
+    chart_version: &str,
+    chart: &[Account],
+    account: &AccountId,
+) -> Result<AccountId, LedgerError> {
+    match chart.iter().find(|record| &record.id == account) {
+        Some(record) if record.kind == AccountKind::Equity => Ok(account.clone()),
+        Some(record) => Err(LedgerError::MasterDataCorrupt(format!(
             "retained-earnings role account {} must be equity, got {:?}",
-            account.id, account.kind
+            account, record.kind
         ))),
         None => Err(LedgerError::MasterDataCorrupt(format!(
-            "retained-earnings role account {} is absent from chart_version {chart_version}",
-            role.retained_earnings_account
+            "retained-earnings role account {account} is absent from chart_version {chart_version}"
         ))),
     }
+}
+
+/// Resolve A's legacy retained-earnings role (used by the registered-edition proof).
+pub(crate) fn legacy_retained_earnings_account(
+    chart_version: &str,
+    chart: &[Account],
+) -> Result<AccountId, LedgerError> {
+    let account = legacy_statement_role_account(chart_version)?.ok_or_else(|| {
+        LedgerError::MasterDataCorrupt(format!(
+            "chart_version {chart_version:?} has no retained-earnings role snapshot"
+        ))
+    })?;
+    require_equity_retained_account(chart_version, chart, &account)
 }
 
 /// Exact domain-separation prefix bytes for the close-package hash pre-image (issue
@@ -711,6 +726,49 @@ impl Ledger {
 
     pub fn chart_version(&self) -> Result<String, LedgerError> {
         self.masterdata.chart_version()
+    }
+
+    /// Resolve the retained-earnings account and the role-evidence hash together
+    /// for one target chart version: A keeps the frozen legacy file and its
+    /// whole-file hash; a newer edition uses its canonical sidecar projection,
+    /// checked against the frozen bundled edition definition.
+    fn statement_account_roles_for(
+        &self,
+        chart_version: &str,
+        chart: &[Account],
+    ) -> Result<(AccountId, Hash), LedgerError> {
+        if let Some(account) = legacy_statement_role_account(chart_version)? {
+            let account = require_equity_retained_account(chart_version, chart, &account)?;
+            return Ok((account, legacy_statement_account_roles_hash()));
+        }
+        let sidecar = self
+            .masterdata
+            .chart_role_sidecar(chart_version)
+            .ok_or_else(|| {
+                LedgerError::MasterDataCorrupt(format!(
+                    "chart_version {chart_version:?} has no retained-earnings role snapshot"
+                ))
+            })?;
+        let account = require_equity_retained_account(
+            chart_version,
+            chart,
+            &sidecar.retained_earnings_account,
+        )?;
+        if let Some(bundled) = GitMasterDataRefStore::bundled_sidecar(chart_version)? {
+            if bundled.retained_earnings_account != account {
+                return Err(LedgerError::MasterDataCorrupt(format!(
+                    "chart_version {chart_version:?} retained-earnings account {account}                      disagrees with the bundled edition definition {}",
+                    bundled.retained_earnings_account
+                )));
+            }
+        }
+        let bytes = aggountant_wire::canonical_bytes(&StatementRoleProjection {
+            schema_version: 1,
+            chart_version,
+            retained_earnings_account: &account,
+        })?;
+        let hash = Hash::parse_hex(&sha256_hex(&bytes)).expect("sha256_hex produces a model hash");
+        Ok((account, hash))
     }
 
     /// The exact company-chart VAT role table loaded from git-native masterdata.
@@ -1367,7 +1425,7 @@ impl Ledger {
             .map(|account| (account.id.as_str().to_string(), account.kind))
             .collect();
         let mut kinds_by_version: BTreeMap<String, BTreeMap<String, AccountKind>> = BTreeMap::new();
-        let mut retained_earnings: Option<AccountId> = None;
+        let mut statement_roles: Option<(AccountId, Hash)> = None;
 
         let mut vouchers = Vec::new();
         let mut prior_signed: BTreeMap<String, Decimal> = BTreeMap::new();
@@ -1454,13 +1512,14 @@ impl Ledger {
                         }
                         AccountKind::Income | AccountKind::Expense => {
                             balance_sheet_only = false;
-                            let retained = match &retained_earnings {
-                                Some(account) => account,
-                                None => retained_earnings.insert(retained_earnings_account(
-                                    &active_chart_version,
-                                    &chart,
-                                )?),
-                            };
+                            if statement_roles.is_none() {
+                                statement_roles =
+                                    Some(self.statement_account_roles_for(
+                                        &active_chart_version,
+                                        &chart,
+                                    )?);
+                            }
+                            let retained = &statement_roles.as_ref().expect("resolved").0;
                             *prior_signed
                                 .entry(retained.as_str().to_string())
                                 .or_default() += posting.signed_amount();
@@ -1494,10 +1553,18 @@ impl Ledger {
                 .find(|row| row.year == prior_year);
             Some(match prior {
                 Some(prior) if prior.state == FiscalYearState::Sealed => {
+                    let role_policy_hash = match &statement_roles {
+                        Some((_, hash)) => *hash,
+                        None => {
+                            let (_, hash) =
+                                self.statement_account_roles_for(&active_chart_version, &chart)?;
+                            hash
+                        }
+                    };
                     OpeningBalanceSource::PriorFiscalYear {
                         prior_year,
                         source_head_hash: prior.head_hash,
-                        role_policy_hash: statement_account_roles_hash(),
+                        role_policy_hash,
                     }
                 }
                 _ => match boundary_cutover(

@@ -7,6 +7,7 @@
 
 mod adjustment_attribution;
 mod bank_event;
+mod chart_edition_data;
 mod close_package;
 mod employee;
 mod filing;

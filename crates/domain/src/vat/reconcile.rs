@@ -607,4 +607,14 @@ impl SettlementAccountRoleTable {
             .iter()
             .find(|c| c.chart_version == chart_version)
     }
+
+    /// This table restricted to one exact chart version, for rendering the root
+    /// legacy table of a home whose bootstrap is that edition.
+    pub fn for_chart(&self, chart_version: &str) -> Option<Self> {
+        let chart = self.resolve(chart_version)?.clone();
+        Some(Self {
+            table: self.table.clone(),
+            charts: vec![chart],
+        })
+    }
 }

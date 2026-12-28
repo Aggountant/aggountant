@@ -211,6 +211,80 @@ impl ChartVatRoles {
             role.paired_input_account.as_deref()?,
         ))
     }
+
+    /// Whether `self` resolves every VAT treatment exactly as `other` does,
+    /// ignoring only the chart version the vote is attached to. Used when a newer
+    /// edition must preserve the earlier edition's VAT meaning.
+    pub fn same_resolved_roles(&self, other: &Self) -> bool {
+        self.active == other.active
+            && self.accounts == other.accounts
+            && self.domestic_input_account == other.domestic_input_account
+            && self.reverse_charge_targets == other.reverse_charge_targets
+            && self.mistag_guards == other.mistag_guards
+    }
+
+    /// Input and sales/output coverage needed before a chart can be activated.
+    pub fn has_complete_coverage(&self) -> bool {
+        let has_input = self.accounts.iter().any(|role| {
+            role.role == VatRoleTag::InputVat
+                || self.generated_role_of(&role.account) == Some(GeneratedVatRole::Input)
+        });
+        let has_sales = self.accounts.iter().any(|role| {
+            matches!(
+                role.role,
+                VatRoleTag::ReverseChargeOutputVat | VatRoleTag::TaggedOnly
+            ) || self.generated_role_of(&role.account) == Some(GeneratedVatRole::Output)
+        });
+        has_input && has_sales
+    }
+
+    /// Check role, pairing, guard and target accounts against one exact chart
+    /// snapshot: every named account exists with the kind its role requires.
+    pub(crate) fn validate_against_chart(
+        &self,
+        accounts: &[aggountant_model::Account],
+    ) -> Result<(), DomainError> {
+        let find = |id: &str, why: &str| {
+            accounts
+                .iter()
+                .find(|account| account.id.as_str() == id)
+                .ok_or_else(|| {
+                    DomainError::VatStructure(format!(
+                        "chart {:?} {why} account {id} is absent from the chart snapshot",
+                        self.chart_version
+                    ))
+                })
+        };
+        for role in &self.accounts {
+            let account = find(&role.account, "VAT role")?;
+            let expected = match role.role {
+                VatRoleTag::InputVat => aggountant_model::AccountKind::Asset,
+                VatRoleTag::ReverseChargeOutputVat | VatRoleTag::TaggedOnly => {
+                    aggountant_model::AccountKind::Liability
+                }
+            };
+            if account.kind != expected {
+                return Err(DomainError::VatStructure(format!(
+                    "chart {:?} VAT role account {} must be {expected:?}, got {:?}",
+                    self.chart_version, role.account, account.kind
+                )));
+            }
+            if let Some(pair) = &role.paired_input_account {
+                find(pair, "VAT paired input")?;
+            }
+        }
+        for guard in &self.mistag_guards {
+            find(&guard.account, "VAT mistag guard")?;
+        }
+        if let Some(input) = &self.domestic_input_account {
+            find(input, "VAT domestic input")?;
+        }
+        for target in &self.reverse_charge_targets {
+            find(&target.input_account, "VAT reverse-charge input")?;
+            find(&target.output_account, "VAT reverse-charge output")?;
+        }
+        Ok(())
+    }
 }
 
 /// The bundled VAT account-role masterdata (all charts).
@@ -235,6 +309,21 @@ impl VatAccountRoleTable {
     /// The validated role metadata bundled for the standard chart bootstrap.
     pub fn bundled() -> &'static Self {
         vat_account_role_table()
+    }
+
+    /// The table restricted to one exact chart version, keeping its serialization
+    /// shape so a home's root legacy role file can be rendered byte-for-byte as
+    /// before while the bundled registry carries several editions.
+    pub fn for_chart(&self, chart_version: &str) -> Option<Self> {
+        let chart = self
+            .charts
+            .iter()
+            .find(|chart| chart.chart_version == chart_version)?
+            .clone();
+        Some(Self {
+            table: self.table.clone(),
+            charts: vec![chart],
+        })
     }
 
     /// Parse and validate role metadata supplied by a chart importer.

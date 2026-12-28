@@ -69,7 +69,17 @@ While the version is 0.x, a minor version bump may contain breaking changes.
   New error codes `ASSET_BOOK_VALUE_END_REQUIRED` and
   `ASSET_BOOK_VALUE_END_INVALID`. Registers of years already sealed are read
   unchanged; no store migration.
-
+- **A second bundled chart edition is prepared, not yet selectable.**
+  `fi-general-2026-02` adds 19 accounts for associated-company holdings,
+  long-term receivables and liabilities, accrual tax accounts, dividend
+  payable, non-deductible fines and tax penalties, associate income, late-tax
+  interest, investment and financial-security impairments, and prior-year
+  taxes, with their PMA rows and identity-preserving role metadata.
+  `home upgrade` stages its immutable snapshot and frozen
+  `chart-roles/<digest>.json` sidecar while leaving the active chart, `init`
+  default, existing root role files and every report/hash unchanged. A new
+  edition is offered only after the build-time proof shows it is a strict,
+  meaning-preserving successor. No command selects the new edition yet.
 - **The year-end dry run shows the financial statements before anything is
   sealed.** `close-year start --dry-run` now includes `statements`: the income
   statement and balance sheet as they would be with the input's depreciation,

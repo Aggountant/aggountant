@@ -27,5 +27,17 @@
     { "row_id": "BS-VARAUKSET", "statement": "balance", "nature": "equity_liabilities", "order": 320, "label": "Pakolliset varaukset", "accounts": ["24"] },
     { "row_id": "BS-PITKA-VELKA", "statement": "balance", "nature": "equity_liabilities", "order": 400, "label": "Pitkäaikainen vieras pääoma", "accounts": ["25"] },
     { "row_id": "BS-LYHYT-VELKA", "statement": "balance", "nature": "equity_liabilities", "order": 410, "label": "Lyhytaikainen vieras pääoma", "accounts": ["26", "27", "29"] }
+  ],
+  "chart_policies": [
+    {
+      "charts": ["fi-general-2026@78e58a8c564b4249568d19ad30af377a25172f3588cb6fe51becd438e5751e7c"],
+      "policy": "fi-kpa-rows",
+      "version": "2026-02",
+      "add_accounts": [
+        { "row_id": "IS-RAHOITUS-TUOTOT", "accounts": ["8020"] },
+        { "row_id": "IS-RAHOITUS-KULUT", "accounts": ["8310", "8360", "8370"] },
+        { "row_id": "IS-TULOVEROT", "accounts": ["8910"] }
+      ]
+    }
   ]
 }

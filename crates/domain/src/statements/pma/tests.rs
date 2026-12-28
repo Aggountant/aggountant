@@ -433,3 +433,197 @@ fn a_leaf_row_that_carries_its_own_postings_is_not_a_subtotal_and_rows_sum() {
         s.equity_liabilities_total
     );
 }
+
+const A_VERSION: &str =
+    "fi-general-2026@dd5d3f339cebfbc670f55cbd0942c775904c58523d9b07ad8eb48b589c79b63b";
+const B_VERSION: &str =
+    "fi-general-2026@78e58a8c564b4249568d19ad30af377a25172f3588cb6fe51becd438e5751e7c";
+
+fn a_accounts() -> Vec<Account> {
+    #[derive(Deserialize)]
+    struct Chart {
+        accounts: Vec<Account>,
+    }
+    serde_json::from_str::<Chart>(include_str!("../../../../ledger/data/fi-general-2026.json"))
+        .unwrap()
+        .accounts
+}
+
+fn b_accounts() -> Vec<Account> {
+    #[derive(Deserialize)]
+    struct Chart {
+        accounts: Vec<Account>,
+    }
+    serde_json::from_str::<Chart>(include_str!(
+        "../../../../ledger/data/fi-general-2026-02.json"
+    ))
+    .unwrap()
+    .accounts
+}
+
+fn retained() -> aggountant_model::AccountId {
+    aggountant_model::AccountId::new("2250").unwrap()
+}
+
+fn prove(
+    source: &Policy,
+    destination: &Policy,
+    source_accounts: &[Account],
+    destination_accounts: &[Account],
+    source_retained: &aggountant_model::AccountId,
+    destination_retained: &aggountant_model::AccountId,
+) -> Result<(), DomainError> {
+    verify_extension_with_policies(
+        source,
+        destination,
+        A_VERSION,
+        B_VERSION,
+        source_accounts,
+        destination_accounts,
+        source_retained,
+        destination_retained,
+    )
+}
+
+#[test]
+fn pma_proof_accepts_the_bundled_extension_and_refuses_every_changed_dimension() {
+    let source = policy().clone();
+    let destination = policy().clone();
+    let a = a_accounts();
+    let b = b_accounts();
+    prove(&source, &destination, &a, &b, &retained(), &retained())
+        .expect("bundled extension proves");
+
+    // Old account mapping moved to another compatible row.
+    let mut moved = destination.clone();
+    let old_row = moved
+        .rows
+        .iter_mut()
+        .find(|row| row.accounts.iter().any(|account| account == "1700"))
+        .unwrap();
+    old_row.accounts.retain(|account| account != "1700");
+    moved
+        .rows
+        .iter_mut()
+        .find(|row| row.id == "BS-A-BII4")
+        .unwrap()
+        .accounts
+        .push("1700".into());
+    assert!(prove(&source, &moved, &a, &b, &retained(), &retained()).is_err());
+
+    // Row definition changed.
+    let mut relabelled = destination.clone();
+    relabelled
+        .rows
+        .iter_mut()
+        .find(|row| row.id == "IS-8")
+        .unwrap()
+        .label = "Muutettu".into();
+    assert!(prove(&source, &relabelled, &a, &b, &retained(), &retained()).is_err());
+
+    // Refusal reason changed for an old refused account.
+    let mut refusal = destination.clone();
+    refusal
+        .refused
+        .insert("6100".into(), "another reason".into());
+    assert!(prove(&source, &refusal, &a, &b, &retained(), &retained()).is_err());
+
+    // Contra and opposite treatments changed for old accounts.
+    let mut contra = destination.clone();
+    contra.contra.retain(|account| account != "1130");
+    assert!(prove(&source, &contra, &a, &b, &retained(), &retained()).is_err());
+    let mut opposite = destination.clone();
+    opposite.opposite.remove("2760");
+    assert!(prove(&source, &opposite, &a, &b, &retained(), &retained()).is_err());
+
+    // Old maturity treatment changed; a new account put on a row without maturity disclosure.
+    let mut maturity = destination.clone();
+    maturity.long_term.retain(|account| account != "2500");
+    assert!(prove(&source, &maturity, &a, &b, &retained(), &retained()).is_err());
+    let mut bad_long = destination.clone();
+    bad_long.long_term.push("1210".into());
+    assert!(prove(&source, &bad_long, &a, &b, &retained(), &retained()).is_err());
+
+    // A new account without a compatible row.
+    let mut extra = b.clone();
+    extra.push(Account {
+        id: AccountId::new("9990").unwrap(),
+        name: "Synthetic unmapped".into(),
+        kind: aggountant_model::AccountKind::Expense,
+    });
+    assert!(prove(&source, &destination, &a, &extra, &retained(), &retained()).is_err());
+    let mut wrong_kind = b.clone();
+    wrong_kind
+        .iter_mut()
+        .find(|account| account.id.as_str() == "7791")
+        .unwrap()
+        .kind = aggountant_model::AccountKind::Income;
+    assert!(prove(
+        &source,
+        &destination,
+        &a,
+        &wrong_kind,
+        &retained(),
+        &retained()
+    )
+    .is_err());
+
+    // Duplicate account mapping.
+    let mut duplicate = destination.clone();
+    duplicate
+        .rows
+        .iter_mut()
+        .find(|row| row.id == "IS-13")
+        .unwrap()
+        .accounts
+        .push("7791".into());
+    assert!(prove(&source, &duplicate, &a, &b, &retained(), &retained()).is_err());
+
+    // Retained earnings must stay on the retained row; current-year result stays refused.
+    let other = AccountId::new("2000").unwrap();
+    assert!(prove(&source, &destination, &a, &b, &retained(), &other).is_err());
+    let mut current_result = destination.clone();
+    current_result.refused.remove("2251");
+    assert!(prove(&source, &current_result, &a, &b, &retained(), &retained()).is_err());
+}
+
+#[test]
+fn proposed_additions_map_to_the_checked_rows_and_maturity_terms() {
+    let expected = [
+        ("1210", "BS-A-AIII3", false),
+        ("1220", "BS-A-AIII4", false),
+        ("1701", "BS-A-BII1", true),
+        ("1720", "BS-A-BII3", false),
+        ("1721", "BS-A-BII3", true),
+        ("1751", "BS-A-BII7", false),
+        ("2510", "BS-LD-subordinated", true),
+        ("2520", "BS-LD9", true),
+        ("2610", "BS-LD-subordinated", false),
+        ("2730", "BS-LD9", false),
+        ("2741", "BS-LD10", false),
+        ("2761", "BS-LD11", false),
+        ("7791", "IS-8", false),
+        ("7792", "IS-8", false),
+        ("8020", "IS-10b", false),
+        ("8310", "IS-10g", false),
+        ("8360", "IS-10e", false),
+        ("8370", "IS-10f", false),
+        ("8910", "IS-13", false),
+    ];
+    let p = policy();
+    let b = b_accounts();
+    for (id, row_id, long_term) in expected {
+        let account = b.iter().find(|account| account.id.as_str() == id).unwrap();
+        let row = find_row(p, id).unwrap_or_else(|| panic!("missing PMA row for {id}"));
+        assert_eq!(row.id, row_id, "{id}");
+        assert!(row.accepts(account.kind), "{id}");
+        assert_eq!(p.long_term.iter().any(|a| a == id), long_term, "{id}");
+        assert!(!p.contra.iter().any(|a| a == id), "{id}");
+        assert!(!p.opposite.contains_key(id), "{id}");
+        assert!(!p.refused.contains_key(id), "{id}");
+    }
+    assert!(p.charts.contains(&B_VERSION.to_string()));
+    assert!(p.charts.contains(&A_VERSION.to_string()));
+    assert!(!p.refused.contains_key("7791"));
+    assert!(!p.refused.contains_key("8020"));
+}

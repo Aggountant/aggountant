@@ -85,8 +85,10 @@ mitään.
 
 `home upgrade --apply` lisää puuttuvat tiedostot hakemistoon
 `masterdata/reference/`. Maksutilien roolit ovat tiedostossa
-`settlement-account-roles.json`. Olemassa olevista tiedostoista päivitys
-muuttaa vain ALV-roolit (`vat-account-roles.json`), ja vain silloin, kun
+`settlement-account-roles.json`. Uuden mukana tulevan tilikarttaversion
+kiinteät roolitiedot lisätään polkuun `chart-roles/<digest>.json` sen
+tilannekuvan viereen; se ei vaihda käytössä olevaa tilikarttaa. Olemassa
+olevista tiedostoista päivitys muuttaa vain ALV-roolit (`vat-account-roles.json`), ja vain silloin, kun
 tiedosto on tavu tavulta sellainen kuin aiempi aggountantin versio sen
 kirjoitti ja uusi versio lisää siihen käännetyn verovelvollisuuden tilipareja,
 esimerkiksi EU-tavaraostoille (`eu-goods`). Tulosteessa tällä tiedostolla on `"action": "update"`. Ennalleen jätetyt

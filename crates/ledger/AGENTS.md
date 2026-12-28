@@ -40,7 +40,12 @@ so its rules are the ones whose violation produces silently wrong bookkeeping.
   `chart_version`.** A role change is a new chart edition; never reinterpret old
   sealed vouchers under the same version. Adding a reverse-charge target for a
   scope the chart had none for reinterprets nothing and is the one exception
-  (see the upgrade rule below). The rule protects filed figures and
+  (see the upgrade rule below), and only the legacy A bootstrap table
+  (`fi-general-2026`) may use it. A newer edition's complete role metadata is
+  frozen in its own sidecar `chart-roles/<digest>.json` (VAT roles, settlement
+  accounts and the retained-earnings account); never extend or overwrite that
+  sidecar in place. A future reverse-charge scope for B needs a new edition and
+  an explicit compatibility decision. The rule protects filed figures and
   VAT treatment, so it governs the roles those come from
   (`vat-account-roles.json`). The settlement roles in
   `settlement-account-roles.json` (bank and tax accounts) are detection
@@ -51,24 +56,34 @@ so its rules are the ones whose violation produces silently wrong bookkeeping.
   it used to take for a payment; that is the intended discovery. A home without
   the file opens, and the reconciliation then fails closed: no payment is a
   settlement. Never fall back to recognising payments by voucher shape alone.
+  A sidecar and a home table that both name one version must resolve to the
+  same meaning; a conflict is refused. The retained-earnings evidence hash is
+  the whole legacy `statement-account-roles.json` bytes for A, and the canonical
+  `{schema_version, chart_version, retained_earnings_account}` projection of a
+  newer edition's sidecar; never hash a growing registry into an old close.
 - **Existing homes take in new masterdata only by addition.** `home upgrade`
-  creates missing bundled snapshot and role files and never rewrites the active
-  chart or a file the company may have approved, because that masterdata is
-  what its sealed vouchers resolve against. A binary that needs something an
-  older home cannot get by addition needs a decision, not a rewrite in the
-  upgrade. So new kinds of masterdata go into a new file (as the settlement
-  roles did), never as a new field of a file every home already has.
-  The one sanctioned in-place change: a bundled `vat-account-roles.json` may
-  gain a reverse-charge target for a scope its chart had none for (no voucher
-  can have been sealed with that scope, so nothing is reinterpreted; the
-  `eu-goods` target on `fi-general-2026` came this way). Whoever changes the
+  creates missing bundled snapshot and role files (including a newer edition's
+  frozen `chart-roles/<digest>.json` sidecar, installed only after its snapshot)
+  and never rewrites the active chart or a file the company may have approved,
+  because that masterdata is what its sealed vouchers resolve against. A binary
+  that needs something an older home cannot get by addition needs a decision,
+  not a rewrite in the upgrade. So new kinds of masterdata go into a new file
+  (as the settlement roles and the role sidecar did), never as a new field of a
+  file every home already has. The root role files keep emitting the legacy
+  bootstrap edition's single-version table; `init` stages the bundled editions
+  without selecting a newer one.
+  The one sanctioned in-place change: a legacy A bundled `vat-account-roles.json`
+  may gain a reverse-charge target for a scope its chart had none for (no
+  voucher can have been sealed with that scope, so nothing is reinterpreted;
+  the `eu-goods` target on `fi-general-2026` came this way). Whoever changes the
   bundled role bytes copies the previous file, byte for byte as `init` wrote
   it, into `data/retired-vat-account-roles/` and lists it in
   `RETIRED_VAT_ROLE_FILES`; the upgrade then replaces a home's file only while
-  it is exactly such a retired file and the bundled table passes
+  it is exactly such a retired file and the single-version root table passes
   `only_adds_reverse_charge_targets_to`. Any other change to the bundled roles
   is a new chart edition. Without the retired entry every existing home would
-  report the file `differs` and never get the target.
+  report the file `differs` and never get the target. A newer edition's sidecar
+  has no retired-file extension path at all.
 
 ## Bank-statement imports
 

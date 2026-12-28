@@ -157,3 +157,20 @@ findings, both dispositioned:
   homes are ever deployed before a further chart-schema change, that change must
   carry a real migration (schema-version field or dual-decode) — the seam is noted
   for whoever ships first.
+
+## 6. Second edition — `fi-general-2026-02.json`
+
+The second edition of the same authored family (`fi-general-2026`, `chart_date`
+`2026-12-28`, 117 accounts) adds the 19 accounts proposed in
+`issues/bundled-chart-edition-activation/plan.md`. Its decimal-free account
+records (`id`, `name`, `kind`) are author-written Finnish general-chart terms;
+no third-party compilation was copied. The row destinations and maturity terms
+were checked against the same Raportointikoodisto/PMA basis and Government
+Decree 1753/2015 (Finlex) Annexes I and V: receivables and debts under
+B II and D, investments under A III, operating fines and tax surcharges under
+IS-8, financial income/expenses and impairments under IS-10, and taxes under
+IS-13. Capital loans use the existing separate detail under D for debt only;
+the Annex has no numbered capital-loan line. The full content hash
+`fi-general-2026@78e58a8c564b4249568d19ad30af377a25172f3588cb6fe51becd438e5751e7c`
+is computed by the production function; its frozen role sidecar is in
+`crates/ledger/data/chart-roles/78e58a8c564b4249568d19ad30af377a25172f3588cb6fe51becd438e5751e7c.json`.

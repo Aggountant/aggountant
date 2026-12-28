@@ -81,7 +81,10 @@ the program from source and is needed only when there is no prebuilt package.
 `home upgrade --dry-run` lists what the upgrade would add and writes nothing.
 
 `home upgrade --apply` adds the missing files to `masterdata/reference/`. The
-settlement account roles are in `settlement-account-roles.json`. Of the
+settlement account roles are in `settlement-account-roles.json`. A newer
+bundled chart edition's frozen role metadata is added under
+`chart-roles/<digest>.json`, beside its chart snapshot; it does not change the
+chart in use. Of the
 existing files the upgrade changes only the VAT roles
 (`vat-account-roles.json`), and only when the file is byte for byte what an
 earlier aggountant version wrote and the new version adds reverse-charge

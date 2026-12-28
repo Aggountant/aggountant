@@ -1,0 +1,61 @@
+{
+  "schema_version": 1,
+  "chart_version": "fi-general-2026@78e58a8c564b4249568d19ad30af377a25172f3588cb6fe51becd438e5751e7c",
+  "vat": {
+    "table": "fi-vat-account-roles",
+    "charts": [
+      {
+        "chart_version": "fi-general-2026@78e58a8c564b4249568d19ad30af377a25172f3588cb6fe51becd438e5751e7c",
+        "active": true,
+        "accounts": [
+          {
+            "account": "1763",
+            "role": "input-vat"
+          },
+          {
+            "account": "2939",
+            "role": "tagged-only",
+            "generated_role": "output"
+          }
+        ],
+        "domestic_input_account": "1763",
+        "reverse_charge_targets": [
+          {
+            "scope": "eu-services",
+            "input_account": "1763",
+            "output_account": "2939"
+          },
+          {
+            "scope": "eu-goods",
+            "input_account": "1763",
+            "output_account": "2939"
+          },
+          {
+            "scope": "non-eu-services",
+            "input_account": "1763",
+            "output_account": "2939"
+          }
+        ],
+        "mistag_guards": [
+          {
+            "account": "7010",
+            "dedicated_rate_class": "domestic-electricity"
+          }
+        ]
+      }
+    ]
+  },
+  "settlement": {
+    "table": "fi-settlement-account-roles",
+    "charts": [
+      {
+        "chart_version": "fi-general-2026@78e58a8c564b4249568d19ad30af377a25172f3588cb6fe51becd438e5751e7c",
+        "accounts": [
+          "1910",
+          "1920"
+        ]
+      }
+    ]
+  },
+  "retained_earnings_account": "2250"
+}
