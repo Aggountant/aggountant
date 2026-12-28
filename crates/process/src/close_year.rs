@@ -185,7 +185,8 @@ pub struct CloseYearStart {
 pub struct CloseYearPreview {
     pub dry_run: bool,
     pub year: i32,
-    /// True when `close-year start` with the same input would start a Run now.
+    /// True when `close-year start` with the same input would start a Run that can
+    /// proceed past its first approval now (`blockers` is empty).
     pub would_start: bool,
     /// What blocks the start (same items `close-year start` reports).
     pub blockers: Vec<String>,
@@ -198,6 +199,14 @@ pub struct CloseYearPreview {
     pub warnings: Vec<CloseYearWarning>,
     /// The next open period the adjustments would be posted in, when there is one.
     pub adjustment_period: Option<String>,
+    /// The income statement and balance sheet as they would be with this input's
+    /// depreciation, accruals and corrections included, computed by the same
+    /// projection the real run uses after sealing them. Absent when the opening
+    /// position cannot yet be built (the previous year is still open).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub statements: Option<Statements>,
+    /// The maturity notice inside [`Self::statements`], kept at this level for
+    /// callers that read the preview's notice without the full statements.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub maturity_notice: Option<aggountant_domain::PmaMaturityNotice>,
     pub message: String,
@@ -1092,7 +1101,7 @@ impl ProcessEngine {
         }
         // The remaining checks need the period the adjustments would be posted in.
         let mut adjustment_period_id = None;
-        let mut maturity_notice = None;
+        let mut checked_state = None;
         match next_open_result {
             Ok(next_open) => {
                 let state = build_state(
@@ -1107,20 +1116,52 @@ impl ProcessEngine {
                     blockers.push(blocked_message(error)?);
                 }
                 adjustment_period_id = Some(next_open.to_string());
-                // The notice describes the projected closing position, not a
-                // guess about a year whose balances cannot yet be derived. The
-                // actual statements and their refusal belong to the approval path.
-                match self.project_year_statements(&state, true) {
-                    Ok(statements) => maturity_notice = statements.maturity_notice,
-                    Err(ProcessError::Ledger(
-                        aggountant_ledger::LedgerError::PeriodNotSealed(_)
-                        | aggountant_ledger::LedgerError::Statements(_),
-                    )) => {}
-                    Err(error) => return Err(error),
-                }
+                checked_state = Some(state);
             }
             Err(error) => blockers.push(blocked_message(error)?),
         }
+        // The statements share the real run's projection, overlaying the planned
+        // vouchers on the books in memory; a dry run can show them also before the
+        // year can start (for example while months are still open) and never seals
+        // a voucher to get them. Without an adjustment period the projection still
+        // uses the closing year's effective date.
+        let state = checked_state.unwrap_or_else(|| CloseYearState {
+            year,
+            policy_set: policy_set.id.clone(),
+            subperiods: subperiods.iter().map(ToString::to_string).collect(),
+            next_open_period: String::new(),
+            doc_date: doc_date.to_string(),
+            posting_date: placeholder_posting.to_string(),
+            input: input.clone(),
+            depreciation: Some(assets.depreciation.clone()),
+            asset_register: Some(assets.register.clone()),
+            statements: None,
+            tase_erittelyt: None,
+            liitetiedot: None,
+        });
+        let mut maturity_notice = None;
+        let statements = match self.project_year_statements(&state, true) {
+            Ok(statements) => {
+                if !statements.balanced {
+                    blockers.push(format!(
+                        "statements-unbalanced: assets {} != equity+liabilities {}",
+                        statements.assets_total, statements.equity_liabilities_total
+                    ));
+                }
+                maturity_notice = statements.maturity_notice.clone();
+                Some(statements)
+            }
+            // The opening position needs the previous year sealed; the blocker
+            // already says so, and there are no statements to show yet.
+            Err(ProcessError::Ledger(aggountant_ledger::LedgerError::PeriodNotSealed(_))) => None,
+            // A figure the layout cannot classify is refused by name, as the real
+            // run refuses it at the first approval.
+            Err(error @ ProcessError::Ledger(aggountant_ledger::LedgerError::Statements(_))) => {
+                blockers.push(format!("statements-refused: {error}"));
+                None
+            }
+            Err(error) => return Err(error),
+        };
         let warnings = self.close_year_warnings_for(&ledger, &subperiods, &plan)?;
         let would_start = blockers.is_empty();
         let message = if would_start {
@@ -1147,6 +1188,7 @@ impl ProcessEngine {
             corrections: input.corrections.clone(),
             warnings,
             adjustment_period: adjustment_period_id,
+            statements,
             maturity_notice,
             message,
         })

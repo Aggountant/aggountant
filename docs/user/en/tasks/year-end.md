@@ -53,16 +53,21 @@ with an accounting firm or a bookkeeper, or by yourself.
    year's run continues from them. From then on you give only new
    acquisitions and say which assets were sold or taken out of use.
 
-5. **Check the depreciation calculation before the run.**
+5. **Check the preview before the run.**
 
-   > Show the depreciation calculation for 2026: one machine of 2,000.00
-   > euros in machinery and equipment.
+   > Show the preview for 2026: one machine of 2,000.00 euros in machinery
+   > and equipment.
 
-   The agent shows the assets, the method, the rate and the depreciation.
-   Depreciation is rounded down to the cent so it cannot exceed the maximum
-   tax amount. The dry run also shows blockers and warnings: negative equity
-   and unfiled VAT periods are warned about but do not stop the seal. Nothing
-   is recorded yet. The asset register must match the balances of the
+   The agent shows the assets, the method, the rate and the depreciation, and
+   the income statement and balance sheet as they would be with the input's
+   depreciation, accruals and corrections included: the result before taxes,
+   taxes, the profit or loss for the year and total assets, with the maturity
+   notice, blockers and warnings that the real run would show. Check these
+   figures with the preparer before starting the run; the real run on the same
+   books and input gives the same statements. Depreciation is rounded down to
+   the cent so it cannot exceed the maximum tax amount. The dry run writes
+   nothing. Negative equity and unfiled VAT periods are warned about but do not
+   stop the seal. The asset register must match the balances of the
    depreciable fixed-asset accounts (land and advances are outside it); if an
    asset sold or scrapped is missing from
    `removed_assets`, the run refuses and gives the account, ledger balance,

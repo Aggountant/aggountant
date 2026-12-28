@@ -6,8 +6,9 @@
 use std::io::Write;
 use std::process::{Command, Output, Stdio};
 
-use aggountant_ledger::Ledger;
-use aggountant_model::PeriodId;
+use aggountant_domain::PolicySet;
+use aggountant_ledger::{Ledger, SealRequest};
+use aggountant_model::{AccountId, Currency, Date, Money, PeriodId, Posting, Side, VoucherDraft};
 
 fn invoke(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_aggountant"))
@@ -259,10 +260,97 @@ fn start_help_explains_the_register_and_the_dry_run() {
         "removed_assets",
         "THE ASSET REGISTER",
         "opening_register_year",
+        "statements",
     ] {
         assert!(
             help.contains(needle),
             "help does not mention {needle}:\n{help}"
         );
     }
+}
+
+#[test]
+fn start_dry_run_prints_the_projected_statements_without_starting_a_run() {
+    let home_dir = tempfile::tempdir().unwrap();
+    let home = home_dir.path().to_str().unwrap();
+    assert_eq!(invoke(&["--home", home, "init"]).status.code(), Some(0));
+    let ledger = Ledger::open(home_dir.path()).unwrap();
+    let eur = Currency::new("EUR").unwrap();
+    let money = |amount: &str| Money::parse(amount, eur.clone()).unwrap();
+    let seal = |date: &str, debit: &str, credit: &str, amount: &str, key: &str| {
+        let date = Date::parse(date).unwrap();
+        let draft = VoucherDraft::new(
+            date,
+            date,
+            "test voucher".into(),
+            vec![
+                Posting {
+                    account: AccountId::new(debit).unwrap(),
+                    amount: money(amount),
+                    side: Side::Debit,
+                    vat_code: None,
+                },
+                Posting {
+                    account: AccountId::new(credit).unwrap(),
+                    amount: money(amount),
+                    side: Side::Credit,
+                    vat_code: None,
+                },
+            ],
+            None,
+        )
+        .unwrap();
+        ledger
+            .seal(
+                &draft,
+                &SealRequest {
+                    natural_key: key.into(),
+                    actor: "test".into(),
+                    policy_set: PolicySet::default(),
+                },
+            )
+            .unwrap();
+    };
+    seal("2025-01-05", "1910", "2000", "5000.00", "cap");
+    seal("2025-06-30", "1910", "3000", "10000.00", "sale");
+    seal("2025-06-30", "7690", "1910", "1000.00", "exp");
+    for q in 1..=4 {
+        let period = PeriodId::new(2025, q).unwrap();
+        let auth = ledger
+            .begin_close(&period, &format!("cp-2025-{q}"), "test")
+            .unwrap();
+        ledger.seal_period(&period, &auth, "test").unwrap();
+    }
+    let input = r#"{"year": 2025, "accruals": [{
+        "accrual_id": "electricity",
+        "description": "Fictional electricity accrual",
+        "debit_account": "7010",
+        "credit_account": "2760",
+        "amount": {"amount": "300.00", "currency": "EUR"}
+    }]}"#;
+    let output = invoke_with_stdin(
+        &["--home", home, "--json", "close-year", "start", "--dry-run"],
+        input,
+    );
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(value["dry_run"], true);
+    assert_eq!(value["would_start"], true, "{:?}", value["blockers"]);
+    let statements = &value["statements"];
+    assert_eq!(statements["result"], "8700.00");
+    assert_eq!(statements["assets_total"], "14000.00");
+    assert_eq!(statements["balanced"], true);
+    assert!(!statements["income"].as_array().unwrap().is_empty());
+    assert!(!statements["balance"].as_array().unwrap().is_empty());
+    assert_eq!(
+        statements["maturity_notice"]["accounts"][0]["account"],
+        "2760"
+    );
+    let runs = home_dir.path().join("process/runs");
+    assert_eq!(std::fs::read_dir(runs).map_or(0, |d| d.count()), 0);
 }
