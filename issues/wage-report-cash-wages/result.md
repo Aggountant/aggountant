@@ -99,6 +99,15 @@ employer-report changes and tests came over with the series.
   policies) remain outside this path. No YEL, fringe benefits, recoveries,
   holiday compensation, tax-card fetching or payments were added.
 
+- **Independent check (second reader):** recorded in
+  [independent-check.md](independent-check.md). A labelled reversal that is
+  not exact now refuses instead of being ignored; the alternative, treating
+  any labelled voucher as a reversal, would drop a payment from the month on
+  the strength of a description. The commitment stays unsalted: a salt needs
+  a secret kept with the home and outside git, and would strand payments
+  already sealed, so it is left as a decision. The month with a fully
+  reversed and cancelled wage stays an e-service case.
+
 ## Primary sources
 
 - [Act on the Incomes Information System 53/2018, §12](https://www.finlex.fi/fi/lainsaadanto/2018/53#chp_4__sec_12)
