@@ -100,8 +100,10 @@ runs the same checks on pull requests and on pushes to `main`, with build plus
 test on Linux (stable and MSRV) and macOS (stable), and reports them through one
 aggregate `ci` job, the only required status check. A pull request skips the
 jobs whose inputs it does not change (the `changes` job in the workflow lists
-the path sets); pushes to `main` run everything. A pull request cannot merge
-until it is green; run the script yourself before you push a branch, because a
+the path sets); pushes to `main` run everything. The macOS job is not part of
+`ci`, because GitHub sometimes has no macOS runner for hours and the job then
+ends as cancelled without a step; a macOS failure with steps is real and is
+fixed before the merge. A pull request cannot merge until `ci` is green; run the script yourself before you push a branch, because a
 CI round trip is slower than a local one.
 
 **Single user, v1.** aggountant is one trusted user or agent on one machine,

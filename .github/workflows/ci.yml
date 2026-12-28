@@ -79,25 +79,18 @@ jobs:
           [[ "$rust" == true ]] && guide=true
           printf 'rust=%s\nguide=%s\n' "$rust" "$guide" | tee -a "$GITHUB_OUTPUT"
 
-  # Build + test on Linux with stable and the MSRV, and on macOS with stable,
-  # so the JCS golden fixtures are proven reproducible across platforms (no
-  # accidental platform/locale dependency in the canonical hashing path) and
-  # the workspace still builds on its declared rust-version. MSRV on macOS
-  # adds no platform coverage that the other two cells do not already give.
+  # Build + test on Linux with stable and the MSRV, so the workspace still
+  # builds on its declared rust-version. macOS has its own job below.
   test:
-    name: test (${{ matrix.os }}, ${{ matrix.rust }})
+    name: test (ubuntu-latest, ${{ matrix.rust }})
     needs: changes
     if: needs.changes.outputs.rust == 'true'
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
         rust: [stable, 1.89.0] # 1.89.0 == workspace rust-version (MSRV)
-        exclude:
-          - os: macos-latest
-            rust: 1.89.0
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@master
@@ -119,6 +112,30 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo build --workspace --locked
       # Includes the golden-fixture test and the layering test.
+      - run: cargo test --workspace --locked --no-fail-fast
+
+  # The same tests on macOS prove that the JCS golden fixtures reproduce
+  # across platforms (no accidental platform or locale dependency in the
+  # canonical hashing path). The required `ci` job does not wait for this one:
+  # GitHub sometimes has no macOS runner to give for hours, and the job then
+  # ends as cancelled without a step. A failure with steps is a real one and
+  # is fixed before the merge.
+  test-macos:
+    name: test (macos-latest, stable)
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: stable
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: cargo build --workspace --locked
       - run: cargo test --workspace --locked --no-fail-fast
 
   lint:
@@ -178,8 +195,8 @@ jobs:
   # The one required status check. Branch protection names this job instead
   # of every matrix cell, so jobs can be added, removed or skipped without
   # editing the ruleset. It fails unless `changes` succeeded and every other
-  # job succeeded or was skipped because `changes` said its inputs did not
-  # change.
+  # job it needs succeeded or was skipped because `changes` said its inputs
+  # did not change. `test-macos` is deliberately not among them.
   ci:
     name: ci
     if: always() && github.repository == 'aggountant/aggountant'

@@ -47,7 +47,8 @@ It runs rustfmt, clippy with warnings denied, `cargo-deny` (advisories, bans,
 licenses, sources; it downloads a pinned, checksum-verified `cargo-deny` if
 one is not installed), and a locked build and test of the whole workspace on
 stable and on 1.89.0. GitHub Actions runs the same checks for each pull
-request, with build and test on both Linux and macOS.
+request, with build and test on both Linux and macOS. A macOS run that GitHub
+cancels for lack of a runner does not block the merge.
 
 Tests use synthetic data only. A fixture never contains a real company's
 figures, counterparties, account numbers or personal data.
