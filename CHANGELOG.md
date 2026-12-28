@@ -450,8 +450,9 @@ While the version is 0.x, a minor version bump may contain breaking changes.
   dotfiles such as `.DS_Store` is treated as an empty leftover and ignored. A
   directory with other state but no journal is still reported as
   `JOURNAL_CORRUPT` and still blocks a new VAT filing, because a filing whose
-  outcome is unknown may belong to it; the refusal now names the directory and
-  says to keep it as evidence and move it out of `process/runs`. The
+  outcome is unknown may belong to it; the refusal now names the directory,
+  says to keep it as evidence, and before moving it out of `process/runs` says
+  to check whether a filing was sent or restore the journal. The
   `JOURNAL_CORRUPT` entry in the error-code guide gives the same next step.
 - Primary and secondary workplaces now use official Finnish municipality
   codes: Helsinki and Helsingfors no longer count as different places. If an

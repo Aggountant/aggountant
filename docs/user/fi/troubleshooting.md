@@ -96,13 +96,17 @@ kieltäytyy koodilla `JOURNAL_CORRUPT` ja pysäyttää ALV-komennot, kunnes
 hakemisto siirretään pois, koska se voi kuulua ilmoitukselle, jonka lopputulos
 on epävarma.
 
-**Tee näin.** Säilytä hakemisto todisteena ja siirrä se pois hakemistosta
-`process/runs`, esimerkiksi varmuuskopioon kirjanpitokodin ulkopuolelle, ja aja
-komento uudelleen. Hakemisto, jossa on vain `lease` ja pistealkuisia tiedostoja
-kuten `.DS_Store`, käsitellään tyhjänä jäänteenä ja ohitetaan.
+**Tee näin.** Säilytä hakemisto todisteena. Palauta loki varmistetusta
+varmuuskopiosta, jos voit. Jos hakemistossa voi olla ilmoituksen tilaa, selvitä,
+hyväksyttiinkö ilmoitus (ALV-ilmoituksista OmaVerosta), ja ratkaise sen
+lopputulos ensin. Siirrä hakemisto pois hakemistosta `process/runs`,
+esimerkiksi varmuuskopioon kirjanpitokodin ulkopuolelle, ja aja komento
+uudelleen vain, kun minkään ilmoituksen lopputulos ei ole epävarma.
+Hakemisto, jossa on vain `lease` ja pistealkuisia tiedostoja kuten `.DS_Store`,
+käsitellään tyhjänä jäänteenä ja ohitetaan.
 
-**Älä** poista hakemistoa säilyttämisen sijaan. Jos ilmoitus on voitu lähettää,
-tarkista ensin OmaVero.
+**Älä** poista hakemistoa säilyttämisen sijaan äläkä siirrä sitä pois ja
+ilmoita uudelleen, kun siihen liittynyt ilmoitus on voitu jo hyväksyä.
 
 ## Kuukausi jäi suljettavaksi
 
