@@ -2973,6 +2973,13 @@ pub(crate) enum JournalInternalChange<'a> {
         closing_authority: Option<&'a ClosingAuthority>,
         process: Option<&'a crate::store::voucher_process::ProcessBinding>,
     },
+    ProcessAdopt {
+        change: &'a VoucherChangeMeta,
+        binding: crate::store::voucher_process::ProcessBinding,
+        producer: String,
+        entry_id: String,
+        missing_dependencies: Vec<crate::store::voucher_process::ProcessDependencySpec>,
+    },
     CompleteProcess {
         change: &'a VoucherChangeMeta,
         run_id: &'a str,
@@ -3047,6 +3054,7 @@ impl JournalInternalChange<'_> {
             | JournalInternalChange::Undo { change, .. }
             | JournalInternalChange::Rebook { change, .. }
             | JournalInternalChange::AttachEvidence { change, .. }
+            | JournalInternalChange::ProcessAdopt { change, .. }
             | JournalInternalChange::CompleteProcess { change, .. }
             | JournalInternalChange::ReleaseDependency { change, .. } => change,
         }
@@ -3236,6 +3244,28 @@ impl JournalInternalChange<'_> {
                 obj.insert("entry".to_string(), snap_json(entry));
                 obj.insert("evidence_hash".to_string(), json!(evidence_hash.to_hex()));
                 obj.insert("reference".to_string(), json!(reference));
+                v
+            }
+            JournalInternalChange::ProcessAdopt {
+                binding,
+                producer,
+                entry_id,
+                missing_dependencies,
+                ..
+            } => {
+                let mut v = base("process.adopt");
+                let obj = v.as_object_mut().expect("object");
+                obj.insert(
+                    "binding".to_string(),
+                    serde_json::to_value(binding).map_err(|e| LedgerError::Store(e.to_string()))?,
+                );
+                obj.insert("producer".to_string(), json!(producer));
+                obj.insert("entry_id".to_string(), json!(entry_id));
+                obj.insert(
+                    "missing_dependencies".to_string(),
+                    serde_json::to_value(missing_dependencies)
+                        .map_err(|e| LedgerError::Store(e.to_string()))?,
+                );
                 v
             }
             JournalInternalChange::CompleteProcess {
@@ -3434,6 +3464,23 @@ fn build_command(
                     cs_seq,
                 )?;
             }
+        }
+        JournalInternalChange::ProcessAdopt {
+            binding,
+            producer,
+            entry_id,
+            missing_dependencies,
+            ..
+        } => {
+            header_kind = "process_change";
+            crate::store::voucher_process::append_adopt_process(
+                builder,
+                binding,
+                producer,
+                entry_id,
+                missing_dependencies,
+                cs_seq,
+            )?;
         }
         JournalInternalChange::CompleteProcess {
             run_id,
@@ -4680,6 +4727,12 @@ pub(crate) fn apply_change(
         }
     }
 
+    let mut pending_adopt: Option<(
+        crate::store::voucher_process::ProcessBinding,
+        String,
+        String,
+        Vec<crate::store::voucher_process::ProcessDependencySpec>,
+    )> = None;
     if let JournalInternalChange::Create { natural_keys, .. } = &change {
         if natural_keys.is_empty() {
             return Err(LedgerError::InvalidChangeRequest(
@@ -4727,6 +4780,7 @@ pub(crate) fn apply_change(
         }
         if let Some((id, original_hash)) = existing_binding {
             let mut process_reuse: Option<crate::store::voucher_process::ProcessBinding> = None;
+            let mut process_producer = String::new();
             if let JournalInternalChange::Create {
                 draft,
                 producer,
@@ -4737,6 +4791,7 @@ pub(crate) fn apply_change(
             } = &change
             {
                 crate::store::voucher_process::validate_binding(binding, natural_keys)?;
+                process_producer = producer.to_string();
                 let matches = crate::store::voucher_process::create_matches_existing(
                     &tx,
                     &id,
@@ -4761,17 +4816,19 @@ pub(crate) fn apply_change(
                     );
                 }
                 if !binding.dependencies.is_empty() {
-                    let current_ids: BTreeSet<String> = {
+                    let current_ids: Vec<String> = {
                         let mut stmt = tx.prepare(
                             "SELECT id FROM voucher_registry
                              WHERE document_id = (SELECT document_id FROM voucher_registry WHERE id = ?1)
-                               AND state = 'live'",
+                               AND state = 'live'
+                             ORDER BY created_cs, created_idx, id",
                         )?;
                         let rows = stmt
                             .query_map(params![&id], |r| r.get::<_, String>(0))?
                             .collect::<Result<Vec<_>, _>>()?;
-                        rows.into_iter().collect()
+                        rows
                     };
+                    let current_set: BTreeSet<String> = current_ids.iter().cloned().collect();
                     if current_ids.is_empty() {
                         return refuse_with_rejection(
                             tx,
@@ -4782,20 +4839,30 @@ pub(crate) fn apply_change(
                                 error: LedgerError::VoucherStateConflict(format!(
                                     "natural key already binds voucher {id}, which has no current \
                                      live entry; a process dependency cannot be recorded on a \
-                                     retired voucher"
+                                     retired voucher. Post a correcting voucher or inspect the \
+                                     retirement history"
                                 )),
                                 target: format!("fiscal:voucher:{id}"),
                             },
                         );
                     }
+                    let mut missing = Vec::new();
                     for spec in &binding.dependencies {
-                        let covered = crate::store::voucher_process::dependency_covers_entry(
+                        if !crate::store::voucher_process::dependency_covers_entry(
                             &tx,
                             &spec.id,
                             spec.kind.as_str(),
-                            &current_ids,
-                        )?;
-                        if !covered {
+                            &current_set,
+                        )? {
+                            missing.push(spec.clone());
+                        }
+                    }
+                    if !missing.is_empty() {
+                        if current_ids.len() != 1 {
+                            let hint = crate::store::voucher_process::resume_hint(
+                                &tx,
+                                &binding.resume_key,
+                            )?;
                             return refuse_with_rejection(
                                 tx,
                                 &store_path,
@@ -4803,15 +4870,25 @@ pub(crate) fn apply_change(
                                 &intent_digest,
                                 Reject {
                                     error: LedgerError::VoucherStateConflict(format!(
-                                        "natural key already binds voucher {id} (current entries                                          {:?}) without an open {} dependency {:?}; the process \
-                                         cannot adopt an existing voucher for a new dependency.                                          Post a correcting voucher or resolve the existing \
-                                         booking instead",
-                                        current_ids, spec.kind.as_str(), spec.id
+                                        "natural key already binds voucher {id} whose document has \
+                                         {} current live entries ({:?}) and lacks dependency {:?}; \
+                                         the process cannot adopt a split document for a new \
+                                         dependency. {hint}Post a correcting voucher or resume \
+                                         the run that produced the voucher",
+                                        current_ids.len(),
+                                        current_ids,
+                                        missing[0].id
                                     )),
                                     target: format!("fiscal:voucher:{id}"),
                                 },
                             );
                         }
+                        pending_adopt = Some((
+                            (*binding).clone(),
+                            producer.to_string(),
+                            current_ids[0].clone(),
+                            missing,
+                        ));
                     }
                 }
                 process_reuse = Some((*binding).clone());
@@ -4832,13 +4909,45 @@ pub(crate) fn apply_change(
                 );
             }
             if let Some(binding) = process_reuse {
-                let lookup = crate::store::voucher_process::lookup_key(&tx, &binding.resume_key)?
-                    .ok_or_else(|| {
-                    LedgerError::Store(format!(
-                        "process reuse key {:?} vanished after binding {id}",
-                        binding.resume_key
-                    ))
-                })?;
+                if pending_adopt.is_none() {
+                    let lookup =
+                        crate::store::voucher_process::lookup_key(&tx, &binding.resume_key)?
+                            .ok_or_else(|| {
+                                LedgerError::Store(format!(
+                                    "process reuse key {:?} vanished after binding {id}",
+                                    binding.resume_key
+                                ))
+                            })?;
+                    let (cs_seq, cs_hash): (u64, String) = tx
+                        .query_row(
+                            "SELECT created_cs FROM voucher_registry WHERE id = ?1",
+                            params![&id],
+                            |r| r.get::<_, i64>(0),
+                        )
+                        .optional()?
+                        .map(|v| v as u64)
+                        .map(|seq| -> Result<(u64, String), LedgerError> {
+                            let cs = read_changeset(&tx, seq)?;
+                            Ok((seq, cs.hash.to_hex()))
+                        })
+                        .transpose()?
+                        .ok_or_else(|| {
+                            LedgerError::Store(format!("idempotency binding to {id} vanished"))
+                        })?;
+                    tx.commit()?;
+                    return Ok(JournalChangeResult {
+                        changeset_seq: cs_seq,
+                        changeset_hash: cs_hash,
+                        request_id: meta.request_id.clone(),
+                        replayed: true,
+                        entries: lookup.current_entries.clone(),
+                        created: lookup.current_entries,
+                        retired: Vec::new(),
+                        reversals: Vec::new(),
+                    });
+                }
+                // pending_adopt is set: fall through to the process.adopt changeset.
+            } else {
                 let (cs_seq, cs_hash): (u64, String) = tx
                     .query_row(
                         "SELECT created_cs FROM voucher_registry WHERE id = ?1",
@@ -4855,54 +4964,42 @@ pub(crate) fn apply_change(
                     .ok_or_else(|| {
                         LedgerError::Store(format!("idempotency binding to {id} vanished"))
                     })?;
-                tx.commit()?;
-                return Ok(JournalChangeResult {
-                    changeset_seq: cs_seq,
-                    changeset_hash: cs_hash,
-                    request_id: meta.request_id.clone(),
-                    replayed: true,
-                    entries: lookup.current_entries.clone(),
-                    created: lookup.current_entries,
-                    retired: Vec::new(),
-                    reversals: Vec::new(),
-                });
-            }
-            let (cs_seq, cs_hash): (u64, String) = tx
-                .query_row(
-                    "SELECT created_cs FROM voucher_registry WHERE id = ?1",
-                    params![&id],
-                    |r| r.get::<_, i64>(0),
-                )
-                .optional()?
-                .map(|v| v as u64)
-                .map(|seq| -> Result<(u64, String), LedgerError> {
-                    let cs = read_changeset(&tx, seq)?;
-                    Ok((seq, cs.hash.to_hex()))
-                })
-                .transpose()?
-                .ok_or_else(|| {
+                let current = view_by_id_current(&tx, &id)?.ok_or_else(|| {
                     LedgerError::Store(format!("idempotency binding to {id} vanished"))
                 })?;
-            let current = view_by_id_current(&tx, &id)?.ok_or_else(|| {
-                LedgerError::Store(format!("idempotency binding to {id} vanished"))
-            })?;
-            let mut result = result_from_changeset(&tx, &read_changeset(&tx, cs_seq)?, true)?;
-            result.entries = vec![current.clone()];
-            result.created = vec![current];
-            result.retired.clear();
-            result.reversals.clear();
-            result.changeset_seq = cs_seq;
-            result.changeset_hash = cs_hash;
-            tx.commit()?;
-            return Ok(result);
+                let mut result = result_from_changeset(&tx, &read_changeset(&tx, cs_seq)?, true)?;
+                result.entries = vec![current.clone()];
+                result.created = vec![current];
+                result.retired.clear();
+                result.reversals.clear();
+                result.changeset_seq = cs_seq;
+                result.changeset_hash = cs_hash;
+                tx.commit()?;
+                return Ok(result);
+            }
+            let _ = process_producer;
         }
     }
 
+    let adopted_change;
+    let command: &JournalInternalChange<'_> =
+        if let Some((binding, producer, entry_id, missing)) = pending_adopt.take() {
+            adopted_change = JournalInternalChange::ProcessAdopt {
+                change: meta,
+                binding,
+                producer,
+                entry_id,
+                missing_dependencies: missing,
+            };
+            &adopted_change
+        } else {
+            &change
+        };
     let (prev_cs_seq, prev_cs_hash) = changeset_head(&tx)?;
     let cs_seq = prev_cs_seq + 1;
     let mut savepoint = tx.savepoint()?;
     let mut builder = OpBuilder::new(&savepoint, cs_seq, &intent_digest, validate, &meta.actor.id);
-    let built = match build_command(&mut builder, &change, cs_seq) {
+    let built = match build_command(&mut builder, command, cs_seq) {
         Ok(built) => built,
         Err(rejection) => {
             let rollback = is_storage_failure(&rejection.error);

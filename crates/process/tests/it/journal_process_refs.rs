@@ -18,8 +18,8 @@ use aggountant_ledger::{
 };
 use aggountant_model::{Date, PeriodId, VoucherDraft, VoucherId, VoucherSnapshot};
 use aggountant_process::{
-    CaptureReceiptInput, CloseYearInput, HuntReceiptsInput, MatchStatus, ProcessEngine, RunStatus,
-    SystemClock,
+    CaptureReceiptInput, CloseYearInput, EventPayload, HuntReceiptsInput, MatchStatus,
+    ProcessEngine, RunStatus, SystemClock,
 };
 
 type Steps = Vec<Result<RawResponse, TransportError>>;
@@ -73,6 +73,48 @@ fn process_meta(
         reason,
     }
 }
+fn append_gate_answered(home: &std::path::Path, run_id: &str, gate_id: &str) {
+    let dir = home.join(format!("process/runs/{run_id}/events"));
+    let mut files: Vec<_> = fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .collect();
+    files.sort();
+    let last: Value = serde_json::from_slice(&fs::read(files.last().unwrap()).unwrap()).unwrap();
+    let seq = last["seq"].as_u64().unwrap() + 1;
+    let prev_hash = last["hash"].as_str().unwrap().to_string();
+    let ts = aggountant_model::Instant::now().to_string();
+    let typed = EventPayload::GateAnswered {
+        gate_id: gate_id.to_string(),
+        answer: "approve".to_string(),
+    };
+    let payload_json = serde_json::to_vec(&typed).unwrap();
+    let payload = serde_json::to_value(&typed).unwrap();
+    let mut h = Sha256::new();
+    h.update(prev_hash.as_bytes());
+    h.update(1u32.to_be_bytes());
+    for field in [
+        b"gate_answered".as_slice(),
+        ts.as_bytes(),
+        payload_json.as_slice(),
+    ] {
+        h.update((field.len() as u64).to_be_bytes());
+        h.update(field);
+    }
+    let hash = hex::encode(h.finalize());
+    let event = json!({
+        "seq": seq,
+        "event_type": "gate_answered",
+        "schema_version": 1,
+        "ts": ts,
+        "prev_hash": prev_hash,
+        "hash": hash,
+        "payload": payload
+    });
+    let bytes = serde_json::to_vec_pretty(&event).unwrap();
+    fs::write(dir.join(format!("{seq:06}.json")), bytes).unwrap();
+}
+
 fn meta(request_id: &str) -> VoucherChangeMeta {
     VoucherChangeMeta {
         request_id: request_id.into(),
@@ -220,8 +262,9 @@ fn capture_crash_between_posting_and_obligation_converges_on_resume_once() {
 
     // Resuming the answered gate completes the obligation and the pending
     // effect, never posting the voucher again.
+    append_gate_answered(home.path(), &run_id, "ApproveVoucher");
     let view = engine
-        .answer_capture_receipt(&run_id, "ApproveVoucher", "approve", &broker, &SystemClock)
+        .resume_capture_receipt(&run_id, &broker, &SystemClock)
         .unwrap();
     assert_eq!(view.status, RunStatus::AwaitingGate);
     assert_eq!(ledger.verify_journal().unwrap().live_count, 1);
@@ -332,7 +375,10 @@ fn hunt_crash_between_posting_and_matched_marker_converges_and_protects_receipt(
         })
         .unwrap();
     assert_eq!(ledger.verify_journal().unwrap().live_count, 1);
-    let view = engine.answer_hunt(&run_id, gate, "approve").unwrap();
+    append_gate_answered(home.path(), &run_id, gate);
+    let view = engine
+        .resume_hunt_receipts(&run_id, &broker, &SystemClock)
+        .unwrap();
     assert_eq!(view.status, RunStatus::Completed);
     assert_eq!(ledger.verify_journal().unwrap().live_count, 1);
     let candidate = aggountant_process::Intake::open(home.path())
@@ -544,4 +590,111 @@ fn close_year_on_a_journal_home_matches_the_legacy_statements() {
     let ledger =
         Ledger::open_with_gate(journal_home.path(), EditableVouchersGate::Enabled).unwrap();
     assert!(ledger.verify_journal().unwrap().ok);
+}
+
+#[test]
+fn rehunting_a_matched_receipt_and_discarding_keeps_the_match_record() {
+    let home = tempfile::tempdir().unwrap();
+    let _ledger = Ledger::init_with_gate(home.path(), EditableVouchersGate::Enabled).unwrap();
+    let engine = journal_engine(home.path());
+    let input: HuntReceiptsInput = serde_json::from_value(json!({
+        "transactions": [{
+            "bank_account": "FI2112345600000785",
+            "txn_id": "t1",
+            "counterparty": "Verkkokauppa Oy",
+            "amount": {"amount": "124.00", "currency": "EUR"},
+            "date": "2026-03-14",
+            "evidence_status": "missing",
+            "proposed_draft": {
+                "document_date": "2026-03-14",
+                "posting_date": "2026-03-14",
+                "description": "Verkkokauppa osto",
+                "postings": [
+                    {"account": "7690", "amount": {"amount": "124.00", "currency": "EUR"}, "side": "debit"},
+                    {"account": "1910", "amount": {"amount": "124.00", "currency": "EUR"}, "side": "credit"}
+                ]
+            }
+        }]
+    }))
+    .unwrap();
+    let found = || {
+        vec![ok(
+            200,
+            json!({"document": {"receipt": "WK-999", "amount": "124.00"}}),
+        )]
+    };
+    let b1 = hunt_broker(home.path(), found());
+    let v1 = engine
+        .start_hunt_receipts(&input, &b1, &PolicySet::default(), &SystemClock)
+        .unwrap();
+    engine
+        .answer_hunt(&v1.run_id, "ApproveMatch:FI2112345600000785:t1", "approve")
+        .unwrap();
+    let id = aggountant_process::Intake::candidate_id("FI2112345600000785", "t1");
+    let matched = aggountant_process::Intake::open(home.path())
+        .get(&id)
+        .unwrap()
+        .matched_voucher
+        .unwrap();
+    let b2 = hunt_broker(home.path(), found());
+    let v2 = engine
+        .start_hunt_receipts(&input, &b2, &PolicySet::default(), &SystemClock)
+        .unwrap();
+    engine
+        .answer_hunt(&v2.run_id, "ApproveMatch:FI2112345600000785:t1", "discard")
+        .unwrap();
+    let after = aggountant_process::Intake::open(home.path())
+        .get(&id)
+        .unwrap();
+    assert_eq!(after.status, MatchStatus::Matched);
+    assert_eq!(
+        after.matched_voucher.unwrap().current_entries[0].id,
+        matched.current_entries[0].id
+    );
+}
+
+#[test]
+fn gate_off_intake_json_keeps_its_old_shape() {
+    let home = tempfile::tempdir().unwrap();
+    let _ledger = Ledger::init(home.path()).unwrap();
+    let engine = ProcessEngine::open(home.path());
+    let broker = hunt_broker(
+        home.path(),
+        vec![ok(
+            200,
+            json!({"document": {"receipt": "WK-999", "amount": "124.00"}}),
+        )],
+    );
+    let input: HuntReceiptsInput = serde_json::from_value(json!({
+        "transactions": [{
+            "bank_account": "FI2112345600000785",
+            "txn_id": "t1",
+            "counterparty": "Verkkokauppa Oy",
+            "amount": {"amount": "124.00", "currency": "EUR"},
+            "date": "2026-03-14",
+            "evidence_status": "missing",
+            "proposed_draft": {
+                "document_date": "2026-03-14",
+                "posting_date": "2026-03-14",
+                "description": "Verkkokauppa osto",
+                "postings": [
+                    {"account": "7690", "amount": {"amount": "124.00", "currency": "EUR"}, "side": "debit"},
+                    {"account": "1910", "amount": {"amount": "124.00", "currency": "EUR"}, "side": "credit"}
+                ]
+            }
+        }]
+    }))
+    .unwrap();
+    engine
+        .start_hunt_receipts(&input, &broker, &PolicySet::default(), &SystemClock)
+        .unwrap();
+    let dir = home.path().join("intake");
+    let file = fs::read_dir(&dir)
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .find(|p| p.extension().is_some_and(|x| x == "json"))
+        .unwrap();
+    let text = fs::read_to_string(file).unwrap();
+    assert!(!text.contains("matched_voucher"), "{text}");
 }

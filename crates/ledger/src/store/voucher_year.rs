@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde_json::{json, Value};
 
-use aggountant_model::{Hash, Instant, PeriodId, VoucherSnapshot};
+use aggountant_model::{Date, Hash, Instant, PeriodId, VoucherSnapshot};
 
 use crate::error::LedgerError;
 use crate::period::{AdjustmentAttributionView, FiscalYearState, PeriodState};
@@ -817,6 +817,60 @@ fn year_members(
     Ok((source_members, opening_members))
 }
 
+fn expected_close_periods(
+    tx: &Connection,
+    fiscal_year: &aggountant_model::FiscalYear,
+) -> Result<Vec<String>, LedgerError> {
+    let active: Vec<(String, String)> = {
+        let mut stmt = tx.prepare(
+            "SELECT period_id, state FROM period
+             WHERE state <> 'Open' OR vat_filed = 1 ORDER BY period_id",
+        )?;
+        let rows = stmt
+            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
+            .collect::<Result<Vec<_>, _>>()?;
+        rows
+    };
+    if !fiscal_year.is_calendar_year() {
+        for (id, state) in &active {
+            let period = PeriodId::parse(id)
+                .map_err(|e| LedgerError::Store(format!("bad period {id}: {e}")))?;
+            if !period.is_month() {
+                let (first, last) = period.month_bounds();
+                let overlaps = (first..=last).any(|month| {
+                    Date::from_ymd(period.year(), month.into(), 1)
+                        .is_ok_and(|day| fiscal_year.contains(day))
+                });
+                if overlaps {
+                    return Err(LedgerError::PeriodTransitionConflict(format!(
+                        "fiscal year {} is closed by month but quarter {id} inside it is {state}",
+                        fiscal_year.year()
+                    )));
+                }
+            }
+        }
+        return fiscal_year
+            .month_periods()
+            .map(|periods| periods.into_iter().map(|p| p.to_string()).collect())
+            .map_err(LedgerError::from);
+    }
+    let year = fiscal_year.year();
+    let uses_months = active.iter().any(|(id, _)| {
+        PeriodId::parse(id).is_ok_and(|period| period.year() == year && period.is_month())
+    });
+    if uses_months {
+        (1..=12)
+            .map(|month| PeriodId::new_month(year, month).map(|p| p.to_string()))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(LedgerError::from)
+    } else {
+        (1..=4)
+            .map(|quarter| PeriodId::new(year, quarter).map(|p| p.to_string()))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(LedgerError::from)
+    }
+}
+
 fn build_transition(
     builder: &mut OpBuilder<'_>,
     req: &FiscalYearTransitionRequest,
@@ -871,6 +925,17 @@ fn build_transition(
     let fiscal_year = calendar
         .year(req.year)
         .map_err(|e| builder.reject(e.into(), target.clone()))?;
+    let expected_periods = expected_close_periods(builder.tx, &fiscal_year)
+        .map_err(|e| builder.reject(e, target.clone()))?;
+    if req.required_sealed_periods != expected_periods {
+        return Err(builder.reject(
+            LedgerError::InvalidChangeRequest(format!(
+                "year {} seal required periods {:?} are not the year's coverage {:?}",
+                req.year, req.required_sealed_periods, expected_periods
+            )),
+            target.clone(),
+        ));
+    }
     let new_seq = cur.head_seq.checked_add(1).ok_or_else(|| {
         builder.reject(
             LedgerError::Store("fiscal-year transition sequence overflow".into()),

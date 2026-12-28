@@ -850,7 +850,7 @@ fn permanent_dependencies_cannot_be_released() {
 }
 
 #[test]
-fn process_reuse_with_a_new_dependency_is_refused_and_leaves_no_protection() {
+fn process_reuse_records_a_new_dependency_atomically_on_the_current_entry() {
     let home = tempfile::tempdir().unwrap();
     let ledger = init_journal(home.path());
     let original = create_generic(
@@ -860,7 +860,7 @@ fn process_reuse_with_a_new_dependency_is_refused_and_leaves_no_protection() {
         "100.00",
         "2026-01-15",
     );
-    ledger
+    let edit = ledger
         .edit_voucher(&EditVoucherRequest {
             change: meta("reuse-e1", "edit generic"),
             snapshot: snapshot(&ledger, &original),
@@ -868,8 +868,9 @@ fn process_reuse_with_a_new_dependency_is_refused_and_leaves_no_protection() {
             policy_set: PolicySet::default(),
         })
         .unwrap();
+    let current = VoucherId::parse(&edit.created[0].id).unwrap();
     let before = ledger.verify_journal().unwrap().changeset_seq;
-    let err = ledger
+    let outcome = ledger
         .create_process_voucher(&CreateProcessVoucherRequest {
             change: meta("reuse-p1", "hunt reuse"),
             draft: draft("100.00", "2026-01-15"),
@@ -889,8 +890,55 @@ fn process_reuse_with_a_new_dependency_is_refused_and_leaves_no_protection() {
                 }],
             },
         })
+        .unwrap();
+    assert!(!outcome.posted);
+    assert!(outcome.replayed);
+    assert_eq!(outcome.current_entries[0].id, current.as_str());
+    assert_eq!(ledger.verify_journal().unwrap().changeset_seq, before + 1);
+    let err = ledger
+        .void_voucher(&VoidVoucherRequest {
+            change: meta("reuse-void", "matched receipt cannot be removed"),
+            snapshot: snapshot(&ledger, &current),
+        })
         .unwrap_err();
-    assert_eq!(err.error_code(), "VOUCHER_STATE_CONFLICT");
-    assert_eq!(ledger.verify_journal().unwrap().changeset_seq, before);
+    assert_eq!(err.error_code(), "DEPENDENCY_PROTECTED");
+    assert!(
+        err.to_string().contains("voucher-match:bank:reuse"),
+        "{err}"
+    );
+    // Completing the adopted run effect succeeds.
+    ledger
+        .complete_process_effect(
+            &meta("reuse-complete", "complete adopted"),
+            "hunt-run",
+            "seal:bank:reuse",
+            Some("voucher-match:bank:reuse"),
+        )
+        .unwrap();
+    assert!(ledger.verify_journal().unwrap().ok);
+}
+
+#[test]
+fn two_non_calendar_definitions_then_a_calendar_quarter_close_still_verify() {
+    let home = tempfile::tempdir().unwrap();
+    let ledger = init_journal(home.path());
+    ledger
+        .define_fiscal_year(
+            Date::parse("2026-07-01").unwrap(),
+            Date::parse("2027-06-30").unwrap(),
+            "test",
+        )
+        .unwrap();
+    ledger
+        .define_fiscal_year(
+            Date::parse("2027-07-01").unwrap(),
+            Date::parse("2028-12-31").unwrap(),
+            "test",
+        )
+        .unwrap();
+    let period = PeriodId::new(2029, 1).unwrap();
+    ledger
+        .begin_close(&period, "close-2029-q1", "test")
+        .unwrap();
     assert!(ledger.verify_journal().unwrap().ok);
 }

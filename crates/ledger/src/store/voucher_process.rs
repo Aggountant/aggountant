@@ -375,6 +375,164 @@ pub(crate) fn append_process_effect(
     Ok(())
 }
 
+/// Record a process effect and newly supplied dependencies against a voucher
+/// already bound under the process key (a repeated run adopting the current
+/// single live entry). Written in its own atomic changeset.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn append_adopt_process(
+    builder: &mut OpBuilder<'_>,
+    binding: &ProcessBinding,
+    producer: &str,
+    entry_id: &str,
+    missing_dependencies: &[ProcessDependencySpec],
+    cs_seq: u64,
+) -> Result<(), Reject> {
+    let target = format!("fiscal:voucher:{entry_id}");
+    validate_binding(binding, std::slice::from_ref(&binding.resume_key))
+        .map_err(|e| builder.reject(e, target.clone()))?;
+    let registry = read_registry_opt(builder.tx, entry_id)
+        .map_err(|e| builder.reject(e, target.clone()))?
+        .ok_or_else(|| {
+            builder.reject(
+                LedgerError::VoucherNotFound(format!("no voucher exists with id {entry_id}")),
+                target.clone(),
+            )
+        })?;
+    if registry.state != "live" {
+        return Err(builder.reject(
+            LedgerError::VoucherStateConflict(format!(
+                "voucher {entry_id} is {}; a process effect cannot adopt a retired entry",
+                registry.state
+            )),
+            target.clone(),
+        ));
+    }
+    let content = read_content_opt(builder.tx, registry.content_seq)
+        .map_err(|e| builder.reject(e, target.clone()))?
+        .ok_or_else(|| {
+            builder.reject(
+                LedgerError::Store(format!("voucher {entry_id} content missing")),
+                target.clone(),
+            )
+        })?;
+    let slot_id = registry.slot_id.clone().ok_or_else(|| {
+        builder.reject(
+            LedgerError::VoucherStateConflict("process voucher has no slot".into()),
+            target.clone(),
+        )
+    })?;
+    let exists: Option<String> = builder
+        .tx
+        .query_row(
+            "SELECT state FROM process_effect
+             WHERE run_id = ?1 AND effect_key = ?2 AND resume_key = ?3",
+            params![binding.run_id, binding.effect_key, binding.resume_key],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|e| builder.reject(e.into(), target.clone()))?;
+    if exists.is_some() {
+        return Err(builder.reject(
+            LedgerError::VoucherStateConflict(format!(
+                "process effect {} of run {} for {:?} is already recorded",
+                binding.effect_key, binding.run_id, binding.resume_key
+            )),
+            target.clone(),
+        ));
+    }
+    let snapshot_version = registry.version;
+    let snapshot_hash = content.hash;
+    builder
+        .tx
+        .execute(
+            "INSERT INTO process_effect(run_id, effect_key, resume_key, producer, kind,
+                entry_id, document_id, slot_id, snapshot_version, snapshot_hash, state,
+                origin_cs, completed_cs)
+             VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 'pending', ?11, NULL)",
+            params![
+                binding.run_id,
+                binding.effect_key,
+                binding.resume_key,
+                producer,
+                binding.kind,
+                entry_id,
+                registry.document_id,
+                slot_id,
+                snapshot_version as i64,
+                snapshot_hash.as_bytes().as_slice(),
+                cs_seq as i64,
+            ],
+        )
+        .map_err(|e| builder.reject(e.into(), target.clone()))?;
+    let mut dependency_values = Vec::new();
+    for spec in missing_dependencies {
+        let row = DependencyRow {
+            dep_id: spec.id.clone(),
+            entry_id: entry_id.to_string(),
+            document_id: registry.document_id.clone(),
+            slot_id: slot_id.clone(),
+            snapshot_version,
+            snapshot_hash,
+            kind: spec.kind,
+            reference: spec.reference.clone(),
+            state: "open".into(),
+            origin_cs: cs_seq,
+            released_cs: None,
+        };
+        insert_dependency(builder.tx, &row).map_err(|e| builder.reject(e, target.clone()))?;
+        dependency_values.push(row.to_value());
+    }
+    let payload = json!({
+        "format_version": FORMAT_VERSION,
+        "run_id": binding.run_id,
+        "effect_key": binding.effect_key,
+        "resume_key": binding.resume_key,
+        "producer": producer,
+        "kind": binding.kind,
+        "entry_id": entry_id,
+        "document_id": registry.document_id,
+        "slot_id": slot_id,
+        "snapshot": {
+            "id": entry_id,
+            "version": snapshot_version,
+            "content_hash": snapshot_hash.to_hex(),
+        },
+        "state": "pending",
+        "origin_cs": cs_seq,
+        "dependencies": dependency_values,
+    });
+    builder.push_op(None, "process.adopt", payload);
+    Ok(())
+}
+
+/// A short hint naming any recorded process run whose effect used this resume key.
+pub(crate) fn resume_hint(conn: &Connection, resume_key: &str) -> Result<String, LedgerError> {
+    let mut stmt = conn.prepare(
+        "SELECT run_id, effect_key, state FROM process_effect
+         WHERE resume_key = ?1 ORDER BY origin_cs DESC",
+    )?;
+    let rows = stmt
+        .query_map(params![resume_key], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+            ))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    if rows.is_empty() {
+        return Ok(String::new());
+    }
+    let listed: Vec<String> = rows
+        .iter()
+        .map(|(run, effect, state)| format!("run {run} effect {effect} ({state})"))
+        .collect();
+    Ok(format!(
+        "Recorded process effect(s) for this key: {}; resume or inspect that run. ",
+        listed.join(", ")
+    ))
+}
+
 /// Complete pending process effect rows for one run/effect (and optional resume key).
 #[allow(clippy::type_complexity)]
 pub(crate) fn build_complete_process(

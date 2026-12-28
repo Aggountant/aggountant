@@ -74,7 +74,7 @@ pub struct MatchCandidate {
     pub status: MatchStatus,
     /// The exact journal entry/document this candidate was sealed into, when
     /// the home uses the gated editable-voucher journal.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub matched_voucher: Option<MatchedVoucherRef>,
 }
 
@@ -137,6 +137,12 @@ impl Intake {
         artifact_ref: &str,
     ) -> Result<MatchCandidate, ProcessError> {
         let id = Self::candidate_id(bank_account, txn_id);
+        if self.path(&id).exists() {
+            let existing = self.get(&id)?;
+            if existing.status == MatchStatus::Matched || existing.matched_voucher.is_some() {
+                return Ok(existing);
+            }
+        }
         let candidate = MatchCandidate {
             id: id.clone(),
             run_id: run_id.to_string(),
@@ -206,9 +212,13 @@ impl Intake {
         Ok(c)
     }
 
-    /// Mark a candidate discarded (a false positive / declined match). Idempotent.
+    /// Mark a candidate discarded (a false positive / declined match). Idempotent;
+    /// an already-matched candidate is evidence and stays matched.
     pub fn mark_discarded(&self, id: &str) -> Result<MatchCandidate, ProcessError> {
         let mut c = self.get(id)?;
+        if c.status == MatchStatus::Matched || c.matched_voucher.is_some() {
+            return Ok(c);
+        }
         c.status = MatchStatus::Discarded;
         self.write(&c)?;
         Ok(c)

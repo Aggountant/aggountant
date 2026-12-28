@@ -887,6 +887,7 @@ pub(crate) fn verify_process_and_years(
                         .cloned()
                         .unwrap_or_default();
                     let mut expected_correction = false;
+                    let mut actual_payroll: BTreeMap<String, String> = BTreeMap::new();
                     let content_body = {
                         let owner = VoucherId::parse(&id)?;
                         let canonical = conn
@@ -926,12 +927,8 @@ pub(crate) fn verify_process_and_years(
                         match dep.kind.as_str() {
                             "Correction" => saw_correction = true,
                             "Payroll" => {
-                                if !natural_keys.iter().any(|k| k.starts_with("hourly-pay:")) {
-                                    return Err(verify_error(format!(
-                                        "changeset {} create {id} carries a payroll dependency without a payroll key",
-                                        cs.seq
-                                    )));
-                                }
+                                actual_payroll
+                                    .insert(dep.dep_id.clone(), dep.reference.clone());
                             }
                             other => {
                                 return Err(verify_error(format!(
@@ -951,6 +948,18 @@ pub(crate) fn verify_process_and_years(
                     if saw_correction != expected_correction {
                         return Err(verify_error(format!(
                             "changeset {} create {id} correction dependency disagrees with the body",
+                            cs.seq
+                        )));
+                    }
+                    let expected_payroll: BTreeMap<String, String> = natural_keys
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, key)| key.starts_with("hourly-pay:"))
+                        .map(|(index, key)| (format!("payroll:{id}:{index}"), key.clone()))
+                        .collect();
+                    if actual_payroll != expected_payroll {
+                        return Err(verify_error(format!(
+                            "changeset {} create {id} payroll dependencies disagree with its hourly-pay keys",
                             cs.seq
                         )));
                     }
@@ -1012,6 +1021,125 @@ pub(crate) fn verify_process_and_years(
                             )));
                         }
                         slot.number = Some(number);
+                    }
+                }
+                "process.adopt" => {
+                    if header_kind != "process_change" {
+                        return Err(verify_error(format!(
+                            "changeset {} carries process.adopt without process_change header",
+                            cs.seq
+                        )));
+                    }
+                    if process_effect_count_in_cs > 0 {
+                        return Err(verify_error(format!(
+                            "changeset {} carries more than one process effect op",
+                            cs.seq
+                        )));
+                    }
+                    process_effect_count_in_cs += 1;
+                    let run_id = expect_str(payload, "run_id")?.to_string();
+                    let effect_key = expect_str(payload, "effect_key")?.to_string();
+                    let resume_key = expect_str(payload, "resume_key")?.to_string();
+                    let producer = expect_str(payload, "producer")?.to_string();
+                    let kind = expect_str(payload, "kind")?.to_string();
+                    let entry_id = expect_str(payload, "entry_id")?.to_string();
+                    let document_id = expect_str(payload, "document_id")?.to_string();
+                    let slot_id = expect_str(payload, "slot_id")?.to_string();
+                    let snapshot = payload
+                        .get("snapshot")
+                        .ok_or_else(|| verify_error("process.adopt lacks snapshot"))?;
+                    if expect_str(snapshot, "id")? != entry_id {
+                        return Err(verify_error("process.adopt snapshot id disagrees"));
+                    }
+                    let version = expect_u64(snapshot, "version")?;
+                    let hash = parse_hash(expect_str(snapshot, "content_hash")?, "adopt snapshot")?;
+                    let origin_cs = expect_u64(payload, "origin_cs")?;
+                    if origin_cs != cs.seq || expect_str(payload, "state")? != "pending" {
+                        return Err(verify_error(format!(
+                            "changeset {} process.adopt origin/state is illegal",
+                            cs.seq
+                        )));
+                    }
+                    let entry = replay.entries.get(&entry_id).ok_or_else(|| {
+                        verify_error(format!(
+                            "changeset {} process.adopt names unknown entry {entry_id}",
+                            cs.seq
+                        ))
+                    })?;
+                    if entry.state != "live"
+                        || entry.document_id != document_id
+                        || entry.slot_id.as_deref() != Some(slot_id.as_str())
+                        || entry.version != version
+                        || entry.content_hash != hash
+                    {
+                        return Err(verify_error(format!(
+                            "changeset {} process.adopt disagrees with live entry {entry_id}",
+                            cs.seq
+                        )));
+                    }
+                    let key = (run_id.clone(), effect_key.clone(), resume_key.clone());
+                    if replay.effects.contains_key(&key) {
+                        return Err(verify_error(format!(
+                            "changeset {} records process effect {} twice",
+                            cs.seq, effect_key
+                        )));
+                    }
+                    replay.effects.insert(
+                        key,
+                        ProcessEffectRow {
+                            run_id,
+                            effect_key,
+                            resume_key,
+                            producer,
+                            kind,
+                            entry_id: entry_id.clone(),
+                            document_id: document_id.clone(),
+                            slot_id: slot_id.clone(),
+                            snapshot_version: version,
+                            snapshot_hash: hash,
+                            state: "pending".into(),
+                            origin_cs,
+                            completed_cs: None,
+                        },
+                    );
+                    for dep_value in payload
+                        .get("dependencies")
+                        .and_then(Value::as_array)
+                        .cloned()
+                        .unwrap_or_default()
+                    {
+                        let dep = DependencyRow::from_value(&dep_value)?;
+                        if dep.entry_id != entry_id
+                            || dep.document_id != document_id
+                            || dep.slot_id != slot_id
+                            || dep.snapshot_version != version
+                            || dep.snapshot_hash != hash
+                            || dep.state != "open"
+                            || dep.origin_cs != cs.seq
+                            || dep.released_cs.is_some()
+                            || !matches!(
+                                dep.kind.as_str(),
+                                "Obligation"
+                                    | "MatchedReceipt"
+                                    | "Proposal"
+                                    | "YearClose"
+                                    | "Payroll"
+                                    | "Correction"
+                                    | "Attribution"
+                            )
+                        {
+                            return Err(verify_error(format!(
+                                "changeset {} process.adopt dependency {} is illegal",
+                                cs.seq, dep.dep_id
+                            )));
+                        }
+                        if replay.dependencies.contains_key(&dep.dep_id) {
+                            return Err(verify_error(format!(
+                                "changeset {} repeats dependency {}",
+                                cs.seq, dep.dep_id
+                            )));
+                        }
+                        replay.dependencies.insert(dep.dep_id.clone(), dep);
                     }
                 }
                 "process.effect" => {
@@ -1310,36 +1438,31 @@ pub(crate) fn verify_process_and_years(
                             )));
                         }
                     }
-                    // active periods remain representable
-                    {
-                        let mut stmt = conn.prepare(
-                            "SELECT period_id FROM period WHERE state <> 'Open' OR vat_filed = 1",
-                        )?;
-                        let ids = stmt
-                            .query_map([], |r| r.get::<_, String>(0))?
-                            .collect::<Result<Vec<_>, _>>()?;
-                        for id in ids {
-                            let period = PeriodId::parse(&id)
-                                .map_err(|e| verify_error(format!("bad period {id}: {e}")))?;
-                            if !period.is_month() {
-                                let mut ok = true;
-                                for month in 1..=12 {
-                                    let day = Date::from_ymd(period.year(), month, 1)
-                                        .map_err(|e| verify_error(e.to_string()))?;
-                                    if !new_calendar
-                                        .year_of(day)
-                                        .is_ok_and(|fy| fy.is_calendar_year())
-                                    {
-                                        ok = false;
-                                        break;
-                                    }
+                    // Active periods as of this changeset must remain representable.
+                    for (id, state) in &period_states {
+                        if state == "Open" {
+                            continue;
+                        }
+                        let period = PeriodId::parse(id)
+                            .map_err(|e| verify_error(format!("bad period {id}: {e}")))?;
+                        if !period.is_month() {
+                            let mut ok = true;
+                            for month in 1..=12 {
+                                let day = Date::from_ymd(period.year(), month, 1)
+                                    .map_err(|e| verify_error(e.to_string()))?;
+                                if !new_calendar
+                                    .year_of(day)
+                                    .is_ok_and(|fy| fy.is_calendar_year())
+                                {
+                                    ok = false;
+                                    break;
                                 }
-                                if !ok {
-                                    return Err(verify_error(format!(
-                                        "changeset {} definition strands active quarter {id}",
-                                        cs.seq
-                                    )));
-                                }
+                            }
+                            if !ok {
+                                return Err(verify_error(format!(
+                                    "changeset {} definition strands active quarter {id}",
+                                    cs.seq
+                                )));
                             }
                         }
                     }
@@ -1537,15 +1660,32 @@ pub(crate) fn verify_process_and_years(
                             cs.seq
                         )));
                     }
+                    let calendar_for_check = replay.calendar()?;
+                    let fiscal_for_check = calendar_for_check.year(year).map_err(|e| {
+                        verify_error(format!("year transition target missing: {e}"))
+                    })?;
+                    let expected_periods =
+                        expected_year_close_periods(&fiscal_for_check, &period_states)?;
                     let required = payload
                         .get("required_sealed_periods")
                         .and_then(Value::as_array)
-                        .cloned()
-                        .unwrap_or_default();
-                    for pid in required {
-                        let pid = pid
-                            .as_str()
-                            .ok_or_else(|| verify_error("period id not string"))?;
+                        .ok_or_else(|| {
+                            verify_error("year.transition lacks required_sealed_periods")
+                        })?
+                        .iter()
+                        .map(|v| {
+                            v.as_str()
+                                .map(str::to_string)
+                                .ok_or_else(|| verify_error("period id not string"))
+                        })
+                        .collect::<Result<Vec<_>, _>>()?;
+                    if required != expected_periods {
+                        return Err(verify_error(format!(
+                            "changeset {} year {year} required sealed periods {:?} are not the year's coverage {:?}",
+                            cs.seq, required, expected_periods
+                        )));
+                    }
+                    for pid in &required {
                         if period_states.get(pid).map(String::as_str) != Some("Sealed") {
                             return Err(verify_error(format!(
                                 "changeset {} seals year {year} while subperiod {pid} is not Sealed",
@@ -1826,6 +1966,65 @@ pub(crate) fn verify_process_and_years(
     Ok(ProcessYearVerifyReport {
         journal_attribution_count: replay.attributions.len() as u64,
     })
+}
+
+fn expected_year_close_periods(
+    fiscal_year: &FiscalYear,
+    period_states: &BTreeMap<String, String>,
+) -> Result<Vec<String>, LedgerError> {
+    if !fiscal_year.is_calendar_year() {
+        for (id, state) in period_states {
+            if state == "Open" {
+                continue;
+            }
+            let period =
+                PeriodId::parse(id).map_err(|e| verify_error(format!("bad period {id}: {e}")))?;
+            if !period.is_month() {
+                let (first, last) = period.month_bounds();
+                let overlaps = (first..=last).any(|month| {
+                    Date::from_ymd(period.year(), month.into(), 1)
+                        .is_ok_and(|day| fiscal_year.contains(day))
+                });
+                if overlaps {
+                    return Err(verify_error(format!(
+                        "fiscal year {} is closed by month but quarter {id} inside it is {}",
+                        fiscal_year.year(),
+                        state
+                    )));
+                }
+            }
+        }
+        return Ok(fiscal_year
+            .month_periods()
+            .map_err(|e| verify_error(format!("year month periods: {e}")))?
+            .into_iter()
+            .map(|p| p.to_string())
+            .collect());
+    }
+    let year = fiscal_year.year();
+    let uses_months = period_states.iter().any(|(id, state)| {
+        if state == "Open" {
+            return false;
+        }
+        PeriodId::parse(id).is_ok_and(|period| period.year() == year && period.is_month())
+    });
+    if uses_months {
+        (1..=12)
+            .map(|month| {
+                PeriodId::new_month(year, month)
+                    .map(|p| p.to_string())
+                    .map_err(|e| verify_error(format!("month period: {e}")))
+            })
+            .collect()
+    } else {
+        (1..=4)
+            .map(|quarter| {
+                PeriodId::new(year, quarter)
+                    .map(|p| p.to_string())
+                    .map_err(|e| verify_error(format!("quarter period: {e}")))
+            })
+            .collect()
+    }
 }
 
 fn year_members_for_replay(

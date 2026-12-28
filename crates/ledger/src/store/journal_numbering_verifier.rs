@@ -830,8 +830,8 @@ pub(crate) fn verify_numbering(conn: &Connection) -> Result<u64, LedgerError> {
                 }
                 "bank.record" | "bank.dismiss" | "bank.reinstate" | "bank.transfer"
                 | "changeset.undo" | "rebook.claimed" | "evidence.attached" | "process.effect"
-                | "process.completed" | "process.release" | "year.define" | "year.attribute"
-                | "year.transition" => {}
+                | "process.adopt" | "process.completed" | "process.release" | "year.define"
+                | "year.attribute" | "year.transition" => {}
                 other => {
                     return Err(verify_error(format!(
                         "changeset {} has unknown journal operation kind {other}",
