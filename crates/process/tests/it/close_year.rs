@@ -176,11 +176,12 @@ fn setup_sealed_year(home: &std::path::Path, year: i32) {
 fn asset() -> AssetInput {
     AssetInput {
         asset_id: "kone-1".into(),
-        asset_class: "koneet-ja-kalusto".into(),
+        asset_class: Some("koneet-ja-kalusto".into()),
         expense_account: acct("6000"),
         accumulated_account: acct("1160"),
         acquisition_cost: money("10000.00"),
         book_value_start: money("8000.00"),
+        book_value_end: None,
     }
 }
 
@@ -1108,10 +1109,14 @@ fn depreciation_in_a_short_fiscal_year_is_refused() {
     assert!(err.to_string().contains("6 months"), "{err}");
 
     // The way out the refusal names: the year's depreciation, calculated by hand,
-    // given as a correction. It is attributed to the short year like any adjustment.
+    // given as a correction, and the asset at the value that leaves. It is
+    // attributed to the short year like any adjustment.
     let input = CloseYearInput {
         year: 2026,
-        assets: vec![],
+        assets: vec![AssetInput {
+            acquisition_cost: money("1000.00"),
+            ..hand_kept("1000.00", "0.00")
+        }],
         accruals: vec![],
         removed_assets: vec![],
         corrections: vec![CorrectionInput {
@@ -1201,6 +1206,7 @@ fn the_sealed_result_includes_depreciation_and_the_next_year_does_not_count_it_a
         assets: vec![AssetInput {
             acquisition_cost: money("2000.00"),
             book_value_start: money("2000.00"),
+            book_value_end: None,
             ..asset()
         }],
         accruals: vec![],
@@ -2496,6 +2502,7 @@ fn a_typed_opening_value_that_disagrees_with_the_sealed_year_is_refused() {
     let mut input = no_assets_input(2027);
     input.assets = vec![AssetInput {
         book_value_start: money("6000.00"),
+        book_value_end: None,
         ..asset()
     }];
     let preview = engine
@@ -2553,6 +2560,7 @@ fn a_removed_asset_leaves_the_register_and_can_be_given_again() {
     input.removed_assets = vec!["kone-1".into()];
     input.assets = vec![AssetInput {
         book_value_start: money("4000.00"),
+        book_value_end: None,
         ..asset()
     }];
     let preview = engine
@@ -2605,7 +2613,7 @@ fn a_dry_run_shows_the_computation_and_the_blockers_and_writes_nothing() {
 
     // A malformed input is an error, as it is for the start.
     let mut bad = base_input(2026);
-    bad.assets[0].asset_class = "ei-ole".into();
+    bad.assets[0].asset_class = Some("ei-ole".into());
     assert_eq!(
         engine
             .preview_close_year(&bad, &PolicySet::default())
@@ -2754,11 +2762,12 @@ fn a_non_calendar_year_cannot_close_before_its_last_day_has_passed() {
 fn machine(asset_id: &str, acquisition_cost: &str, book_value_start: &str) -> AssetInput {
     AssetInput {
         asset_id: asset_id.into(),
-        asset_class: "koneet-ja-kalusto".into(),
+        asset_class: Some("koneet-ja-kalusto".into()),
         expense_account: acct("6000"),
         accumulated_account: acct("1160"),
         acquisition_cost: money(acquisition_cost),
         book_value_start: money(book_value_start),
+        book_value_end: None,
     }
 }
 
@@ -3436,5 +3445,475 @@ fn an_old_rounding_depreciation_that_now_truncates_to_zero_is_replayed() {
     assert_eq!(
         ledger.fiscal_year_view(2026).unwrap().state,
         FiscalYearState::Sealed
+    );
+}
+
+// --- assets whose depreciation the user books themselves ---------------------
+
+/// The machine of these tests, bought for 10 000.00, given without a class: the
+/// user books its depreciation and states its book value at the end of the year.
+fn hand_kept(book_value_start: &str, book_value_end: &str) -> AssetInput {
+    AssetInput {
+        asset_id: "kone-1".into(),
+        asset_class: None,
+        expense_account: acct("6000"),
+        accumulated_account: acct("1160"),
+        acquisition_cost: money("10000.00"),
+        book_value_start: money(book_value_start),
+        book_value_end: Some(money(book_value_end)),
+    }
+}
+
+fn correction(id: &str, debit: &str, credit: &str, amount: &str) -> CorrectionInput {
+    CorrectionInput {
+        correction_id: id.into(),
+        description: format!("oikaisu {id}"),
+        debit_account: acct(debit),
+        credit_account: acct(credit),
+        amount: money(amount),
+    }
+}
+
+/// A home whose only entries are equity paid in and a machine of 10 000.00 on
+/// `1150`, both in `year`.
+fn home_with_a_machine(ledger: &Ledger, date: &str) {
+    seal_voucher(ledger, date, "1910", "2000", "20000.00", "cap");
+    seal_voucher(ledger, date, "1150", "1910", "10000.00", "machine");
+}
+
+/// The balance of `account` in the statements of `year` (debit positive).
+fn year_balance(ledger: &Ledger, year: i32, account: &str) -> rust_decimal::Decimal {
+    let data = ledger.fiscal_year_data(year).unwrap();
+    data.opening_balance
+        .iter()
+        .flat_map(|opening| opening.postings())
+        .chain(data.vouchers.iter().flat_map(|voucher| voucher.postings()))
+        .filter(|posting| posting.account.as_str() == account)
+        .map(|posting| posting.signed_amount())
+        .sum()
+}
+
+/// The dry run and the real start of `input` agree: no blockers, and the same
+/// register and depreciation. Returns the started run.
+fn start_as_previewed(
+    engine: &ProcessEngine,
+    input: &CloseYearInput,
+) -> aggountant_process::CloseYearStart {
+    let preview = engine
+        .preview_close_year(input, &PolicySet::default())
+        .unwrap();
+    assert!(preview.would_start, "{:?}", preview.blockers);
+    let started = engine
+        .start_close_year(input, &PolicySet::default())
+        .unwrap();
+    assert_eq!(started.asset_register, preview.asset_register);
+    assert_eq!(started.depreciation, preview.depreciation);
+    started
+}
+
+/// The dry run and the real start refuse `input` with the same register blocker.
+fn refused_as_previewed(engine: &ProcessEngine, input: &CloseYearInput) -> String {
+    let preview = engine
+        .preview_close_year(input, &PolicySet::default())
+        .unwrap();
+    assert!(!preview.would_start);
+    let blocker = preview
+        .blockers
+        .iter()
+        .find(|b| b.starts_with("asset-register-mismatch"))
+        .unwrap_or_else(|| panic!("no register blocker in {:?}", preview.blockers))
+        .clone();
+    let err = engine
+        .start_close_year(input, &PolicySet::default())
+        .unwrap_err();
+    assert_eq!(err.error_code(), "CLOSE_YEAR_BLOCKED");
+    assert!(err.to_string().contains(&blocker), "{err}");
+    blocker
+}
+
+fn seal_corrections_and_approve_all(
+    engine: &ProcessEngine,
+    run_id: &str,
+    input: &CloseYearInput,
+) -> RunView {
+    for correction in &input.corrections {
+        engine
+            .seal_close_year_correction(run_id, &correction.correction_id)
+            .unwrap();
+    }
+    approve_all(engine, run_id)
+}
+
+#[test]
+fn depreciation_booked_by_hand_closes_with_the_asset_at_its_stated_book_value() {
+    let home = init_home();
+    let ledger = Ledger::open(home.path()).unwrap();
+    home_with_a_machine(&ledger, "2026-01-02");
+    seal_quarters(&ledger, 2026);
+    let engine = open_engine(home.path());
+
+    // The depreciation alone, as a correction: the register would hold nothing
+    // while the books hold 9 000.00.
+    let mut input = no_assets_input(2026);
+    input.corrections = vec![correction("poisto-2026", "6000", "1160", "1000.00")];
+    let blocker = refused_as_previewed(&engine, &input);
+    assert!(
+        blocker.contains("ledger balance 9000.00, register value 0.00"),
+        "{blocker}"
+    );
+    assert!(blocker.contains("book_value_end"), "{blocker}");
+
+    // A stated value the books do not show is still refused, to the cent.
+    input.assets = vec![hand_kept("10000.00", "8999.99")];
+    let blocker = refused_as_previewed(&engine, &input);
+    assert!(blocker.contains("difference 0.01"), "{blocker}");
+
+    // The asset at the value the correction leaves it at.
+    input.assets = vec![hand_kept("10000.00", "9000.00")];
+    let started = start_as_previewed(&engine, &input);
+    assert!(started.depreciation.is_empty());
+    let line = &started.asset_register.assets[0];
+    assert_eq!(line.asset_class, None);
+    assert_eq!(line.depreciation, money("1000.00"));
+    assert_eq!(line.book_value_end, money("9000.00"));
+    assert_eq!(
+        seal_corrections_and_approve_all(&engine, &started.run.run_id, &input).status,
+        RunStatus::Completed
+    );
+    assert_eq!(
+        ledger.asset_register(2026).unwrap().unwrap(),
+        started.asset_register
+    );
+    assert_eq!(
+        year_balance(&ledger, 2026, "1160"),
+        "-1000.00".parse().unwrap()
+    );
+    assert_eq!(
+        year_balance(&ledger, 2026, "6000"),
+        "1000.00".parse().unwrap()
+    );
+}
+
+/// The shape the statement tests had before they registered their equipment:
+/// equipment in the books and no asset in the input.
+#[test]
+fn equipment_in_the_books_with_an_empty_register_is_refused_until_it_is_given() {
+    let home = init_home();
+    setup_sealed_year(home.path(), 2025);
+    let engine = open_engine(home.path());
+    let mut input = base_input(2025);
+    input.assets.clear();
+    let blocker = refused_as_previewed(&engine, &input);
+    assert!(blocker.contains("1150"), "{blocker}");
+    assert!(
+        blocker.contains("ledger balance 8000.00, register value 0.00"),
+        "{blocker}"
+    );
+
+    // Given at an unchanged value (nothing depreciated this year), it closes, and
+    // the dry run shows the statements with the equipment at 8 000.00.
+    input.assets = vec![AssetInput {
+        acquisition_cost: money("8000.00"),
+        ..hand_kept("8000.00", "8000.00")
+    }];
+    let preview = engine
+        .preview_close_year(&input, &PolicySet::default())
+        .unwrap();
+    assert!(preview.statements.is_some());
+    let started = start_as_previewed(&engine, &input);
+    assert!(started.depreciation.is_empty());
+    assert_eq!(started.asset_register.assets[0].depreciation, money("0.00"));
+    assert_eq!(
+        approve_all(&engine, &started.run.run_id).status,
+        RunStatus::Completed
+    );
+}
+
+#[test]
+fn a_first_year_that_is_not_twelve_months_closes_with_its_asset_and_the_next_year_computes_again() {
+    let home = init_home();
+    let ledger = Ledger::open(home.path()).unwrap();
+    ledger
+        .define_fiscal_year(
+            Date::parse("2026-03-01").unwrap(),
+            Date::parse("2026-12-31").unwrap(),
+            "test",
+        )
+        .unwrap();
+    home_with_a_machine(&ledger, "2026-03-02");
+    for period in ledger.year_close_periods(2026).unwrap() {
+        let auth = ledger
+            .begin_close(&period, &format!("cp-{period}"), "test")
+            .unwrap();
+        ledger.seal_period(&period, &auth, "test").unwrap();
+    }
+    let engine = open_engine(home.path());
+    let machine_with_class = AssetInput {
+        asset_class: Some("koneet-ja-kalusto".into()),
+        book_value_end: None,
+        ..hand_kept("10000.00", "0.00")
+    };
+
+    // A computed depreciation is refused in both, and the refusal names the way.
+    let mut input = no_assets_input(2026);
+    input.assets = vec![machine_with_class.clone()];
+    for err in [
+        engine
+            .preview_close_year(&input, &PolicySet::default())
+            .unwrap_err(),
+        engine
+            .start_close_year(&input, &PolicySet::default())
+            .unwrap_err(),
+    ] {
+        assert_eq!(err.error_code(), "CLOSE_YEAR_BLOCKED");
+        let message = err.to_string();
+        assert!(message.contains("10 months"), "{message}");
+        assert!(message.contains("without asset_class"), "{message}");
+        assert!(message.contains("book_value_end"), "{message}");
+    }
+
+    // The way it names: ten months' depreciation as a correction, the asset at
+    // the value that leaves.
+    input.assets = vec![hand_kept("10000.00", "8000.00")];
+    input.corrections = vec![correction("poisto-2026", "6000", "1160", "2000.00")];
+    let started = start_as_previewed(&engine, &input);
+    assert!(started.depreciation.is_empty());
+    assert_eq!(
+        seal_corrections_and_approve_all(&engine, &started.run.run_id, &input).status,
+        RunStatus::Completed
+    );
+
+    // 2027 is twelve months. The asset is carried without a class; removing it and
+    // giving it again with one has the run compute from the stored 8 000.00.
+    seal_months(&ledger, 2027);
+    let mut next = no_assets_input(2027);
+    next.removed_assets = vec!["kone-1".into()];
+    next.assets = vec![AssetInput {
+        book_value_start: money("8000.00"),
+        ..machine_with_class
+    }];
+    let started = start_as_previewed(&engine, &next);
+    assert_eq!(started.depreciation[0].amount, money("2000.00"));
+    assert_eq!(
+        started.asset_register.assets[0].book_value_end,
+        money("6000.00")
+    );
+    assert_eq!(
+        approve_all(&engine, &started.run.run_id).status,
+        RunStatus::Completed
+    );
+    assert_eq!(
+        year_balance(&ledger, 2027, "1160"),
+        "-4000.00".parse().unwrap()
+    );
+}
+
+#[test]
+fn a_wrong_depreciation_sealed_by_a_rejected_run_is_reversed_and_the_year_closes() {
+    let home = init_home();
+    let ledger = Ledger::open(home.path()).unwrap();
+    home_with_a_machine(&ledger, "2026-01-02");
+    seal_quarters(&ledger, 2026);
+    let engine = open_engine(home.path());
+    let machine = AssetInput {
+        asset_class: Some("koneet-ja-kalusto".into()),
+        book_value_end: None,
+        ..hand_kept("10000.00", "0.00")
+    };
+
+    // The first run seals 2 500.00 of depreciation and is rejected afterwards.
+    let mut input = no_assets_input(2026);
+    input.assets = vec![machine.clone()];
+    let a = engine
+        .start_close_year(&input, &PolicySet::default())
+        .unwrap()
+        .run
+        .run_id;
+    approve(&engine, &a, "ApproveAdjustments");
+    engine
+        .answer_close_year(&a, "ApproveTaseErittelyt", "reject")
+        .unwrap();
+    let attributed = ledger.adjustment_attributions_for_year(2026).unwrap();
+    assert_eq!(attributed.len(), 1);
+    let sealed_number = attributed[0].voucher_number;
+    let sealed_before = serde_json::to_string(&ledger.voucher(sealed_number).unwrap()).unwrap();
+
+    // The company's plan gives 1 000.00. Another class is another voucher...
+    let mut changed = input.clone();
+    changed.assets[0].asset_class = Some("rakennukset".into());
+    let err = engine
+        .start_close_year(&changed, &PolicySet::default())
+        .unwrap_err();
+    assert_eq!(err.error_code(), "CLOSE_YEAR_ADJUSTMENT_CHANGED", "{err}");
+    // ...and leaving the asset out leaves the sealed voucher outside the plan. That
+    // refusal advises the remedy below.
+    let mut left_out = no_assets_input(2026);
+    left_out.assets = vec![hand_kept("10000.00", "7500.00")];
+    let err = engine
+        .start_close_year(&left_out, &PolicySet::default())
+        .unwrap_err();
+    assert_eq!(err.error_code(), "CLOSE_YEAR_BLOCKED");
+    let advice = err.to_string();
+    assert!(advice.contains("closeyear:2026:dep:kone-1"), "{advice}");
+    assert!(advice.contains("reverse it with a correction"), "{advice}");
+    assert!(advice.contains("book_value_end"), "{advice}");
+
+    // The reversal without the stated value: the register still says 7 500.00.
+    input.corrections = vec![
+        correction("peru-poisto", "1160", "6000", "2500.00"),
+        correction("poisto-2026", "6000", "1160", "1000.00"),
+    ];
+    let blocker = refused_as_previewed(&engine, &input);
+    assert!(
+        blocker.contains("ledger balance 9000.00, register value 7500.00"),
+        "{blocker}"
+    );
+
+    // The remedy: the same asset, so its voucher is reused, the reversal and the
+    // right depreciation as corrections, and the book value they leave.
+    input.assets[0].book_value_end = Some(money("9000.00"));
+    let started = start_as_previewed(&engine, &input);
+    assert_eq!(started.depreciation.len(), 1);
+    assert_eq!(started.depreciation[0].amount, money("2500.00"));
+    let line = &started.asset_register.assets[0];
+    assert_eq!(line.asset_class, None);
+    assert_eq!(line.depreciation, money("1000.00"));
+    assert_eq!(line.book_value_end, money("9000.00"));
+    assert_eq!(
+        seal_corrections_and_approve_all(&engine, &started.run.run_id, &input).status,
+        RunStatus::Completed
+    );
+
+    // The sealed voucher is the same voucher, booked once; the year shows the
+    // right depreciation and the register the right book value.
+    assert_eq!(
+        serde_json::to_string(&ledger.voucher(sealed_number).unwrap()).unwrap(),
+        sealed_before
+    );
+    assert_eq!(
+        ledger.adjustment_attributions_for_year(2026).unwrap().len(),
+        3
+    );
+    assert_eq!(
+        year_balance(&ledger, 2026, "1160"),
+        "-1000.00".parse().unwrap()
+    );
+    assert_eq!(
+        year_balance(&ledger, 2026, "6000"),
+        "1000.00".parse().unwrap()
+    );
+    let sealed = ledger.asset_register(2026).unwrap().unwrap();
+    assert_eq!(sealed.assets[0].book_value_end, money("9000.00"));
+    assert!(ledger.verify().unwrap().ok);
+}
+
+#[test]
+fn an_asset_kept_by_hand_opens_the_next_year_at_its_stored_book_value() {
+    let home = init_home();
+    let ledger = Ledger::open(home.path()).unwrap();
+    home_with_a_machine(&ledger, "2026-01-02");
+    seal_quarters(&ledger, 2026);
+    let engine = open_engine(home.path());
+    let mut input = no_assets_input(2026);
+    input.assets = vec![hand_kept("10000.00", "9000.00")];
+    input.corrections = vec![correction("poisto-2026", "6000", "1160", "1000.00")];
+    let started = start_as_previewed(&engine, &input);
+    assert_eq!(
+        seal_corrections_and_approve_all(&engine, &started.run.run_id, &input).status,
+        RunStatus::Completed
+    );
+    seal_quarters(&ledger, 2027);
+
+    // 2027 with no input: the asset is carried at 9 000.00, nothing is computed
+    // for it, and the books agree as long as nothing was booked.
+    let preview = engine
+        .preview_close_year(&no_assets_input(2027), &PolicySet::default())
+        .unwrap();
+    assert!(preview.would_start, "{:?}", preview.blockers);
+    assert_eq!(preview.opening_register_year, Some(2026));
+    assert!(preview.depreciation.is_empty());
+    let carried = &preview.asset_register.assets[0];
+    assert_eq!(carried.source, AssetSource::Carried);
+    assert_eq!(carried.asset_class, None);
+    assert_eq!(carried.book_value_start, money("9000.00"));
+    assert_eq!(carried.book_value_end, money("9000.00"));
+
+    // This year's depreciation by hand, without telling the register: refused.
+    let mut next = no_assets_input(2027);
+    next.corrections = vec![correction("poisto-2027", "6000", "1160", "1000.00")];
+    let blocker = refused_as_previewed(&engine, &next);
+    assert!(
+        blocker.contains("ledger balance 8000.00, register value 9000.00"),
+        "{blocker}"
+    );
+
+    // A typed opening value that disagrees with the sealed year is refused as for
+    // any carried asset.
+    next.assets = vec![hand_kept("9500.00", "8000.00")];
+    let err = engine
+        .start_close_year(&next, &PolicySet::default())
+        .unwrap_err();
+    assert!(
+        err.to_string().contains("book_value_start 9000.00"),
+        "{err}"
+    );
+
+    // The carried asset restated with this year's closing value.
+    next.assets = vec![hand_kept("9000.00", "8000.00")];
+    let started = start_as_previewed(&engine, &next);
+    let line = &started.asset_register.assets[0];
+    assert_eq!(line.source, AssetSource::Carried);
+    assert_eq!(line.book_value_start, money("9000.00"));
+    assert_eq!(line.depreciation, money("1000.00"));
+    assert_eq!(
+        seal_corrections_and_approve_all(&engine, &started.run.run_id, &next).status,
+        RunStatus::Completed
+    );
+    let sealed = ledger.asset_register(2027).unwrap().unwrap();
+    assert_eq!(sealed.assets[0].book_value_end, money("8000.00"));
+    assert_eq!(
+        year_balance(&ledger, 2027, "1160"),
+        "-2000.00".parse().unwrap()
+    );
+}
+
+#[test]
+fn a_missing_or_impossible_stated_book_value_is_refused_with_its_own_code() {
+    let home = init_home();
+    let ledger = Ledger::open(home.path()).unwrap();
+    home_with_a_machine(&ledger, "2026-01-02");
+    seal_quarters(&ledger, 2026);
+    let engine = open_engine(home.path());
+    let refused = |asset: AssetInput| {
+        let mut input = no_assets_input(2026);
+        input.assets = vec![asset];
+        let preview = engine
+            .preview_close_year(&input, &PolicySet::default())
+            .unwrap_err();
+        let start = engine
+            .start_close_year(&input, &PolicySet::default())
+            .unwrap_err();
+        assert_eq!(preview.error_code(), start.error_code());
+        assert!(start.to_string().contains("kone-1"), "{start}");
+        start.error_code()
+    };
+    assert_eq!(
+        refused(AssetInput {
+            book_value_end: None,
+            ..hand_kept("10000.00", "0.00")
+        }),
+        "ASSET_BOOK_VALUE_END_REQUIRED"
+    );
+    assert_eq!(
+        refused(hand_kept("10000.00", "10000.01")),
+        "ASSET_BOOK_VALUE_END_INVALID"
+    );
+    assert_eq!(
+        refused(hand_kept("10000.00", "-1.00")),
+        "ASSET_BOOK_VALUE_END_INVALID"
+    );
+    assert_eq!(
+        refused(hand_kept("10000.00", "9000.005")),
+        "ASSET_BOOK_VALUE_END_INVALID"
     );
 }

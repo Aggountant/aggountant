@@ -106,12 +106,15 @@ pub struct CorrectionInput {
 #[serde(deny_unknown_fields)]
 pub struct CloseYearInput {
     pub year: i32,
-    /// Assets to depreciate (poistot) that the previous sealed year's register does
-    /// not carry. Amounts are Domain-computed, never here.
+    /// Fixed assets that the previous sealed year's register does not carry, and
+    /// carried ones restated with this year's `book_value_end`. A computed
+    /// depreciation amount is never here; an asset the user depreciates themselves
+    /// states its closing book value instead.
     #[serde(default)]
     pub assets: Vec<AssetInput>,
-    /// Ids of carried assets that leave the register in this year (sold, scrapped,
-    /// or depreciated by hand from now on). They are not depreciated by the Run.
+    /// Ids of carried assets that leave the register in this year (sold or
+    /// scrapped), or that are given again in `assets` with other values. They are
+    /// not depreciated by the Run unless given again.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub removed_assets: Vec<String>,
     /// Accruals to book (jaksotukset).
@@ -400,11 +403,12 @@ impl ProcessEngine {
                 continue;
             }
             *line = candidate;
+            // An asset without a class closes at the value the input stated.
             if let Some(asset) = plan
                 .register
                 .assets
                 .iter_mut()
-                .find(|asset| asset.asset_id == line.asset_id)
+                .find(|asset| asset.asset_id == line.asset_id && asset.asset_class.is_some())
             {
                 asset.depreciation = line.amount.clone();
                 asset.book_value_end = Money::new(
@@ -436,6 +440,7 @@ impl ProcessEngine {
                 accumulated_account: asset.accumulated_account.clone(),
                 acquisition_cost: asset.acquisition_cost.clone(),
                 book_value_start: asset.book_value_start.clone(),
+                book_value_end: None,
             };
             let Some(legacy) =
                 legacy_depreciation_line(fiscal_year, &asset_input, depreciation_rate_table())
@@ -761,14 +766,18 @@ impl ProcessEngine {
         let guidance = if register.assets.is_empty() {
             format!(
                 "no asset register for fiscal year {} holds assets; give each fixed asset in \
-                 `assets` with its book value at the start of the year, or check that the \
+                 `assets` with its book value at the start of the year (with asset_class to \
+                 have its depreciation computed, or without asset_class and with \
+                 book_value_end when you book its depreciation yourself), or check that the \
                  fixed-asset accounts belong in this close",
                 plan.fiscal_year.year()
             )
         } else {
             "check that every asset in the register is in the books at its book value, that \
              every asset in the books is in the register, and that each disposal or scrapping \
-             is recorded and named in removed_assets"
+             is recorded and named in removed_assets; an asset whose book value your own \
+             entries changed is given with book_value_end, its book value at the end of the \
+             year"
                 .to_string()
         };
         Ok(Some(format!(
@@ -2107,7 +2116,8 @@ impl ProcessEngine {
              names its kind and id; the voucher is then reused and attributed to {year}, \
              while different figures are refused when the adjustments are sealed); if the \
              entry itself was wrong, include it all the same and reverse it with a \
-             correction in that run",
+             correction in that run, and for a depreciation also give the asset's \
+             book_value_end (its book value at the end of the year after your corrections)",
             reasons.join("; ")
         )))
     }
@@ -2540,8 +2550,9 @@ struct AssetPlan {
 
 /// Plan the year's assets: those the previous sealed year's register carries plus
 /// the input's, and their depreciation (Domain). A bad asset class, a figure that
-/// disagrees with the register or a fiscal year that is not 12 months is refused
-/// here; the caller must resolve it before the close can start.
+/// disagrees with the register, a missing or impossible `book_value_end`, or a
+/// computed depreciation in a fiscal year that is not 12 months is refused here;
+/// the caller must resolve it before the close can start.
 fn plan_assets(
     ledger: &Ledger,
     fiscal_year: &aggountant_model::FiscalYear,
@@ -2556,11 +2567,16 @@ fn plan_assets(
         &input.removed_assets,
         depreciation_rate_table(),
     )
-    .map_err(|e| {
-        ProcessError::CloseYearBlocked(format!(
+    .map_err(|e| match e {
+        // Malformed input keeps its own code; a blocker is something to settle.
+        aggountant_domain::DomainError::AssetBookValueEndRequired(_)
+        | aggountant_domain::DomainError::AssetBookValueEndInvalid(_) => {
+            ProcessError::Ledger(e.into())
+        }
+        e => ProcessError::CloseYearBlocked(format!(
             "close-year for {year} is blocked: {}: {e}",
             e.error_code()
-        ))
+        )),
     })?;
     let opening_register_year = match opening {
         Some(_) => Some(

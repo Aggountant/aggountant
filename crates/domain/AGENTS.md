@@ -66,6 +66,24 @@ sealed voucher and can only be undone by a correction voucher.
   account names and closing signs do not establish maturity or an ambiguous
   economic category.
 
+## Fixed-asset register (`closeyear`)
+
+- **The register holds every fixed asset in the books, and the year close
+  compares its total with the fixed-asset accounts in one place.** An asset
+  whose depreciation the user books themselves is in it at a stated closing
+  value (`book_value_end`) and without a class. Do not add a way to close a
+  year that leaves an asset out or tells the comparison to accept a
+  difference: the comparison is what catches a disposal nobody recorded.
+- **A stored register is read by every later build, and its bytes are bound by
+  a gate hash.** A sealed year's register is the next year's opening values and
+  cannot be rewritten. A new field on `AssetYear` is therefore optional and
+  left out of the JSON when absent, so a year sealed earlier still parses and
+  a register that does not use the field serializes as before.
+- **A class is dropped, never changed.** An asset that closed a year at a
+  stated value is carried without a class, and nothing is computed for it until
+  the user removes it and gives it again. Carrying the class would resume the
+  class's rate from a value another plan produced, without anyone asking.
+
 ## Travel allowances (`travel::fi`)
 
 - **The travel rate table is copied from the primary decision, never from a
