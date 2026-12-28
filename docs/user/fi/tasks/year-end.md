@@ -85,8 +85,14 @@ tilitoimiston tai kirjanpitäjän kanssa tai itse.
    tuloksen tulostileiltä. ALV-saaminen näkyy saamisena myös silloin, kun
    se on ALV-velkatilillä, ja pankkitilin ylitys näkyy lyhytaikaisena velkana.
    Jos saldoa ei voi sijoittaa luotettavasti, ajo pysähtyy ja nimeää tilin.
-   Selvitä oikea erä tekijän kanssa ennen kuin jatkat. Uusi kaava ei muuta
-   aiemmin sinetöityjä laskelmia eikä yrityksen käytössä olevaa tilikarttaa.
+   Selvitä oikea erä tekijän kanssa ennen kuin jatkat. Esikatselun ja
+   laskelmien hyväksynnän huomautus erittelee tilit, joiden saldot esitetään
+   vuoden kuluessa erääntyvinä. Tarkista eräpäivät. Kirjaa yli vuoden päästä
+   erääntyvä osuus sopivalle saman luonteiselle pitkäaikaiselle tilille ennen
+   hyväksyntää. Jos sellaista tiliä ei ole (esimerkiksi pitkäaikaisille
+   myyntisaamisille), sovi erittelystä tilinpäätöksen tekijän kanssa. Älä siirrä
+   saldoa eri luonteiselle tilille. Uusi kaava ei muuta aiemmin sinetöityjä
+   laskelmia eikä yrityksen käytössä olevaa tilikarttaa.
 
    Hyväksyntä koskee täsmälleen sitä sisältöä, jonka agentti näytti.
    Ensimmäinen hyväksyntä sinetöi poisto- ja jaksotustositteet pysyvästi

@@ -91,8 +91,14 @@ with an accounting firm or a bookkeeper, or by yourself.
    expenses. It shows a VAT refund as a receivable even if it is on a VAT
    liability account, and a bank overdraft as a current liability. If the run
    cannot place a balance reliably, it stops and names the account. Check
-   the classification with the preparer before continuing. The new layout
-   does not change previously sealed statements or the company's chart.
+   the classification with the preparer before continuing. The preview and
+   statements approval show a notice listing balances presented as due within
+   one year. Check the due dates and move any portion due later to a suitable
+   long-term account of the same nature before approval. If there is no such
+   account (for example for long-term trade receivables), arrange the separate
+   disclosure with the preparer; do not move the balance to an unrelated account.
+   The new layout does not change previously sealed statements or the company's
+   chart.
 
    An approval covers exactly the content the agent showed you. The first
    approval seals the depreciation and accrual vouchers into the books

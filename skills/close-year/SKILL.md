@@ -130,9 +130,14 @@ hyväksyntä sen sitoo; näytä se käyttäjälle, älä omaa yhteenvetoasi muis
    mikroesityksen rivit tunnistaa kentästä `presentation.micro`; hyväksyntä
    koskee silti ohjelman antamaa koko laskelmaa. Poikkeavan suuntainen saldo
    (esim. ALV-saaminen velkatilillä tai pankkitilin ylitys) voi olla taseen
-   toisella puolella. Jos ajo antaa `STATEMENTS`-virheen eikä tilille löydy
-   perusteltua riviä, selvitä kirjauksen luonne tekijän kanssa. Älä korjaa
-   lukua muuttamalla laskelmaa tai edellisen vuoden sinetöityä aineistoa.
+   toisella puolella. `STATEMENTS_MATURITY_ASSUMED_CURRENT` nimeää esikatselussa
+   ja laskelmissa vuoden kuluessa erääntyvinä esitetyt saamiset ja velat.
+   Tarkista eräpäivät ennen hyväksyntää; kirjaa myöhemmin erääntyvä osa saman
+   luonteiselle pitkäaikaiselle tilille. Jollei sellaista tiliä ole (esimerkiksi
+   pitkäaikaisille myyntisaamisille), sovi erittelystä tekijän kanssa, älä siirrä
+   saldoa eri luonteiselle tilille. Jos ajo antaa `STATEMENTS`-virheen eikä
+   tilille löydy perusteltua riviä, selvitä kirjauksen luonne tekijän kanssa.
+   Älä korjaa lukua muuttamalla laskelmaa tai edellisen vuoden sinetöityä aineistoa.
 
 ## Hylkäys ei peru sinetöityä
 

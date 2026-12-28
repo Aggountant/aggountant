@@ -30,7 +30,7 @@ use aggountant_model::{
 use crate::DomainError;
 
 mod pma;
-pub use pma::{statutory_policy_version, PmaRowPresentation};
+pub use pma::{statutory_policy_version, PmaCurrentBalance, PmaMaturityNotice, PmaRowPresentation};
 
 /// Which statement a KPA row belongs to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -208,6 +208,9 @@ pub struct Statements {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub opening_balance_source: Option<OpeningBalanceSource>,
     pub provenance: StatementProvenance,
+    /// A named disclosure of maturity inferred from how balances were booked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub maturity_notice: Option<PmaMaturityNotice>,
 }
 
 /// The first and last day of a non-calendar fiscal year.
@@ -570,6 +573,7 @@ pub fn compute_statements(
         balanced,
         opening_balance_source: opening_balance.map(|o| o.source().clone()),
         provenance,
+        maturity_notice: None,
     })
 }
 
