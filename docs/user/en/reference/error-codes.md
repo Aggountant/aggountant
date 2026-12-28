@@ -67,11 +67,9 @@ The Vero.fi readiness blocker codes (`VERO_…`) have their own page:
 | `EMPLOYEE_CLAIMANT_ALREADY_RECORDED` | the draft supplies a relationship or ownership fact that already has a history | leave that fact out of the draft; use `claimant` for later changes |
 | `EMPLOYEE_DRAFT_CORRUPT` | the employee draft cannot be read | remove it with `employee draft <id> --discard` and prepare a new draft |
 | `EMPLOYEE_EDIT_INCOMPLETE` | the form still has missing or invalid fields | complete the fields marked in the form before saving |
-| `EMPLOYEE_IBAN_MISSING` | payroll cannot prepare the payment without an IBAN | complete the account in `employee edit` before resolving the payroll run |
 | `EMPLOYEE_NOT_FOUND` | the id has no registered payee or draft | check the id with `employee list`; use the picker in `employee edit` for a masked legacy id |
 | `EMPLOYEE_NOT_REGISTERED` | the id has a draft but no registered payee | finish the draft in `employee edit` before revealing values or asking for year-to-date earnings |
 | `EMPLOYEE_TERMINAL_UNSUPPORTED` | the program does not recognise a terminal with an alternate screen; nothing was changed | run the command in a supported terminal without capturing its output |
-| `EMPLOYEE_TAX_CARD_MISSING` | payroll cannot compute withholding without a tax card | enter the withholding from the tax card in `employee edit` before resolving the payroll run |
 | `EMPLOYER_REGISTER_MISMATCH` | the first month given for the separate report disagrees with the employer register in YTJ; nothing was written | check the comparison; use the register's month, or confirm your own month to the agent ([File the employer's separate report](../tasks/file-employer-report.md#set-up-the-separate-report-once)) |
 | `EMPLOYER_REPORT_ALREADY_FILED` | the month already has an employer's separate report that Tulorekisteri accepted | do not file a new report; correct it with a replacement report ([File the employer's separate report](../tasks/file-employer-report.md#if-something-goes-wrong)) |
 | `EMPLOYER_REPORT_FILED_OUTSIDE` | an imported transcript 630 shows the month already reported outside aggountant | do not file a new report; correct the report in the e-service or record its reference first ([File the employer's separate report](../tasks/file-employer-report.md#when-an-earlier-payroll-service-filed-reports)) |
