@@ -1757,7 +1757,16 @@ pub(crate) fn trial_store_guard(home: &Path, probe: Option<(i32, i64)>) -> Resul
 /// private-copy inspection, so the refusal leaves the home byte for byte
 /// unchanged. `doctor` and `home migrate` do their own inspection or migration.
 fn check_initialized_store(home: &Path) -> Result<(), CliError> {
-    let probe = crate::doctor::probe_fiscal_schema(home).map_err(|problem| problem.cli_error())?;
+    // The probe is a check, not a lock. If another connection changed the main
+    // database while it was read (a concurrent writer checkpointing the WAL),
+    // fall through to the live open's own schema check instead of calling a
+    // busy store unreadable. An idle old store is still refused before any
+    // live connection touches the home.
+    let probe = match crate::doctor::probe_fiscal_schema(home) {
+        Ok(probe) => probe,
+        Err(crate::doctor::DatabaseProblem::Changed) => return Ok(()),
+        Err(problem) => return Err(problem.cli_error()),
+    };
     let trial = trial_store_guard(home, probe.as_ref().map(|p| (p.version, p.table_count)))?;
     let Some(probe) = probe else {
         return Ok(());

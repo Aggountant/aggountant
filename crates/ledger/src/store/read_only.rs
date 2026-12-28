@@ -5,9 +5,12 @@
 //! no nonempty WAL and no rollback journal, SQLite is opened with
 //! `?immutable=1`, which never touches the file. Otherwise the store and its
 //! sidecar are copied into a private temporary directory outside the home and
-//! inspected there, with file stamps checked before and after to detect an
-//! active writer. The same checks serve the doctor command and the library's
-//! refusal of an older store before it opens the live database.
+//! inspected there. Only the main database file's stamp is compared before and
+//! after: SQLite's side files are transient state managed under its locks, so
+//! readers may create or remove them and writers may append to a WAL while the
+//! main file stays at one consistent base. The same inspection serves the
+//! doctor command and the library's refusal of an older store before it opens
+//! the live database.
 
 use std::fmt::Write as _;
 use std::fs;
@@ -52,22 +55,21 @@ where
     let wal = side_path(path, "-wal");
     let journal = side_path(path, "-journal");
     // SHM is only an index. SQLite can rebuild it from the copied WAL.
-    let stamps = || {
-        Ok::<_, StoreInspectionError>([file_stamp(path)?, file_stamp(&wal)?, file_stamp(&journal)?])
-    };
-    let before = stamps()?;
-    let has_wal = before[1].as_ref().is_some_and(|wal| wal.len != 0);
-    let has_journal = before[2].is_some();
-    if before[0].is_none() {
+    let main_file = file_stamp(path)?;
+    let mut has_wal = file_stamp(&wal)?.is_some_and(|wal| wal.len != 0);
+    let mut has_journal = file_stamp(&journal)?.is_some();
+    if main_file.is_none() {
         if has_wal || has_journal {
             return Err(StoreInspectionError::Unreadable.into());
         }
         return Ok(None);
     }
-    // The operator must keep the home idle. This detects incidental changes,
-    // not a transactionally consistent backup in the presence of writers.
-    let unchanged = || match stamps() {
-        Ok(after) if after == before => Ok(()),
+    // A checkpoint, rollback recovery or rollback-mode write is the only thing
+    // that changes the main database file. Side files appearing, growing,
+    // shrinking or disappearing are normal concurrent SQLite activity; a copy
+    // made while the main stamp is unchanged is a consistent snapshot.
+    let unchanged = || match file_stamp(path)? {
+        stamp if stamp == main_file => Ok(()),
         _ => Err(StoreInspectionError::Changed),
     };
     let copy = if has_wal || has_journal {
@@ -76,19 +78,33 @@ where
         }
         let copy = private_copy_dir(home)?;
         let db = copy.path().join("snapshot.sqlite");
-        copy_file(path, &db)?;
+        if !copy_file(path, &db)? {
+            return Err(StoreInspectionError::Changed.into());
+        }
         if has_wal {
             let wal_copy = side_path(&db, "-wal");
-            copy_file(&wal, &wal_copy)?;
-            check_wal_header(&wal_copy)?;
+            if copy_file(&wal, &wal_copy)? {
+                unchanged()?;
+                check_wal_header(&wal_copy)?;
+            } else {
+                // The WAL vanished while it was being read. If the main file
+                // did not move, there is no uncheckpointed state to read.
+                unchanged()?;
+                has_wal = false;
+            }
         }
         if has_journal {
             let journal_copy = side_path(&db, "-journal");
-            copy_file(&journal, &journal_copy)?;
-            if references_super_journal(&journal_copy)
-                .map_err(|_| StoreInspectionError::SnapshotUnavailable)?
-            {
-                return Err(StoreInspectionError::UnsupportedJournal.into());
+            if copy_file(&journal, &journal_copy)? {
+                unchanged()?;
+                if references_super_journal(&journal_copy)
+                    .map_err(|_| StoreInspectionError::SnapshotUnavailable)?
+                {
+                    return Err(StoreInspectionError::UnsupportedJournal.into());
+                }
+            } else {
+                unchanged()?;
+                has_journal = false;
             }
         }
         unchanged()?;
@@ -205,17 +221,22 @@ fn private_copy_dir(home: &Path) -> Result<tempfile::TempDir, StoreInspectionErr
         .map_err(|_| StoreInspectionError::SnapshotUnavailable)
 }
 
-fn copy_file(source: &Path, dest: &Path) -> Result<(), StoreInspectionError> {
+/// Copy `source` into the private directory. Returns `false` when the source
+/// vanished before it could be opened, which for a side file is benign if the
+/// main database did not change.
+fn copy_file(source: &Path, dest: &Path) -> Result<bool, StoreInspectionError> {
     // Do not preserve source permissions: even a read-only home can be copied
     // and recovered, and access to the copy is confined to the private dir.
-    (|| {
+    match (|| {
         io::copy(
             &mut fs::File::open(source)?,
             &mut fs::File::create_new(dest)?,
         )
-    })()
-    .map(|_| ())
-    .map_err(|_| StoreInspectionError::SnapshotUnavailable)
+    })() {
+        Ok(_) => Ok(true),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
+        Err(_) => Err(StoreInspectionError::SnapshotUnavailable),
+    }
 }
 
 fn check_wal_header(path: &Path) -> Result<(), StoreInspectionError> {

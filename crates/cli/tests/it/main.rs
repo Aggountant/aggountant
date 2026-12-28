@@ -31,6 +31,7 @@ mod import_camt;
 mod journal_export;
 mod light_path;
 mod monthly_reports;
+mod parallel_reads;
 mod run_list_cli;
 mod run_payroll_cli;
 mod skill_cli;

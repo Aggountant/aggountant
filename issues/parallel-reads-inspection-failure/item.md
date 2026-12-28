@@ -2,7 +2,7 @@
 created: 2026-12-28
 updated: 2026-12-28
 type: bug
-status: open
+status: in-progress
 priority: high
 epic: editable-vouchers
 preparation: ready
