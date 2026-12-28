@@ -2,13 +2,15 @@
 created: 2026-12-28
 updated: 2026-12-28
 type: bug
-status: in-progress
+status: fixed
 priority: high
 lane: year-end
 lane_seq: 5
 collision: [crates/process]
 preparation: ready
 assignee: agent
+closed: 2026-12-28
+closed_by: agent
 ---
 
 # Month and year close refuse to seal figures that are known to be wrong
@@ -36,7 +38,13 @@ A balance on the wrong side of its account: `statutory-statement-rows` presents 
 
 ## Acceptance criteria
 
-- [ ] The example above is refused before anything is sealed, and passes when D is named as removed.
-- [ ] Closing a period on its last day is refused and on the following day accepted, for a month and a year, including a fiscal year that is not a calendar year.
-- [ ] 2 812.50 x 25 % gives 703.12; years sealed earlier still verify.
-- [ ] Warnings and blockers have stable codes and appear in the guide's error reference (fi, en).
+- [x] The example above is refused before anything is sealed, and passes when D is named as removed.
+- [x] Closing a period on its last day is refused and on the following day accepted, for a month and a year, including a fiscal year that is not a calendar year.
+- [x] 2 812.50 x 25 % gives 703.12; years sealed earlier still verify.
+- [x] Warnings and blockers have stable codes and appear in the guide's error reference (fi, en).
+
+## Resolution
+
+### 2026-12-28T10:28:25Z · @agent
+
+Implemented and verified; see result.md, review.md and assessment.md. Review findings fixed in 771e6c1 and 05fdc9a.
