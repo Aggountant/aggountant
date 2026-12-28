@@ -2,13 +2,15 @@
 created: 2026-12-28
 updated: 2026-12-28
 type: feature
-status: in-progress
+status: done
 priority: high
 epic: editable-vouchers
 lane: voucher-model
 lane_seq: 60
 collision: [crates/ledger]
 preparation: ready
+closed: 2026-12-28
+closed_by: agent
 ---
 
 # Voucher registry, version history and change log in the fiscal store (R2)
