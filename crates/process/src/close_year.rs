@@ -681,6 +681,7 @@ impl ProcessEngine {
                 if asset.source == AssetSource::Carried
                     && asset.asset_class.is_none()
                     && asset.depreciation.amount().is_zero()
+                    && !asset.book_value_start.amount().is_zero()
                 {
                     warnings.push(CloseYearWarning {
                         code: WARNING_ASSET_NOT_DEPRECIATED.to_string(),
@@ -879,19 +880,21 @@ impl ProcessEngine {
         };
         let guidance = if register.assets.is_empty() {
             format!(
-                "no asset register for fiscal year {} holds assets; give each fixed asset in \
-                 `assets` with its book value at the start of the year (with asset_class to \
-                 have its depreciation computed, or without asset_class and with \
-                 book_value_end when you book its depreciation yourself), or check that the \
-                 fixed-asset accounts belong in this close",
+                "no asset register for fiscal year {} holds assets; give each depreciable \
+                 fixed asset in `assets` with its book value at the start of the year (with \
+                 asset_class to have its depreciation computed, or without asset_class and \
+                 with book_value_end when you book its depreciation yourself); land, advances \
+                 and investments on 1060, 1100, 1190 and 12xx are outside the register and \
+                 are left out, or check that the fixed-asset accounts belong in this close",
                 plan.fiscal_year.year()
             )
         } else {
             "check that every asset in the register is in the books at its book value, that \
-             every asset in the books is in the register, and that each disposal or scrapping \
-             is recorded and named in removed_assets; an asset whose book value your own \
-             entries changed is given with book_value_end, its book value at the end of the \
-             year"
+             every depreciable fixed asset in the books is in the register (land, advances \
+             and investments on 1060, 1100, 1190 and 12xx are outside it), and that each \
+             disposal or scrapping is recorded and named in removed_assets; an asset whose \
+             book value your own entries changed is given with book_value_end, its book \
+             value at the end of the year"
                 .to_string()
         };
         Ok(Some(format!(
@@ -2237,7 +2240,10 @@ impl ProcessEngine {
              while different figures are refused when the adjustments are sealed); if the \
              entry itself was wrong, include it all the same and reverse it with a \
              correction in that run, and for a depreciation also give the asset's \
-             book_value_end (its book value at the end of the year after your corrections)",
+             book_value_end (its book value at the end of the year after your corrections); \
+             if the sealed depreciation came from a lower mistyped book_value_start, give \
+             that old asset book_value_end 0.00 and reverse it, and give the real asset \
+             under a new asset_id",
             reasons.join("; ")
         )))
     }
@@ -2537,6 +2543,20 @@ impl ProcessEngine {
         let mut notes: BTreeMap<String, aggountant_domain::statements::DepreciationNote> =
             BTreeMap::new();
         for line in &depreciation {
+            // A stated closing value stores the asset without a class, so a line
+            // kept only to replay or reverse a sealed voucher is not a class
+            // method actually depreciating the asset.
+            let classed_in_register = match &state.asset_register {
+                Some(register) => register
+                    .assets
+                    .iter()
+                    .find(|asset| asset.asset_id == line.asset_id)
+                    .is_some_and(|asset| asset.asset_class.is_some()),
+                None => true,
+            };
+            if !classed_in_register {
+                continue;
+            }
             notes.insert(
                 line.asset_class.clone(),
                 aggountant_domain::statements::DepreciationNote {
@@ -2841,7 +2861,9 @@ fn changed_adjustment_message(year: i32, natural_key: &str, voucher_number: u64)
          {voucher_number} with different figures, and a sealed voucher cannot be changed. \
          Keep the sealed adjustment unchanged and add a new adjustment for the difference \
          (a new accrual or correction; for a depreciation, reverse it and book the right \
-         amount as corrections, and state the asset's book_value_end)"
+         amount as corrections, and state the asset's book_value_end; if the sealed \
+         depreciation came from a lower mistyped book_value_start, give that old asset \
+         book_value_end 0.00 and reverse it, and give the real asset under a new asset_id)"
     )
 }
 

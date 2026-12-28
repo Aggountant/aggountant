@@ -336,8 +336,11 @@ Run it:
 pub(crate) const CLOSE_YEAR_START: &str = r#"INPUT (JSON on stdin)
   Unknown fields are refused.
   year         required. The calendar year the fiscal year ends in.
-  assets       optional list of fixed assets that the previous sealed year does
-               not carry; the Domain computes every depreciation amount.
+  assets       optional list of depreciable fixed assets that the previous
+               sealed year does not carry; the Domain computes every
+               depreciation amount. Land, advances and investments on
+               `1060`, `1100`, `1190` and `12xx` are outside the register and
+               are not given here.
                Each requires asset_id, acquisition_cost (straight-line base) and
                book_value_start (reducing-balance base; equals the cost in the
                first year), both {"amount":"...","currency":"EUR"}; plus
@@ -405,7 +408,8 @@ THE ASSET REGISTER
   are not compared; they give the warning
   `CLOSE_YEAR_ASSET_OUTSIDE_REGISTER` naming each account and balance. A
   carried asset without a class for which nothing was booked this year gives
-  `CLOSE_YEAR_ASSET_NOT_DEPRECIATED`.
+  `CLOSE_YEAR_ASSET_NOT_DEPRECIATED` (except a fully written-off asset at
+  0.00).
 
 DEPRECIATION YOU BOOK YOURSELF
   The classes depreciate at the maximum rate. For an asset on another plan,
@@ -439,7 +443,10 @@ DEPRECIATION YOU BOOK YOURSELF
   depreciation that rounded up under the older half-up rule is reused when
   you give the same asset with its class; to correct it, give it with its
   class and book_value_end plus the reversal and right amount as corrections
-  as above.
+  as above. If an older build sealed depreciation from a lower mistyped
+  opening value that cannot reach the true closing value, give that old
+  asset unchanged with book_value_end 0.00, reverse its voucher, and give
+  the real asset under a new asset_id with the right figures.
 
 BLOCKERS AND WARNINGS
   The fiscal year must have ended: closing on its last day or earlier is

@@ -3955,6 +3955,14 @@ fn a_wrong_depreciation_sealed_by_a_rejected_run_is_reversed_and_the_year_closes
     );
     let sealed = ledger.asset_register(2026).unwrap().unwrap();
     assert_eq!(sealed.assets[0].book_value_end, money("9000.00"));
+    let archive: serde_json::Value = serde_json::from_slice(
+        &fs::read(home.path().join("archive/2026/tilinpaatos.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        archive["liitetiedot"]["depreciation_notes"],
+        serde_json::json!([])
+    );
     assert!(ledger.verify().unwrap().ok);
 }
 
@@ -4302,6 +4310,14 @@ fn an_already_sealed_old_rounding_adjustment_has_a_way_through() {
         ledger.asset_register(2026).unwrap().unwrap().assets[0].book_value_end,
         money("2109.38")
     );
+    let archive: serde_json::Value = serde_json::from_slice(
+        &fs::read(home.path().join("archive/2026/tilinpaatos.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        archive["liitetiedot"]["depreciation_notes"],
+        serde_json::json!([])
+    );
     assert!(ledger.verify().unwrap().ok);
 }
 
@@ -4373,5 +4389,133 @@ fn a_computed_depreciation_without_accounts_is_refused_with_its_code_and_remedy(
     assert_eq!(
         approve_all(&engine, &started.run.run_id).status,
         RunStatus::Completed
+    );
+}
+
+#[test]
+fn a_mistyped_opening_value_sealed_by_a_legacy_run_has_a_way_through() {
+    let home = init_home();
+    let ledger = Ledger::open(home.path()).unwrap();
+    seal_voucher(&ledger, "2026-01-10", "1150", "1910", "10000.00", "machine");
+    seal_quarters(&ledger, 2026);
+    let draft = VoucherDraft::new(
+        Date::parse("2026-12-31").unwrap(),
+        Date::parse("2027-01-01").unwrap(),
+        "Poisto kone-old (koneet-ja-kalusto)".into(),
+        vec![
+            posting("6000", "2000.00", Side::Debit),
+            posting("1160", "2000.00", Side::Credit),
+        ],
+        None,
+    )
+    .unwrap();
+    seal_attributed_draft(
+        &ledger,
+        &draft,
+        "closeyear:2026:dep:kone-old",
+        2026,
+        "old-run",
+    );
+    let engine = open_engine(home.path());
+    let mut input = no_assets_input(2026);
+    input.assets = vec![
+        AssetInput {
+            asset_id: "kone-old".into(),
+            asset_class: Some("koneet-ja-kalusto".into()),
+            expense_account: Some(acct("6000")),
+            accumulated_account: Some(acct("1160")),
+            acquisition_cost: money("10000.00"),
+            book_value_start: money("8000.00"),
+            book_value_end: Some(money("0.00")),
+        },
+        AssetInput {
+            asset_id: "kone-1".into(),
+            asset_class: None,
+            expense_account: None,
+            accumulated_account: None,
+            acquisition_cost: money("10000.00"),
+            book_value_start: money("10000.00"),
+            book_value_end: Some(money("9000.00")),
+        },
+    ];
+    input.corrections = vec![
+        correction("peru-poisto", "1160", "6000", "2000.00"),
+        correction("poisto-2026", "6000", "1160", "1000.00"),
+    ];
+    let preview = engine
+        .preview_close_year(&input, &PolicySet::default())
+        .unwrap();
+    assert!(preview.would_start, "{:?}", preview.blockers);
+    assert_eq!(preview.depreciation.len(), 1);
+    assert_eq!(preview.depreciation[0].amount, money("2000.00"));
+    let total: rust_decimal::Decimal = preview
+        .asset_register
+        .assets
+        .iter()
+        .map(|a| a.book_value_end.amount())
+        .sum();
+    assert_eq!(total, "9000.00".parse().unwrap());
+    let started = start_as_previewed(&engine, &input);
+    assert_eq!(
+        seal_corrections_and_approve_all(&engine, &started.run.run_id, &input).status,
+        RunStatus::Completed
+    );
+    assert_eq!(
+        year_balance(&ledger, 2026, "1160"),
+        "-1000.00".parse().unwrap()
+    );
+    let archive: serde_json::Value = serde_json::from_slice(
+        &fs::read(home.path().join("archive/2026/tilinpaatos.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        archive["liitetiedot"]["depreciation_notes"],
+        serde_json::json!([])
+    );
+    assert!(ledger.verify().unwrap().ok);
+}
+
+#[test]
+fn a_fully_depreciated_carried_asset_gives_no_depreciation_warning() {
+    let home = init_home();
+    let ledger = Ledger::open(home.path()).unwrap();
+    home_with_a_machine(&ledger, "2026-01-02");
+    seal_quarters(&ledger, 2026);
+    let engine = open_engine(home.path());
+    let mut input = no_assets_input(2026);
+    input.assets = vec![hand_kept("10000.00", "0.00")];
+    input.corrections = vec![correction("poisto-2026", "6000", "1160", "10000.00")];
+    let started = start_as_previewed(&engine, &input);
+    assert_eq!(
+        seal_corrections_and_approve_all(&engine, &started.run.run_id, &input).status,
+        RunStatus::Completed
+    );
+    seal_quarters(&ledger, 2027);
+    let preview = engine
+        .preview_close_year(&no_assets_input(2027), &PolicySet::default())
+        .unwrap();
+    assert!(preview.would_start, "{:?}", preview.blockers);
+    assert_eq!(
+        preview.asset_register.assets[0].book_value_start,
+        money("0.00")
+    );
+    assert!(
+        !preview
+            .warnings
+            .iter()
+            .any(|w| w.code == WARNING_ASSET_NOT_DEPRECIATED),
+        "{:?}",
+        preview.warnings
+    );
+    let started = engine
+        .start_close_year(&no_assets_input(2027), &PolicySet::default())
+        .unwrap();
+    assert!(
+        !started
+            .warnings
+            .iter()
+            .any(|w| w.code == WARNING_ASSET_NOT_DEPRECIATED),
+        "{:?}",
+        started.warnings
     );
 }

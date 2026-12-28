@@ -53,8 +53,10 @@ tilitoimiston tai kirjanpitäjän kanssa tai itse.
    hyödykkeen muulla suunnitelmalla tai tilikausi ei ole 12 kuukautta
    (lyhyempi tai pidempi), anna poisto oikaisuna ja anna hyödyke luokan
    sijasta vuoden lopun menojäännöksen kanssa. Jokainen kirjanpidossa oleva
-   hyödyke annetaan kummassakin tapauksessa, koska ajo vertaa hyödykkeitä
-   kirjanpitoon. Jos hyödykettä ei poisteta lainkaan, sen ei tarvitse nimetä
+   poistokelpoinen hyödyke annetaan kummassakin tapauksessa, koska ajo vertaa
+   hyödykkeitä kirjanpitoon; maa-alueet, ennakkomaksut ja sijoitukset
+   (`1060`, `1100`, `1190`, `12xx`) ovat rekisterin ulkopuolella, eikä niitä
+   anneta `assets`-luettelossa. Jos hyödykettä ei poisteta lainkaan, sen ei tarvitse nimetä
    kulu- ja kertyneiden poistojen tiliä; muuten ne annetaan. Siirtyneelle
    luokattomalle hyödykkeelle, jolle ei kirjata poistoa, ajo antaa varoituksen
    `CLOSE_YEAR_ASSET_NOT_DEPRECIATED`. Tarkemmin sivulla
@@ -81,8 +83,8 @@ tilitoimiston tai kirjanpitäjän kanssa tai itse.
    (`CLOSE_YEAR_ASSET_NOT_DEPRECIATED`) tai jos poistorekisterin piiriin
    kuulumattomilla hyödyketileillä (maa-alueet ja ennakkomaksut, sijoitukset)
    on saldoja (`CLOSE_YEAR_ASSET_OUTSIDE_REGISTER`). Hyödykerekisterin pitää täsmätä
-   poistokelpoisten hyödykkeiden tilien saldoihin (maa-alueet ja
-   ennakkomaksut eivät kuulu siihen); jos myyty tai romutettu hyödyke puuttuu
+   poistokelpoisten hyödykkeiden tilien saldoihin (maa-alueet,
+   ennakkomaksut ja sijoitukset eivät kuulu siihen); jos myyty tai romutettu hyödyke puuttuu
    `removed_assets`-luettelosta, ajo kieltäytyy ja kertoo tilin, kirjanpidon
    saldon, rekisterin arvon ja erotuksen.
 
@@ -96,7 +98,8 @@ tilitoimiston tai kirjanpitäjän kanssa tai itse.
 
    1. oikaisukirjaukset: lasketut poistot, jaksotukset ja oikaisut
    2. tase-erittelyt
-   3. liitetiedot: poistomenetelmät ja -prosentit
+   3. liitetiedot: laskettujen poistojen menetelmät ja -prosentit; oikaisuna
+      annetut tai perutut poistot eivät näy niissä
    4. tilinpäätöslaskelmat: tuloslaskelma ja tase
 
    Tilinpäätösajo käyttää pienyritysasetuksen (1753/2015, Finlex) liitteiden
@@ -182,11 +185,12 @@ Tarkemmin: [Mitä on valmista ja mitä ei](../reference/status.md#tilinpäätös
 - Jos tilikausi ei ole vielä päättynyt, ajo evätään esteellä
   `year-not-ended`, joka nimeää ensimmäisen mahdollisen päivän.
 - `CLOSE_YEAR_BLOCKED` ja este `asset-register-mismatch`: hyödykerekisteri
-  ei vastaa poistokelpoisten hyödykkeiden tilien saldoja (maa-alueet ja
-  ennakkomaksut eivät kuulu rekisteriin). Viesti antaa tilit, kirjanpidon
-  saldon, rekisterin arvon ja erotuksen. Tarkista, että jokainen kirjanpidon
-  hyödyke on rekisterissä, jokainen rekisterin hyödyke kirjanpidossa ja että
-  myynnit ja romutukset on kirjattu ja nimitetty `removed_assets`-luettelossa.
+  ei vastaa poistokelpoisten hyödykkeiden tilien saldoja (maa-alueet,
+  ennakkomaksut ja sijoitukset `12xx` eivät kuulu rekisteriin). Viesti antaa
+  tilit, kirjanpidon saldon, rekisterin arvon ja erotuksen. Tarkista, että
+  jokainen kirjanpidon poistokelpoinen hyödyke on rekisterissä, jokainen
+  rekisterin hyödyke kirjanpidossa ja että myynnit ja romutukset on kirjattu
+  ja nimitetty `removed_assets`-luettelossa.
   Hyödyke, jonka poiston kirjaat itse oikaisuna, annetaan ilman luokkaa ja
   vuoden lopun menojäännöksen kanssa (`book_value_end`); jos se jätetään
   pois, ajo kieltäytyy tällä esteellä. Yritys, jolla on hyödykkeiden saldoja
@@ -212,7 +216,12 @@ Tarkemmin: [Mitä on valmista ja mitä ei](../reference/status.md#tilinpäätös
   jaksotusten ja oikaisujen alkuperäistä kirjauspäivää, joten niitä ei
   kirjata uudelleen. Jos muutat jo sinetöidyn kirjauksen summaa tai muita
   tietoja, ajo evätään koodilla `CLOSE_YEAR_ADJUSTMENT_CHANGED`, viesti nimeää
-  tositteen, ja erotus annetaan uutena poistona, jaksotuksena tai oikaisuna.
+  tositteen, ja erotus annetaan uutena jaksotuksena tai oikaisuna. Jos kyse
+  oli poistosta, peru sinetöity poisto ja kirjaa oikea määrä oikaisuina sekä
+  anna hyödykkeen `book_value_end`. Jos sinetöity poisto laskettiin
+  virheellisestä, liian pienestä avaavasta menojäännöksestä, anna vanha
+  hyödyke ennallaan `book_value_end`-arvolla 0.00 ja peru sen tosite, ja anna
+  oikea hyödyke uudella `asset_id`-tunnisteella oikein luvuin.
 - Jos sisältö on muuttunut vaiheen avautumisen jälkeen, agentti ei voi
   näyttää sitä etkä voi hyväksyä sitä. Hylkää vaihe ja aloita ajo alusta.
 - Jos annat edelliseltä vuodelta siirtyneelle hyödykkeelle eri luvun kuin
@@ -235,7 +244,10 @@ Tarkemmin: [Mitä on valmista ja mitä ei](../reference/status.md#tilinpäätös
   virheellinen, ota se silti mukaan ja peru se oikaisulla uudessa ajossa.
   Jos se oli poisto, anna sama hyödyke samoin luvuin, peruutus ja oikea
   poisto oikaisuina sekä hyödykkeen vuoden lopun menojäännös
-  (`book_value_end`) sellaisena kuin oikaisut sen jättävät.
+  (`book_value_end`) sellaisena kuin oikaisut sen jättävät. Jos sinetöity
+  poisto laskettiin virheellisestä, liian pienestä avaavasta menojäännöksestä,
+  anna vanha hyödyke ennallaan `book_value_end`-arvolla 0.00 ja peru sen
+  tosite, ja anna oikea hyödyke uudella `asset_id`-tunnisteella oikein luvuin.
   Kun yksi ajo on sinetöinyt vuoden, muut saman vuoden avoimet ajot voi vain
   hylätä.
 

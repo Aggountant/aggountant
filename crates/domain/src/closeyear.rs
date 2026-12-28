@@ -278,7 +278,9 @@ fn check_book_value_end(asset: &AssetInput) -> Result<(), DomainError> {
     if end.amount() > asset.book_value_start.amount() {
         return invalid(format!(
             "is above book_value_start {}; an addition to an asset is given as a new \
-             asset",
+             asset, and if an already sealed depreciation came from a lower mistyped \
+             opening value, give that old asset book_value_end 0.00 and reverse it, and \
+             give the real asset under a new asset_id",
             asset.book_value_start.amount_str()
         ));
     }
