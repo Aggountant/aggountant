@@ -2,12 +2,14 @@
 created: 2026-12-28
 updated: 2026-12-28
 type: improvement
-status: in-progress
+status: done
 priority: high
 lane: voucher-model
 lane_seq: 20
 collision: [crates/ledger]
 preparation: ready
+closed: 2026-12-28
+closed_by: agent
 ---
 
 # Migrate the books only on request, with a verified backup
@@ -28,8 +30,14 @@ No new store version is introduced here. The framework is tested with synthetic 
 
 ## Acceptance criteria
 
-- [ ] A read command leaves an old home byte for byte unchanged.
-- [ ] A crash at each stage (backup, during the step, before commit) leaves a home that opens with the old version or can be migrated again.
-- [ ] A backup taken while the WAL has uncheckpointed content restores to the same books, and the restore is tested.
-- [ ] Unfinished runs and unresolved submissions are named in the dry run.
-- [ ] The guide (fi, en) covers upgrading and restoring.
+- [x] A read command leaves an old home byte for byte unchanged.
+- [x] A crash at each stage (backup, during the step, before commit) leaves a home that opens with the old version or can be migrated again.
+- [x] A backup taken while the WAL has uncheckpointed content restores to the same books, and the restore is tested.
+- [x] Unfinished runs and unresolved submissions are named in the dry run.
+- [x] The guide (fi, en) covers upgrading and restoring.
+
+## Resolution
+
+### 2026-12-28T10:33:08Z · @agent
+
+Implemented explicit fiscal store migration: home migrate --dry-run/--apply with a verified whole-home backup (SQLite backup API including WAL), one transactional migration with foreign keys off and chain verification before version stamp, shared non-mutating opening-path refusal, dry-run reporting of unfinished runs and unresolved outbox/journal submissions, doctor reuse, tests, bilingual guide and changelog. Review findings F1-F3 fixed; final ci-local gate green; review receipt 2026-12-28-llm-review-explicit-store-migration verified.
