@@ -1,0 +1,211 @@
+{
+  "schema_version": 1,
+  "source_review": "issues/year-end-review-findings/review.md",
+  "head_sha": "1b030c9",
+  "generated_at": "2026-12-28T14:45:00Z",
+  "findings": [
+    {
+      "id": "F1",
+      "cluster_key": "sha1:93382476702a27fc46f806370d5dd46ca5476df0",
+      "title": "Previously sealed straight-line depreciation could not replay after the remainder fix",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/year-end-review-findings/review.md",
+          "line": null,
+          "section": "F1",
+          "model": "gpt-6-astra"
+        }
+      ],
+      "target_file": "crates/process/src/close_year.rs",
+      "target_symbol": "reconcile_existing_depreciation",
+      "claim": "Previously sealed straight-line depreciation could not replay after the remainder fix",
+      "suggested_fix": "Fixed in cf6fe06.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "OCCASIONAL",
+      "readability": "IMPROVES",
+      "architecture": "MINOR",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "manual",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "Confirmed locally and covered by the regression tests added in cf6fe06."
+    },
+    {
+      "id": "F2",
+      "cluster_key": "sha1:faaf41dfe81d44fd933c65a84fe49935555a9b4d",
+      "title": "Stated closing value disabled legacy penny-depreciation restoration",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/year-end-review-findings/review.md",
+          "line": null,
+          "section": "F2",
+          "model": "gpt-6-astra"
+        }
+      ],
+      "target_file": "crates/process/src/close_year.rs",
+      "target_symbol": "reconcile_existing_depreciation",
+      "claim": "Stated closing value disabled legacy penny-depreciation restoration",
+      "suggested_fix": "Fixed in cf6fe06.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "OCCASIONAL",
+      "readability": "NEUTRAL",
+      "architecture": "MINOR",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "manual",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "Confirmed locally and covered by the regression tests added in cf6fe06."
+    },
+    {
+      "id": "F3",
+      "cluster_key": "sha1:7b5d2ff47b81e2dc620fcb13d24316fe2b487b58",
+      "title": "Reversed computed depreciation still appeared in sealed notes",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/year-end-review-findings/review.md",
+          "line": null,
+          "section": "F3",
+          "model": "claude-opus-5-6"
+        }
+      ],
+      "target_file": "crates/process/src/close_year.rs",
+      "target_symbol": "build_liitetiedot",
+      "claim": "Reversed computed depreciation still appeared in sealed notes",
+      "suggested_fix": "Fixed in 1b030c9.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "OCCASIONAL",
+      "readability": "IMPROVES",
+      "architecture": "MINOR",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "manual",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "Confirmed locally and covered by the regression tests added in 1b030c9."
+    },
+    {
+      "id": "F4",
+      "cluster_key": "sha1:30f59b038a95aec763392e5205af5a3d65ab724e",
+      "title": "Guide told users to register land, which the close refused",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/year-end-review-findings/review.md",
+          "line": null,
+          "section": "F4",
+          "model": "claude-opus-5-6"
+        }
+      ],
+      "target_file": "docs/user/en/tasks/year-end.md",
+      "target_symbol": "year-end step 4",
+      "claim": "Guide told users to register land, which the close refused",
+      "suggested_fix": "Fixed in 1b030c9.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "REGULAR",
+      "readability": "IMPROVES",
+      "architecture": "MINOR",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "manual",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "Confirmed locally and covered by the regression tests added in 1b030c9."
+    },
+    {
+      "id": "F5",
+      "cluster_key": "sha1:758b222f27d5cf84d722ef1befbc38727d6c8c5b",
+      "title": "CLOSE_YEAR_ADJUSTMENT_CHANGED docs recommended a failing remedy",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/year-end-review-findings/review.md",
+          "line": null,
+          "section": "F5",
+          "model": "claude-opus-5-6"
+        }
+      ],
+      "target_file": "docs/user/en/reference/error-codes.md",
+      "target_symbol": "CLOSE_YEAR_ADJUSTMENT_CHANGED",
+      "claim": "CLOSE_YEAR_ADJUSTMENT_CHANGED docs recommended a failing remedy",
+      "suggested_fix": "Fixed in 1b030c9.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "OCCASIONAL",
+      "readability": "IMPROVES",
+      "architecture": "MINOR",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "manual",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "Confirmed locally and covered by the regression tests added in 1b030c9."
+    },
+    {
+      "id": "F6",
+      "cluster_key": "sha1:b274d96b3deca0b9c9c6c00ef550cf9590ca3e16",
+      "title": "Reversal remedy failed for a legacy mistyped opening value",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/year-end-review-findings/review.md",
+          "line": null,
+          "section": "F6",
+          "model": "claude-opus-5-6"
+        }
+      ],
+      "target_file": "crates/domain/src/closeyear.rs",
+      "target_symbol": "check_book_value_end",
+      "claim": "Reversal remedy failed for a legacy mistyped opening value",
+      "suggested_fix": "Fixed in 1b030c9.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "OCCASIONAL",
+      "readability": "IMPROVES",
+      "architecture": "MINOR",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "manual",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "Confirmed locally and covered by the regression tests added in 1b030c9."
+    },
+    {
+      "id": "F7",
+      "cluster_key": "sha1:4e7c55c2a6fa9787f078542f73e2df622f6011ca",
+      "title": "Fully written-off carried asset warned every later year",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/year-end-review-findings/review.md",
+          "line": null,
+          "section": "F7",
+          "model": "claude-opus-5-6"
+        }
+      ],
+      "target_file": "crates/process/src/close_year.rs",
+      "target_symbol": "close_year_warnings_for",
+      "claim": "Fully written-off carried asset warned every later year",
+      "suggested_fix": "Fixed in 1b030c9.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "REGULAR",
+      "readability": "NEUTRAL",
+      "architecture": "MINOR",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "manual",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "Confirmed locally and covered by the regression tests added in 1b030c9."
+    }
+  ]
+}
