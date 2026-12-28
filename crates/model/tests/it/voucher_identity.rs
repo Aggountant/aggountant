@@ -194,7 +194,7 @@ fn prefix_lookup_needs_eight_digits_and_refuses_ambiguity() {
     let second = VoucherId::parse("v-abcdef12b00000000000000000000002").unwrap();
     let other = VoucherId::parse("v-12345678000000000000000000000000").unwrap();
     let legacy = VoucherId::legacy(1).unwrap();
-    let history = vec![first.clone(), second.clone(), other.clone(), legacy.clone()];
+    let history = [first.clone(), second.clone(), other.clone(), legacy.clone()];
 
     let ambiguous = VoucherIdPrefix::parse("v-abcdef12").unwrap();
     let err = ambiguous.resolve(history.iter()).unwrap_err();
@@ -215,7 +215,7 @@ fn prefix_lookup_needs_eight_digits_and_refuses_ambiguity() {
     let full = VoucherIdPrefix::parse(second.as_str()).unwrap();
     assert_eq!(full.resolve(history.iter()).unwrap(), second);
 
-    let repeated = vec![first.clone(), first.clone(), legacy.clone()];
+    let repeated = [first.clone(), first.clone(), legacy.clone()];
     assert_eq!(
         VoucherIdPrefix::parse("v-abcdef12a")
             .unwrap()
@@ -224,7 +224,7 @@ fn prefix_lookup_needs_eight_digits_and_refuses_ambiguity() {
         first,
         "the same ID repeated in history is not an ambiguous match"
     );
-    let repeated_with_distinct = vec![first.clone(), first.clone(), second.clone()];
+    let repeated_with_distinct = [first.clone(), first.clone(), second.clone()];
     assert_eq!(
         ambiguous
             .resolve(repeated_with_distinct.iter())
