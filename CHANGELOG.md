@@ -110,7 +110,10 @@ While the version is 0.x, a minor version bump may contain breaking changes.
   the chart for that posting date; a bare `chart list` still works on a
   single-edition home and otherwise asks for `--at`. `home upgrade` reads both
   formats without rewriting the selector and reports the base version and
-  schedule separately. No command creates a selection yet.
+  schedule separately; its previous `active_chart_version` field is replaced by
+  `base_chart_version` and `chart_schedule`. `import camt seal --dry-run`
+  reports each voucher's `chart_version` instead of one top-level field. No
+  command creates a selection yet.
 
 - **The year-end dry run shows the financial statements before anything is
   sealed.** `close-year start --dry-run` now includes `statements`: the income

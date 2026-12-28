@@ -41,9 +41,9 @@ pub(crate) const VOUCHER_DRAFT: &str = concat!(
   non-empty description, and postings (at least two balanced entries).
   Each posting requires account, amount, and side. amount is exactly
   {"amount":"decimal string","currency":"EUR"}; side is "debit" or "credit".
-  Account IDs must come from the active chart; after initializing the example
-  home, inspect them with:
-    aggountant --home ./accounting --json chart list
+  Account IDs must come from the chart selected by posting_date; after
+  initializing the example home, inspect them with:
+    aggountant --home ./accounting --json chart list --at 2026-01-15
   Optional draft fields: attachment_ref (singular sha256 returned for an existing
   file by `aggountant --home ./accounting --json artifact attach --file ./receipt.pdf`),
   buyer_vat_id, corrects_vat_period.
@@ -64,7 +64,8 @@ Example JSON (input-shape demonstration only, not VAT or classification advice):
 ```json
 {"document_date":"2026-01-15","posting_date":"2026-01-15","description":"Fictional service transaction","postings":[{"account":"7690","amount":{"amount":"125.00","currency":"EUR"},"side":"debit"},{"account":"1910","amount":{"amount":"125.00","currency":"EUR"},"side":"credit"}]}
 ```
-Run the printed example after selecting account IDs from the active chart:
+Run the printed example after selecting account IDs from the chart selected by
+posting_date:
   aggountant --home ./accounting --json voucher draft < draft.json"#
 );
 
@@ -79,8 +80,8 @@ pub(crate) const VOUCHER_VALIDATE: &str = r#"INPUT (JSON on stdin), one of two s
      would refuse it.
   2. A bare draft, the object under "draft" above (see `voucher draft --help`).
      Checked against the chart and artifacts only, not period state.
-  Both shapes check that every posting account exists in the active chart, VAT
-  rate-class mistags, and that a referenced attachment is stored. Warnings do
+  Both shapes check that every posting account exists in the chart selected by
+  posting_date, VAT rate-class mistags, and that a referenced attachment is stored. Warnings do
   not stop a seal; each carries a code and a message.
 
 Example JSON (input-shape demonstration only, not VAT or classification advice):
@@ -99,9 +100,9 @@ pub(crate) const VOUCHER_SEAL: &str = concat!(
   Draft fields: document_date and posting_date (ISO YYYY-MM-DD), non-empty
   description, and at least two balanced postings. Each posting requires account,
   amount {"amount":"decimal string","currency":"EUR"}, and side "debit" or
-  "credit". Account IDs must come from the active chart; after initializing the
-  example home, inspect them with:
-    aggountant --home ./accounting --json chart list
+  "credit". Account IDs must come from the chart selected by posting_date; after
+  initializing the example home, inspect them with:
+    aggountant --home ./accounting --json chart list --at 2026-01-15
   Optional draft fields: attachment_ref (singular sha256 returned for an existing
   file by `aggountant --home ./accounting --json artifact attach --file ./receipt.pdf`),
   buyer_vat_id, corrects_vat_period.
@@ -123,7 +124,7 @@ Example JSON (input-shape demonstration only, not VAT or classification advice):
 {"draft":{"document_date":"2026-01-15","posting_date":"2026-01-15","description":"Fictional service transaction","postings":[{"account":"7690","amount":{"amount":"125.00","currency":"EUR"},"side":"debit"},{"account":"1910","amount":{"amount":"125.00","currency":"EUR"},"side":"credit"}]},"natural_key":"fictional-service-2026-01-15","actor":"example-agent"}
 ```
 Run the printed example after `aggountant --home ./accounting --json init` and
-after selecting account IDs from the active chart. Dry-run the same file with
+after selecting account IDs from the chart selected by posting_date. Dry-run the same file with
 `voucher validate` first; it accepts this envelope unchanged:
   aggountant --home ./accounting --json voucher validate < seal.json
   aggountant --home ./accounting --json voucher seal < seal.json"#
@@ -173,7 +174,7 @@ pub(crate) const CAPTURE_RECEIPT_RECORD: &str = r#"INPUT (JSON on stdin)
                     VAT return as it would as a receipt of its own.
   proposal        required object:
     posting_date    required, YYYY-MM-DD.
-    net_account     required without lines. The expense account (`chart list`).
+    net_account     required without lines. The expense account (`chart list --at <posting_date>`).
     contra_account  required. How the purchase was paid: a payable when the
                     company account or card paid it (the bank line later clears
                     it), a short-term liability when the owner paid, cash when

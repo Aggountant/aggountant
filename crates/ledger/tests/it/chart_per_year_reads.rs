@@ -609,6 +609,7 @@ fn calendar_redefinition_that_moves_a_selection_boundary_is_refused_before_commi
     Ledger::init(home.path()).unwrap();
     write_schedule(home.path(), &[(2027, "2027-01-01", B_VERSION)]);
     let ledger = Ledger::open(home.path()).unwrap();
+    let before = ledger.rejection_count().unwrap();
     let err = ledger
         .define_fiscal_year(
             Date::parse("2026-07-01").unwrap(),
@@ -616,8 +617,9 @@ fn calendar_redefinition_that_moves_a_selection_boundary_is_refused_before_commi
             "test",
         )
         .unwrap_err();
-    assert_eq!(err.error_code(), "MASTERDATA_CORRUPT");
+    assert_eq!(err.error_code(), "FISCAL_YEAR_CONFLICT");
     assert!(err.to_string().contains("2027"), "{err}");
+    assert_eq!(ledger.rejection_count().unwrap(), before + 1);
     assert!(ledger.fiscal_calendar().unwrap().defined().is_empty());
     Ledger::open(home.path()).unwrap();
 }
@@ -856,4 +858,48 @@ fn a_selected_successor_is_proved_against_the_homes_own_role_overrides() {
     write_schedule(home.path(), &[(2027, "2027-01-01", B_VERSION)]);
     let ledger = Ledger::open(home.path()).unwrap();
     assert_eq!(ledger.chart_for_year(2027).unwrap().0, B_VERSION);
+}
+
+
+#[test]
+fn legacy_single_version_keeps_reads_available_while_a_v2_schedule_checks_pins() {
+    // A legacy single-version home keeps opening and verifying even when an old
+    // voucher pins another installed snapshot; conversion is where unexplained
+    // pins are refused.
+    let home = tempfile::tempdir().unwrap();
+    Ledger::init(home.path()).unwrap();
+    {
+        let ledger = Ledger::open(home.path()).unwrap();
+        seal(&ledger, "2026-03-01", "1910", "3000", "100.00", "old-a");
+    }
+    write_schedule(home.path(), &[(2027, "2027-01-01", B_VERSION)]);
+    {
+        let ledger = Ledger::open(home.path()).unwrap();
+        let b = seal(&ledger, "2027-01-05", "1910", "3000", "200.00", "old-b");
+        assert_eq!(ledger.voucher(b).unwrap().body.chart_version(), B_VERSION);
+    }
+    fs::write(reference(home.path()).join("chart_version"), format!("{A_VERSION}\n")).unwrap();
+    let ledger = Ledger::open(home.path()).unwrap();
+    assert!(ledger.verify().unwrap().ok);
+    assert_eq!(ledger.voucher(2).unwrap().body.chart_version(), B_VERSION);
+    assert_eq!(ledger.year_vouchers(2027).unwrap().len(), 1);
+
+    // A v2 schedule does check that every pin is the posting year's selection or
+    // a proven predecessor, naming the voucher and version.
+    let home = tempfile::tempdir().unwrap();
+    Ledger::init(home.path()).unwrap();
+    write_schedule(home.path(), &[(2027, "2027-01-01", B_VERSION)]);
+    {
+        let ledger = Ledger::open(home.path()).unwrap();
+        let b = seal(&ledger, "2027-01-05", "1910", "3000", "200.00", "late-b");
+        assert_eq!(ledger.voucher(b).unwrap().body.chart_version(), B_VERSION);
+    }
+    write_schedule(home.path(), &[(2028, "2028-01-01", B_VERSION)]);
+    let err = Ledger::open(home.path()).map(|_| ()).unwrap_err();
+    assert_eq!(err.error_code(), "MASTERDATA_CORRUPT");
+    let message = err.to_string();
+    assert!(
+        message.contains("voucher 1") && message.contains(B_VERSION),
+        "{message}"
+    );
 }

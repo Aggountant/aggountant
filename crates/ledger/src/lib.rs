@@ -652,7 +652,9 @@ impl Ledger {
         };
         let snapshot = ledger.fiscal.verification_snapshot()?;
         ledger.validate_selection_against_calendar(&snapshot.calendar)?;
-        ledger.validate_sealed_pins(&snapshot)?;
+        if ledger.masterdata.is_selection_document() {
+            ledger.validate_sealed_pins(&snapshot)?;
+        }
         Ok(ledger)
     }
 
@@ -1954,7 +1956,21 @@ impl Ledger {
         let current = self.fiscal_calendar()?;
         if !current.defined().contains(&year) {
             let proposed = current.with_definition(year)?;
-            self.validate_selection_against_calendar(&proposed)?;
+            if let Err(error) = self.validate_selection_against_calendar(&proposed) {
+                let message = match error {
+                    LedgerError::MasterDataCorrupt(message) => message,
+                    other => other.to_string(),
+                };
+                let err = LedgerError::FiscalYearConflict(message);
+                let record = RejectionRecord {
+                    reason_code: err.error_code().to_string(),
+                    request_hash: String::new(),
+                    actor: actor.to_string(),
+                    target: format!("fiscal:year-definition:{}", year.start()),
+                    note: err.to_string(),
+                };
+                return Err(self.record_refusal(err, &record));
+            }
         }
         let (calendar, replayed) =
             match self
@@ -3044,7 +3060,9 @@ impl Ledger {
         let attribution_count = verify_attributions(&snapshot)?;
 
         self.validate_selection_against_calendar(&snapshot.calendar)?;
-        self.validate_sealed_pins(&snapshot)?;
+        if self.masterdata.is_selection_document() {
+            self.validate_sealed_pins(&snapshot)?;
+        }
 
         let mut software_version_spans: Vec<SoftwareVersionSpan> = Vec::new();
         for voucher in &snapshot.vouchers {

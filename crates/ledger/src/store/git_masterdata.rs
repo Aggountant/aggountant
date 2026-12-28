@@ -299,6 +299,9 @@ impl ChartRoleSidecar {
 #[derive(Debug)]
 pub(crate) struct GitMasterDataRefStore {
     base_chart_version: String,
+    /// Whether `chart_version` was a v2 selection document rather than the
+    /// legacy single full version. Legacy reads stay available for old pins.
+    selection_document: bool,
     /// Selected later boundaries, sorted strictly later. Empty means the single
     /// bootstrap edition.
     schedule: Vec<ChartBoundary>,
@@ -480,7 +483,8 @@ impl GitMasterDataRefStore {
     fn open_unhinted(dir: &Path) -> Result<Self, LedgerError> {
         let reference = dir.join("reference");
         prove_registered_editions()?;
-        let (chart, base_version, schedule) = read_active_chart(&reference)?;
+        let (chart, base_version, schedule, selection_document) =
+            read_active_chart(&reference)?;
 
         let role_path = reference.join(VAT_ROLES_FILE);
         let role_raw = fs::read_to_string(&role_path).map_err(|e| {
@@ -532,6 +536,7 @@ impl GitMasterDataRefStore {
         )?;
 
         let mut store = Self::from_chart(chart, base_version, vat_roles, settlement_roles);
+        store.selection_document = selection_document;
         store.schedule = schedule;
         store.snapshots = snapshots;
         store.chart_role_sidecars = sidecars;
@@ -556,7 +561,8 @@ impl GitMasterDataRefStore {
     pub(crate) fn upgrade(dir: &Path, apply: bool) -> Result<MasterdataUpgrade, LedgerError> {
         let reference = dir.join("reference");
         prove_registered_editions()?;
-        let (active, active_version, schedule) = read_active_chart(&reference)?;
+        let (active, active_version, schedule, _selection_document) =
+            read_active_chart(&reference)?;
         let mut snapshots = read_snapshots(&reference)?;
         snapshots.insert(active_version.clone(), active.accounts);
 
@@ -875,6 +881,7 @@ impl GitMasterDataRefStore {
         let snapshots = BTreeMap::from([(base_chart_version.clone(), chart.accounts)]);
         GitMasterDataRefStore {
             base_chart_version,
+            selection_document: false,
             schedule: Vec::new(),
             snapshots,
             vat_roles,
@@ -893,6 +900,10 @@ impl GitMasterDataRefStore {
 
     pub(crate) fn chart_base_version(&self) -> String {
         self.base_chart_version.clone()
+    }
+
+    pub(crate) fn is_selection_document(&self) -> bool {
+        self.selection_document
     }
 
     pub(crate) fn chart_schedule(&self) -> &[ChartBoundary] {
@@ -960,7 +971,7 @@ fn with_upgrade_hint(dir: &Path, error: LedgerError) -> LedgerError {
 /// existence are checked by the caller so `upgrade` can plan missing material.
 fn read_active_chart(
     reference: &Path,
-) -> Result<(ChartFile, String, Vec<ChartBoundary>), LedgerError> {
+) -> Result<(ChartFile, String, Vec<ChartBoundary>, bool), LedgerError> {
     let chart_path = reference.join("chart-of-accounts.json");
     if !chart_path.exists() {
         return Err(LedgerError::MasterDataNotInitialized(format!(
@@ -984,7 +995,7 @@ fn read_active_chart(
         ))
     })?;
     let stored = stored_raw.trim();
-    let (base, changes) = if stored.starts_with('{') || stored.starts_with('[') {
+    let (base, changes, selection_document) = if stored.starts_with('{') || stored.starts_with('[') {
         let document: ChartScheduleFile = serde_json::from_str(stored).map_err(|e| {
             LedgerError::MasterDataCorrupt(format!(
                 "{} is not a valid chart selection document: {e}",
@@ -998,9 +1009,9 @@ fn read_active_chart(
                 document.schema_version
             )));
         }
-        (document.base, document.changes)
+        (document.base, document.changes, true)
     } else {
-        (stored.to_string(), Vec::new())
+        (stored.to_string(), Vec::new(), false)
     };
     if base != recomputed {
         return Err(LedgerError::MasterDataCorrupt(format!(
@@ -1010,7 +1021,7 @@ fn read_active_chart(
         )));
     }
     validate_chart_chain(&recomputed, &changes)?;
-    Ok((chart, recomputed, changes))
+    Ok((chart, recomputed, changes, selection_document))
 }
 
 fn is_full_chart_version(version: &str) -> bool {
