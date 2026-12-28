@@ -33,9 +33,10 @@ use serde::{Deserialize, Serialize};
 
 use aggountant_domain::{
     accrual_voucher, compute_depreciation, compute_statements, depreciation_policy_version,
-    depreciation_rate_table, depreciation_voucher, kpa_policy, kpa_policy_version, plan_asset_year,
-    tase_erittelyt, AccrualInput, AssetInput, AssetRegister, DepreciationLine, Liitetiedot,
-    PolicySet, StatementProvenance, Statements, TaseErittelyt,
+    depreciation_rate_table, depreciation_voucher, kpa_policy, kpa_policy_version,
+    legacy_depreciation_line, plan_asset_year, tase_erittelyt, AccrualInput, AssetInput,
+    AssetRegister, DepreciationLine, Liitetiedot, PolicySet, StatementProvenance, Statements,
+    TaseErittelyt,
 };
 use aggountant_ledger::{FiscalYearState, Ledger, PeriodState, VoucherView};
 use aggountant_model::{AccountId, AccountKind, Date, Money, PeriodId, VoucherDraft};
@@ -401,6 +402,49 @@ impl ProcessEngine {
                 );
             }
         }
+        // A legacy half-up amount can be 0.01 where truncation now yields 0.00;
+        // that line is absent from the fresh plan, so restore it from the register
+        // asset's facts when it matches the sealed voucher.
+        let mut restored = Vec::new();
+        for asset in &mut plan.register.assets {
+            if plan
+                .depreciation
+                .iter()
+                .any(|line| line.asset_id == asset.asset_id)
+            {
+                continue;
+            }
+            let key = depreciation_natural_key(year, &asset.asset_id);
+            let Some(view) = existing.get(&key) else {
+                continue;
+            };
+            let asset_input = AssetInput {
+                asset_id: asset.asset_id.clone(),
+                asset_class: asset.asset_class.clone(),
+                expense_account: asset.expense_account.clone(),
+                accumulated_account: asset.accumulated_account.clone(),
+                acquisition_cost: asset.acquisition_cost.clone(),
+                book_value_start: asset.book_value_start.clone(),
+            };
+            let Some(legacy) =
+                legacy_depreciation_line(fiscal_year, &asset_input, depreciation_rate_table())
+                    .map_err(map_domain)?
+            else {
+                continue;
+            };
+            let posting = view.body.posting_date();
+            let draft = depreciation_voucher(&legacy, doc_date, posting).map_err(map_domain)?;
+            if ledger.draft_request_hash(&draft)? != view.provenance.request_hash {
+                continue;
+            }
+            asset.depreciation = legacy.amount.clone();
+            asset.book_value_end = Money::new(
+                asset.book_value_start.amount() - legacy.amount.amount(),
+                legacy.amount.currency().clone(),
+            );
+            restored.push(legacy);
+        }
+        plan.depreciation.extend(restored);
         Ok(())
     }
 
