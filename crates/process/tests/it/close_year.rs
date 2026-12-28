@@ -4641,8 +4641,30 @@ fn second_year_comparison_equals_first_year_statements_row_by_row() {
     let comparison = serde_json::to_value(comparison).unwrap()["comparison"].clone();
     assert_eq!(comparison["kind"], "sealed");
     assert_eq!(comparison["fiscal_year"], 2026);
-    assert_eq!(comparison["income"], first["statements"]["income"]);
-    assert_eq!(comparison["balance"], first["statements"]["balance"]);
+    // Every row of the first year's statements keeps its exact figure and
+    // presentation in the comparison; any row only the second year shows has an
+    // explicit zero previous-year counterpart.
+    for statement in ["income", "balance"] {
+        let first_rows = first["statements"][statement].as_array().unwrap();
+        let comparison_rows = comparison[statement].as_array().unwrap();
+        for row in first_rows {
+            let row_id = row["row_id"].as_str().unwrap();
+            let matched = comparison_rows
+                .iter()
+                .find(|candidate| candidate["row_id"] == row_id)
+                .unwrap_or_else(|| panic!("{statement} row {row_id} missing from comparison"));
+            assert_eq!(matched, row, "{statement} row {row_id}");
+        }
+        let first_ids: std::collections::BTreeSet<&str> = first_rows
+            .iter()
+            .map(|row| row["row_id"].as_str().unwrap())
+            .collect();
+        for row in comparison_rows {
+            if !first_ids.contains(row["row_id"].as_str().unwrap()) {
+                assert_eq!(row["amount"], "0.00", "{statement} {}", row["row_id"]);
+            }
+        }
+    }
     assert_eq!(comparison["result"], first["statements"]["result"]);
     assert_eq!(
         comparison["assets_total"],
@@ -4666,6 +4688,217 @@ fn second_year_comparison_equals_first_year_statements_row_by_row() {
     )
     .unwrap();
     assert_eq!(second["statements"]["comparison"], comparison);
+}
+
+#[test]
+fn comparison_rows_have_explicit_zero_counterparts_in_both_directions_and_splits() {
+    let home = init_home();
+    let ledger = Ledger::open(home.path()).unwrap();
+    // 2026 carries a long-term other liability (2560 -> BS-LD10), repaid in 2027.
+    seal_voucher(
+        &ledger,
+        "2026-01-02",
+        "1150",
+        "1910",
+        "8000.00",
+        "asset-opening",
+    );
+    seal_voucher(&ledger, "2026-01-05", "1910", "2000", "5000.00", "cap");
+    seal_voucher(&ledger, "2026-03-31", "1910", "3000", "10000.00", "sale");
+    seal_voucher(&ledger, "2026-06-30", "7690", "1910", "2000.00", "exp");
+    seal_voucher(
+        &ledger,
+        "2026-07-01",
+        "1910",
+        "2560",
+        "700.00",
+        "other-long-loan-2026",
+    );
+    seal_quarters(&ledger, 2026);
+    let engine = open_engine(home.path());
+    let first = engine
+        .start_close_year(&base_input(2026), &PolicySet::default())
+        .unwrap();
+    assert_eq!(
+        approve_all(&engine, &first.run.run_id).status,
+        RunStatus::Completed
+    );
+    let first_archive: serde_json::Value = serde_json::from_slice(
+        &fs::read(home.path().join("archive/2026/tilinpaatos.json")).unwrap(),
+    )
+    .unwrap();
+
+    let ledger = Ledger::open(home.path()).unwrap();
+    // 2027 has wages (IS-6a current-only), repays the prior-only BS-LD10, and
+    // takes a long-term bank loan (BS-LD3 current-only).
+    seal_voucher(
+        &ledger,
+        "2027-02-01",
+        "2560",
+        "1910",
+        "700.00",
+        "repay-other-long-loan",
+    );
+    seal_voucher(&ledger, "2027-03-01", "5000", "1910", "400.00", "wage-2027");
+    seal_voucher(
+        &ledger,
+        "2027-04-01",
+        "1910",
+        "2500",
+        "1200.00",
+        "loan-2027",
+    );
+    seal_quarters(&ledger, 2027);
+    let preview = engine
+        .preview_close_year(&no_assets_input(2027), &PolicySet::default())
+        .unwrap();
+    assert!(preview.would_start, "{:?}", preview.blockers);
+    let statements = serde_json::to_value(preview.statements.as_ref().unwrap()).unwrap();
+    for statement in ["income", "balance"] {
+        let current: std::collections::BTreeSet<String> = statements[statement]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["row_id"].as_str().unwrap().to_string())
+            .collect();
+        let previous: std::collections::BTreeSet<String> = statements["comparison"][statement]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["row_id"].as_str().unwrap().to_string())
+            .collect();
+        assert_eq!(current, previous, "{statement} rows must have counterparts");
+    }
+    let current_row = |statement: &str, id: &str| -> serde_json::Value {
+        statements[statement]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["row_id"] == id)
+            .unwrap_or_else(|| panic!("current {statement} missing {id}"))
+            .clone()
+    };
+    let previous_row = |statement: &str, id: &str| -> serde_json::Value {
+        statements["comparison"][statement]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["row_id"] == id)
+            .unwrap_or_else(|| panic!("comparison {statement} missing {id}"))
+            .clone()
+    };
+
+    assert_eq!(previous_row("income", "IS-6a")["amount"], "0.00");
+    assert_eq!(current_row("income", "IS-6a")["amount"], "400.00");
+    assert_eq!(current_row("income", "IS-8")["amount"], "0.00");
+    let first_is8 = first_archive["statements"]["income"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["row_id"] == "IS-8")
+        .unwrap()["amount"]
+        .clone();
+    assert_eq!(previous_row("income", "IS-8")["amount"], first_is8);
+    assert_ne!(first_is8, "0.00");
+
+    // A long-term split on a current-only row has no split on its zero counterpart.
+    let current_loan = current_row("balance", "BS-LD3");
+    assert_eq!(current_loan["amount"], "1200.00");
+    assert_eq!(current_loan["presentation"]["long_term"], "1200.00");
+    let previous_loan = previous_row("balance", "BS-LD3");
+    assert_eq!(previous_loan["amount"], "0.00");
+    assert_eq!(previous_loan["presentation"]["parent"], "BS-LD");
+    assert!(previous_loan["presentation"].get("long_term").is_none());
+    assert!(previous_loan["presentation"].get("short_term").is_none());
+
+    // A split on a prior-only row is kept there and cleared on its current zero.
+    let previous_other = previous_row("balance", "BS-LD10");
+    assert_eq!(previous_other["amount"], "700.00");
+    assert_eq!(previous_other["presentation"]["long_term"], "700.00");
+    let current_other = current_row("balance", "BS-LD10");
+    assert_eq!(current_other["amount"], "0.00");
+    assert!(current_other["presentation"].get("long_term").is_none());
+    assert!(current_other["presentation"].get("short_term").is_none());
+
+    // A row present in both years keeps its existing maturity split unchanged.
+    let current_debt = current_row("balance", "BS-LD");
+    assert_eq!(current_debt["presentation"]["long_term"], "1200.00");
+    assert_eq!(current_debt["presentation"]["short_term"], "300.00");
+    let previous_debt = previous_row("balance", "BS-LD");
+    assert_eq!(previous_debt["presentation"]["long_term"], "700.00");
+    assert_eq!(previous_debt["presentation"]["short_term"], "300.00");
+}
+
+#[test]
+fn entered_comparison_accepts_a_memo_disclosure_row() {
+    let home = init_home();
+    let ledger = Ledger::open(home.path()).unwrap();
+    seal_voucher(
+        &ledger,
+        "2025-12-31",
+        "1100",
+        "2000",
+        "1000.00",
+        "opening-land",
+    );
+    seal_voucher(
+        &ledger,
+        "2025-12-31",
+        "1910",
+        "2000",
+        "1500.00",
+        "opening-capital",
+    );
+    seal_quarters(&ledger, 2026);
+    let engine = open_engine(home.path());
+    let input = CloseYearInput {
+        year: 2026,
+        comparison: Some(ComparisonInput::Entered {
+            fiscal_year: 2025,
+            start: None,
+            end: None,
+            rows: vec![
+                comparison_row("IS-15", "0.00"),
+                comparison_row("BS-A", "2500.00"),
+                comparison_row("BS-A-A", "1000.00"),
+                comparison_row("BS-A-AII", "1000.00"),
+                comparison_row("BS-A-AII1", "1000.00"),
+                comparison_row("BS-A-AII1-lease", "500.00"),
+                comparison_row("BS-A-B", "1500.00"),
+                comparison_row("BS-A-BIV", "1500.00"),
+                comparison_row("BS-L", "2500.00"),
+                comparison_row("BS-LA", "2500.00"),
+                comparison_row("BS-LAI", "2500.00"),
+                comparison_row("BS-LAVI", "0.00"),
+            ],
+        }),
+        assets: vec![],
+        removed_assets: vec![],
+        accruals: vec![],
+        corrections: vec![],
+    };
+    let preview = engine
+        .preview_close_year(&input, &PolicySet::default())
+        .unwrap();
+    assert!(preview.would_start, "{:?}", preview.blockers);
+    let comparison = serde_json::to_value(
+        preview
+            .statements
+            .as_ref()
+            .unwrap()
+            .comparison
+            .as_ref()
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(comparison["kind"], "entered");
+    let lease = comparison["balance"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["row_id"] == "BS-A-AII1-lease")
+        .expect("memo disclosure row");
+    assert_eq!(lease["amount"], "500.00");
 }
 
 #[test]

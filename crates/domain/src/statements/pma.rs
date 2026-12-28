@@ -174,8 +174,12 @@ struct Figure {
 /// Rows that are "of which" disclosures under a parent item (for example the
 /// group-company portion of an item). They are shown under their parent but do
 /// not add to it: the parent's amount already includes them.
+pub(super) fn is_memo_id(id: &str) -> bool {
+    id.ends_with("-group") || id.ends_with("-lease")
+}
+
 fn is_memo(row: &Row) -> bool {
-    row.id.ends_with("-group") || row.id.ends_with("-lease")
+    is_memo_id(&row.id)
 }
 
 fn fold<'a>(
@@ -529,6 +533,10 @@ pub(crate) fn verify_chart_extension(
         source_retained,
         destination_retained,
     )
+}
+
+pub(super) fn row_ids_in_order() -> Vec<&'static str> {
+    policy().rows.iter().map(|row| row.id.as_str()).collect()
 }
 
 pub(super) fn row_label(id: &str) -> Option<&'static str> {

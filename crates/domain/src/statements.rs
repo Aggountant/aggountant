@@ -908,7 +908,96 @@ pub fn compute_statements_with_comparison(
         provenance,
     )?;
     statements.comparison = comparison;
+    align_comparison_rows(&mut statements);
     Ok(statements)
+}
+
+/// Give every displayed row and subtotal an explicit counterpart on both sides:
+/// a row present only in the current year shows zero for the previous year, and
+/// a row present only in the previous year shows zero for the current year. The
+/// row order follows the pinned layout; no figure or total changes.
+fn align_comparison_rows(statements: &mut Statements) {
+    let Some(comparison) = statements.comparison.as_mut() else {
+        return;
+    };
+    let (income_comparison, balance_comparison) = match comparison {
+        StatementComparison::Sealed(figures)
+        | StatementComparison::Reclassified(figures)
+        | StatementComparison::Entered(figures) => (&mut figures.income, &mut figures.balance),
+        StatementComparison::FirstFiscalYear { .. } => return,
+    };
+    let order: Vec<String> =
+        if statements.provenance.kpa_policy_version == statutory_policy_version() {
+            pma::row_ids_in_order()
+                .into_iter()
+                .map(str::to_string)
+                .collect()
+        } else {
+            let mut rows: Vec<&KpaRow> = kpa_policy().rows.iter().collect();
+            rows.sort_by_key(|row| (row.order, row.row_id.clone()));
+            rows.into_iter().map(|row| row.row_id.clone()).collect()
+        };
+    align_rows(&mut statements.income, income_comparison, &order);
+    align_rows(&mut statements.balance, balance_comparison, &order);
+}
+
+fn zero_counterpart(row: &StatementRow) -> StatementRow {
+    let mut zero = row.clone();
+    zero.amount = "0.00".to_string();
+    if let Some(presentation) = &mut zero.presentation {
+        presentation.long_term = None;
+        presentation.short_term = None;
+    }
+    zero
+}
+
+fn align_rows(
+    current: &mut Vec<StatementRow>,
+    comparison: &mut Vec<StatementRow>,
+    order: &[String],
+) {
+    let mut current_by: BTreeMap<String, StatementRow> = current
+        .drain(..)
+        .map(|row| (row.row_id.clone(), row))
+        .collect();
+    let mut comparison_by: BTreeMap<String, StatementRow> = comparison
+        .drain(..)
+        .map(|row| (row.row_id.clone(), row))
+        .collect();
+    let mut ids: Vec<String> = order
+        .iter()
+        .filter(|id| current_by.contains_key(*id) || comparison_by.contains_key(*id))
+        .cloned()
+        .collect();
+    let known: std::collections::BTreeSet<String> = ids.iter().cloned().collect();
+    let extra: Vec<String> = current_by
+        .keys()
+        .chain(comparison_by.keys())
+        .filter(|id| !known.contains(*id))
+        .cloned()
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    ids.extend(extra);
+    for id in ids {
+        match (current_by.remove(&id), comparison_by.remove(&id)) {
+            (Some(current_row), Some(comparison_row)) => {
+                current.push(current_row);
+                comparison.push(comparison_row);
+            }
+            (Some(current_row), None) => {
+                let zero = zero_counterpart(&current_row);
+                current.push(current_row);
+                comparison.push(zero);
+            }
+            (None, Some(comparison_row)) => {
+                let zero = zero_counterpart(&comparison_row);
+                comparison.push(comparison_row);
+                current.push(zero);
+            }
+            (None, None) => {}
+        }
+    }
 }
 
 /// Build a comparison from rows entered for an adopted prior-year statement.
@@ -963,7 +1052,7 @@ pub fn check_entered_comparison_against_opening(
     row_ids.extend(actual.keys().cloned());
     let mut mismatches = Vec::new();
     for row_id in row_ids {
-        if row_id == "BS-LAVI" || row_id == "BS-LAV" {
+        if row_id == "BS-LAVI" || row_id == "BS-LAV" || pma::is_memo_id(&row_id) {
             continue;
         }
         let expected_amount = expected.get(&row_id).copied().unwrap_or(Decimal::ZERO);
