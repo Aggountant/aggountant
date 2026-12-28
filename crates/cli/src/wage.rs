@@ -107,7 +107,11 @@ fn read_wage_input(
     replacement: Option<&str>,
 ) -> Result<WageReport, CliError> {
     if cash {
-        let input: CashWageInput = read_stdin_json()?;
+        // serde errors can quote the offending input; a mis-pasted personal
+        // identity code must not turn into a diagnostic or log entry.
+        let input: CashWageInput = serde_json::from_str(&crate::read_stdin_text()?).map_err(|error| {
+            CliError::user("INVALID_INPUT", format!("invalid cash wage JSON at line {}, column {}; see file-wage preview --help for the input shape", error.line(), error.column()))
+        })?;
         return Ok(match replacement {
             Some(id) => engine.prepare_cash_replacement(id, &input)?,
             None => engine.prepare_cash_wage(&input)?,

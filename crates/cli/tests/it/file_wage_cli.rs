@@ -69,6 +69,12 @@ fn cash_preview_and_start_take_calculation_not_retyped_lines() {
             "2027-01-12T12:00:00Z",
         ]
     };
+    let mut invalid: Value = serde_json::from_str(&input).unwrap();
+    invalid["pension"]["provider_code"] = json!("010101A123N");
+    let (code, _, err) = run(h, &args("preview"), &invalid.to_string());
+    assert_eq!(code, 1, "{err}");
+    assert!(err.contains("invalid cash wage JSON"));
+    assert!(!err.contains("010101A123N"));
     let (code, out, err) = run(h, &args("preview"), &input);
     assert_eq!(code, 0, "{err}");
     let preview: Value = serde_json::from_str(&out).unwrap();

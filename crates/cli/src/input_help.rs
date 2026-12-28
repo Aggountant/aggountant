@@ -618,7 +618,7 @@ pub(crate) const PAYROLL_COMPUTE: &str = concat!(
   group_life_insurance, temporary_employer, non_monthly_tax_period) or supply [].
   only_payment_in_month is for the whole employer, not just this employee.
   report_employee_id: optional opaque employee store ID (no name or HETU).
-  Set it before computing and sealing vouchers for `file-wage --cash`.
+  Set it before computing and sealing vouchers for `file-wage preview --cash`.
   With it, multiple payments may be computed; per-payment employer health
   figures are estimates. Reconcile against the once-rounded monthly total.
   estimated_annual_unemployment_payroll includes this payment and must fall
@@ -1092,13 +1092,19 @@ With --cash (preview, start, or correction --action replace):
   Never include a HETU or hand-enter amounts. Do not file via both channels."#;
 
 pub(crate) const EMPLOYER_REPORT_WAGE_MONTH: &str = r#"INPUT (JSON on stdin for --payments wages only)
-  {"all_payments_confirmed":true,"wage_runs":["wr-DIGEST", "wr-DIGEST"]}
   Use actual, distinct file-wage Run IDs for every accepted cash wage report
   in the finished month. Confirm all channels against bank and payroll records;
   the program also checks the sealed payroll vouchers. Do not submit a partial
   total or file the same report in the e-service. Reuse the same input and
   timestamp for preview and submit. The month is rounded once; no amounts are
-  supplied here."#;
+  supplied here.
+
+Example JSON (input shape, substitute actual run IDs):
+```json
+{"all_payments_confirmed":true,"wage_runs":["wr-DIGEST"]}
+```
+  aggountant --home ./accounting --json file-wage employer-report preview --month 2027-01 --payments wages --timestamp 2027-02-02T08:00:00Z < month.json
+  aggountant --home ./accounting --json file-wage employer-report submit --month 2027-01 --payments wages --timestamp 2027-02-02T08:00:00Z --record-hash HASH < month.json"#;
 
 pub(crate) const EMPLOYER_REPORT_CONFIGURE: &str = r#"INPUT (JSON on stdin, only when no field flag is given)
   The employer_report block of .aggountant/tulorekisteri.json, which must
@@ -1387,6 +1393,14 @@ mod tests {
             ("file-wage start", parse_wage_report),
             ("file-wage correction preview", parse_wage_report),
             ("file-wage correction submit", parse_wage_report),
+            (
+                "file-wage employer-report preview",
+                parses::<aggountant_process::WageMonthInput>,
+            ),
+            (
+                "file-wage employer-report submit",
+                parses::<aggountant_process::WageMonthInput>,
+            ),
             ("file-wage employer-report configure", |json| {
                 let profile: aggountant_broker::tulorekisteri::EmployerReportProfile =
                     serde_json::from_str(json).map_err(|e| e.to_string())?;

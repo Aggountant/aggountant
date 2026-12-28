@@ -184,7 +184,12 @@ aggountant --json file-wage approve <ajo> --record-hash-file <hash-tiedosto>
 Syötteen kentät ovat `file-wage preview --help` -ohjeessa. Suojaa laskentasyöte
 ja hyväksyntätiedosto, äläkä tallenna niitä gitiin tai lokiin. Ohjelma lukee
 henkilötunnuksen työntekijärekisteristä. Jos jo annetun ilmoituksen summa on
-väärä, korjaa ensin kirjanpito erillisellä purku- ja uudella maksutositteella.
+väärä, korjaa ensin kirjanpito: sinetöi vastakirjaus kuvauksella `Reverse wage
+payment voucher #N`, jossa `N` on vanhan maksutositteen numero, ja sitten uusi
+maksutosite. Jos vanha erä tarvitsi jaksotuksen, sovita myös se kirjanpitäjän
+kanssa (jaksotuksen vastakirjauksen kuvaus `Reverse wage accrual voucher #N`).
+Jos tositteita ei voi korjata näin, pyydä kirjanpitäjän apua ja käytä
+asiointipalvelua. Syötä maksun vastakirjauksen numero `reversal_voucher`-kenttään.
 Käytä sitten `file-wage correction` -komennon korvausta (`--action replace
 --cash`). Jos maksupäivä, palkkakausi, tulonsaaja tai TyEL-tiedot muuttuvat,
 mitätöi ilmoitus ja odota vahvistusta ennen uuden antamista. Uuden syötteen

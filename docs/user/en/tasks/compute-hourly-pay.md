@@ -184,9 +184,13 @@ aggountant --json file-wage approve <run> --record-hash-file <hash-file>
 See `file-wage preview --help` for the JSON fields. Keep calculation input and
 the approval file private and out of git and logs. The program reads the
 personal identity code from the employee store. If an amount already reported
-is wrong, first correct the books with a separate reversal and a new payment
-voucher, then use `file-wage correction` to replace the report (`--action
-replace --cash`). If you need to change the payment date, pay period, earner
+is wrong, first seal an exact reversal with the description `Reverse wage
+payment voucher #N`, where `N` is the old payment voucher number, and then
+seal the corrected payment. If the old payment required an accrual, reconcile
+that with the bookkeeper too (describe its reversal as `Reverse wage accrual
+voucher #N`). If the books cannot be corrected this way, ask the bookkeeper
+and use the e-service. Put the payment reversal's number in `reversal_voucher`.
+Use `file-wage correction` to replace the report (`--action replace --cash`). If you need to change the payment date, pay period, earner
 or TyEL details, cancel the report and wait for confirmation before filing a
 new one. Its `after_cancellation` field names the cancelled report's run.
 Check the employer's separate report again after a correction.

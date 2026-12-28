@@ -34,6 +34,9 @@ pub struct WageReport {
 #[serde(deny_unknown_fields)]
 pub struct CashWage {
     pub voucher_hash: String,
+    // JSON object keys stay strings inside an internally tagged correction
+    // record; accept the same canonical codes in both report and correction.
+    #[serde(deserialize_with = "cash_amounts")]
     pub amounts: BTreeMap<u16, Money>,
     pub occupational_class: String,
     pub pension: PensionInsurance,
@@ -45,6 +48,19 @@ pub struct CashWage {
     pub reversal_voucher: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub after_cancellation: Option<String>,
+}
+
+fn cash_amounts<'de, D: serde::Deserializer<'de>>(d: D) -> Result<BTreeMap<u16, Money>, D::Error> {
+    BTreeMap::<String, Money>::deserialize(d)?
+        .into_iter()
+        .map(|(key, amount)| {
+            key.parse::<u16>()
+                .ok()
+                .filter(|value| value.to_string() == key)
+                .map(|value| (value, amount))
+                .ok_or_else(|| serde::de::Error::custom("invalid cash wage income type"))
+        })
+        .collect()
 }
 
 impl CashWage {
