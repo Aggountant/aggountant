@@ -335,8 +335,9 @@ fn run_state_without_journal_names_the_directory_and_next_step() {
 fn an_unfiled_period_needs_no_credentials() {
     let home = tempfile::tempdir().unwrap();
     sealed_q1(home.path());
-    // A refused reconcile can leave a directory, but without a journal it
-    // is not a Run and must not affect status, discovery or the dispatch guard.
+    // A refused reconcile on a mistyped id creates no directory, and an old
+    // empty directory is not a Run and must not affect status, discovery or
+    // the dispatch guard.
     let script = status_script(home.path(), json!({"timeout": true}));
     let (code, _, err) = run(
         home.path(),
@@ -346,6 +347,7 @@ fn an_unfiled_period_needs_no_credentials() {
     );
     assert_ne!(code, 0);
     assert!(err.contains("RUN_NOT_FOUND"), "{err}");
+    assert!(!home.path().join("process/runs/nope").exists());
     let (code, listed, err) = run(home.path(), None, &["run", "list", "--open"], "");
     assert_eq!(code, 0, "{err}");
     assert_eq!(listed["runs"], json!([]));

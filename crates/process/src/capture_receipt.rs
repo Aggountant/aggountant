@@ -862,8 +862,7 @@ impl ProcessEngine {
 
         let run_id = crate::new_run_id_with("cr");
         let run_dir = self.run_dir(&run_id);
-        fs::create_dir_all(&run_dir).map_err(|e| ProcessError::Store(e.to_string()))?;
-        let _lease = self.acquire_lease(&run_id)?;
+        let _lease = self.create_run_lease(&run_id)?;
         let journal = Journal::new(&run_dir);
 
         journal.append(EventPayload::RunStarted {

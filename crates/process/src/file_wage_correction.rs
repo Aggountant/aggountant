@@ -580,7 +580,7 @@ impl ProcessEngine {
         let correction_run = sent_run_id(&plan.correction, timestamp);
         let dir = self.run_dir(&correction_run);
         let state_path = dir.join(STATE_FILE);
-        let _lease = self.acquire_lease(&correction_run)?;
+        let _lease = self.create_run_lease(&correction_run)?;
         let journal = Journal::new(&dir);
         if state_path.exists() {
             if classify(&journal.read_all()?, EmployerReportReceipt::parse)
@@ -861,7 +861,7 @@ impl ProcessEngine {
                 "{recorded} already records exactly this evidence; a further correction made in the e-service is told apart by its --report-version"
             )));
         }
-        let _lease = self.acquire_lease(&correction_run)?;
+        let _lease = self.create_run_lease(&correction_run)?;
         write_state(
             &dir.join(STATE_FILE),
             &CorrectionState {

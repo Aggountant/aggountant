@@ -847,8 +847,7 @@ impl ProcessEngine {
         self.close_period_content(&Ledger::open(&self.home)?, period)?;
         let run_id = new_run_id();
         let run_dir = self.run_dir(&run_id);
-        fs::create_dir_all(&run_dir).map_err(|e| ProcessError::Store(e.to_string()))?;
-        let _lease = self.acquire_lease(&run_id)?;
+        let _lease = self.create_run_lease(&run_id)?;
         let journal = journal::Journal::new(&run_dir);
 
         journal.append(EventPayload::RunStarted {
@@ -1496,11 +1495,25 @@ impl ProcessEngine {
         Err(ProcessError::RunNotFound(run_id.to_string()))
     }
 
-    /// Acquire the run's exclusive lease (`candidate.md §4`, `RUN_LEASED`). A lease
-    /// whose expiry has passed (a crashed driver) is stealable. Released on drop.
+    /// Acquire an existing Run's exclusive lease (`candidate.md §4`, `RUN_LEASED`).
+    /// The journal must already exist: a mistyped id must not leave a directory
+    /// behind. A lease whose expiry has passed (a crashed driver) is stealable.
+    /// Released on drop.
     fn acquire_lease(&self, run_id: &str) -> Result<LeaseGuard, ProcessError> {
+        self.open_journal(run_id)?;
+        let dir = self.run_dir(run_id);
+        self.lease_dir(&dir, run_id)
+    }
+
+    /// Create a new Run's directory and acquire its lease. Only commands that
+    /// start a Run call this.
+    fn create_run_lease(&self, run_id: &str) -> Result<LeaseGuard, ProcessError> {
         let dir = self.run_dir(run_id);
         fs::create_dir_all(&dir).map_err(|e| ProcessError::Store(e.to_string()))?;
+        self.lease_dir(&dir, run_id)
+    }
+
+    fn lease_dir(&self, dir: &Path, run_id: &str) -> Result<LeaseGuard, ProcessError> {
         let path = dir.join("lease");
         for _ in 0..2 {
             match OpenOptions::new().create_new(true).write(true).open(&path) {
@@ -2001,6 +2014,28 @@ mod run_list_tests {
         }
         assert!(!engine.run_dir(id).exists());
         assert!(engine.list_entries().unwrap().is_empty());
+    }
+
+    #[test]
+    fn leasing_requires_an_existing_journal_and_creates_no_directory() {
+        let home = tempfile::tempdir().unwrap();
+        Ledger::init(home.path()).unwrap();
+        let engine = ProcessEngine::open(home.path());
+        let id = "fv-mistyped";
+        assert!(matches!(
+            engine.acquire_lease(id),
+            Err(ProcessError::RunNotFound(found)) if found == id
+        ));
+        assert!(!engine.run_dir(id).exists());
+
+        let dir = engine.run_dir("rp-0000-synthetic");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("payroll_intent.json"), b"{}").unwrap();
+        assert!(matches!(
+            engine.acquire_lease("rp-0000-synthetic"),
+            Err(ProcessError::JournalCorrupt(_))
+        ));
+        assert!(!dir.join("lease").exists());
     }
 
     #[test]
