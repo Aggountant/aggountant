@@ -126,10 +126,10 @@ all three findings.
 ## How it was verified
 
 - `scripts/ci-local.sh` passed on Linux with `CARGO_TARGET_DIR` under
-  `history/` (exit 0 after all fixes, including `17467bb`): fmt, Clippy
-  `-D warnings`, cargo-deny, stable and Rust 1.89.0 builds and full workspace
-  tests, and the user-guide check (bilingual links, site build, practice
-  month).
+  `history/` (exit 0 after all fixes including `17467bb`, and again after
+  rebasing onto the `feature/voucher-model` tip): fmt, Clippy `-D warnings`,
+  cargo-deny, stable and Rust 1.89.0 builds and full workspace tests, and the
+  user-guide check (bilingual links, site build, practice month).
 - `bash scripts/check-user-guide.sh` also passed separately: 41 page pairs,
   site build and practice month.
 - New focused tests: ledger unit migration tests (including table rebuild,
@@ -156,10 +156,14 @@ all three findings.
   caught failures; a process killed mid-copy can leave a private temporary
   directory outside the home, matching the existing `doctor` behaviour tracked
   in `immoderately-lacking-hall`.
-- Review tooling notes: two early wrapper invocations had malformed arguments
-  and made no model call; the overlapping background finder call's output was
-  recovered from the native event log and accounted for. All required review
-  and gate steps completed; no required step is incomplete.
+- Review and gate tooling notes: two early wrapper invocations had malformed
+  arguments and made no model call; the overlapping background finder call's
+  output was recovered from the native event log and accounted for. One
+  intermediate `ci-local.sh` run after the rebase failed in the unrelated
+  `aggountant-vero-vat-api-mock` service tests with `EAGAIN` (temporary
+  resource shortage under host load); rerunning that crate and then the full
+  script passed. All required review and gate steps completed; no required
+  step is incomplete.
 
 ## Acceptance criteria
 
