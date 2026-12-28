@@ -1134,28 +1134,35 @@ impl ProcessEngine {
 
     /// `run list` — the ids of all known runs.
     pub fn list(&self) -> Result<Vec<String>, ProcessError> {
-        let entries = match fs::read_dir(self.process_root()) {
+        let root = self.process_root();
+        let root_name = self.home_relative(&root);
+        let entries = match fs::read_dir(&root) {
             Ok(entries) => entries,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 // A missing root is normal; a dangling link hiding the root isn't.
-                match fs::symlink_metadata(self.process_root()) {
+                match fs::symlink_metadata(&root) {
                     Err(missing) if missing.kind() == std::io::ErrorKind::NotFound => {
                         return Ok(Vec::new());
                     }
-                    _ => return Err(ProcessError::Store(e.to_string())),
+                    Err(missing) => {
+                        return Err(ProcessError::Store(format!("{root_name}: {missing}")))
+                    }
+                    Ok(_) => return Err(ProcessError::Store(format!("{root_name}: {e}"))),
                 }
             }
-            Err(e) => return Err(ProcessError::Store(e.to_string())),
+            Err(e) => return Err(ProcessError::Store(format!("{root_name}: {e}"))),
         };
         let mut ids = Vec::new();
         for entry in entries {
-            let entry = entry.map_err(|e| ProcessError::Store(e.to_string()))?;
-            if fs::metadata(entry.path())
-                .map_err(|e| ProcessError::Store(e.to_string()))?
+            let entry = entry.map_err(|e| ProcessError::Store(format!("{root_name}: {e}")))?;
+            let path = entry.path();
+            let name = self.home_relative(&path);
+            if fs::metadata(&path)
+                .map_err(|e| ProcessError::Store(format!("{name}: {e}")))?
                 .is_dir()
             {
                 let run_id = entry.file_name().into_string().map_err(|_| {
-                    ProcessError::Store("Run directory name is not valid UTF-8".into())
+                    ProcessError::Store(format!("{name}: run directory name is not valid UTF-8"))
                 })?;
                 match self.open_journal(&run_id) {
                     Ok(_) | Err(ProcessError::JournalCorrupt(_)) => ids.push(run_id),
@@ -1167,6 +1174,13 @@ impl ProcessEngine {
         }
         ids.sort();
         Ok(ids)
+    }
+
+    fn home_relative(&self, path: &Path) -> String {
+        path.strip_prefix(&self.home)
+            .unwrap_or(path)
+            .display()
+            .to_string()
     }
 
     /// `run list` with each Run's derived fields: one journal read and fold per
@@ -1465,8 +1479,13 @@ impl ProcessEngine {
 
     fn open_journal(&self, run_id: &str) -> Result<journal::Journal, ProcessError> {
         let dir = self.run_dir(run_id);
+        let run_name = self.home_relative(&dir);
         let journal = journal::Journal::new(&dir);
-        if journal.exists()? {
+        let exists = journal.exists().map_err(|error| match error {
+            ProcessError::Store(message) => ProcessError::Store(format!("{run_name}: {message}")),
+            other => other,
+        })?;
+        if exists {
             return Ok(journal);
         }
         // A refused lease can leave an empty directory, and opening the runs
@@ -1476,13 +1495,14 @@ impl ProcessEngine {
         match fs::read_dir(&dir) {
             Ok(entries) => {
                 for entry in entries {
-                    let entry = entry.map_err(|e| ProcessError::Store(e.to_string()))?;
+                    let entry =
+                        entry.map_err(|e| ProcessError::Store(format!("{run_name}: {e}")))?;
                     let name = entry.file_name();
                     let ignorable =
                         name == "lease" || name.to_str().is_some_and(|name| name.starts_with('.'));
                     if !ignorable {
                         return Err(ProcessError::JournalCorrupt(format!(
-                            "Run {run_id} has state files but no journal in process/runs/{run_id}; \
+                            "Run {run_id} has state files but no journal in {run_name}; \
                              keep the directory as evidence and move it out of process/runs \
                              (for example to a backup outside the company home) before trying again"
                         )));
@@ -1490,7 +1510,7 @@ impl ProcessEngine {
                 }
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(ProcessError::Store(e.to_string())),
+            Err(e) => return Err(ProcessError::Store(format!("{run_name}: {e}"))),
         }
         Err(ProcessError::RunNotFound(run_id.to_string()))
     }
