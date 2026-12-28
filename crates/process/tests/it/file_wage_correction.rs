@@ -162,13 +162,13 @@ fn time() -> Instant {
 fn later() -> Instant {
     "2026-11-02T08:00:00Z".parse().unwrap()
 }
-fn replace(report: WageReport) -> WageCorrectionInput {
+pub(super) fn replace(report: WageReport) -> WageCorrectionInput {
     WageCorrectionInput {
         action: WageCorrectionAction::Replacement,
         report: Some(report),
     }
 }
-fn cancel() -> WageCorrectionInput {
+pub(super) fn cancel() -> WageCorrectionInput {
     WageCorrectionInput {
         action: WageCorrectionAction::Cancellation,
         report: None,
@@ -194,7 +194,7 @@ fn home() -> tempfile::TempDir {
 
 /// How the fake register answers a correction send and its status query.
 #[derive(Clone, Copy, PartialEq)]
-enum Answer {
+pub(super) enum Answer {
     Accept,
     /// The send times out; the status query then answers `status`.
     Timeout {
@@ -203,13 +203,13 @@ enum Answer {
     Reject,
 }
 #[derive(Clone, Copy, PartialEq)]
-enum StatusAnswer {
+pub(super) enum StatusAnswer {
     Accepted,
     Rejected,
     Pending,
 }
 #[derive(Default)]
-struct Seen {
+pub(super) struct Seen {
     sends: Vec<WageCorrectionRequest>,
     status_queries: Vec<WageCorrectionRequest>,
 }
@@ -286,7 +286,7 @@ impl RequestResponse for Mock {
         }
     }
 }
-fn broker(h: &std::path::Path, answer: Answer) -> (Broker, Arc<Mutex<Seen>>) {
+pub(super) fn broker(h: &std::path::Path, answer: Answer) -> (Broker, Arc<Mutex<Seen>>) {
     let mut vault = Vault::new();
     let mut registry = Registry::new();
     let seen = Arc::new(Mutex::new(Seen::default()));

@@ -6,6 +6,7 @@
 //! directory, panic hook) or rely on a fixed port or path.
 
 mod capture_receipt;
+mod cash_wage_check;
 mod close_period;
 mod close_year;
 mod company_knowledge;

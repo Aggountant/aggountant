@@ -93,7 +93,7 @@ Vero.fi-valmiuden esteiden koodit (`VERO_…`) ovat omalla sivullaan:
 | `CASH_WAGE_EMPLOYEE_MISSING` | laskelmasta puuttuu työntekijärekisterin tunniste | anna `report_employee_id` ilman nimeä tai henkilötunnusta |
 | `CASH_WAGE_SCOPE_UNCONFIRMED` | maksua ja ilmoituksen laajuutta ei ole vahvistettu | varmista toteutunut maksu ja kaikki työntekijän kyseiselle maksupäivälle ilmoitettavat palkat ennen esikatselua |
 | `CASH_WAGE_PAYER_MISSING` | Tulorekisteri-profiilia ei voi lukea tai sen maksaja ei täsmää | tarkista profiili ja yrityskoti ennen uutta esikatselua |
-| `CASH_WAGE_VOUCHER_MISMATCH` | laskelma ei täsmää voimassa olevaan sinetöityyn maksutositteeseen | täsmäytä laskelma ja kirjanpito, korjaa tarvittaessa erillisellä tositteella ([Laske tunti- tai viikkopalkka](../tasks/compute-hourly-pay.md)) |
+| `CASH_WAGE_VOUCHER_MISMATCH` | laskelma ei täsmää voimassa olevaan sinetöityyn maksutositteeseen, tai sen vastakirjaukseksi nimetty tosite ei kumoa sitä täsmälleen | täsmäytä laskelma ja kirjanpito, korjaa tarvittaessa erillisellä tositteella ([Laske tunti- tai viikkopalkka](../tasks/compute-hourly-pay.md)) |
 | `CASH_WAGE_CORRECTION_REQUIRED` | samasta palkasta on jo ajo tai uuden ilmoituksen edellyttämä mitätöinti ei ole varmistunut | tarkista olemassa oleva ilmoitus ja korjaa se; älä lähetä uutta ennen varmistusta |
 | `EXPORT_RANGE_SPANS_FISCAL_YEARS` | vietävä neljännes osuu kahdelle tilikaudelle, eikä yksi vienti voi kattaa niitä molempia | vie neljänneksen kuukaudet erikseen ([Vie kirjanpito hledgeriin](../tasks/export-journal.md)) |
 | `FISCAL_YEAR_CONFLICT` | tilikauden määrittely siirtäisi kirjattuja tositteita tai suljetun tilikauden toiselle tilikaudelle | lue viesti; määrittely ei voi muuttaa jo kirjattua |

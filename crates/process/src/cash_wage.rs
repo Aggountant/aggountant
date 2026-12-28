@@ -244,28 +244,20 @@ impl ProcessEngine {
         if different {
             if let Some(number) = after.reversal_voucher {
                 let original = ledger.voucher(before.payment_voucher)?;
-                let reversal = ledger.voucher(number)?;
                 let vouchers = Ledger::payroll_vouchers(
                     &self.home,
                     original.body.posting_date(),
                     original.body.posting_date(),
                 )?;
+                let reversals = exact_reversals(&original, &vouchers.reversals, "payment")
+                    .map_err(inexact_reversal)?;
                 if number < after.payment_voucher
-                    && reverses_cash_payment(&original, &reversal)
-                    && vouchers
-                        .reversals
-                        .iter()
-                        .filter(|r| reverses_cash_payment(&original, r))
-                        .count()
-                        == 1
+                    && matches!(reversals.as_slice(), [r] if r.number == number)
                 {
                     if let Some(number) = before.accrual_voucher {
                         let accrual = ledger.voucher(number)?;
-                        let reversals: Vec<_> = vouchers
-                            .reversals
-                            .iter()
-                            .filter(|r| reverses_cash_voucher(&accrual, r, "accrual"))
-                            .collect();
+                        let reversals = exact_reversals(&accrual, &vouchers.reversals, "accrual")
+                            .map_err(inexact_reversal)?;
                         if !matches!(reversals.as_slice(), [r] if r.number < after.payment_voucher)
                         {
                             return Err(refused("CASH_WAGE_VOUCHER_MISMATCH", "the changed payment also needs exactly one sealed reversal naming its old accrual voucher, before the new payment"));
@@ -306,10 +298,9 @@ impl ProcessEngine {
         let payment = ledger.voucher(cash.payment_voucher)?;
         let vouchers =
             Ledger::payroll_vouchers(&self.home, report.payment_date, report.payment_date)?;
-        if vouchers
-            .reversals
-            .iter()
-            .any(|r| reverses_cash_payment(&payment, r))
+        if !exact_reversals(&payment, &vouchers.reversals, "payment")
+            .map_err(inexact_reversal)?
+            .is_empty()
         {
             return Err(refused(
                 "CASH_WAGE_VOUCHER_MISMATCH",
@@ -318,10 +309,9 @@ impl ProcessEngine {
         }
         if let Some(number) = cash.accrual_voucher {
             let accrual = ledger.voucher(number)?;
-            if vouchers
-                .reversals
-                .iter()
-                .any(|r| reverses_cash_voucher(&accrual, r, "accrual"))
+            if !exact_reversals(&accrual, &vouchers.reversals, "accrual")
+                .map_err(inexact_reversal)?
+                .is_empty()
             {
                 return Err(refused(
                     "CASH_WAGE_VOUCHER_MISMATCH",
@@ -388,8 +378,52 @@ impl ProcessEngine {
     }
 }
 
-pub(crate) fn reverses_cash_payment(old: &VoucherView, reversal: &VoucherView) -> bool {
-    reverses_cash_voucher(old, reversal, "payment")
+/// A sealed voucher that names `old` as the wage voucher it reverses but is
+/// not its exact reversal.
+pub(crate) struct InexactReversal {
+    pub reversal: u64,
+    pub of: u64,
+}
+
+fn inexact_reversal(found: InexactReversal) -> ProcessError {
+    refused("CASH_WAGE_VOUCHER_MISMATCH", found.message())
+}
+
+impl InexactReversal {
+    pub(crate) fn message(&self) -> String {
+        format!("voucher #{} is labelled as the reversal of wage voucher #{} but does not reverse it exactly, so the books and the report cannot be matched; reconcile it with the bookkeeper and use the e-service", self.reversal, self.of)
+    }
+}
+
+/// The exact reversals of `old`. A voucher whose description names `old` as
+/// reversed without mirroring it (another amount, an extra posting, an added
+/// word, an earlier date) is a refusal, never ignored: the books then say the
+/// payment changed in a way the report cannot follow.
+pub(crate) fn exact_reversals<'a>(
+    old: &VoucherView,
+    reversals: &'a [VoucherView],
+    kind: &str,
+) -> Result<Vec<&'a VoucherView>, InexactReversal> {
+    let label = format!("Reverse wage {kind} voucher #{}", old.number);
+    let mut exact = Vec::new();
+    for reversal in reversals {
+        let names_old = reversal
+            .body
+            .description()
+            .strip_prefix(&label)
+            .is_some_and(|rest| !rest.starts_with(|c: char| c.is_ascii_digit()));
+        if !names_old {
+            continue;
+        }
+        if !reverses_cash_voucher(old, reversal, kind) {
+            return Err(InexactReversal {
+                reversal: reversal.number,
+                of: old.number,
+            });
+        }
+        exact.push(reversal);
+    }
+    Ok(exact)
 }
 
 fn reverses_cash_voucher(old: &VoucherView, reversal: &VoucherView, kind: &str) -> bool {

@@ -10,7 +10,7 @@ use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    cash_wage::{refused, reverses_cash_payment},
+    cash_wage::{exact_reversals, refused},
     ProcessEngine, ProcessError, WageReportState,
 };
 
@@ -123,11 +123,9 @@ impl ProcessEngine {
             ));
         }
         for voucher in vouchers.payments {
-            let reversals = vouchers
-                .reversals
-                .iter()
-                .filter(|r| reverses_cash_payment(&voucher, r))
-                .count();
+            let reversals = exact_reversals(&voucher, &vouchers.reversals, "payment")
+                .map_err(|found| incomplete(found.message()))?
+                .len();
             if usize::from(accounted.contains(&voucher.number)) + reversals != 1 {
                 return Err(incomplete(format!("payment voucher #{} is not accounted for by exactly one current report or a verified reversal", voucher.number)));
             }

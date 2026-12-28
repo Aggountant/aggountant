@@ -134,7 +134,7 @@ fn broker_with_status(
 ) -> (Broker, Arc<AtomicUsize>, Arc<AtomicUsize>) {
     scripted_broker(h, unknown, reject_status, None)
 }
-fn scripted_broker(
+pub(super) fn scripted_broker(
     h: &std::path::Path,
     unknown: bool,
     reject_status: bool,

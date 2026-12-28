@@ -92,7 +92,7 @@ The Vero.fi readiness blocker codes (`VERO_…`) have their own page:
 | `CASH_WAGE_EMPLOYEE_MISSING` | the calculation lacks the employee record ID | give `report_employee_id` without a name or personal identity code |
 | `CASH_WAGE_SCOPE_UNCONFIRMED` | payment and the scope of the report were not confirmed | verify the actual payment and all wages to report for that employee and payday before previewing |
 | `CASH_WAGE_PAYER_MISSING` | the Tulorekisteri profile cannot be read or its payer no longer matches | check the profile and company home before previewing again |
-| `CASH_WAGE_VOUCHER_MISMATCH` | the calculation does not match a valid sealed payment voucher | reconcile the calculation and books; correct the books with a separate voucher if needed ([Calculate an hourly or weekly wage](../tasks/compute-hourly-pay.md)) |
+| `CASH_WAGE_VOUCHER_MISMATCH` | the calculation does not match a valid sealed payment voucher, or a voucher labelled as its reversal does not reverse it exactly | reconcile the calculation and books; correct the books with a separate voucher if needed ([Calculate an hourly or weekly wage](../tasks/compute-hourly-pay.md)) |
 | `CASH_WAGE_CORRECTION_REQUIRED` | a run already exists for this wage or cancellation has not been confirmed | inspect and correct the existing report; do not send a new one before checking |
 | `EXPORT_RANGE_SPANS_FISCAL_YEARS` | the quarter to export falls on two fiscal years, and one export cannot cover both | export the quarter's months separately ([Export the books to hledger](../tasks/export-journal.md)) |
 | `FISCAL_YEAR_CONFLICT` | a fiscal-year definition would move recorded vouchers or a closed year to another fiscal year | read the message; a definition cannot change what has already been recorded |
