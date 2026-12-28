@@ -16,12 +16,14 @@ blocked_by: ['@voucher-reversal-conversion']
 
 ## Description
 
-
-Slice R5 of `issues/editable-vouchers/plan.md`: process effects, obligations, matches and year attribution refer to a voucher by ID and version, with producer and dependency gates that survive a crash.
+Slice R5 of `issues/editable-vouchers/plan.md`: process effects, obligations, matches and year attribution refer to a voucher by its exact entry snapshot instead of its number, with producer and dependency gates that survive a crash. The journal operations for rebooking and later evidence exist from R4a; this slice makes the processes use them.
 
 ## Acceptance criteria
 
 - [ ] The R5 row's completion criterion and required tests hold, each with a test.
 - [ ] A crash between posting and its dependent effect is completed on resume, never repeated and never lost.
+- [ ] A voucher that a process produced or that an open effect depends on cannot be changed, undone, split or merged past that dependency; the refusal names the run or obligation and the way forward.
+- [ ] A resumed or repeated run finds its voucher by the original key also after the voucher was edited, and reports the current entries. It never posts again and never takes a retired entry for the current one.
 - [ ] The independent verifier folds old and new attributions and refuses a second one for the same voucher.
+- [ ] A fiscal year can be closed and sealed on a journal home, with the same figures as on a legacy home with the same books.
 - [ ] With the gate off nothing changes.
