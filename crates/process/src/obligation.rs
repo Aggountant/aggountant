@@ -115,7 +115,7 @@ impl Obligations {
         created_by_run: &str,
     ) -> Result<Obligation, ProcessError> {
         if self.path(id).exists() {
-            return self.get_raw(id);
+            return self.get(id);
         }
         let obligation = Obligation {
             id: id.to_string(),
@@ -209,7 +209,7 @@ impl Obligations {
 
     /// Resolve an open obligation (the missing item was supplied). Idempotent.
     pub fn resolve(&self, id: &str) -> Result<Obligation, ProcessError> {
-        let mut o = self.get_raw(id)?;
+        let mut o = self.get(id)?;
         if o.status == ObligationStatus::Resolved {
             return Ok(o);
         }

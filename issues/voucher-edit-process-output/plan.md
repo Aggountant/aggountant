@@ -59,7 +59,8 @@ and uses the process files under `process/runs`, `intake/` and
 ### Split and merge
 
 1. Splitting a voucher with an open obligation or matched receipt must name
-   the output part that carries the dependency (`transfer_target_index`). The
+   the output part that carries the dependency (`transfer_target_index`, or
+   `target_indices` keyed by dependency id to distribute several). The
    dependencies follow that part in the same changeset; without the name the
    split is refused and names the dependencies and the required field.
 2. Merging inputs that carry two different receipts or two different

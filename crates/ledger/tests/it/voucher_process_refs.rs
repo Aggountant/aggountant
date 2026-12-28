@@ -1348,7 +1348,7 @@ fn obligation_amount_counterparty_and_period_change_need_a_statement() {
     assert!(err.to_string().contains("another period"), "{err}");
 
     // Settling releases the dependency with the stated reason.
-    ledger
+    let settled = ledger
         .edit_voucher_with_dependencies(
             &EditVoucherRequest {
                 change: meta("o7", "settle obligation on edit"),
@@ -1375,6 +1375,24 @@ fn obligation_amount_counterparty_and_period_change_need_a_statement() {
         Some("paid from the card statement")
     );
     assert_eq!(dep.entry_id, current2.as_str());
+    // Undo restores the entry and reopens the obligation on the fresh entry.
+    let undo = ledger
+        .undo_changeset(&UndoChangesetRequest {
+            change: meta("o7u", "undo settled edit"),
+            target_changeset_seq: settled.changeset_seq,
+            target_changeset_hash: settled.changeset_hash.clone(),
+        })
+        .unwrap();
+    let restored = undo.created[0].id.clone();
+    let dep = ledger
+        .journal_dependency("obligation:obl-run-ob")
+        .unwrap()
+        .unwrap();
+    assert_eq!(dep.state, "open");
+    assert_eq!(dep.entry_id, restored);
+    assert!(dep.release_action.is_none());
+    assert!(dep.release_reason.is_none());
+    assert!(ledger.verify_journal().unwrap().ok);
 
     // Changing the counterparty (buyer VAT ID) also requires a statement.
     let id2 = process_voucher(

@@ -151,7 +151,7 @@ impl Intake {
     ) -> Result<MatchCandidate, ProcessError> {
         let id = Self::candidate_id(bank_account, txn_id);
         if self.path(&id).exists() {
-            let existing = self.get_raw(&id)?;
+            let existing = self.get(&id)?;
             if existing.status == MatchStatus::Matched || existing.matched_voucher.is_some() {
                 return Ok(existing);
             }
@@ -217,7 +217,7 @@ impl Intake {
 
     /// Mark a candidate matched (sealed into a voucher). Idempotent.
     pub fn mark_matched(&self, id: &str) -> Result<MatchCandidate, ProcessError> {
-        let mut c = self.get_raw(id)?;
+        let mut c = self.get(id)?;
         c.status = MatchStatus::Matched;
         c.status_reason = None;
         c.status_changeset = None;
@@ -232,7 +232,7 @@ impl Intake {
         id: &str,
         voucher: MatchedVoucherRef,
     ) -> Result<MatchCandidate, ProcessError> {
-        let mut c = self.get_raw(id)?;
+        let mut c = self.get(id)?;
         c.status = MatchStatus::Matched;
         c.matched_voucher = Some(voucher);
         c.status_reason = None;
@@ -244,7 +244,7 @@ impl Intake {
     /// Mark a candidate discarded (a false positive / declined match). Idempotent;
     /// an already-matched candidate is evidence and stays matched.
     pub fn mark_discarded(&self, id: &str) -> Result<MatchCandidate, ProcessError> {
-        let mut c = self.get_raw(id)?;
+        let mut c = self.get(id)?;
         if c.status == MatchStatus::Matched || c.matched_voucher.is_some() {
             return Ok(c);
         }
