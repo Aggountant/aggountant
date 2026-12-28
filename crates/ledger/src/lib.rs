@@ -471,7 +471,11 @@ pub struct CloseYearVoucherKeys {
 #[derive(Debug, Clone, Serialize)]
 pub struct VerifyReport {
     pub ok: bool,
+    /// Entries in the voucher chain. On a trial home this includes retired and
+    /// reversal entries; on an ordinary home it equals the live vouchers.
     pub voucher_count: u64,
+    /// Live vouchers, counted separately from retired entries and reversals.
+    pub live_voucher_count: u64,
     pub head_number: u64,
     pub head_hash: String,
     /// Build-provenance ranges read from outside the fiscal hash preimage.
@@ -767,6 +771,7 @@ impl FiscalInspection {
             return Ok(VerifyReport {
                 ok: true,
                 voucher_count: report.voucher_count,
+                live_voucher_count: report.live_count,
                 head_number: report.changeset_seq,
                 head_hash: report.changeset_head,
                 software_version_spans: Vec::new(),
@@ -4306,6 +4311,7 @@ impl Ledger {
             return Ok(VerifyReport {
                 ok: true,
                 voucher_count: report.voucher_count,
+                live_voucher_count: report.live_count,
                 head_number: report.changeset_seq,
                 head_hash: report.changeset_head,
                 software_version_spans: Vec::new(),
@@ -4494,6 +4500,7 @@ impl Ledger {
             VerifyReport {
                 ok: true,
                 voucher_count: count,
+                live_voucher_count: count,
                 head_number: snapshot.head_number,
                 head_hash: snapshot.head_hash.to_hex(),
                 software_version_spans,

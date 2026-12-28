@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+use aggountant_domain::bank_days::finnish_local_time;
 use aggountant_domain::PolicySet;
 use aggountant_ledger::{
     AttachEvidenceRequest, DependencyDisposition, EditVoucherRequest, JournalChangeRequest,
@@ -14,7 +15,9 @@ use aggountant_ledger::{
     MergeVoucherRequest, ObligationDisposition, RebookVoucherRequest, SplitVoucherRequest,
     VoidVoucherRequest, VoucherChangeActor, VoucherChangeMeta, VoucherEntryBodyView,
 };
-use aggountant_model::{DocumentId, Hash, Money, VoucherDraft, VoucherId, VoucherSnapshot};
+use aggountant_model::{
+    DocumentId, Hash, Instant, Money, VoucherDraft, VoucherId, VoucherSnapshot,
+};
 use aggountant_process::{prepare_structured_receipt, StructuredReceiptInput};
 
 use crate::CliError;
@@ -764,6 +767,25 @@ fn approval_hash(raw: &Value, state: &JournalState) -> Result<String, CliError> 
     Ok(aggountant_ledger::journal_request_digest(&envelope)?)
 }
 
+/// Collect the chart names for the account IDs in change/history transitions
+/// (`before`/`after` entry states), for the human content diff.
+pub(crate) fn account_names_for_changes(
+    ledger: &Ledger,
+    lists: &[Value],
+) -> Result<Value, CliError> {
+    let mut states = Vec::new();
+    for list in lists {
+        for unit in list.as_array().into_iter().flatten() {
+            for key in ["before", "after"] {
+                if let Some(state) = unit.get(key).filter(|value| !value.is_null()) {
+                    states.push(state.clone());
+                }
+            }
+        }
+    }
+    account_names_for_views(ledger, &states)
+}
+
 pub(crate) fn account_names_for_views(ledger: &Ledger, views: &[Value]) -> Result<Value, CliError> {
     let mut wanted = BTreeSet::new();
     fn collect(view: &Value, wanted: &mut BTreeSet<String>) {
@@ -1015,6 +1037,14 @@ pub(crate) fn run_change(
                 .collect::<Vec<_>>(),
         )?,
     });
+    let before_value = serde_json::to_value(before.iter().map(view_summary).collect::<Vec<_>>())
+        .expect("before serializes");
+    let retired_value =
+        serde_json::to_value(applied.retired.iter().map(view_summary).collect::<Vec<_>>())
+            .expect("retired serializes");
+    let created_value =
+        serde_json::to_value(applied.created.iter().map(view_summary).collect::<Vec<_>>())
+            .expect("created serializes");
     value["message"] = json!(if input.action == "evidence" {
         format!(
             "{} evidence on voucher {} in changeset {} (replayed={})",
@@ -1023,16 +1053,13 @@ pub(crate) fn run_change(
             } else {
                 "attached"
             },
-            describe_targets(
-                &serde_json::to_value(before.iter().map(view_summary).collect::<Vec<_>>())
-                    .expect("before serializes")
-            ),
+            describe_numbers(&before_value),
             applied.changeset_seq,
             applied.replayed
         )
     } else {
         format!(
-            "{} {} in changeset {}: retired {}, created {} (replayed={})",
+            "{} {} in changeset {}: {} (replayed={})",
             if applied.replayed {
                 "already applied"
             } else {
@@ -1040,25 +1067,89 @@ pub(crate) fn run_change(
             },
             input.action,
             applied.changeset_seq,
-            describe_targets(
-                &serde_json::to_value(applied.retired.iter().map(view_summary).collect::<Vec<_>>())
-                    .expect("retired serializes")
-            ),
-            describe_targets(
-                &serde_json::to_value(applied.created.iter().map(view_summary).collect::<Vec<_>>())
-                    .expect("created serializes")
-            ),
+            action_phrase(&input.action, &retired_value, &created_value),
             applied.replayed
         )
     });
     Ok(value)
 }
 
+fn local_time(text: &str) -> String {
+    match Instant::parse(text) {
+        Ok(instant) => {
+            let t = finnish_local_time(instant);
+            format!(
+                "{:04}-{:02}-{:02} {:02}:{:02}:{:02}",
+                t.year(),
+                t.month(),
+                t.day(),
+                t.hour(),
+                t.minute(),
+                t.second()
+            )
+        }
+        Err(_) => text.to_string(),
+    }
+}
+
+fn actor_label(kind: &str, id: &str) -> String {
+    match (kind.is_empty(), id.is_empty()) {
+        (true, true) => "unknown".to_string(),
+        (true, false) => id.to_string(),
+        (false, true) => kind.to_string(),
+        (false, false) => format!("{id} ({kind})"),
+    }
+}
+
 fn state_label(state: &str) -> &str {
-    if state == "void" {
-        "retired"
+    match state {
+        "live" => "live",
+        "void" | "retired" => "retired",
+        "reversal" => "reversal",
+        _ => "unknown",
+    }
+}
+
+fn entry_phrase(value: &Value) -> String {
+    if let Some(number) = value["number"].as_u64() {
+        return format!("#{number}");
+    }
+    if value["state"].as_str() == Some("reversal") {
+        if let Some(number) = value["reversal_of_number"]
+            .as_u64()
+            .or_else(|| value["reversal_of"]["target_number"].as_u64())
+        {
+            return format!("reversal of #{number}");
+        }
+        return "reversal".to_string();
+    }
+    "voucher".to_string()
+}
+
+fn describe_entry_state(state: &Value) -> String {
+    let phrase = entry_phrase(state);
+    let state_word = state_label(state["state"].as_str().unwrap_or("?"));
+    if state["number"].as_u64().is_some() {
+        format!("{phrase} {state_word}")
+    } else if state["state"].as_str() == Some("reversal") {
+        phrase
     } else {
-        state
+        state_word.to_string()
+    }
+}
+
+fn describe_numbers(views: &Value) -> String {
+    let items: Vec<String> = views
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(entry_phrase)
+        .filter(|phrase| phrase != "voucher")
+        .collect();
+    if items.is_empty() {
+        "none".to_string()
+    } else {
+        items.join(", ")
     }
 }
 
@@ -1072,81 +1163,398 @@ fn describe_targets(views: &Value) -> String {
     items
         .iter()
         .map(|view| {
-            let number = view["number"]
-                .as_u64()
-                .map(|n| format!("#{n}"))
-                .unwrap_or_else(|| view["id"].as_str().unwrap_or("?").to_string());
             let state = state_label(view["state"].as_str().unwrap_or("?"));
-            format!("{number} {state} v{}", view["version"])
+            if view["number"].as_u64().is_some() {
+                format!("{} {state}", entry_phrase(view))
+            } else if view["state"].as_str() == Some("reversal") {
+                entry_phrase(view)
+            } else {
+                state.to_string()
+            }
         })
         .collect::<Vec<_>>()
         .join(", ")
 }
 
+fn ordinary_body(container: &Value) -> Option<&Value> {
+    let body = container.get("body")?;
+    if body["kind"].as_str() == Some("ordinary") {
+        body.get("body")
+    } else {
+        None
+    }
+}
+
+fn posting_text(posting: &Value, account_names: Option<&Value>) -> String {
+    let account = posting["account"].as_str().unwrap_or("?");
+    let name = account_names
+        .and_then(|names| names.get(account))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let side = posting["side"].as_str().unwrap_or("?");
+    let amount = posting["amount"]["amount"].as_str().unwrap_or("?");
+    let currency = posting["amount"]["currency"].as_str().unwrap_or("EUR");
+    let vat = posting["vat_code"]
+        .as_str()
+        .map(|code| format!("  VAT {code}"))
+        .unwrap_or_default();
+    if name.is_empty() {
+        format!("{account:<6} {side:<6} {amount:>10} {currency}{vat}")
+    } else {
+        format!("{account} {name:<34} {side:<6} {amount:>10} {currency}{vat}")
+    }
+}
+
+fn posting_texts(body: &Value, account_names: Option<&Value>) -> Vec<String> {
+    body["postings"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|posting| posting_text(posting, account_names))
+        .collect()
+}
+
+fn vat_expansion_label(expansion: &Value) -> String {
+    let treatment = &expansion["treatment"];
+    let kind = treatment["type"].as_str().unwrap_or("?");
+    if kind == "no-vat" {
+        return "no VAT".to_string();
+    }
+    let percent = expansion["resolved_percent"]
+        .as_str()
+        .map(|p| format!(" {p}%"))
+        .unwrap_or_default();
+    let partial = match (
+        treatment["deductibility"]["numerator"].as_u64(),
+        treatment["deductibility"]["denominator"].as_u64(),
+    ) {
+        (Some(numerator), Some(denominator)) => {
+            format!(" partial {numerator}/{denominator}")
+        }
+        _ => String::new(),
+    };
+    format!(
+        "{kind}{percent}{partial} (net {}, contra {}, source {} {})",
+        expansion["net_account"].as_str().unwrap_or("?"),
+        expansion["contra_account"].as_str().unwrap_or("?"),
+        expansion["source_amount"]["amount"].as_str().unwrap_or("?"),
+        expansion["source_amount"]["currency"]
+            .as_str()
+            .unwrap_or("EUR"),
+    )
+}
+
+fn vat_summary(body: &Value) -> String {
+    let mut labels = Vec::new();
+    if let Some(expansion) = body.get("vat_expansion").filter(|value| !value.is_null()) {
+        labels.push(vat_expansion_label(expansion));
+    }
+    for expansion in body["vat_expansion_lines"].as_array().into_iter().flatten() {
+        labels.push(vat_expansion_label(expansion));
+    }
+    if !labels.is_empty() {
+        return labels.join(" + ");
+    }
+    let codes: BTreeSet<String> = body["postings"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|posting| posting["vat_code"].as_str().map(str::to_string))
+        .collect();
+    if codes.is_empty() {
+        "no VAT".to_string()
+    } else {
+        format!(
+            "VAT codes {}",
+            codes.into_iter().collect::<Vec<_>>().join(", ")
+        )
+    }
+}
+
 fn postings_lines(view: &Value, account_names: Option<&Value>) -> Vec<String> {
     let body = &view["body"];
     if body["kind"].as_str() == Some("reversal") {
-        let target = &body["body"]["target"];
-        return vec![format!(
-            "    reversal of {} version {}",
-            body["body"]["target"]["id"]
-                .as_str()
-                .or_else(|| target.get("id").and_then(Value::as_str))
-                .unwrap_or("?"),
-            body["body"]["target"]["version"].as_u64().unwrap_or(0)
-        )];
+        let target = view["reversal_of"]["target_number"]
+            .as_u64()
+            .map(|number| format!("#{number}"))
+            .unwrap_or_else(|| "the reversed voucher".to_string());
+        return vec![format!("    reversal of {target}")];
     }
-    let ordinary = &body["body"];
-    let mut lines = Vec::new();
-    for posting in ordinary["postings"].as_array().into_iter().flatten() {
-        let account = posting["account"].as_str().unwrap_or("?");
-        let name = account_names
-            .and_then(|names| names.get(account))
-            .and_then(Value::as_str)
-            .unwrap_or("");
-        let side = posting["side"].as_str().unwrap_or("?");
-        let amount = posting["amount"]["amount"].as_str().unwrap_or("?");
-        let currency = posting["amount"]["currency"].as_str().unwrap_or("EUR");
-        if name.is_empty() {
-            lines.push(format!(
-                "    {account:<6} {side:<6} {amount:>10} {currency}"
-            ));
-        } else {
-            lines.push(format!(
-                "    {account} {name:<34} {side:<6} {amount:>10} {currency}"
-            ));
-        }
-    }
-    lines
+    posting_texts(&body["body"], account_names)
+        .into_iter()
+        .map(|line| format!("    {line}"))
+        .collect()
 }
 
 fn describe_view(view: &Value, account_names: Option<&Value>) -> Vec<String> {
-    let number = view["number"]
-        .as_u64()
-        .map(|n| format!("#{n}"))
-        .unwrap_or_else(|| view["id"].as_str().unwrap_or("?").to_string());
+    let phrase = entry_phrase(view);
     let state = state_label(view["state"].as_str().unwrap_or("?"));
-    let version = view["version"].as_u64().unwrap_or(0);
-    let body = &view["body"]["body"];
-    let posting_date = body["posting_date"].as_str().unwrap_or("?");
-    let description = body["description"].as_str().unwrap_or("");
-    let mut lines = vec![format!(
-        "  {number} {state} v{version} ({posting_date}) {description}"
-    )];
-    lines.extend(postings_lines(view, account_names));
+    if let Some(body) = ordinary_body(view) {
+        let posting_date = body["posting_date"].as_str().unwrap_or("?");
+        let description = body["description"].as_str().unwrap_or("");
+        let mut lines = vec![format!("  {phrase} {state} ({posting_date}) {description}")];
+        lines.extend(postings_lines(view, account_names));
+        lines.push(format!("  VAT: {}", vat_summary(body)));
+        lines
+    } else {
+        let mut lines = vec![format!("  {phrase} {state}")];
+        lines.extend(postings_lines(view, account_names));
+        lines
+    }
+}
+
+fn old_new_from_units(units: &Value) -> (Vec<Value>, Vec<Value>) {
+    let mut old = Vec::new();
+    let mut new = Vec::new();
+    for unit in units.as_array().into_iter().flatten() {
+        let before = unit.get("before").filter(|value| !value.is_null());
+        let after = unit.get("after").filter(|value| !value.is_null());
+        match (before, after) {
+            (Some(before), Some(after)) => {
+                let before_state = before["state"].as_str().unwrap_or("");
+                let after_state = after["state"].as_str().unwrap_or("");
+                if before_state == "live" && matches!(after_state, "void" | "retired") {
+                    old.push(before.clone());
+                }
+            }
+            (None, Some(after)) if after["state"].as_str() == Some("live") => {
+                new.push(after.clone());
+            }
+            _ => {}
+        }
+    }
+    (old, new)
+}
+
+fn numbers_phrase(states: &[Value]) -> String {
+    let numbers: Vec<String> = states
+        .iter()
+        .map(entry_phrase)
+        .filter(|phrase| phrase != "voucher")
+        .collect();
+    if numbers.is_empty() {
+        "none".to_string()
+    } else {
+        numbers.join(", ")
+    }
+}
+
+fn action_phrase(action: &str, retired: &Value, created: &Value) -> String {
+    let retired: Vec<Value> = retired.as_array().cloned().unwrap_or_default();
+    let created: Vec<Value> = created.as_array().cloned().unwrap_or_default();
+    action_phrase_from_units(action, &retired, &created)
+}
+
+fn action_phrase_from_units(action: &str, retired: &[Value], created: &[Value]) -> String {
+    let old = numbers_phrase(retired);
+    let new = numbers_phrase(created);
+    match action {
+        "edit" => {
+            if new != "none" {
+                format!("edited {new}")
+            } else if old != "none" {
+                format!("retired {old}")
+            } else {
+                "changed the voucher".into()
+            }
+        }
+        "split" => format!("split {old} into {new}"),
+        "merge" => format!("merged {old} into {new}"),
+        "void" => format!("voided {old}"),
+        "undo" => {
+            if new != "none" {
+                format!("restored {new}")
+            } else if old != "none" {
+                format!("retired {old}")
+            } else {
+                "undid the change".into()
+            }
+        }
+        "rebook" => {
+            if new != "none" {
+                format!("rebooked as {new}")
+            } else {
+                "rebooked the voucher".into()
+            }
+        }
+        "evidence" => "attached evidence".into(),
+        other => other.to_string(),
+    }
+}
+
+fn changeset_action(kind: &str, changes: &Value) -> String {
+    let (old, new) = old_new_from_units(changes);
+    match kind {
+        "changeset_undo" => format!("undo — {}", action_phrase_from_units("undo", &old, &new)),
+        "evidence_attachment" => "attached evidence".into(),
+        "voucher_change" => match (old.len(), new.len()) {
+            (0, 0) => "changed".into(),
+            (0, 1) => format!("created {}", entry_phrase(&new[0])),
+            (1, 0) => format!("voided {}", entry_phrase(&old[0])),
+            (1, 1) if old[0]["number"] == new[0]["number"] => {
+                format!("edited {}", entry_phrase(&new[0]))
+            }
+            (1, 1) => format!(
+                "replaced {} with {}",
+                entry_phrase(&old[0]),
+                entry_phrase(&new[0])
+            ),
+            (1, _) => format!(
+                "split {} into {}",
+                entry_phrase(&old[0]),
+                numbers_phrase(&new)
+            ),
+            (_, 1) => format!(
+                "merged {} into {}",
+                numbers_phrase(&old),
+                entry_phrase(&new[0])
+            ),
+            _ => format!(
+                "changed {} into {}",
+                numbers_phrase(&old),
+                numbers_phrase(&new)
+            ),
+        },
+        "process_change" => "process change".into(),
+        "period_change" => "period change".into(),
+        other => other.replace(['_', '.'], " "),
+    }
+}
+
+fn content_block(state: &Value, sign: Option<char>, account_names: Option<&Value>) -> Vec<String> {
+    let marker = match sign {
+        Some(sign) => format!("{sign} "),
+        None => String::new(),
+    };
+    if let Some(body) = ordinary_body(state) {
+        let document_date = body["document_date"].as_str().unwrap_or("?");
+        let posting_date = body["posting_date"].as_str().unwrap_or("?");
+        let date = if document_date == posting_date {
+            posting_date.to_string()
+        } else {
+            format!("document {document_date}, posting {posting_date}")
+        };
+        let description = body["description"].as_str().unwrap_or("");
+        let mut lines = vec![format!(
+            "    {marker}{} {date}  {description}",
+            entry_phrase(state)
+        )];
+        for posting in posting_texts(body, account_names) {
+            lines.push(format!("    {marker}{posting}"));
+        }
+        let vat = vat_summary(body);
+        if vat != "no VAT" {
+            lines.push(format!("    {marker}VAT: {vat}"));
+        }
+        lines
+    } else {
+        vec![format!("    {marker}{}", describe_entry_state(state))]
+    }
+}
+
+fn content_diff_lines(before: &Value, after: &Value, account_names: Option<&Value>) -> Vec<String> {
+    let (Some(before_body), Some(after_body)) = (ordinary_body(before), ordinary_body(after))
+    else {
+        let mut lines = content_block(before, Some('-'), account_names);
+        lines.extend(content_block(after, Some('+'), account_names));
+        return lines;
+    };
+    let mut lines = Vec::new();
+    for (label, key) in [
+        ("date", "document_date"),
+        ("posting date", "posting_date"),
+        ("description", "description"),
+    ] {
+        if before_body[key] != after_body[key] {
+            let left = before_body[key]
+                .as_str()
+                .map(str::to_string)
+                .unwrap_or_else(|| before_body[key].to_string());
+            let right = after_body[key]
+                .as_str()
+                .map(str::to_string)
+                .unwrap_or_else(|| after_body[key].to_string());
+            if key == "description" {
+                lines.push(format!("    {label} \"{left}\" -> \"{right}\""));
+            } else {
+                lines.push(format!("    {label} {left} -> {right}"));
+            }
+        }
+    }
+    let before_postings = posting_texts(before_body, account_names);
+    let after_postings = posting_texts(after_body, account_names);
+    let mut remaining = after_postings.clone();
+    let mut removed = Vec::new();
+    for line in &before_postings {
+        if let Some(position) = remaining.iter().position(|candidate| candidate == line) {
+            remaining.remove(position);
+        } else {
+            removed.push(line.clone());
+        }
+    }
+    let mut kept = before_postings.clone();
+    let mut added = Vec::new();
+    for line in &after_postings {
+        if let Some(position) = kept.iter().position(|candidate| candidate == line) {
+            kept.remove(position);
+            added.push((format!("      {line}"), false));
+        } else {
+            added.push((format!("    + {line}"), true));
+        }
+    }
+    for line in removed {
+        lines.push(format!("    - {line}"));
+    }
+    for (line, _) in added {
+        lines.push(line);
+    }
+    let before_vat = vat_summary(before_body);
+    let after_vat = vat_summary(after_body);
+    if before_vat != after_vat {
+        lines.push(format!("    VAT: {before_vat} -> {after_vat}"));
+    }
     lines
 }
 
-fn describe_entry_state(state: &Value) -> String {
-    let number = state["number"]
-        .as_u64()
-        .map(|n| format!("#{n}"))
-        .unwrap_or_else(|| state["id"].as_str().unwrap_or("?").to_string());
-    format!(
-        "{number} {} v{}",
-        state_label(state["state"].as_str().unwrap_or("?")),
-        state["version"].as_u64().unwrap_or(0)
-    )
+fn content_change_lines(
+    old: &[Value],
+    new: &[Value],
+    account_names: Option<&Value>,
+) -> Vec<String> {
+    if old.len() == 1 && new.len() == 1 {
+        let diff = content_diff_lines(&old[0], &new[0], account_names);
+        if !diff.is_empty() {
+            return diff;
+        }
+    }
+    let mut lines = Vec::new();
+    match (old.len(), new.len()) {
+        (0, 1) => {
+            lines.extend(content_block(&new[0], None, account_names));
+        }
+        (1, 0) => {
+            lines.extend(content_block(&old[0], Some('-'), account_names));
+        }
+        (0, _) => {
+            for state in new {
+                lines.extend(content_block(state, Some('+'), account_names));
+            }
+        }
+        (_, 0) => {
+            for state in old {
+                lines.extend(content_block(state, Some('-'), account_names));
+            }
+        }
+        _ => {
+            for state in old {
+                lines.extend(content_block(state, Some('-'), account_names));
+            }
+            for state in new {
+                lines.extend(content_block(state, Some('+'), account_names));
+            }
+        }
+    }
+    lines
 }
 
 fn field_amounts(value: &Value) -> BTreeMap<String, String> {
@@ -1162,14 +1570,23 @@ fn field_amounts(value: &Value) -> BTreeMap<String, String> {
     map
 }
 
+fn dry_run_subject(value: &Value) -> String {
+    let action = value["action"].as_str().unwrap_or("?");
+    let numbers = describe_numbers(&value["before"]);
+    if numbers == "none" {
+        format!("{action} voucher")
+    } else {
+        format!("{action} voucher {numbers}")
+    }
+}
+
 pub(crate) fn change_human(value: &Value) -> String {
     if value["dry_run"].as_bool() == Some(true) {
         let applicable = value["applicable"].as_bool().unwrap_or(true);
         if !applicable {
             let mut out = format!(
-                "dry run: {} voucher {} — needs a statement before it can change (nothing written)",
-                value["action"].as_str().unwrap_or("?"),
-                describe_targets(&value["before"])
+                "dry run: {} — needs a statement before it can change (nothing written)",
+                dry_run_subject(value)
             );
             for dep in value["dependencies"]["open"]
                 .as_array()
@@ -1193,21 +1610,13 @@ pub(crate) fn change_human(value: &Value) -> String {
             return out;
         }
         let names = value.get("account_names");
-        let mut out = format!(
-            "dry run: {} voucher {} — nothing written",
-            value["action"].as_str().unwrap_or("?"),
-            describe_targets(&value["before"])
-        );
+        let mut out = format!("dry run: {} — nothing written", dry_run_subject(value));
         if value["replayed"].as_bool() == Some(true) {
             out = format!(
-                "dry run: {} voucher {} was already applied in changeset {} — nothing would change",
-                value["action"].as_str().unwrap_or("?"),
-                describe_targets(&value["before"]),
+                "dry run: {} was already applied in changeset {} — nothing would change",
+                dry_run_subject(value),
                 value["changeset_seq"]
             );
-        }
-        if let Some(hash) = value["change_hash"].as_str() {
-            out.push_str(&format!("\nchange_hash {hash}"));
         }
         out.push_str("\nbefore:");
         let before = value["before"].as_array().cloned().unwrap_or_default();
@@ -1224,7 +1633,7 @@ pub(crate) fn change_human(value: &Value) -> String {
             if retired == "none" {
                 out.push_str("\n  (none)");
             } else {
-                out.push_str(&format!("\n  (none; {retired} retired)"));
+                out.push_str(&format!("\n  (none; {retired})"));
             }
         }
         for view in &after {
@@ -1321,16 +1730,9 @@ pub(crate) fn change_human(value: &Value) -> String {
                 }
             }
         }
-        if let Some(hash) = value["change_hash"].as_str() {
-            if value["replayed"].as_bool() != Some(true) {
-                out.push_str(&format!(
-                    "\napply with: aggountant voucher change --approved-change-hash {hash} < change.json"
-                ));
-            }
-        }
         out
     } else {
-        let mut out = value["message"]
+        value["message"]
             .as_str()
             .map(str::to_string)
             .unwrap_or_else(|| {
@@ -1339,14 +1741,7 @@ pub(crate) fn change_human(value: &Value) -> String {
                     value["action"].as_str().unwrap_or("?"),
                     value["changeset_seq"]
                 )
-            });
-        if let Some(hash) = value["change_hash"].as_str() {
-            out.push_str(&format!(
-                "\nchange_hash {hash} (replayed={})",
-                value["replayed"]
-            ));
-        }
-        out
+            })
     }
 }
 
@@ -1357,7 +1752,6 @@ pub(crate) fn show_human(value: &Value) -> String {
             value["number"], value["voucher_hash"]
         );
     }
-    let selector = value["selector"].as_str().unwrap_or("?");
     let names = value.get("account_names");
     let entry = value.get("entry").filter(|v| !v.is_null());
     let last_entry = value.get("last_entry").filter(|v| !v.is_null());
@@ -1366,38 +1760,42 @@ pub(crate) fn show_human(value: &Value) -> String {
         .and_then(|e| e["number"].as_u64())
         .or_else(|| last_entry.and_then(|e| e["number"].as_u64()))
         .or_else(|| slot["number"].as_u64());
-    let mut out = match entry.or(last_entry) {
+    let shown_entry = entry.or(last_entry);
+    let mut out = match shown_entry {
         None => format!(
             "voucher{} — retired (no current live entry)",
             number.map(|n| format!(" #{n}")).unwrap_or_default()
         ),
         Some(view) => {
-            let lines = describe_view(view, names);
-            let mut text = format!("voucher {}", lines[0].trim_start());
-            if entry.is_none() {
-                text.push_str(" (retired; no current live entry)");
+            let phrase = entry_phrase(view);
+            let state = state_label(view["state"].as_str().unwrap_or("?"));
+            if let Some(body) = ordinary_body(view) {
+                let date = body["posting_date"].as_str().unwrap_or("?");
+                let description = body["description"].as_str().unwrap_or("");
+                let mut text = format!("voucher {phrase} — {state}\n{date}  {description}");
+                for line in postings_lines(view, names) {
+                    text.push('\n');
+                    text.push_str(&line);
+                }
+                text.push_str(&format!("\nVAT: {}", vat_summary(body)));
+                text
+            } else {
+                format!("voucher — {phrase}")
             }
-            for line in lines.into_iter().skip(1) {
-                text.push('\n');
-                text.push_str(&line);
-            }
-            text
         }
     };
-    let shown_entry = entry.or(last_entry);
     if let Some(entry) = shown_entry {
         if let (Some(reason), Some(time)) = (
             entry["retired_reason"].as_str(),
             entry["retired_time"].as_str(),
         ) {
-            out.push_str(&format!("\nretired {time}: {reason}"));
+            out.push_str(&format!("\nretired {}: {reason}", local_time(time)));
         }
     }
     if let Some(reversal) = value.get("reversal_of").filter(|v| !v.is_null()) {
-        out.push_str(&format!(
-            "\nreversal of {}",
-            describe_targets(&json!([reversal]))
-        ));
+        if shown_entry.and_then(|entry| entry["state"].as_str()) != Some("reversal") {
+            out.push_str(&format!("\nreversal of {}", entry_phrase(reversal)));
+        }
     }
     if let Some(reversal) = value.get("reversed_by").filter(|v| !v.is_null()) {
         out.push_str(&format!(
@@ -1415,7 +1813,7 @@ pub(crate) fn show_human(value: &Value) -> String {
         } else {
             out.push_str(&format!(
                 "\ndocument live entries: {}",
-                describe_targets(&Value::Array(live))
+                describe_numbers(&Value::Array(live))
             ));
         }
         let all = document["all_entries"]
@@ -1440,135 +1838,179 @@ pub(crate) fn show_human(value: &Value) -> String {
             out.push_str(&format!("\nevidence: {} attachment(s)", evidence.len()));
         }
     }
-    if selector.starts_with("v-") || selector.starts_with("legacy-") {
-        if let Some(entry) = entry {
+    if let Some(steps) = value["history"]
+        .as_array()
+        .filter(|history| history.len() > 1)
+    {
+        if let Some(number) = shown_entry.and_then(|entry| entry["number"].as_u64()) {
             out.push_str(&format!(
-                "\nsnapshot id {} version {} content_hash {}",
-                entry["id"].as_str().unwrap_or("?"),
-                entry["version"],
-                entry["content_hash"].as_str().unwrap_or("?")
+                "\nhistory steps: {} (see `voucher history {number}`)",
+                steps.len()
             ));
+        } else {
+            out.push_str(&format!("\nhistory steps: {}", steps.len()));
         }
-    }
-    if value["history"].as_array().is_some_and(|h| h.len() > 1) {
-        out.push_str(&format!(
-            "\nhistory steps: {} (see `voucher history {selector}`)",
-            value["history"].as_array().map_or(0, Vec::len)
-        ));
     }
     out
 }
 
+fn render_changeset_content(changes: &Value, account_names: Option<&Value>) -> Vec<String> {
+    let (old, new) = old_new_from_units(changes);
+    content_change_lines(&old, &new, account_names)
+}
+
 pub(crate) fn history_human(value: &Value) -> String {
-    let selector = value["selector"].as_str().unwrap_or("?");
-    let mut out = format!("voucher {selector} history");
-    if let Some(entry) = value.get("entry").filter(|v| !v.is_null()) {
-        out = format!(
-            "voucher {} history",
-            entry["number"]
-                .as_u64()
-                .map(|n| format!("#{n}"))
-                .unwrap_or_else(|| selector.to_string())
-        );
-    }
     let events = value["events"].as_array().cloned().unwrap_or_default();
+    let entry = value.get("entry").filter(|v| !v.is_null());
+    let heading = entry
+        .and_then(|entry| entry["number"].as_u64())
+        .map(|number| format!("#{number}"))
+        .or_else(|| {
+            entry.and_then(|entry| {
+                (entry["state"].as_str() == Some("reversal")).then(|| entry_phrase(entry))
+            })
+        })
+        .or_else(|| {
+            events.iter().find_map(|event| {
+                event
+                    .get("before")
+                    .or_else(|| event.get("after"))
+                    .and_then(|state| state["number"].as_u64())
+                    .map(|number| format!("#{number}"))
+            })
+        })
+        .or_else(|| entry.map(entry_phrase))
+        .unwrap_or_else(|| "voucher".to_string());
+    let mut out = format!("voucher {heading} history");
     if events.is_empty() {
         out.push_str("\n(no history)");
     }
-    let mut last_cs: Option<u64> = None;
-    for event in &events {
+    let names = value.get("account_names");
+    let changesets = value["changesets"].as_array().cloned().unwrap_or_default();
+    let mut grouped: Vec<(u64, Vec<Value>)> = Vec::new();
+    for event in events {
         let cs = event["changeset_seq"].as_u64().unwrap_or(0);
-        if last_cs != Some(cs) {
-            last_cs = Some(cs);
-            out.push_str(&format!(
-                "\nchangeset {cs}  {}  {} {}  \"{}\"",
-                event["time"].as_str().unwrap_or("?"),
-                event["actor_kind"].as_str().unwrap_or("?"),
-                event["actor_id"].as_str().unwrap_or("?"),
-                event["reason"].as_str().unwrap_or("")
-            ));
+        if let Some((_, group)) = grouped.iter_mut().find(|(seq, _)| *seq == cs) {
+            group.push(event);
+        } else {
+            grouped.push((cs, vec![event]));
         }
-        let before = event.get("before").filter(|v| !v.is_null());
-        let after = event.get("after").filter(|v| !v.is_null());
-        let label = match (before, after) {
-            (Some(b), Some(a)) => {
-                format!("{} -> {}", describe_entry_state(b), describe_entry_state(a))
-            }
-            (None, Some(a)) => describe_entry_state(a),
-            (Some(b), None) => format!("{} -> (none)", describe_entry_state(b)),
-            (None, None) => String::new(),
-        };
+    }
+    for (cs, group) in grouped {
+        let first = &group[0];
         out.push_str(&format!(
-            "\n  {} {}",
-            event["kind"].as_str().unwrap_or("?"),
-            label
+            "\nchangeset {cs}  {}  {}  \"{}\"",
+            local_time(first["time"].as_str().unwrap_or("?")),
+            actor_label(
+                first["actor_kind"].as_str().unwrap_or("?"),
+                first["actor_id"].as_str().unwrap_or("?")
+            ),
+            first["reason"].as_str().unwrap_or("")
         ));
+        let full = changesets
+            .iter()
+            .find(|change| change["seq"].as_u64() == Some(cs));
+        let (kind, changes) = match full {
+            Some(change) => (
+                change["kind"]
+                    .as_str()
+                    .unwrap_or("voucher_change")
+                    .to_string(),
+                change["changes"].clone(),
+            ),
+            None => {
+                let kind = first["changeset_kind"]
+                    .as_str()
+                    .filter(|kind| !kind.is_empty())
+                    .unwrap_or("voucher_change")
+                    .to_string();
+                let changes = Value::Array(
+                    group
+                        .iter()
+                        .map(|event| {
+                            json!({
+                                "before": event.get("before").cloned().unwrap_or(Value::Null),
+                                "after": event.get("after").cloned().unwrap_or(Value::Null),
+                            })
+                        })
+                        .collect(),
+                );
+                (kind, changes)
+            }
+        };
+        let action = changeset_action(&kind, &changes);
+        out.push_str(&format!("\n  {action}"));
+        for line in render_changeset_content(&changes, names) {
+            out.push_str(&format!("\n{line}"));
+        }
     }
     out
 }
 
 pub(crate) fn changes_list_human(value: &Value) -> String {
     let changes = value["changes"].as_array().cloned().unwrap_or_default();
+    let names = value.get("account_names");
     let mut out = format!("changes: {}", changes.len());
     for change in &changes {
-        let targets = describe_targets(
-            &change["changes"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|unit| unit["after"].as_object().map(|_| unit["after"].clone()))
-                .collect::<Vec<_>>()
-                .into(),
-        );
+        let action = changeset_action(change["kind"].as_str().unwrap_or("?"), &change["changes"]);
         out.push_str(&format!(
-            "\nchangeset {}  {}  {} {}  \"{}\"  {}  {}",
+            "\nchangeset {}  {}  {}  \"{}\"  {}",
             change["seq"],
-            change["time"].as_str().unwrap_or("?"),
-            change["actor_kind"].as_str().unwrap_or("?"),
-            change["actor_id"].as_str().unwrap_or("?"),
+            local_time(change["time"].as_str().unwrap_or("?")),
+            actor_label(
+                change["actor_kind"].as_str().unwrap_or("?"),
+                change["actor_id"].as_str().unwrap_or("?")
+            ),
             change["reason"].as_str().unwrap_or(""),
-            change["kind"].as_str().unwrap_or("?"),
-            targets
+            action
         ));
+        for line in render_changeset_content(&change["changes"], names) {
+            out.push_str(&format!("\n{line}"));
+        }
     }
     out
 }
 
+fn operation_label(kind: &str) -> String {
+    match kind {
+        "voucher.create" => "create voucher".into(),
+        "voucher.retire" => "retire voucher".into(),
+        "voucher.reverse" => "reverse voucher".into(),
+        "number.assign" => "assign number".into(),
+        "evidence.attached" => "attach evidence".into(),
+        "rebook.claimed" => "record rebook".into(),
+        "changeset.undo" => "undo changeset".into(),
+        "bank.record" => "record bank event".into(),
+        "bank.transfer" => "transfer bank link".into(),
+        other => other.replace(['_', '.'], " "),
+    }
+}
+
 pub(crate) fn changeset_human(value: &Value) -> String {
+    let changes = value["changes"].clone();
+    let action = changeset_action(value["kind"].as_str().unwrap_or("?"), &changes);
+    let names = value.get("account_names");
     let mut out = format!(
-        "changeset {}  {}  {}  {}\nrequest {}  actor {} {}  {}\nreason: {}",
+        "changeset {}  {}  {}\nreason: {}\n  {}",
         value["seq"],
-        value["hash"].as_str().unwrap_or("?"),
-        value["kind"].as_str().unwrap_or("?"),
-        value["time"].as_str().unwrap_or("?"),
-        value["request_id"].as_str().unwrap_or("?"),
-        value["actor_kind"].as_str().unwrap_or("?"),
-        value["actor_id"].as_str().unwrap_or("?"),
-        value["principal"].as_str().unwrap_or("?"),
-        value["reason"].as_str().unwrap_or("")
+        local_time(value["time"].as_str().unwrap_or("?")),
+        actor_label(
+            value["actor_kind"].as_str().unwrap_or("?"),
+            value["actor_id"].as_str().unwrap_or("?")
+        ),
+        value["reason"].as_str().unwrap_or(""),
+        action
     );
-    for unit in value["changes"].as_array().into_iter().flatten() {
-        let before = unit.get("before").filter(|v| !v.is_null());
-        let after = unit.get("after").filter(|v| !v.is_null());
-        match (before, after) {
-            (Some(b), Some(a)) => out.push_str(&format!(
-                "\n  {} -> {}",
-                describe_entry_state(b),
-                describe_entry_state(a)
-            )),
-            (None, Some(a)) => out.push_str(&format!("\n  created {}", describe_entry_state(a))),
-            (Some(b), None) => out.push_str(&format!("\n  retired {}", describe_entry_state(b))),
-            (None, None) => {}
-        }
+    for line in render_changeset_content(&changes, names) {
+        out.push_str(&format!("\n{line}"));
     }
     if let Some(ops) = value["ops"].as_array() {
         out.push_str(&format!("\noperations: {}", ops.len()));
-        for op in ops {
+        for (index, op) in ops.iter().enumerate() {
             out.push_str(&format!(
-                "\n  {}. {} {}",
-                op["index"],
-                op["kind"].as_str().unwrap_or("?"),
-                op["id"].as_str().unwrap_or("")
+                "\n  {}. {}",
+                index + 1,
+                operation_label(op["kind"].as_str().unwrap_or("?"))
             ));
         }
     }
@@ -1580,11 +2022,8 @@ pub(crate) fn numbers_human(value: &Value) -> String {
     let mut rows = vec!["number  state    voucher".to_string()];
     for entry in &numbers {
         let number = entry["number"].as_u64().unwrap_or(0);
-        let state = if entry["live"].as_bool() == Some(true) {
-            "live"
-        } else {
-            "retired"
-        };
+        let live = entry["live"].as_bool() == Some(true);
+        let state = if live { "live" } else { "retired" };
         let voucher = match entry.get("voucher").filter(|v| !v.is_null()) {
             Some(v) => format!(
                 "#{} {}",
@@ -1596,29 +2035,28 @@ pub(crate) fn numbers_human(value: &Value) -> String {
             None => "(no current live entry)".to_string(),
         };
         let mut line = format!("{number:<7} {state:<8} {voucher}");
-        if state == "retired" {
+        if !live {
+            let mut current_retirement = None;
             for event in entry["history"].as_array().into_iter().flatten() {
-                if event["kind"].as_str() == Some("voucher.retire")
-                    || event["kind"].as_str() == Some("rebook.claimed")
-                {
-                    if let Some(reason) = event["reason"].as_str() {
-                        line.push_str(&format!(
-                            "\n        {}: {reason}",
-                            event["kind"].as_str().unwrap_or("?")
-                        ));
-                    }
-                    if let Some(replaced) = event["replaced_by_numbers"].as_array() {
-                        if !replaced.is_empty() {
-                            let list: Vec<String> = replaced
-                                .iter()
-                                .filter_map(Value::as_u64)
-                                .map(|n| format!("#{n}"))
-                                .collect();
-                            if !list.is_empty() {
-                                line.push_str(&format!(" (replaced by {})", list.join(", ")));
-                            }
-                        }
-                    }
+                match event["kind"].as_str() {
+                    Some("voucher.retire") => current_retirement = Some(event),
+                    Some("voucher.create") => current_retirement = None,
+                    _ => {}
+                }
+            }
+            if let Some(event) = current_retirement {
+                if let Some(reason) = event["reason"].as_str().filter(|r| !r.is_empty()) {
+                    line.push_str(&format!("\n        reason: {reason}"));
+                }
+                let replaced: Vec<String> = event["replaced_by_numbers"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_u64)
+                    .map(|n| format!("#{n}"))
+                    .collect();
+                if !replaced.is_empty() {
+                    line.push_str(&format!(" (replaced by {})", replaced.join(", ")));
                 }
             }
         }

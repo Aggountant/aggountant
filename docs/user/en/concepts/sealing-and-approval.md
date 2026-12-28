@@ -15,7 +15,7 @@ up. The agent can check the chain at any time. When everything is intact, the
 check prints:
 
 ```
-chain ok — 3 vouchers, head #3
+chain ok — 3 live vouchers, 3 entries in the chain, head #3
 ```
 
 Sealing at posting is aggountant's choice. Each correction is added to the

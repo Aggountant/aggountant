@@ -134,7 +134,7 @@ aggountant home migrate --apply
 `aggountant voucher verify` replies, for example:
 
 ```
-chain ok — 42 vouchers, head #42
+chain ok — 42 live vouchers, 42 entries in the chain, head #42
 ```
 
 A valid voucher chain does not tell you what reached an authority. Resume

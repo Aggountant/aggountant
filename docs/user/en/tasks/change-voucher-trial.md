@@ -30,10 +30,13 @@ turned into a trial home, and a trial home cannot be turned into a normal one.
    > trial home.
 
 2. **The agent looks at the voucher and its history.** `aggountant voucher
-   show` shows the current postings and the exact version, and `aggountant
-   voucher history` shows who changed it, when, why and what was there before.
-   The number names the voucher; the ID and hash are needed only when a change
-   is bound to the exact version you saw.
+   show` shows the current postings and VAT treatment; `aggountant voucher
+   history` and `aggountant voucher changes` show the Finnish local time to the
+   second, who changed the voucher, why and what changed in the content:
+   account, amount, VAT and date. The number names the voucher and its state is
+   written in words (`live`, `retired`); the exact version, ID and hash are in
+   `--json` output and are needed only when a change is bound to the exact
+   version you saw.
 
 3. **The agent makes a dry run.** `aggountant voucher change --dry-run` shows
    before and after, the effect on the VAT return and the month's result, and
@@ -54,7 +57,10 @@ turned into a trial home, and a trial home cannot be turned into a normal one.
    the first result and makes no new change. A wrong change can be undone as a
    whole with another change; undo never deletes the old change either. Numbers
    stay: an edited voucher keeps its number, and a voided or merged number
-   stays in the number register with its explanation.
+   stays in the number register with its explanation. The register shows only
+   each number's present state and reason; a retirement that was undone is not
+   shown as its state. `aggountant voucher verify` reports the live vouchers
+   and the entries in the chain separately.
 
 <details>
 <summary>Commands the agent runs</summary>
@@ -64,6 +70,7 @@ aggountant --home ./trial init --trial
 aggountant --home ./trial voucher show 3
 aggountant --home ./trial voucher history 3
 aggountant --home ./trial voucher numbers
+aggountant --home ./trial voucher verify
 aggountant --home ./trial voucher change --dry-run < change.json
 aggountant --home ./trial voucher change --approved-change-hash <hash> < change.json
 aggountant --home ./trial voucher changes
@@ -82,9 +89,10 @@ content; a rarer split, merge, restore or evidence attachment is longer.
 
 - The change appears correctly in the monthly report, VAT preview, daybook and
   hledger export, and each live voucher appears once with its own number.
-- `aggountant voucher verify` passes, and `aggountant voucher history` shows who
-  changed the voucher, when, why and what was there before.
-- The number register explains why each retired number was retired.
+- `aggountant voucher verify` passes and reports the live vouchers and the
+  entries in the chain separately, and `aggountant voucher history` shows who
+  changed the voucher, when, why and what changed in the content.
+- The number register explains why each retired number is in its present state.
 
 ## Limitations
 
@@ -92,6 +100,9 @@ content; a rarer split, merge, restore or evidence attachment is longer.
   correction is recorded as a new voucher. No filing is sent from a trial home
   and no v9-home conversion is available. See
   [What is ready and what is not](../reference/status.md).
+- Merging joins only live parts of one document (for example split parts). An
+  invoice and its credit note, or two separate receipts, are different
+  documents and are not merged; correct or void each in its own document.
 
 ## See also
 

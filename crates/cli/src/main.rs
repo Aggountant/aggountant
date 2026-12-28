@@ -2297,6 +2297,28 @@ fn run(cli: &Cli) -> Result<Value, CliError> {
                 let history = ledger.journal_voucher_history_detail(selector)?;
                 let mut value = serde_json::to_value(history).expect("voucher history serializes");
                 value["schema_version"] = json!(1);
+                let mut seqs: Vec<u64> = Vec::new();
+                for event in value["events"].as_array().into_iter().flatten() {
+                    if let Some(seq) = event["changeset_seq"].as_u64() {
+                        if !seqs.contains(&seq) {
+                            seqs.push(seq);
+                        }
+                    }
+                }
+                let mut changesets = Vec::new();
+                let mut lists = vec![value["events"].clone()];
+                for seq in seqs {
+                    let change = ledger.journal_changeset(seq)?;
+                    lists.push(json!(change.changes));
+                    changesets.push(json!({
+                        "seq": change.seq,
+                        "kind": change.kind,
+                        "changes": change.changes,
+                    }));
+                }
+                value["changesets"] = json!(changesets);
+                value["account_names"] =
+                    voucher_change::account_names_for_changes(&ledger, &lists)?;
                 Ok(value)
             }
             VoucherCmd::Changes { seq, limit } => {
@@ -2313,6 +2335,10 @@ fn run(cli: &Cli) -> Result<Value, CliError> {
                         let mut value =
                             serde_json::to_value(change).expect("changeset view serializes");
                         value["schema_version"] = json!(1);
+                        value["account_names"] = voucher_change::account_names_for_changes(
+                            &ledger,
+                            std::slice::from_ref(&value["changes"]),
+                        )?;
                         Ok(value)
                     }
                     None => {
@@ -2323,11 +2349,20 @@ fn run(cli: &Cli) -> Result<Value, CliError> {
                             ));
                         }
                         let changes = ledger.journal_changesets(Some(*limit))?;
-                        Ok(json!({
+                        let mut value = json!({
                             "schema_version": 1,
                             "count": changes.len(),
                             "changes": changes,
-                        }))
+                        });
+                        let lists: Vec<Value> = value["changes"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .map(|change| change["changes"].clone())
+                            .collect();
+                        value["account_names"] =
+                            voucher_change::account_names_for_changes(&ledger, &lists)?;
+                        Ok(value)
                     }
                 }
             }
@@ -3782,13 +3817,7 @@ fn human_line(command: &Command, value: &Value) -> String {
             out
         }
         Command::Voucher { cmd } => match cmd {
-            VoucherCmd::Seal => {
-                let mut line = sealed_voucher_human(value, "voucher");
-                if value["replayed"].as_bool() != Some(true) {
-                    line.push_str(&format!(" hash {}", value["hash"]));
-                }
-                line
-            }
+            VoucherCmd::Seal => sealed_voucher_human(value, "voucher"),
             VoucherCmd::Show { .. } => {
                 if value.get("selector").is_some() {
                     voucher_change::show_human(value)
@@ -3827,10 +3856,23 @@ fn human_line(command: &Command, value: &Value) -> String {
                 }
                 out
             }
-            VoucherCmd::Verify => format!(
-                "chain ok — {} vouchers, head #{}",
-                value["voucher_count"], value["head_number"]
-            ),
+            VoucherCmd::Verify => {
+                let entries = value["voucher_count"].as_u64().unwrap_or(0);
+                let live = value["live_voucher_count"].as_u64().unwrap_or(entries);
+                let voucher_word = if live == 1 { "voucher" } else { "vouchers" };
+                let entry_word = if entries == 1 { "entry" } else { "entries" };
+                if value["trial"].as_bool() == Some(true) {
+                    format!(
+                        "chain ok — {live} live {voucher_word}, {entries} {entry_word} in the chain, head changeset {}",
+                        value["head_number"]
+                    )
+                } else {
+                    format!(
+                        "chain ok — {live} live {voucher_word}, {entries} {entry_word} in the chain, head #{}",
+                        value["head_number"]
+                    )
+                }
+            }
             _ => value.to_string(),
         },
         Command::Artifact { .. } => format!("attachment_ref {}", value["attachment_ref"]),

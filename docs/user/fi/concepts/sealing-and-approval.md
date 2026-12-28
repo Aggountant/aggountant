@@ -16,7 +16,7 @@ täsmää. Agentti voi tarkistaa ketjun milloin tahansa. Kun kaikki on ennallaan
 tarkistus tulostaa:
 
 ```
-chain ok — 3 vouchers, head #3
+chain ok — 3 live vouchers, 3 entries in the chain, head #3
 ```
 
 Sinetöinti kirjaushetkellä on aggountantin valinta. Kun myös korjaus lisätään

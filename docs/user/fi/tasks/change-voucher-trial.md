@@ -30,10 +30,12 @@ muuttaa kokeilukodiksi eikä kokeilukotia tavalliseksi kodiksi.
    > kokeilukodissa.
 
 2. **Agentti katsoo tositteen ja sen historian.** `aggountant voucher show`
-   näyttää nykyiset viennit ja tarkat versiotiedot, `aggountant voucher
-   history` näyttää kuka muutti, milloin, miksi ja mitä ennen muutosta oli.
-   Numero kertoo tositteen; tunniste ja tarkiste tarvitaan vain silloin, kun
-   muutos sidotaan juuri siihen versioon, jonka näit.
+   näyttää nykyiset viennit ja ALV-käsittelyn, `aggountant voucher history` ja
+   `aggountant voucher changes` näyttävät paikallisen ajan sekunnin tarkkuudella,
+   kuka muutti, miksi ja mitä sisällössä muuttui: tili, summa, ALV ja päivä.
+   Numero kertoo tositteen ja tila sanotaan sanoin (`live`, `retired`);
+   tarkka versio, tunniste ja tarkiste ovat `--json`-tulosteessa ja niitä
+   tarvitaan vain, kun muutos sidotaan juuri siihen versioon, jonka näit.
 
 3. **Agentti tekee esikatselun.** `aggountant voucher change --dry-run` näyttää
    ennen ja jälkeen, vaikutuksen ALV-ilmoitukseen ja kuukauden tulokseen sekä
@@ -54,7 +56,10 @@ muuttaa kokeilukodiksi eikä kokeilukotia tavalliseksi kodiksi.
    tuloksen eikä tee uutta muutosta. Väärän muutoksen voi perua kokonaisena
    uudella muutoksella; sekään ei poista vanhaa, vaan kirjaa uuden askeleen.
    Numerot säilyvät: muokattu tosite pitää numeronsa, ja mitätöity tai yhdistetty
-   numero jää numero-rekisteriin selityksineen.
+   numero jää numero-rekisteriin selityksineen. Rekisteri näyttää kullekin
+   käytöstä poistetulle numerolle vain nykyisen tilan ja syyn; peruttu
+   poistuminen ei jää siihen näkyviin. `aggountant voucher verify` kertoo erikseen
+   elävien tositteiden määrän ja ketjun kaikkien merkintöjen määrän.
 
 <details>
 <summary>Komennot, joita agentti ajaa</summary>
@@ -64,6 +69,7 @@ aggountant --home ./kokeilu init --trial
 aggountant --home ./kokeilu voucher show 3
 aggountant --home ./kokeilu voucher history 3
 aggountant --home ./kokeilu voucher numbers
+aggountant --home ./kokeilu voucher verify
 aggountant --home ./kokeilu voucher change --dry-run < muutos.json
 aggountant --home ./kokeilu voucher change --approved-change-hash <tarkiste> < muutos.json
 aggountant --home ./kokeilu voucher changes
@@ -82,9 +88,11 @@ jakaminen, yhdistäminen, palautus tai todisteen liittäminen on pidempi.
 
 - Muutos näkyy kuukausiraportissa, ALV-esikatselussa, päiväkirjassa ja hledger-viennissä
   oikein, ja jokainen elävä tosite näkyy niissä kerran omalla numerollaan.
-- `aggountant voucher verify` onnistuu ja `aggountant voucher history` näyttää,
-  kuka muutti, milloin, miksi ja mitä ennen muutosta oli.
-- Numero-rekisteri kertoo, miksi jokainen käytöstä poistettu numero poistui.
+- `aggountant voucher verify` onnistuu ja kertoo elävät tositteet ja ketjun
+  merkinnät erikseen, ja `aggountant voucher history` näyttää, kuka muutti,
+  milloin, miksi ja mitä sisällössä muuttui.
+- Numero-rekisteri kertoo, miksi jokainen käytöstä poistettu numero on
+  nykyisessä tilassaan poistettu.
 
 ## Rajoitukset
 
@@ -92,6 +100,9 @@ jakaminen, yhdistäminen, palautus tai todisteen liittäminen on pidempi.
   kodissa korjaus tehdään uudella tositteella. Kokeilukodista ei lähetetä
   ilmoituksia eikä sinne tehdä v9-kodin muunnosta. Katso
   [Mitä on valmista ja mitä ei](../reference/status.md).
+- Yhdistäminen koskee vain saman asiakirjan eläviä osia (esimerkiksi jaettuja
+  osia). Lasku ja hyvityslasku tai kaksi eri kuittia ovat eri asiakirjoja, joten
+  niitä ei yhdistetä; kukin korjataan tai mitätöidään omassa asiakirjassaan.
 
 ## Katso myös
 

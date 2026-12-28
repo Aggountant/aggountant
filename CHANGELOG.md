@@ -33,6 +33,16 @@ While the version is 0.x, a minor version bump may contain breaking changes.
   `docs/user/practice/run-trial-practice-month.sh` cover a full month of
   changes and undos.
 
+- **Readable trial voucher output.** Text output of `voucher show`, `voucher
+  change`, `voucher history`, `voucher changes`, `voucher numbers` and trial
+  `voucher verify` speaks by voucher number and states in words (`live`,
+  `retired`), keeping versions, IDs and hashes in `--json`. History and changes
+  show Finnish local time to the second and a content diff (account, amount,
+  VAT, date); the number register gives each retired number's present state and
+  reason only; `voucher verify` counts live vouchers separately from entries in
+  the chain. Merge still joins only parts of one document (an invoice and its
+  credit note, or two receipts, stay separate documents). The trial practice
+  script prints its commands and messages as a readable transcript.
 - **Explicit store migration with a verified backup.** A newer binary no longer
   migrates `fiscal.sqlite` when another command opens it: on an older store
   every other command stops with `STORE_MIGRATION_REQUIRED`, names the command

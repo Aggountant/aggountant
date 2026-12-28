@@ -838,6 +838,223 @@ fn random_sequences_on_the_built_binary_keep_the_plan_invariants() {
     );
 }
 
+fn text(home: &Path, args: &[&str]) -> (i32, String, String) {
+    let out = bin()
+        .arg("--home")
+        .arg(home)
+        .args(args)
+        .output()
+        .expect("spawn aggountant");
+    (
+        out.status.code().unwrap_or(-1),
+        String::from_utf8(out.stdout).unwrap(),
+        String::from_utf8(out.stderr).unwrap(),
+    )
+}
+
+fn text_ok(home: &Path, args: &[&str]) -> String {
+    let (code, stdout, stderr) = text(home, args);
+    assert_eq!(code, 0, "args {args:?} failed: {stderr}");
+    stdout
+}
+
+#[test]
+fn trial_text_output_speaks_numbers_states_local_time_and_content() {
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    init_trial(home);
+    seal(
+        home,
+        "invoice-1",
+        "Fictional invoice one",
+        "2026-03-11",
+        "100.00",
+    );
+    seal(
+        home,
+        "invoice-2",
+        "Fictional invoice two",
+        "2026-03-12",
+        "60.00",
+    );
+
+    let shown = text_ok(home, &["voucher", "show", "1"]);
+    assert!(shown.contains("voucher #1 — live"), "{shown}");
+    assert!(shown.contains("VAT: "), "{shown}");
+    for forbidden in ["v1", "content_hash", "version ", "v-"] {
+        assert!(!shown.contains(forbidden), "{shown}");
+    }
+
+    let first = show(home, "1");
+    let mut draft = first["draft"].clone();
+    draft["postings"][0]["account"] = json!("7700");
+    draft["postings"][0]["amount"]["amount"] = json!("120.00");
+    draft["postings"][1]["amount"]["amount"] = json!("120.00");
+    let edit = json!({
+        "action": "edit", "reason": "wrong expense account", "actor": "agent",
+        "voucher": snapshot(&first), "draft": draft,
+    });
+    let mut child = bin()
+        .arg("--home")
+        .arg(home)
+        .args(["voucher", "change", "--dry-run"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    common::feed_stdin(&mut child, edit.to_string().as_bytes());
+    let preview = child.wait_with_output().unwrap();
+    assert!(preview.status.success());
+    let preview_text = String::from_utf8(preview.stdout).unwrap();
+    assert!(
+        preview_text.contains("dry run: edit voucher #1 — nothing written"),
+        "{preview_text}"
+    );
+    assert!(!preview_text.contains("v1"), "{preview_text}");
+    assert!(!preview_text.contains("change_hash"), "{preview_text}");
+    assert!(!preview_text.contains("v-"), "{preview_text}");
+
+    let applied = dry_apply(home, &edit);
+    let seq = applied["changeset_seq"].as_u64().unwrap();
+
+    let history = text_ok(home, &["voucher", "history", "1"]);
+    assert!(history.contains("edited #1"), "{history}");
+    assert!(history.contains("2026-"), "{history}");
+    assert!(
+        history.lines().any(|line| {
+            let Some(rest) = line.strip_prefix("changeset ") else {
+                return false;
+            };
+            let mut parts = rest.split_whitespace();
+            let date = parts.nth(1).unwrap_or("");
+            let time = parts.next().unwrap_or("");
+            date.len() == 10
+                && time.len() == 8
+                && time.as_bytes().get(2) == Some(&b':')
+                && time.as_bytes().get(5) == Some(&b':')
+        }),
+        "history lacks a local time to the second: {history}"
+    );
+    assert!(
+        !history.contains("+00:00"),
+        "history time is not local: {history}"
+    );
+    assert!(history.contains("    - 7690"), "{history}");
+    assert!(history.contains("    + 7700"), "{history}");
+    assert!(history.contains("100.00 EUR"), "{history}");
+    assert!(history.contains("120.00 EUR"), "{history}");
+    for forbidden in ["v1", "voucher_change", "v-", "content_hash"] {
+        assert!(!history.contains(forbidden), "{history}");
+    }
+
+    let changes = text_ok(home, &["voucher", "changes"]);
+    assert!(changes.contains("edited #1"), "{changes}");
+    assert!(!changes.contains("voucher_change"), "{changes}");
+    assert!(!changes.contains("v1"), "{changes}");
+    let one_change = text_ok(home, &["voucher", "changes", &seq.to_string()]);
+    assert!(one_change.contains("edited #1"), "{one_change}");
+    assert!(one_change.contains("    - 7690"), "{one_change}");
+    assert!(one_change.contains("    + 7700"), "{one_change}");
+    assert!(!one_change.contains("voucher_change"), "{one_change}");
+    assert!(!one_change.contains("v-"), "{one_change}");
+    assert!(!one_change.contains("operations: 0"), "{one_change}");
+
+    // A voided number, returned through undo, shows only its present state
+    // and its present retirement reason.
+    let second = show(home, "2");
+    let void = json!({
+        "action": "void", "reason": "first void", "actor": "agent",
+        "voucher": snapshot(&second),
+    });
+    let void_applied = dry_apply(home, &void);
+    let retired = text_ok(home, &["voucher", "numbers"]);
+    assert!(retired.contains("2       retired"), "{retired}");
+    assert!(retired.contains("reason: first void"), "{retired}");
+    let undo = json!({
+        "action": "undo", "reason": "undo first void", "actor": "agent",
+        "changeset": void_applied["changeset_seq"],
+    });
+    dry_apply(home, &undo);
+    let restored = text_ok(home, &["voucher", "numbers"]);
+    assert!(restored.contains("2       live"), "{restored}");
+    assert!(!restored.contains("first void"), "{restored}");
+    let second_void = json!({
+        "action": "void", "reason": "second void", "actor": "agent",
+        "voucher": snapshot(&show(home, "2")),
+    });
+    dry_apply(home, &second_void);
+    let re_retired = text_ok(home, &["voucher", "numbers"]);
+    assert!(re_retired.contains("reason: second void"), "{re_retired}");
+    assert!(!re_retired.contains("first void"), "{re_retired}");
+    assert_eq!(re_retired.matches("reason:").count(), 1, "{re_retired}");
+
+    let verify_text = text_ok(home, &["voucher", "verify"]);
+    assert!(
+        verify_text.contains("1 live voucher, ") && verify_text.contains("entries in the chain"),
+        "{verify_text}"
+    );
+    let verify = ok(home, &["voucher", "verify"], "");
+    assert_eq!(verify["live_voucher_count"], 1);
+    assert!(verify["voucher_count"].as_u64().unwrap() > 1);
+
+    // Two vouchers from different documents are not merged; each document
+    // keeps its own voucher, evidence and history.
+    seal(
+        home,
+        "invoice-3",
+        "Fictional invoice three",
+        "2026-03-13",
+        "40.00",
+    );
+    let one = show(home, "1");
+    let three = show(home, "3");
+    let merge = json!({
+        "action": "merge", "reason": "different documents", "actor": "agent",
+        "vouchers": [snapshot(&one), snapshot(&three)], "survivor": snapshot(&one),
+        "draft": one["draft"].clone(),
+    });
+    let (code, message) = err(
+        home,
+        &["voucher", "change", "--dry-run"],
+        &merge.to_string(),
+    );
+    assert_eq!(code, "VOUCHER_STATE_CONFLICT", "{message}");
+    assert!(message.contains("same document"), "{message}");
+
+    // A slot-filtered history still describes a split and its changed document
+    // date rather than calling it an edit of one part.
+    let three = show(home, "3");
+    let split = json!({
+        "action": "split", "reason": "split invoice three", "actor": "agent",
+        "voucher": snapshot(&three), "continuing_index": 0,
+        "drafts": [
+            {"document_date":"2026-03-14","posting_date":"2026-03-13",
+             "description":"Fictional invoice three A",
+             "postings":[
+                 {"account":"7690","amount":{"amount":"20.00","currency":"EUR"},"side":"debit"},
+                 {"account":"2700","amount":{"amount":"20.00","currency":"EUR"},"side":"credit"}
+             ]},
+            {"document_date":"2026-03-14","posting_date":"2026-03-13",
+             "description":"Fictional invoice three B",
+             "postings":[
+                 {"account":"7690","amount":{"amount":"20.00","currency":"EUR"},"side":"debit"},
+                 {"account":"2700","amount":{"amount":"20.00","currency":"EUR"},"side":"credit"}
+             ]}
+        ],
+    });
+    dry_apply(home, &split);
+    let split_history = text_ok(home, &["voucher", "history", "3"]);
+    assert!(
+        split_history.contains("split #3 into #3, #4"),
+        "{split_history}"
+    );
+    assert!(
+        split_history.contains("document 2026-03-14, posting 2026-03-13"),
+        "{split_history}"
+    );
+}
+
 fn run_env(
     home: &Path,
     args: &[&str],

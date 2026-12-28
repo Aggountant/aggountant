@@ -134,7 +134,7 @@ aggountant home migrate --apply
 `aggountant voucher verify` vastaa esimerkiksi:
 
 ```
-chain ok — 42 vouchers, head #42
+chain ok — 42 live vouchers, 42 entries in the chain, head #42
 ```
 
 Tositeketjun tarkistus ei todista, mitä viranomaisille on lähetetty.

@@ -652,6 +652,7 @@ pub struct JournalReversalInfo {
     pub target_version: u64,
     pub target_content_hash: String,
     pub target_seq: u64,
+    pub target_number: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -747,6 +748,9 @@ pub struct JournalEntryState {
     pub number: Option<u64>,
     pub slot_id: Option<String>,
     pub document_id: String,
+    pub body: VoucherEntryBodyView,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reversal_of_number: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -797,6 +801,7 @@ pub struct JournalChangesetView {
 pub struct JournalHistoryEvent {
     pub changeset_seq: u64,
     pub changeset_hash: String,
+    pub changeset_kind: String,
     pub op_index: u64,
     pub kind: String,
     pub actor_kind: String,
@@ -5667,13 +5672,18 @@ fn view_from_rows(
             (VoucherEntryBodyView::Ordinary(body), corrects, None)
         }
         VoucherEntryBody::Reversal(body) => {
-            let info =
-                read_reversal_of_opt(conn, registry.id.as_str())?.map(|row| JournalReversalInfo {
-                    target_id: row.target_id,
-                    target_version: row.target_version,
-                    target_content_hash: row.target_hash.to_hex(),
-                    target_seq: row.target_seq,
-                });
+            let info = read_reversal_of_opt(conn, registry.id.as_str())?
+                .map(|row| -> Result<JournalReversalInfo, LedgerError> {
+                    let target_number = entry_number(conn, &row.target_id)?;
+                    Ok(JournalReversalInfo {
+                        target_id: row.target_id,
+                        target_version: row.target_version,
+                        target_content_hash: row.target_hash.to_hex(),
+                        target_seq: row.target_seq,
+                        target_number,
+                    })
+                })
+                .transpose()?;
             (VoucherEntryBodyView::Reversal(body), None, info)
         }
     };
@@ -5839,6 +5849,23 @@ pub(crate) fn result_from_changeset(
     })
 }
 
+fn entry_number(conn: &Connection, id: &str) -> Result<Option<u64>, LedgerError> {
+    let Some(registry) = read_registry_opt(conn, id)? else {
+        return Ok(None);
+    };
+    let Some(slot_id) = registry.slot_id else {
+        return Ok(None);
+    };
+    Ok(read_slot_opt(conn, &slot_id)?.and_then(|slot| slot.number))
+}
+
+fn entry_body_view(body: VoucherEntryBody) -> VoucherEntryBodyView {
+    match body {
+        VoucherEntryBody::Ordinary(body) => VoucherEntryBodyView::Ordinary(body),
+        VoucherEntryBody::Reversal(body) => VoucherEntryBodyView::Reversal(body),
+    }
+}
+
 fn entry_state_from_registry_value(
     conn: &Connection,
     value: &Value,
@@ -5851,6 +5878,13 @@ fn entry_state_from_registry_value(
             registry.id, registry.content_seq
         ))
     })?;
+    let body = read_entry_body(&content)?;
+    let reversal_of_number = match &body {
+        VoucherEntryBody::Reversal(reversal) => {
+            entry_number(conn, reversal.target().id().as_str())?
+        }
+        VoucherEntryBody::Ordinary(_) => None,
+    };
     let mut number = match &registry.slot_id {
         Some(slot_id) => read_slot_opt(conn, slot_id)?.and_then(|slot| slot.number),
         None => None,
@@ -5869,6 +5903,8 @@ fn entry_state_from_registry_value(
         number,
         slot_id: registry.slot_id,
         document_id: registry.document_id,
+        body: entry_body_view(body),
+        reversal_of_number,
     })
 }
 
@@ -6184,6 +6220,11 @@ fn history_events_for_ids(
         out.push(JournalHistoryEvent {
             changeset_seq: cs,
             changeset_hash: hash_from_blob(&cs_hash)?.to_hex(),
+            changeset_kind: head
+                .get("kind")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
             op_index: idx,
             kind,
             actor_kind: head

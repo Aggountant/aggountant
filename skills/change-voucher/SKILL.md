@@ -29,13 +29,18 @@ koodilla `STALE_BASE_VERSION`, ja viesti nimeää nykyisen elävän version.
 ## Työjärjestys
 
 1. **Katso.** Lue tosite ja sen ympäristö ennen kuin ehdottelut mitään:
-   `aggountant voucher show` näyttää viennit ja tarkat versiotiedot,
-   `aggountant voucher history` kertoo kuka muutti, milloin, miksi ja mitä
-   ennen oli, ja `aggountant voucher numbers` näyttää numerot ja sen, miksi
-   käytöstä poistetut numerot poistuivat. Tarkista samalla, kumpi on väärin:
-   tili, ALV-käsittely, päivä, summa vai koko tosite (esimerkiksi kahdennettu
+   `aggountant voucher show` näyttää viennit ja ALV-käsittelyn, `aggountant
+   voucher history` ja `aggountant voucher changes` kertovat paikallisen ajan
+   sekunnin tarkkuudella, kuka muutti, miksi ja mitä sisällössä muuttui (tili,
+   summa, ALV, päivä), ja `aggountant voucher numbers` näyttää kunkin numeron
+   nykyisen tilan ja syyn. Tarkka versio, tunniste ja tarkiste ovat
+   `--json`-tulosteessa. Tarkista samalla, kumpi on väärin: tili,
+   ALV-käsittely, päivä, summa vai koko tosite (esimerkiksi kahdennettu
    lasku, joka pitää mitätöidä). Jos tosite on osa useampaa osaa (jaettu tai
-   yhdistetty), katso kaikki saman asiakirjan elävät osat.
+   yhdistetty), katso kaikki saman asiakirjan elävät osat. Yhdistäminen koskee
+   vain saman asiakirjan eläviä osia; lasku ja hyvityslasku tai kaksi eri
+   kuittia ovat eri asiakirjoja, joten ne korjataan tai mitätöidään kumpikin
+   omassaan.
 
 2. **Esikatsele.** Tee aina ensin `aggountant voucher change --dry-run` samalla
    JSON-syötteellä, jonka aiot toteuttaa. Esikatselu ei kirjoita mitään ja
@@ -71,9 +76,10 @@ koodilla `STALE_BASE_VERSION`, ja viesti nimeää nykyisen elävän version.
    tunnisteella.
 
 5. **Varmista ja kerro.** Aja muutoksen jälkeen `aggountant voucher verify` ja
-   katso, että kuukausiraportti, ALV-esikatselu, päiväkirja ja hledger-vienti
-   näyttävät jokaisen elävän tositteen kerran omalla numerollaan. Kerro
-   käyttäjälle, mitä muutos teki ja missä sen näkee.
+   katso, että se kertoo elävät tositteet ja ketjun merkinnät erikseen, ja että
+   kuukausiraportti, ALV-esikatselu, päiväkirja ja hledger-vienti näyttävät
+   jokaisen elävän tositteen kerran omalla numerollaan. Kerro käyttäjälle, mitä
+   muutos teki ja missä sen näkee.
 
 ## Peruminen ja palauttaminen
 
