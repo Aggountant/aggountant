@@ -329,7 +329,7 @@ fn runs(ctx: &mut Context<'_>) -> Check {
         Ok(diagnostics) => {
             let check = if diagnostics.unreadable > 0 {
                 Check::problem(ID, Status::Fail, format!("{} unfinished runs; {} unreadable run journals.", diagnostics.open, diagnostics.unreadable),
-                    "Run `aggountant run list --open` locally to identify the unreadable journals. Keep a run directory without a journal as evidence and move it out of `process/runs` (for example to a backup outside the company home), then run doctor again." )
+                    "Run `aggountant run list --open` locally to identify the unreadable journals. Keep them as evidence: if a filing may have been sent, check OmaVero and resolve its outcome first or restore the journal; if none was sent, move the directory out of `process/runs` (for example to a backup outside the company home), then run doctor again. Restore a corrupt journal's home from a verified backup." )
             } else if diagnostics.open > 0 {
                 Check::problem(
                     ID,

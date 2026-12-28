@@ -89,13 +89,16 @@ directory. aggountant refuses with `JOURNAL_CORRUPT` and stops VAT commands
 until it is moved away, because the directory may belong to a filing whose
 outcome is unknown.
 
-**Do this.** Keep the directory as evidence and move it out of `process/runs`,
-for example to a backup outside the company home, and run the command again.
-A directory whose only entries are `lease` and dotfiles such as `.DS_Store` is
-treated as an empty leftover and ignored.
+**Do this.** Keep the directory as evidence. Restore the journal from a
+verified backup if you can. If the directory may hold the state of a filing,
+find out whether the filing was accepted (for VAT, check OmaVero) and resolve
+its outcome first. Only when no filing is in doubt move the directory out of
+`process/runs`, for example to a backup outside the company home, and run the
+command again. A directory whose only entries are `lease` and dotfiles such as
+`.DS_Store` is treated as an empty leftover and ignored.
 
-**Do not** delete the directory instead of keeping it. If a filing may have
-been sent, check OmaVero first.
+**Do not** delete the directory instead of keeping it, and do not move it out
+and file again while a filing it held may have been accepted.
 
 ## A month is stuck in closing
 

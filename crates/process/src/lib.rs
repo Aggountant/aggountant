@@ -1503,8 +1503,10 @@ impl ProcessEngine {
                     if !ignorable {
                         return Err(ProcessError::JournalCorrupt(format!(
                             "Run {run_id} has state files but no journal in {run_name}; \
-                             keep the directory as evidence and move it out of process/runs \
-                             (for example to a backup outside the company home) before trying again"
+                             keep the directory as evidence. If a filing may have been sent, \
+                             check OmaVero and resolve its outcome first, or restore the journal; \
+                             if none was sent, move the directory out of process/runs (for example \
+                             to a backup outside the company home) and try again"
                         )));
                     }
                 }
@@ -2091,7 +2093,15 @@ mod run_list_tests {
             "{message}"
         );
         assert!(message.contains("evidence"), "{message}");
-        assert!(message.contains("move it out of process/runs"), "{message}");
+        assert!(
+            message.contains("If a filing may have been sent"),
+            "{message}"
+        );
+        assert!(message.contains("resolve its outcome first"), "{message}");
+        assert!(
+            message.contains("move the directory out of process/runs"),
+            "{message}"
+        );
     }
 
     #[test]

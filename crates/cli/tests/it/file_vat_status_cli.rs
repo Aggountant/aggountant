@@ -312,7 +312,15 @@ fn run_state_without_journal_names_the_directory_and_next_step() {
         );
         assert!(stderr.contains("evidence"), "{args:?}: {stderr}");
         assert!(
-            stderr.contains("move it out of process/runs"),
+            stderr.contains("If a filing may have been sent"),
+            "{args:?}: {stderr}"
+        );
+        assert!(
+            stderr.contains("resolve its outcome first"),
+            "{args:?}: {stderr}"
+        );
+        assert!(
+            stderr.contains("move the directory out of process/runs"),
             "{args:?}: {stderr}"
         );
     }
@@ -327,8 +335,13 @@ fn run_state_without_journal_names_the_directory_and_next_step() {
         .unwrap();
     assert_eq!(open_runs["status"], "fail", "{diagnostics}");
     let next = open_runs["fix_suggestion"].as_str().unwrap();
-    assert!(next.contains("move it out of `process/runs`"), "{next}");
+    assert!(
+        next.contains("move the directory out of `process/runs`"),
+        "{next}"
+    );
     assert!(next.contains("evidence"), "{next}");
+    assert!(next.contains("filing may have been sent"), "{next}");
+    assert!(next.contains("resolve its outcome first"), "{next}");
 }
 
 #[test]
