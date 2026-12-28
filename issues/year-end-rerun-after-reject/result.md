@@ -28,8 +28,9 @@ continue or reject it. A crash between gate answer and sealing resumes.
 - Review: `review.md`, `assessment.md` (GPT-6.3 Astra finder + continuation,
   call IDs `136248d6b67c40259c404d700f50333e` and
   `0b09ded0fc774b4ba4a56aa4f7270637`; model-performance receipt
-  `2026-12-28-llm-review-year-end-checks-and-rerun`). All confirmed findings
-  were fixed with regression tests.
+  `2026-12-28-llm-review-year-end-checks-and-rerun`). The findings belonging to
+  this issue, F2–F4, were fixed in `938557c` and `63be7a4` with regression
+  tests; the combined review's F1 belongs to `year-end-blocking-checks`.
 
 ## Decisions for later review
 
