@@ -392,7 +392,8 @@ While the version is 0.x, a minor version bump may contain breaking changes.
   investments `1800` and `1810` are no longer listed as receivables. A row
   that carries its own postings and has only an empty placeholder child is no
   longer marked `subtotal`, so summing the non-subtotal rows gives the
-  statements' totals. The guide (fi, en), `close-year start --help`, the
+  statements' totals. A reversed computed depreciation is not described as a
+  class method in the sealed notes. The guide (fi, en), `close-year start --help`, the
   error catalogue and the bundled `close-year` skill describe the paths for
   non-12-month years (short and long), depreciation kept by hand, and generic
   stock-change, dividend and impairment accounts. Sealed years from earlier

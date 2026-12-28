@@ -57,8 +57,10 @@ with an accounting firm or a bookkeeper, or by yourself.
    company depreciates an asset by another plan, or the fiscal year is not 12
    months (shorter or longer), give that depreciation as a correction and give
    the asset with its book value at the end of the year instead of a class.
-   Every fixed asset in the books is given either way, because the run
-   compares the assets with the books. An asset that is not depreciated at all
+   Every depreciable fixed asset in the books is given either way, because the
+   run compares the assets with the books; land, advances and investments
+   (`1060`, `1100`, `1190`, `12xx`) are outside the register and are not given
+   in `assets`. An asset that is not depreciated at all
    need not name depreciation accounts; otherwise they are given. A carried
    asset without a class for which no depreciation is booked gives the warning
    `CLOSE_YEAR_ASSET_NOT_DEPRECIATED`. More in
@@ -84,8 +86,8 @@ with an accounting firm or a bookkeeper, or by yourself.
    (`CLOSE_YEAR_ASSET_NOT_DEPRECIATED`) and when fixed-asset accounts outside
    the register's scope (land and advances, investments) hold balances
    (`CLOSE_YEAR_ASSET_OUTSIDE_REGISTER`). The asset register must match the
-   balances of the depreciable fixed-asset accounts (land and advances are
-   outside it); if an asset sold or scrapped is missing from
+   balances of the depreciable fixed-asset accounts (land, advances and
+   investments are outside it); if an asset sold or scrapped is missing from
    `removed_assets`, the run refuses and gives the account, ledger balance,
    register value and difference.
 
@@ -100,7 +102,9 @@ with an accounting firm or a bookkeeper, or by yourself.
    1. the adjusting entries: the calculated depreciation, the accruals and
       the corrections
    2. the balance sheet breakdowns (tase-erittelyt)
-   3. the notes (liitetiedot): the depreciation methods and rates
+   3. the notes (liitetiedot): the methods and rates of computed
+      depreciation; depreciation given or reversed as a correction does not
+      appear in them
    4. the financial statements: the income statement and the balance sheet
 
    The year-end run uses the rows in Annexes I and V of the Finnish
@@ -190,12 +194,12 @@ More detail: [What is ready and what is not](../reference/status.md#year-end-fin
 - If the fiscal year has not ended yet, the run is refused with the blocker
   `year-not-ended`, which names the first possible day.
 - `CLOSE_YEAR_BLOCKED` with blocker `asset-register-mismatch`: the asset
-  register does not match the depreciable fixed-asset account balances (land
-  and advances are outside the register). The message gives
-  the accounts, ledger balance, register value and difference. Check that
-  every asset in the books is in the register, every register item is in the
-  books, and every sale or scrapping is recorded and named in
-  `removed_assets`. An asset whose depreciation you record yourself as a
+  register does not match the depreciable fixed-asset account balances (land,
+  advances and investments on `12xx` are outside the register). The message
+  gives the accounts, ledger balance, register value and difference. Check
+  that every depreciable fixed asset in the books is in the register, every
+  register item is in the books, and every sale or scrapping is recorded and
+  named in `removed_assets`. An asset whose depreciation you record yourself as a
   correction is given without a class and with its book value at the end of
   the year (`book_value_end`); leaving it out gives this refusal. A company
   with fixed-asset balances but no register gets the same refusal with
@@ -223,8 +227,12 @@ More detail: [What is ready and what is not](../reference/status.md#year-end-fin
   depreciation, accruals and corrections that are already sealed, so they are
   not recorded again. If you change the amount or other details of an already
   sealed entry, the run is refused with `CLOSE_YEAR_ADJUSTMENT_CHANGED`, the
-  message names the voucher, and the difference is given as a new
-  depreciation, accrual or correction.
+  message names the voucher, and the difference is given as a new accrual or
+  correction. For a depreciation, reverse the sealed depreciation and book the
+  right amount as corrections, and state the asset's `book_value_end`. If the
+  sealed depreciation came from a lower mistyped opening value, give that old
+  asset unchanged with `book_value_end` 0.00 and reverse its voucher, and give
+  the real asset under a new `asset_id` with the right figures.
 - If the content has changed since the step opened, the agent cannot show it
   and you cannot approve it. Reject the step and start the run again.
 - If you give an asset carried from the previous year a figure other than
@@ -246,7 +254,10 @@ More detail: [What is ready and what is not](../reference/status.md#year-end-fin
   the same and reverse it with a correction in the new run. If it was a
   depreciation, give the same asset with the same figures, the reversal and
   the right depreciation as corrections, and the asset's book value at the
-  end of the year (`book_value_end`) as those corrections leave it. Once one
+  end of the year (`book_value_end`) as those corrections leave it. If the
+  sealed depreciation came from a lower mistyped opening value, give the old
+  asset unchanged with `book_value_end` 0.00 and reverse its voucher, and give
+  the real asset under a new `asset_id` with the right figures. Once one
   run has sealed the year, any other open run for it can only be rejected.
 
 ## See also
