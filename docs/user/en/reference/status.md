@@ -218,6 +218,10 @@ steps are in [Prepare the financial statements](../tasks/year-end.md).
   asset again with its book value the next year.
 - The run does not record the sale or scrapping of an asset. Record it
   yourself and mark the asset as removed.
+- The dry run shows the income statement and balance sheet as they would be
+  with the input's depreciation, accruals and corrections included, including
+  the result before taxes, taxes, the profit for the year and total assets.
+  It writes nothing, and the real run gives the same statements.
 - Negative equity and unfiled VAT periods are warnings in the dry run and at
   the gates; they do not stop the close. Only one year-end run may be open
   for a fiscal year, and a new run after a rejected one reuses the posting

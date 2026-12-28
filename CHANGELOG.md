@@ -30,6 +30,21 @@ While the version is 0.x, a minor version bump may contain breaking changes.
   unknown filing still warns not to resend if the books cannot be read. Doctor
   never changes the home or installed skills, migrates stores or contacts an
   authority.
+- **The year-end dry run shows the financial statements before anything is
+  sealed.** `close-year start --dry-run` now includes `statements`: the income
+  statement and balance sheet as they would be with the input's depreciation,
+  accruals and corrections, including the result before taxes, taxes, profit
+  for the year and total assets, with the same maturity notice and warnings as
+  the real run. It uses the same projection and overlays the planned vouchers
+  on the books in memory, so the real run on the same books and input shows
+  equal statements at its `ApproveStatements` gate, also after a rejected run
+  has already sealed some adjustments (they are not counted twice). The dry
+  run writes nothing, including its books, run state and archive; a statement
+  figure the layout cannot classify is listed in `blockers` as
+  `statements-refused`, naming the account. The guide and the `close-year`
+  skill tell the user to check the preview before starting. No store
+  migration.
+
 - **A bank import can rule out an account marked by a mistaken import.**
   An account counts as an imported bank account once the import has sealed
   a voucher with its bank leg on it, and that mark never clears, so a

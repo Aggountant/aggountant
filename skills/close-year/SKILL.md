@@ -49,10 +49,13 @@ täydentää.
 
 Aja syöte ensin kuivana (`close-year start --dry-run`). Se ei luo ajoa eikä kirjaa
 mitään, joten sen voi ajaa jo ennen kuin kuukaudet on suljettu ja niin monta kertaa
-kuin tekijän kanssa sopiminen vaatii: se näyttää hyödykkeet, poistot ja sen, mikä
-käynnistystä vielä estää. Kuiva ajo näyttää myös varoitukset: negatiivinen oma
-pääoma ja ilmoittamattomat ALV-kaudet eivät estä sinetöintiä, mutta ne on syytä
-tarkistaa. Tilikausi täytyy olla päättynyt ennen kuin ajon voi aloittaa, ja samalle
+kuin tekijän kanssa sopiminen vaatii: se näyttää hyödykkeet, poistot, tuloslaskelman
+ja taseen sellaisina kuin ne olisivat syötteen poistojen, jaksotusten ja oikaisujen
+jälkeen (tulos ennen veroja, verot, tilikauden tulos ja taseen loppusumma) sekä sen,
+mikä käynnistystä vielä estää. Näytä esikatselu tekijälle ja tarkista luvut ennen kuin
+aloitat ajon; oikea ajo samoilla kirjoilla ja syötteellä antaa samat laskelmat. Kuiva
+ajo näyttää myös huomautukset ja varoitukset: negatiivinen oma pääoma ja
+ilmoittamattomat ALV-kaudet eivät estä sinetöintiä, mutta ne on syytä tarkistaa. Tilikausi täytyy olla päättynyt ennen kuin ajon voi aloittaa, ja samalle
 vuodelle saa olla vain yksi avoin ajo: jos sellainen on, käynnistys evätään ja
 viesti nimeää ajon ja sen jatkamisen tai hylkäämisen. Käynnistyskään ei vielä
 kirjaa mitään, ja ajon, joka ei ole sinetöinyt mitään, voi hylätä jälkiä jättämättä.

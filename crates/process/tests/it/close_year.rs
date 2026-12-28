@@ -3,7 +3,9 @@
 //! long multi-gate resume, the `ApproveStatements` Preview tamper-refusal, the
 //! irreversible `SealYear`, version-pin resume, and restart-from-fiscal.
 
+use std::collections::BTreeMap;
 use std::fs;
+use std::path::Path;
 
 use aggountant_domain::{
     accrual_voucher, depreciation_voucher, AccrualInput, AssetInput, AssetRegister, AssetSource,
@@ -214,10 +216,12 @@ fn dry_run_and_statement_gate_share_the_maturity_notice() {
     let input = base_input(2025);
     let policy = PolicySet::default();
     let preview = engine.preview_close_year(&input, &policy).unwrap();
-    let notice = preview.maturity_notice.unwrap();
+    let notice = preview.maturity_notice.clone().unwrap();
     assert_eq!(notice.code, "STATEMENTS_MATURITY_ASSUMED_CURRENT");
     assert_eq!(notice.accounts[0].account, "2760");
     assert_eq!(notice.accounts[0].amount, "300.00");
+    let preview_statements = preview.statements.clone().expect("projected statements");
+    assert_eq!(preview_statements.maturity_notice.as_ref(), Some(&notice));
     let run_id = engine.start_close_year(&input, &policy).unwrap().run.run_id;
     for gate in [
         "ApproveAdjustments",
@@ -232,6 +236,230 @@ fn dry_run_and_statement_gate_share_the_maturity_notice() {
     };
     assert_eq!(statements.maturity_notice.as_ref(), Some(&notice));
     assert_eq!(statements.statements_hash(), gate.snapshot_hash);
+    assert_eq!(*statements, preview_statements);
+}
+
+/// The whole home (books, run journals and state, archive) as path -> bytes.
+fn snapshot_tree(root: &Path) -> BTreeMap<String, Vec<u8>> {
+    fn walk(root: &Path, dir: &Path, files: &mut BTreeMap<String, Vec<u8>>) {
+        let mut entries: Vec<_> = fs::read_dir(dir)
+            .unwrap()
+            .map(|entry| entry.unwrap())
+            .collect();
+        entries.sort_by_key(|entry| entry.file_name());
+        for entry in entries {
+            let path = entry.path();
+            if path.is_dir() {
+                walk(root, &path, files);
+            } else {
+                let relative = path
+                    .strip_prefix(root)
+                    .unwrap()
+                    .to_string_lossy()
+                    .to_string();
+                files.insert(relative, fs::read(&path).unwrap());
+            }
+        }
+    }
+    let mut files = BTreeMap::new();
+    walk(root, root, &mut files);
+    files
+}
+
+#[test]
+fn dry_run_projects_the_statements_with_accruals_and_depreciation() {
+    let home = init_home();
+    setup_sealed_year(home.path(), 2026);
+    let engine = open_engine(home.path());
+    let mut input = base_input(2026);
+    // A tax accrual that depends on the year's result must be visible in the
+    // preview, before anything is sealed.
+    input.accruals.push(AccrualInput {
+        accrual_id: "verot".into(),
+        description: "tuloverovaraus".into(),
+        debit_account: acct("8900"),
+        credit_account: acct("2760"),
+        amount: money("1000.00"),
+    });
+    let preview = engine
+        .preview_close_year(&input, &PolicySet::default())
+        .unwrap();
+    assert!(preview.would_start, "{:?}", preview.blockers);
+    let statements = preview.statements.as_ref().expect("projected statements");
+    let row = |id: &str| {
+        statements
+            .income
+            .iter()
+            .find(|row| row.row_id == id)
+            .map(|row| row.amount.as_str())
+    };
+    assert_eq!(row("IS-11"), Some("5700.00"));
+    assert_eq!(row("IS-13"), Some("1000.00"));
+    assert_eq!(row("IS-15"), Some("4700.00"));
+    assert_eq!(statements.result, "4700.00");
+    assert_eq!(statements.assets_total, "11000.00");
+    assert!(statements.balanced);
+
+    let run_id = engine
+        .start_close_year(&input, &PolicySet::default())
+        .unwrap()
+        .run
+        .run_id;
+    for gate in [
+        "ApproveAdjustments",
+        "ApproveTaseErittelyt",
+        "ApproveLiitetiedot",
+    ] {
+        approve(&engine, &run_id, gate);
+    }
+    let gate = engine.show_close_year(&run_id).unwrap().open_gate.unwrap();
+    let GateContent::Statements(gate_statements) = gate.content else {
+        panic!("expected statements at the gate");
+    };
+    assert_eq!(*gate_statements, *statements);
+}
+
+#[test]
+fn a_dry_run_leaves_books_run_state_and_archive_unchanged() {
+    let home = init_home();
+    setup_sealed_year(home.path(), 2026);
+    let engine = open_engine(home.path());
+    let started = engine
+        .start_close_year(&base_input(2026), &PolicySet::default())
+        .unwrap();
+    assert_eq!(
+        approve_all(&engine, &started.run.run_id).status,
+        RunStatus::Completed
+    );
+    assert!(home.path().join("archive/2026/tilinpaatos.json").is_file());
+
+    let before = snapshot_tree(home.path());
+    let input = CloseYearInput {
+        year: 2027,
+        assets: vec![],
+        removed_assets: vec![],
+        accruals: vec![],
+        corrections: vec![],
+    };
+    let preview = engine
+        .preview_close_year(&input, &PolicySet::default())
+        .unwrap();
+    assert!(!preview.would_start);
+    assert!(
+        preview
+            .blockers
+            .iter()
+            .any(|blocker| blocker.starts_with("subperiod-not-sealed:")),
+        "{:?}",
+        preview.blockers
+    );
+    assert!(preview.statements.is_some(), "statements with blockers");
+    assert_eq!(snapshot_tree(home.path()), before);
+
+    // Also a blocked preview of a year whose previous year is still open.
+    let open_year = CloseYearInput {
+        year: 2028,
+        assets: vec![],
+        removed_assets: vec![],
+        accruals: vec![],
+        corrections: vec![],
+    };
+    let preview = engine
+        .preview_close_year(&open_year, &PolicySet::default())
+        .unwrap();
+    assert!(!preview.would_start);
+    assert!(preview.statements.is_none());
+    assert_eq!(snapshot_tree(home.path()), before);
+}
+
+#[test]
+fn a_dry_run_refuses_an_unclassifiable_statement_figure_by_name() {
+    let home = init_home();
+    setup_sealed_year(home.path(), 2026);
+    let engine = open_engine(home.path());
+    let mut input = base_input(2026);
+    input.accruals = vec![AccrualInput {
+        accrual_id: "unknown-nature".into(),
+        description: "Unclassified exceptional expense".into(),
+        debit_account: acct("8650"),
+        credit_account: acct("2760"),
+        amount: money("10.00"),
+    }];
+    let preview = engine
+        .preview_close_year(&input, &PolicySet::default())
+        .unwrap();
+    assert!(!preview.would_start);
+    assert!(preview.statements.is_none());
+    let blocker = preview
+        .blockers
+        .iter()
+        .find(|blocker| blocker.starts_with("statements-refused:"))
+        .unwrap();
+    assert!(blocker.contains("8650"), "{blocker}");
+    // The real run refuses the same figure at the first approval.
+    let run_id = engine
+        .start_close_year(&input, &PolicySet::default())
+        .unwrap()
+        .run
+        .run_id;
+    let error = engine
+        .answer_close_year(&run_id, "ApproveAdjustments", "approve")
+        .unwrap_err();
+    assert_eq!(error.error_code(), "STATEMENTS");
+    assert!(error.to_string().contains("8650"), "{error}");
+}
+
+#[test]
+fn preview_after_a_rejected_run_does_not_count_sealed_adjustments_twice() {
+    let home = init_home();
+    setup_sealed_year(home.path(), 2026);
+    let engine = open_engine(home.path());
+    let policy = PolicySet::default();
+    let a = engine
+        .start_close_year(&base_input(2026), &policy)
+        .unwrap()
+        .run
+        .run_id;
+    for gate in [
+        "ApproveAdjustments",
+        "ApproveTaseErittelyt",
+        "ApproveLiitetiedot",
+    ] {
+        approve(&engine, &a, gate);
+    }
+    let shown = engine.show_close_year(&a).unwrap().open_gate.unwrap();
+    let GateContent::Statements(statements) = shown.content else {
+        panic!("expected statements at the gate");
+    };
+    engine
+        .answer_close_year(&a, "ApproveStatements", "reject")
+        .unwrap();
+
+    let preview = engine
+        .preview_close_year(&base_input(2026), &policy)
+        .unwrap();
+    assert!(preview.would_start, "{:?}", preview.blockers);
+    assert_eq!(preview.statements.as_ref(), Some(&*statements));
+    assert_eq!(preview.statements.as_ref().unwrap().result, "5700.00");
+
+    // A new run with the same input lands on the same statements.
+    let b = engine
+        .start_close_year(&base_input(2026), &policy)
+        .unwrap()
+        .run
+        .run_id;
+    for gate in [
+        "ApproveAdjustments",
+        "ApproveTaseErittelyt",
+        "ApproveLiitetiedot",
+    ] {
+        approve(&engine, &b, gate);
+    }
+    let shown = engine.show_close_year(&b).unwrap().open_gate.unwrap();
+    let GateContent::Statements(again) = shown.content else {
+        panic!("expected statements at the gate");
+    };
+    assert_eq!(*again, *statements);
 }
 
 #[test]
