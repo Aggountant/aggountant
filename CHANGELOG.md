@@ -434,6 +434,12 @@ While the version is 0.x, a minor version bump may contain breaking changes.
   refused. The guide, help and `tuntipalkka` skill state the partial-week
   method, the divisor an agreement may require, how paid absence is entered and
   that a week split over two months is a partial week in each month.
+- **Run inventory errors name the entry, and doctor keeps the resend warning.**
+  A `PROCESS_STORE` error from `run list`, `file-vat status` or the dispatch
+  guard now names the `process/runs` entry it could not read, such as a
+  dangling link or a non-UTF-8 name. When run listing fails, `doctor` reports
+  `process.unknown_filings` as failed with a do-not-resend message instead of
+  skipping it.
 - **A refused workflow command on a mistyped Run id leaves no directory
   behind.** Every workflow command now checks that the Run's journal exists
   before taking its lease, and only commands that start a new Run create its

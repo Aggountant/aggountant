@@ -77,6 +77,7 @@ struct Context<'a> {
     home: Option<&'a Path>,
     fiscal: Option<Inspection<FiscalInspection>>,
     runs: Option<RunDiagnostics>,
+    runs_listing_failed: bool,
 }
 
 // Order only matters where one check hands a read-only result to a later check.
@@ -117,6 +118,7 @@ pub(super) fn run(cli: &Cli, skill_target: Option<&Path>) -> Result<Value, CliEr
         home: company,
         fiscal: None,
         runs: None,
+        runs_listing_failed: false,
     };
     checks.extend(HOME_CHECKS.iter().map(|check| check(&mut ctx)));
     let count = |status| checks.iter().filter(|check| check.status == status).count();
@@ -341,12 +343,15 @@ fn runs(ctx: &mut Context<'_>) -> Check {
             ctx.runs = Some(diagnostics);
             check
         }
-        Err(_) => Check::problem(
-            ID,
-            Status::Fail,
-            "Run journals could not be listed.",
-            "Check access to the process store and run `aggountant run list --open` locally.",
-        ),
+        Err(_) => {
+            ctx.runs_listing_failed = true;
+            Check::problem(
+                ID,
+                Status::Fail,
+                "Run journals could not be listed.",
+                "Check access to the process store and run `aggountant run list --open` locally; its error names the entry that could not be read.",
+            )
+        }
     }
 }
 
@@ -354,6 +359,14 @@ fn filings(ctx: &mut Context<'_>) -> Check {
     const ID: &str = "process.unknown_filings";
     const NEXT: &str = "Do not resend. Use `aggountant run list` and `aggountant run show` locally to identify the filing and find its status or reconciliation command.";
     let Some(runs) = ctx.runs.as_ref() else {
+        if ctx.runs_listing_failed {
+            return Check::problem(
+                ID,
+                Status::Fail,
+                "Filing outcomes are unverified because the run journals could not be listed.",
+                "Do not resend. Use `aggountant run list --open` locally to identify the unreadable entry, then restore access or keep the entry as evidence and move it before checking again.",
+            );
+        }
         return Check::skipped(ID, "process.open_runs");
     };
     let fiscal_note = if runs.filings_need_fiscal {

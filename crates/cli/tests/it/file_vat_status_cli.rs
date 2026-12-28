@@ -386,12 +386,12 @@ fn unreadable_run_inventory_refuses_status_and_dispatch() {
     let root = home.join("process/runs");
     let dangling = root.join("dangling");
 
-    let check = |reason| {
+    let check = |reason, entry| {
         for args in [&["run", "list"][..], &STATUS, &approve] {
             let (code, _, err) = run(home, Some(&script), args, "");
             assert_ne!(code, 0, "{args:?}");
             assert!(
-                err.contains("PROCESS_STORE") && err.contains(reason),
+                err.contains("PROCESS_STORE") && err.contains(reason) && err.contains(entry),
                 "{args:?}: {err}"
             );
         }
@@ -405,15 +405,88 @@ fn unreadable_run_inventory_refuses_status_and_dispatch() {
         );
     };
     symlink("missing", &dangling).unwrap();
-    check("No such file");
+    check("No such file", "process/runs/dangling");
     std::fs::remove_file(dangling).unwrap();
     // macOS file systems refuse to create a name that is not UTF-8.
     #[cfg(target_os = "linux")]
     {
         use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
         std::fs::create_dir(root.join(OsStr::from_bytes(b"not-utf8-\xff"))).unwrap();
-        check("not valid UTF-8");
+        check("not valid UTF-8", "process/runs/not-utf8-");
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn doctor_unlisted_run_inventory_still_warns_not_to_resend_unknown_filings() {
+    use std::os::unix::fs::symlink;
+
+    let home = tempfile::tempdir().unwrap();
+    sealed_q1(home.path());
+    let script = home.path().join("unknown-script.json");
+    std::fs::write(
+        &script,
+        json!({
+            "vero-vat-periods": missing_q1_periods(),
+            "vero-file-vat-return": [{"timeout": true}],
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let (code, started, err) = run(home.path(), Some(&script), &["file-vat", "start"], INPUT);
+    assert_eq!(code, 0, "{err}");
+    let run_id = started["run_id"].as_str().unwrap();
+    let approve = ["file-vat", "approve-filing", "--run-id", run_id];
+    let (code, parked, err) = run(home.path(), Some(&script), &approve, "");
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(parked["status"], "needs_attention");
+
+    let filing_check = |report: &Value| {
+        report["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|check| check["id"] == "process.unknown_filings")
+            .unwrap()
+            .clone()
+    };
+    let (code, report, err) = run(home.path(), None, &["doctor"], "");
+    assert_eq!(code, 0, "{report} {err}");
+    assert_eq!(filing_check(&report)["status"], "warn", "{report}");
+
+    let dangling = home.path().join("process/runs/dangling");
+    symlink("missing", &dangling).unwrap();
+
+    let (code, _, stderr) = run(home.path(), None, &["run", "list", "--open"], "");
+    assert_ne!(code, 0);
+    assert!(stderr.contains("PROCESS_STORE"), "{stderr}");
+    assert!(stderr.contains("process/runs/dangling"), "{stderr}");
+
+    let (code, report, err) = run(home.path(), None, &["doctor"], "");
+    assert_eq!(code, 1, "{report} {err}");
+    let open_runs = report["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|check| check["id"] == "process.open_runs")
+        .unwrap();
+    assert_eq!(open_runs["status"], "fail", "{report}");
+    let filings = filing_check(&report);
+    assert_eq!(filings["status"], "fail", "{report}");
+    assert!(
+        filings["message"]
+            .as_str()
+            .unwrap()
+            .contains("Filing outcomes are unverified"),
+        "{report}"
+    );
+    assert!(
+        filings["fix_suggestion"]
+            .as_str()
+            .unwrap()
+            .contains("Do not resend"),
+        "{report}"
+    );
 }
 
 fn copy_home(from: &Path, to: &Path) {

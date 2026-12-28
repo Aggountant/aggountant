@@ -3,7 +3,7 @@ created: 2026-12-28
 updated: 2026-12-28
 type: bug
 reporter: akonan
-status: open
+status: in-progress
 priority: normal
 ---
 
@@ -44,6 +44,6 @@ Put the entry's path (relative to the home) into the `PROCESS_STORE` message. In
 
 ## Acceptance criteria
 
-- [ ] A `PROCESS_STORE` error from the run inventory names the entry it could not read.
-- [ ] `doctor` with an unreadable entry does not report `process.unknown_filings` as skipped; it says filing outcomes are unverified and not to resend.
-- [ ] Tests cover a dangling link next to an unknown-outcome VAT run.
+- [x] A `PROCESS_STORE` error from the run inventory names the entry it could not read.
+- [x] `doctor` with an unreadable entry does not report `process.unknown_filings` as skipped; it says filing outcomes are unverified and not to resend.
+- [x] Tests cover a dangling link next to an unknown-outcome VAT run.
