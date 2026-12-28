@@ -65,34 +65,27 @@ pub(crate) fn run(cmd: &PayrollCmd, home: &Path) -> Result<Value, CliError> {
 fn home_employer_facts(home: &Path) -> payslip::HomeEmployerFacts {
     let mut facts = payslip::HomeEmployerFacts::default();
     if let Ok(profile) = read_wage_profile(home) {
-        facts.business_ids.push(payslip::HomeFact {
+        facts.profiles.push(payslip::HomeProfileFacts {
             source: ".aggountant/tulorekisteri.json",
-            value: profile.business_id.as_str().to_string(),
-        });
-        if let Some(report) = profile.employer_report {
-            facts.contacts.push(payslip::HomeFact {
-                source: ".aggountant/tulorekisteri.json employer_report",
-                value: format!(
+            business_id: Some(profile.business_id.as_str().to_string()),
+            contact: profile.employer_report.map(|report| {
+                format!(
                     "{}, {}",
                     report.contact_name.as_str(),
                     report.contact_phone.as_str()
-                ),
-            });
-        }
+                )
+            }),
+        });
     }
     if let Ok(profile) = read_vero_profile(home) {
-        if let Some(id) = profile.business_id {
-            facts.business_ids.push(payslip::HomeFact {
-                source: "vero-filing.json",
-                value: id.as_str().to_string(),
-            });
-        }
-        if let (Some(name), Some(phone)) = (profile.contact_name, profile.contact_phone) {
-            facts.contacts.push(payslip::HomeFact {
-                source: "vero-filing.json",
-                value: format!("{}, {}", name.as_str(), phone.as_str()),
-            });
-        }
+        facts.profiles.push(payslip::HomeProfileFacts {
+            source: "vero-filing.json",
+            business_id: profile.business_id.map(|id| id.as_str().to_string()),
+            contact: match (profile.contact_name, profile.contact_phone) {
+                (Some(name), Some(phone)) => Some(format!("{}, {}", name.as_str(), phone.as_str())),
+                _ => None,
+            },
+        });
     }
     facts
 }
