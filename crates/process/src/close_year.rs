@@ -33,7 +33,7 @@ use serde::{Deserialize, Serialize};
 
 use aggountant_domain::{
     accrual_voucher, compute_depreciation, compute_statements, depreciation_policy_version,
-    depreciation_rate_table, depreciation_voucher, kpa_policy, legacy_depreciation_line,
+    depreciation_rate_table, depreciation_voucher, kpa_policy, legacy_depreciation_lines,
     plan_asset_year, statutory_policy_version, tase_erittelyt, AccrualInput, AssetInput,
     AssetRegister, AssetSource, DepreciationLine, Liitetiedot, PolicySet, StatementProvenance,
     Statements, TaseErittelyt,
@@ -375,19 +375,56 @@ impl ProcessEngine {
         Ok(existing)
     }
 
-    /// Keep an already sealed depreciation amount when its figures match except for
-    /// the one-cent difference the older half-up rounding could produce. The sealed
-    /// voucher is immutable; a new run must replay it and plan the register with its
-    /// amount, while genuinely changed figures are still refused.
+    /// Keep an already sealed depreciation amount when its figures match an older
+    /// build's calculation: the same plan without the last-year cent remainder,
+    /// under truncation or the older half-up rounding. The sealed voucher is
+    /// immutable; a new run must replay it and plan the register with its amount,
+    /// while genuinely changed figures are still refused.
     fn reconcile_existing_depreciation(
         &self,
         ledger: &Ledger,
         fiscal_year: &aggountant_model::FiscalYear,
+        input: &CloseYearInput,
         existing: &BTreeMap<String, VoucherView>,
         plan: &mut AssetPlan,
     ) -> Result<(), ProcessError> {
         let year = fiscal_year.year();
         let doc_date = fiscal_year.end();
+        let opening = ledger.opening_asset_register(year)?;
+        let mut legacy_inputs: BTreeMap<String, (AssetInput, bool)> = BTreeMap::new();
+        for asset in &plan.register.assets {
+            let given = input
+                .assets
+                .iter()
+                .find(|given| given.asset_id == asset.asset_id);
+            let stated = given.is_some_and(|given| given.book_value_end.is_some());
+            let asset_class = match asset.source {
+                AssetSource::Input => given
+                    .and_then(|given| given.asset_class.clone())
+                    .or_else(|| asset.asset_class.clone()),
+                AssetSource::Carried => opening
+                    .as_ref()
+                    .and_then(|register| {
+                        register
+                            .assets
+                            .iter()
+                            .find(|prev| prev.asset_id == asset.asset_id)
+                    })
+                    .and_then(|prev| prev.asset_class.clone())
+                    .or_else(|| asset.asset_class.clone())
+                    .or_else(|| given.and_then(|given| given.asset_class.clone())),
+            };
+            let legacy_input = AssetInput {
+                asset_id: asset.asset_id.clone(),
+                asset_class,
+                expense_account: asset.expense_account.clone(),
+                accumulated_account: asset.accumulated_account.clone(),
+                acquisition_cost: asset.acquisition_cost.clone(),
+                book_value_start: asset.book_value_start.clone(),
+                book_value_end: None,
+            };
+            legacy_inputs.insert(asset.asset_id.clone(), (legacy_input, stated));
+        }
         for line in &mut plan.depreciation {
             let key = depreciation_natural_key(year, &line.asset_id);
             let Some(view) = existing.get(&key) else {
@@ -398,34 +435,44 @@ impl ProcessEngine {
             if ledger.draft_request_hash(&fresh)? == view.provenance.request_hash {
                 continue;
             }
-            let previous_amount = line.amount.amount() + Decimal::new(1, 2);
-            let candidate = DepreciationLine {
-                amount: Money::new(previous_amount, line.amount.currency().clone()),
-                ..line.clone()
-            };
-            let previous =
-                depreciation_voucher(&candidate, doc_date, posting).map_err(map_domain)?;
-            if ledger.draft_request_hash(&previous)? != view.provenance.request_hash {
+            let Some((legacy_input, stated)) = legacy_inputs.get(&line.asset_id) else {
                 continue;
-            }
-            *line = candidate;
-            // An asset without a class closes at the value the input stated.
-            if let Some(asset) = plan
-                .register
-                .assets
-                .iter_mut()
-                .find(|asset| asset.asset_id == line.asset_id && asset.asset_class.is_some())
+            };
+            let mut matched = None;
+            for candidate in
+                legacy_depreciation_lines(fiscal_year, legacy_input, depreciation_rate_table())
+                    .map_err(map_domain)?
             {
-                asset.depreciation = line.amount.clone();
-                asset.book_value_end = Money::new(
-                    asset.book_value_start.amount() - line.amount.amount(),
-                    line.amount.currency().clone(),
-                );
+                let draft =
+                    depreciation_voucher(&candidate, doc_date, posting).map_err(map_domain)?;
+                if ledger.draft_request_hash(&draft)? == view.provenance.request_hash {
+                    matched = Some(candidate);
+                    break;
+                }
+            }
+            let Some(candidate) = matched else {
+                continue;
+            };
+            *line = candidate;
+            // An asset whose book_value_end the input stated keeps that value.
+            if !*stated {
+                if let Some(asset) = plan
+                    .register
+                    .assets
+                    .iter_mut()
+                    .find(|asset| asset.asset_id == line.asset_id)
+                {
+                    asset.depreciation = line.amount.clone();
+                    asset.book_value_end = Money::new(
+                        asset.book_value_start.amount() - line.amount.amount(),
+                        line.amount.currency().clone(),
+                    );
+                }
             }
         }
-        // A legacy half-up amount can be 0.01 where truncation now yields 0.00;
-        // that line is absent from the fresh plan, so restore it from the register
-        // asset's facts when it matches the sealed voucher.
+        // A legacy amount can be 0.01 where the current calculation yields 0.00;
+        // that line is absent from the fresh plan, so restore it from the
+        // effective asset facts when it matches the sealed voucher.
         let mut restored = Vec::new();
         for asset in &mut plan.register.assets {
             if plan
@@ -439,31 +486,31 @@ impl ProcessEngine {
             let Some(view) = existing.get(&key) else {
                 continue;
             };
-            let asset_input = AssetInput {
-                asset_id: asset.asset_id.clone(),
-                asset_class: asset.asset_class.clone(),
-                expense_account: asset.expense_account.clone(),
-                accumulated_account: asset.accumulated_account.clone(),
-                acquisition_cost: asset.acquisition_cost.clone(),
-                book_value_start: asset.book_value_start.clone(),
-                book_value_end: None,
-            };
-            let Some(legacy) =
-                legacy_depreciation_line(fiscal_year, &asset_input, depreciation_rate_table())
-                    .map_err(map_domain)?
-            else {
+            let Some((legacy_input, stated)) = legacy_inputs.get(&asset.asset_id) else {
                 continue;
             };
             let posting = view.body.posting_date();
-            let draft = depreciation_voucher(&legacy, doc_date, posting).map_err(map_domain)?;
-            if ledger.draft_request_hash(&draft)? != view.provenance.request_hash {
-                continue;
+            let mut matched = None;
+            for legacy in
+                legacy_depreciation_lines(fiscal_year, legacy_input, depreciation_rate_table())
+                    .map_err(map_domain)?
+            {
+                let draft = depreciation_voucher(&legacy, doc_date, posting).map_err(map_domain)?;
+                if ledger.draft_request_hash(&draft)? == view.provenance.request_hash {
+                    matched = Some(legacy);
+                    break;
+                }
             }
-            asset.depreciation = legacy.amount.clone();
-            asset.book_value_end = Money::new(
-                asset.book_value_start.amount() - legacy.amount.amount(),
-                legacy.amount.currency().clone(),
-            );
+            let Some(legacy) = matched else {
+                continue;
+            };
+            if !*stated {
+                asset.depreciation = legacy.amount.clone();
+                asset.book_value_end = Money::new(
+                    asset.book_value_start.amount() - legacy.amount.amount(),
+                    legacy.amount.currency().clone(),
+                );
+            }
             restored.push(legacy);
         }
         plan.depreciation.extend(restored);
@@ -958,7 +1005,7 @@ impl ProcessEngine {
         let mut assets = plan_assets(&ledger, &fiscal_year, input)?;
         let doc_date = fiscal_year.end();
         let existing = self.existing_close_year_vouchers(&ledger, year)?;
-        self.reconcile_existing_depreciation(&ledger, &fiscal_year, &existing, &mut assets)?;
+        self.reconcile_existing_depreciation(&ledger, &fiscal_year, input, &existing, &mut assets)?;
         if let Some(message) = self.changed_sealed_adjustment(
             &ledger,
             &fiscal_year,
@@ -1154,7 +1201,7 @@ impl ProcessEngine {
         }
         let doc_date = fiscal_year.end();
         let existing = self.existing_close_year_vouchers(&ledger, year)?;
-        self.reconcile_existing_depreciation(&ledger, &fiscal_year, &existing, &mut assets)?;
+        self.reconcile_existing_depreciation(&ledger, &fiscal_year, input, &existing, &mut assets)?;
         if let Some(message) = self.changed_sealed_adjustment(
             &ledger,
             &fiscal_year,

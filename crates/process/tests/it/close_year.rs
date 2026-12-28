@@ -3357,6 +3357,143 @@ fn a_period_closed_while_the_adjustments_gate_waits_moves_unsealed_adjustments_t
 }
 
 #[test]
+fn an_already_sealed_straight_line_last_year_without_remainder_is_replayed() {
+    // An older build sealed the last plan year at the floored 100.00 for a
+    // 1 000.04 cost at 10 %; the current calculation takes the 100.04 remainder.
+    // The unchanged rerun must keep the sealed 100.00 and plan from it.
+    let home = init_home();
+    let ledger = Ledger::open(home.path()).unwrap();
+    seal_voucher(&ledger, "2026-01-10", "1150", "1910", "100.04", "machine");
+    seal_quarters(&ledger, 2026);
+    let draft = VoucherDraft::new(
+        Date::parse("2026-12-31").unwrap(),
+        Date::parse("2027-01-01").unwrap(),
+        "Poisto kone-1 (aineettomat-oikeudet)".into(),
+        vec![
+            posting("6000", "100.00", Side::Debit),
+            posting("1160", "100.00", Side::Credit),
+        ],
+        None,
+    )
+    .unwrap();
+    seal_attributed_draft(
+        &ledger,
+        &draft,
+        "closeyear:2026:dep:kone-1",
+        2026,
+        "old-run",
+    );
+    let engine = open_engine(home.path());
+    let input = CloseYearInput {
+        year: 2026,
+        assets: vec![AssetInput {
+            asset_id: "kone-1".into(),
+            asset_class: Some("aineettomat-oikeudet".into()),
+            expense_account: Some(acct("6000")),
+            accumulated_account: Some(acct("1160")),
+            acquisition_cost: money("1000.04"),
+            book_value_start: money("100.04"),
+            book_value_end: None,
+        }],
+        removed_assets: vec![],
+        accruals: vec![],
+        corrections: vec![],
+    };
+    let preview = engine
+        .preview_close_year(&input, &PolicySet::default())
+        .unwrap();
+    assert!(preview.would_start, "{:?}", preview.blockers);
+    assert_eq!(preview.depreciation[0].amount, money("100.00"));
+    assert_eq!(
+        preview.asset_register.assets[0].book_value_end,
+        money("0.04")
+    );
+    let started = engine
+        .start_close_year(&input, &PolicySet::default())
+        .unwrap();
+    assert_eq!(started.depreciation[0].amount, money("100.00"));
+    assert_eq!(
+        approve_all(&engine, &started.run.run_id).status,
+        RunStatus::Completed
+    );
+    assert_eq!(
+        ledger.fiscal_year_view(2026).unwrap().state,
+        FiscalYearState::Sealed
+    );
+}
+
+#[test]
+fn a_legacy_zero_depreciation_can_be_replayed_with_a_stated_closing_value() {
+    // 25 % of 0.02 is 0.005: the old half-up rule sealed 0.01, truncation yields
+    // no line. Stating the closing value must keep the voucher in the plan and
+    // preserve the stated value (and also allows reversing it to 0.02).
+    for (book_value_end, reverse) in [("0.01", false), ("0.02", true)] {
+        let home = init_home();
+        let ledger = Ledger::open(home.path()).unwrap();
+        seal_voucher(&ledger, "2026-01-10", "1150", "1910", "0.02", "machine");
+        seal_quarters(&ledger, 2026);
+        let draft = VoucherDraft::new(
+            Date::parse("2026-12-31").unwrap(),
+            Date::parse("2027-01-01").unwrap(),
+            "Poisto kone-1 (koneet-ja-kalusto)".into(),
+            vec![
+                posting("6000", "0.01", Side::Debit),
+                posting("1160", "0.01", Side::Credit),
+            ],
+            None,
+        )
+        .unwrap();
+        seal_attributed_draft(
+            &ledger,
+            &draft,
+            "closeyear:2026:dep:kone-1",
+            2026,
+            "old-run",
+        );
+        let engine = open_engine(home.path());
+        let mut input = CloseYearInput {
+            year: 2026,
+            assets: vec![AssetInput {
+                asset_id: "kone-1".into(),
+                asset_class: Some("koneet-ja-kalusto".into()),
+                expense_account: Some(acct("6000")),
+                accumulated_account: Some(acct("1160")),
+                acquisition_cost: money("0.02"),
+                book_value_start: money("0.02"),
+                book_value_end: Some(money(book_value_end)),
+            }],
+            removed_assets: vec![],
+            accruals: vec![],
+            corrections: vec![],
+        };
+        if reverse {
+            input.corrections = vec![correction("peru", "1160", "6000", "0.01")];
+        }
+        let preview = engine
+            .preview_close_year(&input, &PolicySet::default())
+            .unwrap();
+        assert!(preview.would_start, "{:?}", preview.blockers);
+        assert_eq!(preview.depreciation[0].amount, money("0.01"));
+        assert_eq!(preview.asset_register.assets[0].asset_class, None);
+        assert_eq!(
+            preview.asset_register.assets[0].book_value_end,
+            money(book_value_end)
+        );
+        let started = engine
+            .start_close_year(&input, &PolicySet::default())
+            .unwrap();
+        assert_eq!(
+            seal_corrections_and_approve_all(&engine, &started.run.run_id, &input).status,
+            RunStatus::Completed
+        );
+        assert_eq!(
+            ledger.fiscal_year_view(2026).unwrap().state,
+            FiscalYearState::Sealed
+        );
+    }
+}
+
+#[test]
 fn an_already_sealed_old_rounding_depreciation_is_replayed_unchanged() {
     // A run rejected before the rounding change sealed 703.13 (half up) for an
     // asset whose truncated amount is now 703.12. The new run must keep the sealed

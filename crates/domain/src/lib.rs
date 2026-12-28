@@ -32,9 +32,9 @@ pub mod workplace;
 
 pub use closeyear::{
     accrual_voucher, compute_depreciation, depreciation_policy_version, depreciation_rate_table,
-    depreciation_voucher, legacy_depreciation_line, plan_asset_year, AccrualInput, AssetInput,
-    AssetRegister, AssetSource, AssetYear, DepreciationEdition, DepreciationLine,
-    DepreciationMethod, DepreciationRateTable,
+    depreciation_voucher, legacy_depreciation_line, legacy_depreciation_lines, plan_asset_year,
+    AccrualInput, AssetInput, AssetRegister, AssetSource, AssetYear, DepreciationEdition,
+    DepreciationLine, DepreciationMethod, DepreciationRateTable,
 };
 pub use consult::{
     disclosure_source_hash, Advice, ConsultQuestion, DisclosureFact, DisclosureSafe,

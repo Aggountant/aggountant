@@ -299,7 +299,7 @@ pub fn compute_depreciation(
     assets: &[AssetInput],
     table: &DepreciationRateTable,
 ) -> Result<Vec<DepreciationLine>, DomainError> {
-    compute_depreciation_with_rounding(fiscal_year, assets, table, RoundingStrategy::ToZero)
+    compute_depreciation_with_rounding(fiscal_year, assets, table, RoundingStrategy::ToZero, true)
 }
 
 /// The depreciation an older build computed for one asset under half-up
@@ -315,8 +315,42 @@ pub fn legacy_depreciation_line(
         std::slice::from_ref(asset),
         table,
         RoundingStrategy::MidpointAwayFromZero,
+        false,
     )?
     .pop())
+}
+
+/// The depreciation lines an older build could have sealed for one asset: the
+/// plan without the last-year cent remainder, under truncation and under the
+/// older half-up rounding. Used only to recognise an already sealed voucher when
+/// replaying a rejected close.
+pub fn legacy_depreciation_lines(
+    fiscal_year: &FiscalYear,
+    asset: &AssetInput,
+    table: &DepreciationRateTable,
+) -> Result<Vec<DepreciationLine>, DomainError> {
+    let mut candidates = compute_depreciation_with_rounding(
+        fiscal_year,
+        std::slice::from_ref(asset),
+        table,
+        RoundingStrategy::ToZero,
+        false,
+    )?;
+    for line in compute_depreciation_with_rounding(
+        fiscal_year,
+        std::slice::from_ref(asset),
+        table,
+        RoundingStrategy::MidpointAwayFromZero,
+        false,
+    )? {
+        if !candidates
+            .iter()
+            .any(|candidate| candidate.amount == line.amount)
+        {
+            candidates.push(line);
+        }
+    }
+    Ok(candidates)
 }
 
 fn compute_depreciation_with_rounding(
@@ -324,6 +358,7 @@ fn compute_depreciation_with_rounding(
     assets: &[AssetInput],
     table: &DepreciationRateTable,
     rounding: RoundingStrategy,
+    apply_plan_remainder: bool,
 ) -> Result<Vec<DepreciationLine>, DomainError> {
     if fiscal_year.months() != 12 && assets.iter().any(|a| a.asset_class.is_some()) {
         return Err(DomainError::Depreciation(format!(
@@ -368,7 +403,10 @@ fn compute_depreciation_with_rounding(
         // A straight-line plan runs for 100/rate years. When that is a whole
         // number of years, the last plan year takes the cent remainder the
         // earlier floors left, so the asset is fully depreciated on plan.
-        if edition.method == DepreciationMethod::StraightLine && rate > Decimal::ZERO {
+        if apply_plan_remainder
+            && edition.method == DepreciationMethod::StraightLine
+            && rate > Decimal::ZERO
+        {
             let plan_years = Decimal::from(100) / rate;
             if plan_years > Decimal::ZERO && plan_years == plan_years.trunc() {
                 let max_drift = (plan_years - Decimal::ONE) * Decimal::new(1, 2);
