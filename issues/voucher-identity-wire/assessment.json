@@ -1,0 +1,66 @@
+{
+  "schema_version": 1,
+  "source_review": "issues/voucher-identity-wire/review.md",
+  "head_sha": "bc773bd",
+  "generated_at": "2026-12-28T12:00:00Z",
+  "findings": [
+    {
+      "id": "F1",
+      "cluster_key": "sha1:6918879f010cd218aac12ab5793b8bc7bab9c8d4",
+      "title": "New body could not bind a structured correction target",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/voucher-identity-wire/review.md",
+          "line": 17,
+          "section": "F1 \u2014 Must fix: new body could not bind a structured correction target",
+          "model": "gpt-6-astra"
+        }
+      ],
+      "target_file": "crates/model/src/voucher.rs",
+      "target_symbol": "VoucherBodyV2 / VoucherFields / VoucherDraft",
+      "claim": "The new numberless body carried only corrects_vat_period and no structured snapshot of the corrected voucher's ID, version and content hash, contrary to the binding plan.",
+      "suggested_fix": "Add an optional structured correction target to the numberless body and its validated fields/draft, keeping legacy bytes unchanged and rejecting a legacy draft that carries one.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "REGULAR",
+      "readability": "IMPROVES",
+      "architecture": "MINOR",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "clean",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "Confirmed by reading the first V2 wire struct and field set; fixed in 73624c6 with VoucherDraft::with_corrects, VoucherFields/VoucherBodyV2 carrying corrects: VoucherSnapshot, legacy from_draft refusal, and a test showing a changed target changes canonical bytes and chain hash."
+    },
+    {
+      "id": "F2",
+      "cluster_key": "sha1:7a452597408fcd84604406033312b1de04b1c708",
+      "title": "Prefix resolution treated repeated identical IDs as ambiguous",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/voucher-identity-wire/review.md",
+          "line": 36,
+          "section": "F2 \u2014 Should fix: repeated occurrences of one ID were reported as ambiguous",
+          "model": "gpt-6-astra"
+        }
+      ],
+      "target_file": "crates/model/src/voucher.rs",
+      "target_symbol": "VoucherIdPrefix::resolve",
+      "claim": "VoucherIdPrefix::resolve returned AMBIGUOUS_VOUCHER_ID_PREFIX on any second matching item, even when it was the same voucher ID repeated in the searched history, so more digits could not resolve it.",
+      "suggested_fix": "Report ambiguity only when the newly matching ID differs from the previously found matching ID, and test repeated identical IDs.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "OCCASIONAL",
+      "readability": "IMPROVES",
+      "architecture": "NONE",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "clean",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "Confirmed by reading resolve; fixed in 73624c6 with previous != id and tests for repeated identical and repeated-plus-distinct histories."
+    }
+  ]
+}
