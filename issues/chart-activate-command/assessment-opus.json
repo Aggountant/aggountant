@@ -1,0 +1,66 @@
+{
+  "schema_version": 1,
+  "source_review": "issues/chart-activate-command/review-opus.md",
+  "head_sha": "8dfe10f",
+  "generated_at": "2026-12-28T13:31:50Z",
+  "findings": [
+    {
+      "id": "F1",
+      "cluster_key": "sha1:b374a5479d08ec6a18eea0fc23596b5983ea4d7e",
+      "title": "Dead runs blocked activation and rollback permanently",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/chart-activate-command/review-opus.md",
+          "line": null,
+          "section": "F1 — Dead runs blocked activation and rollback permanently",
+          "model": "claude-opus-5-6"
+        }
+      ],
+      "target_file": "crates/process/src/chart_change.rs",
+      "target_symbol": "ProcessEngine::preflight_chart_change",
+      "claim": "Dead NeedsAttention runs from duplicate period closes or definitively rejected filings blocked chart activation and rollback permanently.",
+      "suggested_fix": "Block only live work: open gates, Running/Waiting, unresolved filing with read-only ledger, unknown outcomes, in-flight effects; ignore dead NeedsAttention runs with no path to completion.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "REGULAR",
+      "readability": "IMPROVES",
+      "architecture": "MINOR",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "manual",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "Confirmed locally with duplicate close and a definite rejected VAT filing test; fixed in 80a6ff5. close-year SUPERSEDED_BY_ANOTHER_CLOSE with no gate is also treated as dead work."
+    },
+    {
+      "id": "F2",
+      "cluster_key": "sha1:65e3ee8872931fe009827eba2230dd77d88a8b99",
+      "title": "Read-only opening skipped the schema version guard",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/chart-activate-command/review-opus.md",
+          "line": null,
+          "section": "F2 — Read-only opening skipped the schema version guard",
+          "model": "claude-opus-5-6"
+        }
+      ],
+      "target_file": "crates/ledger/src/store/sqlite_fiscal.rs",
+      "target_symbol": "SqliteFiscalStore::open_read_only",
+      "claim": "Read-only fiscal open skipped the schema version guard, so a newer or unmigrated schema was not refused before planning/publication.",
+      "suggested_fix": "Read PRAGMA user_version and apply check_version_range in open_read_only without migrating.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "RARE",
+      "readability": "IMPROVES",
+      "architecture": "MINOR",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "manual",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "Confirmed locally; open_read_only now checks the version and refuses a newer or unmigrated schema without changing it. Regression test uses user_version 999."
+    }
+  ]
+}
