@@ -2,7 +2,7 @@
 created: 2026-12-28
 updated: 2026-12-28
 type: feature
-status: open
+status: in-progress
 priority: high
 lane: year-end
 lane_seq: 7
@@ -29,7 +29,7 @@ Example (Esimerkki Oy): share capital 2 500.00; services bought for 10 000.00 + 
 - One set of row codes for the full layout with its subtotals. The abridged micro presentation is the same rows with sub-items left out, not a second table.
 - An account whose balance is on the opposite side is presented on the matching row of the other side. Where no such row exists, the statements are refused and the account is named.
 - Income taxes and other direct taxes, appropriations and financial items have their own rows. Profit for the year is a row and is computed from the income statement accounts.
-- The chart gets the missing accounts for income tax receivable and payable, dividend payable, subordinated loan, associated companies, non-deductible fines and tax penalties, non-deductible interest on taxes, impairment of investments, and income taxes of earlier years, in a new chart edition together with its rows.
+- The layout maps the existing bundled chart. The missing accounts (income tax receivable and payable, dividend payable, subordinated loan, associated companies, non-deductible fines and tax penalties, non-deductible interest on taxes, impairment of investments, and income taxes of earlier years) belong in a new bundled chart edition. Include it here only if the new-home default can change without wider changes to the existing reporting and masterdata paths.
 - The row layout is versioned. A year sealed with the earlier layout still verifies and shows the statements it was sealed with.
 
 ## Acceptance criteria
@@ -37,5 +37,9 @@ Example (Esimerkki Oy): share capital 2 500.00; services bought for 10 000.00 + 
 - [ ] The example above gives the correct balance sheet.
 - [ ] Every row and subtotal is checked against expected figures taken from the decree's layout, not from the code, for a service company, a company with equipment, and one with wages.
 - [ ] Every account of the chart maps to a row; an unmapped account is refused.
-- [ ] A home on the earlier chart edition opens, can take the new edition, and its sealed year still verifies.
+- [ ] A home on the earlier chart edition opens, gets the new layout for its open year, and its sealed year still verifies.
 - [ ] The guide (fi, en) and the `close-year` skill describe the new rows.
+
+Activating a different chart in an existing home is tracked separately in
+`@bundled-chart-edition-activation`: it changes the chart for future postings,
+whereas the statement layout can change for an open year without changing its chart.

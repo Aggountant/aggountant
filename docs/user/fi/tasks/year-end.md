@@ -77,6 +77,17 @@ tilitoimiston tai kirjanpitäjän kanssa tai itse.
    3. liitetiedot: poistomenetelmät ja -prosentit
    4. tilinpäätöslaskelmat: tuloslaskelma ja tase
 
+   Tilinpäätösajo käyttää pienyritysasetuksen (1753/2015, Finlex) liitteiden
+   I ja V rivejä. Tarkista tuloslaskelmasta liikevoitto tai -tappio, tulos
+   ennen tilinpäätössiirtoja ja veroja sekä tilikauden voitto tai tappio.
+   Rahoituserät, tilinpäätössiirrot, tuloverot ja muut välittömät verot
+   näkyvät erikseen. Tase erittelee oman pääoman ja laskee tilikauden
+   tuloksen tulostileiltä. ALV-saaminen näkyy saamisena myös silloin, kun
+   se on ALV-velkatilillä, ja pankkitilin ylitys näkyy lyhytaikaisena velkana.
+   Jos saldoa ei voi sijoittaa luotettavasti, ajo pysähtyy ja nimeää tilin.
+   Selvitä oikea erä tekijän kanssa ennen kuin jatkat. Uusi kaava ei muuta
+   aiemmin sinetöityjä laskelmia eikä yrityksen käytössä olevaa tilikarttaa.
+
    Hyväksyntä koskee täsmälleen sitä sisältöä, jonka agentti näytti.
    Ensimmäinen hyväksyntä sinetöi poisto- ja jaksotustositteet pysyvästi
    kirjanpitoon. Jokainen oikaisu sinetöidään omana tositteenaan ennen sitä,

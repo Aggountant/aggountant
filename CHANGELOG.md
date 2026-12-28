@@ -269,6 +269,13 @@ While the version is 0.x, a minor version bump may contain breaking changes.
   (such as a dangling link or a non-UTF-8 run directory name) instead of
   silently ignoring those entries. A Run with a readable directory entry but
   a corrupt journal still appears with an error in `run list`.
+- Year-end closes now use the PMA 1753/2015 statement rows. The income
+  statement has the operating result, result before appropriations and taxes,
+  and profit or loss for the year. The balance sheet details equity and puts
+  VAT receivables and bank overdrafts on the appropriate side. If an account
+  cannot be classified safely the close stops and names it. Prior sealed
+  statements and the active chart of accounts are unchanged.
+
 - **`report statements --json` nests the report as an object.** Without
   `--output`, the `--json` summary now carries a native-json report as a
   nested object in `report` instead of an escaped string in `content`, so a

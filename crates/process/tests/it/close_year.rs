@@ -207,6 +207,45 @@ fn approve(engine: &ProcessEngine, run_id: &str, gate: &str) -> RunView {
 }
 
 #[test]
+fn a_statement_refusal_leaves_the_adjustments_gate_open_and_seals_nothing() {
+    let home = init_home();
+    setup_sealed_year(home.path(), 2025);
+    let ledger = Ledger::open(home.path()).unwrap();
+    let head_before = ledger.verify().unwrap().head_hash;
+    let engine = ProcessEngine::open(home.path());
+    let input = CloseYearInput {
+        year: 2025,
+        assets: vec![],
+        accruals: vec![AccrualInput {
+            accrual_id: "unknown-nature".into(),
+            description: "Unclassified exceptional expense".into(),
+            debit_account: acct("8650"),
+            credit_account: acct("2760"),
+            amount: money("10.00"),
+        }],
+        removed_assets: vec![],
+        corrections: vec![],
+    };
+    let run = engine
+        .start_close_year(&input, &PolicySet::default())
+        .unwrap();
+    let run_id = &run.run.run_id;
+    let error = engine
+        .answer_close_year(run_id, "ApproveAdjustments", "approve")
+        .unwrap_err();
+    assert_eq!(error.error_code(), "STATEMENTS");
+    assert!(error.to_string().contains("8650"));
+    assert_eq!(ledger.verify().unwrap().head_hash, head_before);
+    assert_eq!(
+        engine
+            .answer_close_year(run_id, "ApproveAdjustments", "reject")
+            .unwrap()
+            .status,
+        RunStatus::Rejected
+    );
+}
+
+#[test]
 fn happy_path_seals_the_year_and_verifies() {
     let home = init_home();
     setup_sealed_year(home.path(), 2026);
@@ -404,8 +443,8 @@ fn a_d7_correction_must_be_sealed_before_approve_adjustments() {
             .unwrap()["amount"]
             .clone()
     };
-    assert_eq!(row("IS-POISTOT"), "2150.00");
-    assert_eq!(row("IS-MUUT-KULUT"), "2150.00");
+    assert_eq!(row("IS-7a"), "2150.00");
+    assert_eq!(row("IS-8"), "2150.00");
 }
 
 #[test]
@@ -1329,14 +1368,13 @@ fn a_run_started_before_content_was_persisted_shows_a_checked_rebuild() {
         "ApproveTaseErittelyt"
     );
 
-    // A rebuild that no longer matches the bound hash is refused. (Here the run's
-    // policy set changes, which the rebuilt provenance carries; in use it would be
-    // the books changing after the gate opened.)
+    // A changed run policy conflicts with the statements' already persisted
+    // provenance. Refuse rather than rebuilding the breakdown under it.
     let mut state: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     state["policy_set"] = serde_json::json!("other-policy");
     fs::write(&path, serde_json::to_vec_pretty(&state).unwrap()).unwrap();
     let err = engine.show_close_year(&run_id).unwrap_err();
-    assert_eq!(err.error_code(), "CLOSE_YEAR_BLOCKED");
+    assert_eq!(err.error_code(), "JOURNAL_CORRUPT");
 }
 
 #[test]
@@ -1622,7 +1660,7 @@ fn a_run_without_depreciation_another_run_booked_is_refused_at_start() {
         .as_array()
         .unwrap()
         .iter()
-        .find(|r| r["row_id"] == "IS-POISTOT")
+        .find(|r| r["row_id"] == "IS-7a")
         .unwrap()["amount"]
         .clone();
     assert_eq!(poistot, "2000.00");

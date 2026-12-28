@@ -29,6 +29,9 @@ use aggountant_model::{
 
 use crate::DomainError;
 
+mod pma;
+pub use pma::{statutory_policy_version, PmaRowPresentation};
+
 /// Which statement a KPA row belongs to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -162,6 +165,16 @@ pub struct StatementRow {
     pub nature: RowNature,
     /// The signed EUR amount folded into this row (normal-positive by nature).
     pub amount: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub presentation: Option<PmaRowPresentation>,
+}
+
+/// The abridged micro view is separate from the sealable statement type: it
+/// reuses the full rows by reference and cannot be mistaken for the approved bytes.
+#[derive(Debug, Serialize)]
+pub struct MicroStatementRows<'a> {
+    pub income: Vec<&'a StatementRow>,
+    pub balance: Vec<&'a StatementRow>,
 }
 
 /// The full deterministic statement set for a fiscal year.
@@ -219,6 +232,25 @@ impl Statements {
     /// `ApproveStatements` Preview gate binds and `SealYear` covers.
     pub fn canonical_bytes(&self) -> Vec<u8> {
         serde_json::to_vec(self).expect("Statements serializes")
+    }
+
+    /// Produce the abridged micro presentation without recalculating any figure.
+    /// A legacy statement lacks the information required for this presentation.
+    pub fn abridged_micro(&self) -> Result<MicroStatementRows<'_>, DomainError> {
+        if self.provenance.kpa_policy_version != statutory_policy_version() {
+            return Err(DomainError::Statements(
+                "the abridged micro presentation requires the PMA layout".into(),
+            ));
+        }
+        fn visible(rows: &[StatementRow]) -> Vec<&StatementRow> {
+            rows.iter()
+                .filter(|row| row.presentation.as_ref().is_some_and(|p| p.micro))
+                .collect()
+        }
+        Ok(MicroStatementRows {
+            income: visible(&self.income),
+            balance: visible(&self.balance),
+        })
     }
 
     /// `sha256` of the canonical bytes (the `statements_hash`).
@@ -321,33 +353,18 @@ pub fn statement_amount_str(mut d: Decimal) -> String {
     Money::new(d, eur()).amount_str()
 }
 
-/// Compute the deterministic statement set for `fiscal_year` from its sealed
-/// vouchers. Income-statement rows fold the year's income/expense postings; balance
-/// rows fold the asset/equity/liability postings (single-year scope). Every account
-/// touched must map to a KPA row and be EUR — an unmapped account or a foreign
-/// currency fails loudly (a mis-mapping is a policy error surfaced at the gate, never
-/// a silent omission — `s6-spec-ahead.md §2.3`).
-pub fn compute_statements(
+fn signed_balances(
     fiscal_year: &FiscalYear,
     opening_balance: Option<&OpeningBalance>,
     vouchers: &[VoucherBody],
-    chart: &[Account],
-    policy: &KpaPolicy,
-    provenance: StatementProvenance,
-) -> Result<Statements, DomainError> {
-    // Defense-in-depth: a caller-supplied policy is validated here too (the bundled
-    // singleton is already validated, but `compute_statements` is public — an invalid
-    // policy with duplicate row_ids / ambiguous prefixes must not silently double-count).
-    validate_kpa_policy(policy)?;
-
-    let kind_of: BTreeMap<&str, AccountKind> =
-        chart.iter().map(|a| (a.id.as_str(), a.kind)).collect();
-
+    kind_of: &BTreeMap<&str, AccountKind>,
+    provenance: &StatementProvenance,
+) -> Result<BTreeMap<String, Decimal>, DomainError> {
     // Signed sum per account over the explicit opening position and the year's sealed
     // vouchers. Opening data has no date/number and therefore cannot leak a sentinel.
     let mut signed: BTreeMap<String, Decimal> = BTreeMap::new();
     if let Some(opening) = opening_balance {
-        validate_opening_context(fiscal_year, opening, &provenance)?;
+        validate_opening_context(fiscal_year, opening, provenance)?;
         for posting in opening.postings() {
             match kind_of.get(posting.account.as_str()) {
                 Some(AccountKind::Asset | AccountKind::Liability | AccountKind::Equity) => {}
@@ -392,6 +409,38 @@ pub fn compute_statements(
                 .or_default() += posting.signed_amount();
         }
     }
+
+    Ok(signed)
+}
+
+/// Resolve the layout pinned in the statement provenance. The legacy policy
+/// argument is used only for the historical layout, whose wire format is frozen.
+pub fn compute_statements(
+    fiscal_year: &FiscalYear,
+    opening_balance: Option<&OpeningBalance>,
+    vouchers: &[VoucherBody],
+    chart: &[Account],
+    policy: &KpaPolicy,
+    provenance: StatementProvenance,
+) -> Result<Statements, DomainError> {
+    let kind_of = chart.iter().map(|a| (a.id.as_str(), a.kind)).collect();
+    let signed = signed_balances(
+        fiscal_year,
+        opening_balance,
+        vouchers,
+        &kind_of,
+        &provenance,
+    )?;
+    if provenance.kpa_policy_version == statutory_policy_version() {
+        return pma::project(fiscal_year, opening_balance, &kind_of, &signed, provenance);
+    }
+    if provenance.kpa_policy_version != policy.version {
+        return Err(DomainError::Statements(format!(
+            "unknown statement layout version {}",
+            provenance.kpa_policy_version
+        )));
+    }
+    validate_kpa_policy(policy)?;
 
     // Fold each account's normal balance into its KPA row (per statement).
     let mut income_amounts: BTreeMap<&str, Decimal> = BTreeMap::new();
@@ -467,6 +516,7 @@ pub fn compute_statements(
                         label: row.label.clone(),
                         nature: row.nature,
                         amount: statement_amount_str(amt),
+                        presentation: None,
                     });
                 }
             }
@@ -483,6 +533,7 @@ pub fn compute_statements(
                         label: row.label.clone(),
                         nature: row.nature,
                         amount: statement_amount_str(amt),
+                        presentation: None,
                     });
                 }
             }
@@ -500,6 +551,7 @@ pub fn compute_statements(
         label: "Tilikauden tulos".to_string(),
         nature: RowNature::EquityLiabilities,
         amount: statement_amount_str(result),
+        presentation: None,
     });
     eq_liab_total += result;
 

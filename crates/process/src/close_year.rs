@@ -33,8 +33,8 @@ use serde::{Deserialize, Serialize};
 
 use aggountant_domain::{
     accrual_voucher, compute_depreciation, compute_statements, depreciation_policy_version,
-    depreciation_rate_table, depreciation_voucher, kpa_policy, kpa_policy_version,
-    legacy_depreciation_line, plan_asset_year, tase_erittelyt, AccrualInput, AssetInput,
+    depreciation_rate_table, depreciation_voucher, kpa_policy, legacy_depreciation_line,
+    plan_asset_year, statutory_policy_version, tase_erittelyt, AccrualInput, AssetInput,
     AssetRegister, DepreciationLine, Liitetiedot, PolicySet, StatementProvenance, Statements,
     TaseErittelyt,
 };
@@ -1354,6 +1354,7 @@ impl ProcessEngine {
                     // Before the depreciation is sealed on it.
                     self.asset_register_to_seal(&state)?;
                     self.gate_view(run_id, &f, gate_id)?;
+                    self.project_year_statements(&state, true)?;
                 }
                 // The approval is given on the shown content, so it is refused when
                 // that content no longer hashes to what the gate recorded.
@@ -2103,18 +2104,69 @@ impl ProcessEngine {
     /// Compute the statements deterministically from the sealed year chain + pinned
     /// KPA policy (the authoritative sealed-chain fold — Fork B).
     fn compute_year_statements(&self, state: &CloseYearState) -> Result<Statements, ProcessError> {
+        self.project_year_statements(state, false)
+    }
+
+    fn project_year_statements(
+        &self,
+        state: &CloseYearState,
+        include_pending_adjustments: bool,
+    ) -> Result<Statements, ProcessError> {
         let ledger = Ledger::open(&self.home)?;
-        let data = ledger.fiscal_year_data(state.year)?;
+        let mut data = ledger.fiscal_year_data(state.year)?;
         let chart = ledger.chart_list(None)?;
+        let provenance = statement_provenance(&ledger, state)?;
+        if include_pending_adjustments {
+            // Reject unclassifiable figures before recording the approval. A
+            // refusal after approval would leave no gate at which to reject the
+            // run. Corrections are already sealed by the approval precondition.
+            let mut covered = std::collections::BTreeSet::new();
+            for attribution in ledger.adjustment_attributions_for_year(state.year)? {
+                covered.insert(
+                    ledger
+                        .voucher(attribution.voucher_number)?
+                        .provenance
+                        .natural_key,
+                );
+            }
+            // Use the effective date directly, like the ledger's read projection
+            // of sealed adjustments. These bodies are never sealed or displayed.
+            let date = data.fiscal_year.end();
+            let mut append = |key, draft: Result<_, _>| -> Result<(), ProcessError> {
+                if !covered.contains(&key) {
+                    data.vouchers.push(
+                        aggountant_model::VoucherBody::from_draft(
+                            &draft.map_err(map_domain)?,
+                            1,
+                            provenance.chart_version.clone(),
+                        )
+                        .map_err(|e| map_domain(e.into()))?,
+                    );
+                }
+                Ok(())
+            };
+            for line in self.depreciation_lines(state)? {
+                append(
+                    depreciation_natural_key(state.year, &line.asset_id),
+                    depreciation_voucher(&line, date, date),
+                )?;
+            }
+            for accrual in &state.input.accruals {
+                append(
+                    accrual_natural_key(state.year, &accrual.accrual_id),
+                    accrual_voucher(accrual, date, date),
+                )?;
+            }
+        }
         compute_statements(
             &data.fiscal_year,
             data.opening_balance.as_ref(),
             &data.vouchers,
             &chart,
             kpa_policy(),
-            statement_provenance(&ledger, state)?,
+            provenance,
         )
-        .map_err(map_domain)
+        .map_err(|error| aggountant_ledger::LedgerError::from(error).into())
     }
 
     /// Build the year's tase-erittelyt from the sealed chain (the one construction;
@@ -2650,15 +2702,27 @@ fn blocked_message(error: ProcessError) -> Result<String, ProcessError> {
     }
 }
 
-/// The provenance every close-year projection carries.
+/// An already computed close retains its layout even when the binary has a
+/// newer default. Every projection in the close must use that same context.
 fn statement_provenance(
     ledger: &Ledger,
     state: &CloseYearState,
 ) -> Result<StatementProvenance, ProcessError> {
+    let chart_version = ledger.chart_version()?;
+    if let Some(statements) = &state.statements {
+        if statements.provenance.chart_version != chart_version
+            || statements.provenance.policy_set != state.policy_set
+        {
+            return Err(ProcessError::JournalCorrupt(
+                "the close cannot be recomputed under a different chart or policy set".into(),
+            ));
+        }
+        return Ok(statements.provenance.clone());
+    }
     Ok(StatementProvenance {
-        chart_version: ledger.chart_version()?,
+        chart_version,
         policy_set: state.policy_set.clone(),
-        kpa_policy_version: kpa_policy_version().to_string(),
+        kpa_policy_version: statutory_policy_version().to_string(),
     })
 }
 
