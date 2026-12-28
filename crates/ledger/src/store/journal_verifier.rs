@@ -919,7 +919,12 @@ fn replay_all(
         let header_kind = expect_str(&header_value, "kind")?.to_string();
         if !matches!(
             header_kind.as_str(),
-            "voucher_change" | "period_change" | "changeset_undo" | "evidence_attachment"
+            "voucher_change"
+                | "period_change"
+                | "changeset_undo"
+                | "evidence_attachment"
+                | "process_change"
+                | "year_change"
         ) {
             return Err(verify_error(format!(
                 "changeset {} header has wrong kind {header_kind:?}",
@@ -1714,6 +1719,8 @@ fn replay_all(
                     for op in &target.ops {
                         if (op.kind.starts_with("bank.") && op.kind != "bank.transfer")
                             || op.kind.starts_with("period.")
+                            || op.kind.starts_with("process.")
+                            || op.kind.starts_with("year.")
                             || op.kind == "evidence.attached"
                             || op.kind == "changeset.undo"
                         {
@@ -1927,6 +1934,19 @@ fn replay_all(
                     }
                     if !replay.evidence.insert(evidence) {
                         return Err(verify_error("evidence attached twice"));
+                    }
+                }
+                "process.effect"
+                | "process.completed"
+                | "process.release"
+                | "year.define"
+                | "year.attribute"
+                | "year.transition" => {
+                    if op.id.is_some() {
+                        return Err(verify_error(format!(
+                            "changeset {} {} has an entry id",
+                            cs.seq, op.kind
+                        )));
                     }
                 }
                 "period.transition" | "number.assign" | "bank.record" | "bank.dismiss"
@@ -2610,6 +2630,7 @@ pub(crate) fn verify_journal(
     let period_count = verify_period_chains(conn)?;
     let fiscal_year_count = verify_fiscal_year_chains(conn)?;
     let attribution_count = verify_attribution_chains(conn)?;
+    let process_year = crate::store::journal_process_verifier::verify_process_and_years(conn)?;
 
     let cs_head = match changesets.last() {
         Some(cs) => (cs.seq, cs.hash.to_hex()),
@@ -2657,7 +2678,7 @@ pub(crate) fn verify_journal(
         rejection_seq: rej_head.0,
         period_count,
         fiscal_year_count,
-        attribution_count,
+        attribution_count: attribution_count + process_year.journal_attribution_count,
         checkpoint_verified: store_path.is_some(),
     })
 }

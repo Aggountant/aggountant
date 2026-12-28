@@ -38,6 +38,7 @@ use aggountant_ledger::{Ledger, SealRequest, SealedVoucher, ValidationWarning};
 use aggountant_model::{AccountId, Date, Hash, Money, PeriodId, VoucherDraft};
 
 use crate::journal::{EventPayload, Journal};
+use crate::journal_refs;
 use crate::{fold, Clock, ProcessEngine, ProcessError, RunView, MAX_WAIT_SECS};
 
 const EFFECT_CONSULT: &str = "consult";
@@ -1231,9 +1232,10 @@ impl ProcessEngine {
         state: &mut CaptureState,
     ) -> Result<(), ProcessError> {
         let f = fold(run_id, &journal.read_all()?)?;
+        let ledger = self.open_ledger()?;
+        let natural_key = format!("capture:{}:{}", state.period, state.draft_sent_hash);
         if !f.effect_succeeded(EFFECT_SEAL) {
             let draft = build_draft(state.draft.clone()).map_err(map_domain)?;
-            let ledger = Ledger::open(&self.home)?;
 
             // The approval is bound to the caller's exact draft, so never repair it in
             // place. Instead project the draft through the same tagged/account-role VAT
@@ -1273,20 +1275,36 @@ impl ProcessEngine {
             journal.append(EventPayload::EffectExecuting {
                 effect_key: EFFECT_SEAL.to_string(),
             })?;
-            let natural_key = format!("capture:{}:{}", state.period, state.draft_sent_hash);
-            match ledger.seal(
+            let dependencies = state
+                .obligation
+                .as_ref()
+                .map(|input| {
+                    vec![journal_refs::obligation_dependency(
+                        run_id,
+                        &input.kind,
+                        &state.period,
+                    )]
+                })
+                .unwrap_or_default();
+            let policy_set = PolicySet {
+                id: state.policy_set.clone(),
+            };
+            match journal_refs::seal_process_voucher(
+                &ledger,
+                run_id,
+                EFFECT_SEAL,
+                "capture-receipt",
+                ACTOR,
+                ACTOR,
                 &draft,
-                &SealRequest {
-                    natural_key,
-                    actor: ACTOR.to_string(),
-                    policy_set: PolicySet {
-                        id: state.policy_set.clone(),
-                    },
-                },
+                &natural_key,
+                &policy_set,
+                None,
+                dependencies,
             ) {
                 Ok(sealed) => journal.append(EventPayload::EffectSucceeded {
                     effect_key: EFFECT_SEAL.to_string(),
-                    note: format!("voucher #{} sealed", sealed.number),
+                    note: sealed.note("voucher"),
                 })?,
                 Err(e) => {
                     journal.append(EventPayload::EffectRejected {
@@ -1334,6 +1352,13 @@ impl ProcessEngine {
                 note,
             })?;
         }
+        journal_refs::complete_process_effect(
+            &ledger,
+            run_id,
+            EFFECT_SEAL,
+            Some(&natural_key),
+            ACTOR,
+        )?;
 
         // Distil a knowledge candidate from the advice and park on the review gate.
         let f = fold(run_id, &journal.read_all()?)?;

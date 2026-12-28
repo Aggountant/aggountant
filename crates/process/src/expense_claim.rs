@@ -381,7 +381,7 @@ pub fn remove_line(
 pub fn show(home: &Path, claim_id: &str, now: Instant) -> Result<DraftView, ClaimError> {
     let store = ClaimDrafts::open(home);
     let (draft, revision_hash) = store.read(claim_id)?;
-    let ledger = Ledger::open(home)?;
+    let ledger = Ledger::open_existing(home)?;
     let review = review_draft(&ledger, &store, &draft, now)?;
     Ok(view(draft, revision_hash, review))
 }
@@ -476,7 +476,7 @@ fn write(
     op: impl FnOnce(&mut ClaimDraft) -> Result<Written, DraftRefusal>,
 ) -> Result<(DraftView, Written), ClaimError> {
     let store = ClaimDrafts::open(home);
-    let ledger = Ledger::open(home)?;
+    let ledger = Ledger::open_existing(home)?;
     let (mut draft, generate_id) = match target {
         DraftTarget::Claim(id) => (store.read(id)?.0, false),
         DraftTarget::New {

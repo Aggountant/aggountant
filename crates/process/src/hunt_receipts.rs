@@ -28,6 +28,7 @@ use aggountant_model::{Date, Money, PeriodId};
 
 use crate::intake::Intake;
 use crate::journal::{EventPayload, Journal};
+use crate::journal_refs;
 use crate::{fold, Clock, EffectStatus, ProcessEngine, ProcessError, RunView, MAX_WAIT_SECS};
 
 const ACTOR: &str = "process:hunt-receipts";
@@ -351,7 +352,7 @@ impl ProcessEngine {
         body: &Value,
         state: &mut HuntState,
     ) -> Result<(), ProcessError> {
-        let ledger = Ledger::open(&self.home)?;
+        let ledger = self.open_ledger()?;
         // The attachment is ONLY the typed `document`. If the adapter returns a
         // differently-shaped body we must NOT fall back to persisting the whole raw
         // response — that would attach the raw email/marketplace body (with its PII) as a
@@ -544,25 +545,69 @@ impl ProcessEngine {
         let draft_input: DraftInput = serde_json::from_value(body)
             .map_err(|e| ProcessError::JournalCorrupt(format!("prepared draft corrupt: {e}")))?;
         let draft = build_draft(draft_input).map_err(map_domain)?;
-        let ledger = Ledger::open(&self.home)?;
+        let ledger = self.open_ledger()?;
         let natural_key = Intake::candidate_id(&bank_account, &txn_id);
-        match ledger.seal(
+        let dependencies = intake_id
+            .as_deref()
+            .map(|id| vec![journal_refs::matched_receipt_dependency(id)])
+            .unwrap_or_default();
+        let policy_set = PolicySet {
+            id: state.policy_set.clone(),
+        };
+        match journal_refs::seal_process_voucher(
+            &ledger,
+            run_id,
+            &k_seal(key),
+            "hunt-receipts",
+            ACTOR,
+            ACTOR,
             &draft,
-            &SealRequest {
-                natural_key,
-                actor: ACTOR.to_string(),
-                policy_set: PolicySet {
-                    id: state.policy_set.clone(),
-                },
-            },
+            &natural_key,
+            &policy_set,
+            None,
+            dependencies,
         ) {
             Ok(sealed) => {
                 if let Some(id) = intake_id {
-                    Intake::open(&self.home).mark_matched(&id)?;
+                    if sealed.journal {
+                        let document_id = sealed
+                            .current_entries
+                            .first()
+                            .or_else(|| sealed.current_entries.last())
+                            .map(|v| v.document_id.clone())
+                            .unwrap_or_default();
+                        let voucher = crate::intake::MatchedVoucherRef {
+                            original_entry_id: sealed.entry_id.clone().unwrap_or_default(),
+                            document_id,
+                            current_entries: sealed
+                                .current_entries
+                                .iter()
+                                .map(|v| crate::intake::MatchedVoucherEntry {
+                                    id: v.id.clone(),
+                                    document_id: v.document_id.clone(),
+                                    slot_id: v.slot_id.clone().unwrap_or_default(),
+                                    number: v.number.unwrap_or(0),
+                                    version: v.version,
+                                    content_hash: v.content_hash.clone(),
+                                })
+                                .collect(),
+                            retired: sealed.current_entries.is_empty(),
+                        };
+                        Intake::open(&self.home).mark_matched_with_voucher(&id, voucher)?;
+                    } else {
+                        Intake::open(&self.home).mark_matched(&id)?;
+                    }
                 }
+                journal_refs::complete_process_effect(
+                    &ledger,
+                    run_id,
+                    &k_seal(key),
+                    Some(&natural_key),
+                    ACTOR,
+                )?;
                 journal.append(EventPayload::EffectSucceeded {
                     effect_key: k_seal(key),
-                    note: format!("match voucher #{} sealed", sealed.number),
+                    note: sealed.note("match voucher"),
                 })?;
                 Ok(())
             }

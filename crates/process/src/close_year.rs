@@ -311,7 +311,7 @@ impl ProcessEngine {
         policy_set: &PolicySet,
     ) -> Result<CloseYearStart, ProcessError> {
         let year = input.year;
-        let ledger = Ledger::open(&self.home)?;
+        let ledger = self.open_ledger()?;
         // Start from one verified read: a broken chain refuses the close before a
         // run is created, and the plan below comes from that snapshot.
         let book = ledger.verified_snapshot()?;
@@ -427,7 +427,7 @@ impl ProcessEngine {
         policy_set: &PolicySet,
     ) -> Result<CloseYearPreview, ProcessError> {
         let year = input.year;
-        let ledger = Ledger::open(&self.home)?;
+        let ledger = self.open_ledger()?;
         let book = ledger.verified_snapshot()?;
         let fiscal_year = book
             .calendar()
@@ -589,14 +589,14 @@ impl ProcessEngine {
         let doc_date = parse_date(&state.doc_date)?;
         let posting_date = parse_date(&state.posting_date)?;
         let draft = build_correction_draft(correction, doc_date, posting_date)?;
-        let ledger = Ledger::open(&self.home)?;
+        let ledger = self.open_ledger()?;
         assert_year_open(&ledger, state.year)?;
 
         journal.append(EventPayload::EffectExecuting {
             effect_key: key.clone(),
         })?;
         let natural_key = correction_natural_key(state.year, correction_id);
-        match seal_attributed(&ledger, &draft, natural_key, &state, run_id) {
+        match seal_attributed(&ledger, &draft, natural_key, &state, run_id, &key) {
             Ok(()) => {
                 journal.append(EventPayload::EffectSucceeded {
                     effect_key: key,
@@ -651,7 +651,7 @@ impl ProcessEngine {
             // An approval moves the Run towards putting entries in the books and
             // sealing the year, which another Run may already have done.
             let state = self.read_close_year_state(run_id)?;
-            assert_year_open(&Ledger::open(&self.home)?, state.year)?;
+            assert_year_open(&self.open_ledger()?, state.year)?;
             match gate_id {
                 // The statements are computed right after this approval, so every
                 // correction must already be in the books and attributed.
@@ -728,7 +728,7 @@ impl ProcessEngine {
         let f = fold(run_id, &journal.read_all()?)?;
         self.check_version(&f, "close-year")?;
         let state = self.read_close_year_state(run_id)?;
-        let ledger = Ledger::open(&self.home)?;
+        let ledger = self.open_ledger()?;
         let fy = ledger.fiscal_year_view(state.year)?;
 
         // Forward-drive the automation that trails each *approved* gate. Every step is
@@ -1009,17 +1009,17 @@ impl ProcessEngine {
         journal.append(EventPayload::EffectExecuting {
             effect_key: EFFECT_SEAL_ADJ.to_string(),
         })?;
-        let ledger = Ledger::open(&self.home)?;
+        let ledger = self.open_ledger()?;
         let depreciation = self.depreciation_lines(&state)?;
         for line in &depreciation {
             let draft = depreciation_voucher(line, doc_date, posting_date).map_err(map_domain)?;
             let natural_key = depreciation_natural_key(state.year, &line.asset_id);
-            seal_attributed(&ledger, &draft, natural_key, &state, run_id)?;
+            seal_attributed(&ledger, &draft, natural_key, &state, run_id, EFFECT_SEAL_ADJ)?;
         }
         for a in &state.input.accruals {
             let draft = accrual_voucher(a, doc_date, posting_date).map_err(map_domain)?;
             let natural_key = accrual_natural_key(state.year, &a.accrual_id);
-            seal_attributed(&ledger, &draft, natural_key, &state, run_id)?;
+            seal_attributed(&ledger, &draft, natural_key, &state, run_id, EFFECT_SEAL_ADJ)?;
         }
         journal.append(EventPayload::EffectSucceeded {
             effect_key: EFFECT_SEAL_ADJ.to_string(),
@@ -1095,7 +1095,7 @@ impl ProcessEngine {
         journal.append(EventPayload::EffectExecuting {
             effect_key: EFFECT_SEAL_YEAR.to_string(),
         })?;
-        let ledger = Ledger::open(&self.home)?;
+        let ledger = self.open_ledger()?;
         match ledger.seal_year(state.year, &statements_hash, &asset_register, run_id, ACTOR) {
             Ok(_) => {
                 // The archive is written before the success is journalled so the note
@@ -1268,7 +1268,7 @@ impl ProcessEngine {
     ) -> Result<(), ProcessError> {
         // One read of the books answers both what is attributed to the year and
         // what is unattributed, so the two lists describe the same state.
-        let ledger = Ledger::open(&self.home)?;
+        let ledger = self.open_ledger()?;
         let keys =
             ledger.close_year_voucher_keys(state.year, &close_year_key_prefix(state.year))?;
         self.check_unplanned_close_year_vouchers(state, keys)
@@ -1367,7 +1367,7 @@ impl ProcessEngine {
         &self,
         year: i32,
     ) -> Result<std::collections::BTreeSet<String>, ProcessError> {
-        let ledger = Ledger::open(&self.home)?;
+        let ledger = self.open_ledger()?;
         Ok(ledger
             .close_year_voucher_keys(year, &close_year_key_prefix(year))?
             .attributed)
@@ -1376,7 +1376,7 @@ impl ProcessEngine {
     /// Compute the statements deterministically from the sealed year chain + pinned
     /// KPA policy (the authoritative sealed-chain fold — Fork B).
     fn compute_year_statements(&self, state: &CloseYearState) -> Result<Statements, ProcessError> {
-        let ledger = Ledger::open(&self.home)?;
+        let ledger = self.open_ledger()?;
         let book = ledger.verified_snapshot()?;
         let data = ledger.fiscal_year_data_in(&book, state.year)?;
         let chart = ledger.chart_list(None)?;
@@ -1394,7 +1394,7 @@ impl ProcessEngine {
     /// Build the year's tase-erittelyt from the sealed chain (the one construction;
     /// `open_gate` persists the result and the archive writes the persisted value).
     fn build_tase_erittelyt(&self, state: &CloseYearState) -> Result<TaseErittelyt, ProcessError> {
-        let ledger = Ledger::open(&self.home)?;
+        let ledger = self.open_ledger()?;
         let book = ledger.verified_snapshot()?;
         let data = ledger.fiscal_year_data_in(&book, state.year)?;
         let chart = ledger.chart_list(None)?;
@@ -1418,7 +1418,7 @@ impl ProcessEngine {
         if let Some(lines) = &state.depreciation {
             return Ok(lines.clone());
         }
-        let ledger = Ledger::open(&self.home)?;
+        let ledger = self.open_ledger()?;
         compute_depreciation(
             &ledger.fiscal_year(state.year)?,
             &state.input.assets,
@@ -1438,7 +1438,7 @@ impl ProcessEngine {
         state: &CloseYearState,
     ) -> Result<AssetRegister, ProcessError> {
         let year = state.year;
-        let ledger = Ledger::open(&self.home)?;
+        let ledger = self.open_ledger()?;
         let stale = |why: String| {
             ProcessError::CloseYearBlocked(format!(
                 "close-year for {year} is blocked: {why} — reject the open gate and start a \
@@ -1559,7 +1559,7 @@ impl ProcessEngine {
     /// actually depreciated, derived from the pinned policy (Fork F).
     fn build_liitetiedot(&self, state: &CloseYearState) -> Result<Liitetiedot, ProcessError> {
         use std::collections::BTreeMap;
-        let ledger = Ledger::open(&self.home)?;
+        let ledger = self.open_ledger()?;
         let depreciation = self.depreciation_lines(state)?;
         let mut notes: BTreeMap<String, aggountant_domain::statements::DepreciationNote> =
             BTreeMap::new();
@@ -1634,7 +1634,7 @@ impl ProcessEngine {
             "tase_erittelyt": te,
             "liitetiedot": lt,
             // A copy for the reader; the next close opens from the fiscal store's.
-            "asset_register": Ledger::open(&self.home)?.asset_register(state.year)?,
+            "asset_register": self.open_ledger()?.asset_register(state.year)?,
         });
         let bytes =
             serde_json::to_vec_pretty(&bundle).map_err(|e| ProcessError::Store(e.to_string()))?;
@@ -1902,8 +1902,20 @@ fn seal_attributed(
     natural_key: String,
     state: &CloseYearState,
     run_id: &str,
+    effect_key: &str,
 ) -> Result<(), ProcessError> {
     assert_year_open(ledger, state.year)?;
+    if ledger.journal_enabled() {
+        return crate::close_year_journal::seal_and_attribute(
+            ledger,
+            draft,
+            &natural_key,
+            state.year,
+            &state.policy_set,
+            run_id,
+            effect_key,
+        );
+    }
     let sealed = ledger.seal(
         draft,
         &aggountant_ledger::SealRequest {

@@ -139,7 +139,7 @@ fn reverse_id(ledger: &Ledger, id: &VoucherId) -> VoucherId {
 fn lifecycle_reverses_retires_posts_fresh_and_document_lineage() {
     let home = tempfile::tempdir().unwrap();
     let ledger = init_journal(home.path());
-    assert_eq!(aggountant_ledger::EDITABLE_VOUCHERS_SCHEMA_VERSION, 11);
+    assert_eq!(aggountant_ledger::EDITABLE_VOUCHERS_SCHEMA_VERSION, 12);
     let first = create(&ledger, "req-1", "synthetic:1", "100.00");
     let first_view = ledger.journal_voucher(&first).unwrap().unwrap();
     assert_eq!(first_view.state, "live");

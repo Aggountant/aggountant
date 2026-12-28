@@ -543,11 +543,24 @@ fn journal_legacy_write_refusal(operation: &str) -> LedgerError {
 
 impl SqliteFiscalStore {
     pub(crate) fn open_read_only(path: &Path) -> Result<Self, LedgerError> {
-        refuse_unless_openable(preflight_probe(path)?, false)?;
+        let probe = preflight_probe(path)?;
+        let probe_is_journal = probe
+            .as_ref()
+            .is_some_and(|p| p.version == crate::store::voucher_journal::SCHEMA_VERSION);
+        if !probe_is_journal {
+            refuse_unless_openable(probe, false)?;
+        }
         let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
         conn.busy_timeout(std::time::Duration::from_millis(5000))?;
         let current: i32 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
         let latest = SCHEMA_VERSION;
+        if current == crate::store::voucher_journal::SCHEMA_VERSION {
+            return Ok(Self {
+                conn: Mutex::new(conn),
+                flavor: StoreFlavor::Journal,
+                checkpoint_path: Some(crate::store::voucher_journal::checkpoint_path(path)),
+            });
+        }
         migrations::check_version_range("fiscal", current, latest)?;
         if current == 0 && application_table_count(&conn)? > 0 {
             return Err(migrations::pre_framework_error("fiscal"));
@@ -555,11 +568,7 @@ impl SqliteFiscalStore {
         if current < latest {
             return Err(migration_required_error(current, latest));
         }
-        let flavor = if current == crate::store::voucher_journal::SCHEMA_VERSION {
-            StoreFlavor::Journal
-        } else {
-            StoreFlavor::Legacy
-        };
+        let flavor = StoreFlavor::Legacy;
         Ok(Self {
             conn: Mutex::new(conn),
             flavor,
@@ -1371,7 +1380,7 @@ impl FiscalStore for SqliteFiscalStore {
         req: &FiscalYearTransitionRequest,
     ) -> Result<FiscalYearRow, LedgerError> {
         if self.is_journal() {
-            return Err(journal_legacy_write_refusal("fiscal-year transition"));
+            return crate::store::voucher_year::apply_year_transition(self, req);
         }
         let mut guard = self.conn.lock().unwrap();
         // Same BEGIN IMMEDIATE writer lock as the seal — the subperiod precondition
@@ -1548,7 +1557,7 @@ impl FiscalStore for SqliteFiscalStore {
         req: &FiscalYearDefinitionRequest,
     ) -> Result<DefinitionResult, LedgerError> {
         if self.is_journal() {
-            return Err(journal_legacy_write_refusal("fiscal-year definition"));
+            return crate::store::voucher_year::apply_year_definition(self, req);
         }
         let mut guard = self.conn.lock().unwrap();
         // The seal's writer lock: no voucher or year seal can land between the check
@@ -2461,13 +2470,13 @@ pub(crate) fn read_period_row_opt(
 
 /// Read the authoritative `fiscal_year` row, synthesizing the implicit `Open` state
 /// for a year that has never sealed.
-fn read_fiscal_year_row(conn: &Connection, year: i32) -> Result<FiscalYearRow, LedgerError> {
+pub(crate) fn read_fiscal_year_row(conn: &Connection, year: i32) -> Result<FiscalYearRow, LedgerError> {
     Ok(read_fiscal_year_row_opt(conn, year)?.unwrap_or_else(|| implicit_open_year(year)))
 }
 
 /// Like [`read_fiscal_year_row`] but distinguishes "no physical row" (`None`), which
 /// the transition path needs to choose INSERT vs. CAS.
-fn read_fiscal_year_row_opt(
+pub(crate) fn read_fiscal_year_row_opt(
     conn: &Connection,
     year: i32,
 ) -> Result<Option<FiscalYearRow>, LedgerError> {

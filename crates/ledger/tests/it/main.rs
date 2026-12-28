@@ -26,4 +26,5 @@ mod verified_snapshot;
 mod voucher_bank_facts;
 mod voucher_journal;
 mod voucher_numbering;
+mod voucher_process_refs;
 mod voucher_read;

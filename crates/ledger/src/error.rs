@@ -127,6 +127,10 @@ pub enum LedgerError {
     /// A change to a voucher was refused because a live correction names it.
     #[error("CORRECTION_TARGET_PROTECTED: {0}")]
     CorrectionTargetProtected(String),
+    /// A change to a voucher was refused because a process effect, obligation,
+    /// attribution or other recorded dependency still relies on it.
+    #[error("DEPENDENCY_PROTECTED: {0}")]
+    DependencyProtected(String),
     /// A period close refused because its approval image was stale, its ordered
     /// membership or previous maximum differed, or numbering would overflow.
     #[error("NUMBER_ASSIGNMENT_CONFLICT: {0}")]
@@ -201,6 +205,7 @@ impl LedgerError {
             LedgerError::VoucherStateConflict(_) => "VOUCHER_STATE_CONFLICT",
             LedgerError::StaleCorrectionTarget(_) => "STALE_CORRECTION_TARGET",
             LedgerError::CorrectionTargetProtected(_) => "CORRECTION_TARGET_PROTECTED",
+            LedgerError::DependencyProtected(_) => "DEPENDENCY_PROTECTED",
             LedgerError::NumberAssignmentConflict(_) => "NUMBER_ASSIGNMENT_CONFLICT",
             LedgerError::BankLinkConflict(_) => "BANK_LINK_CONFLICT",
             LedgerError::StaleBankDecision(_) => "STALE_BANK_DECISION",

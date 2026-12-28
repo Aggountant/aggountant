@@ -1131,6 +1131,7 @@ fn classify_ledger_error(error: &aggountant_ledger::LedgerError) -> ErrorClass {
         | VoucherStateConflict(_)
         | StaleCorrectionTarget(_)
         | CorrectionTargetProtected(_)
+        | DependencyProtected(_)
         | NumberAssignmentConflict(_)
         | BankLinkConflict(_)
         | StaleBankDecision(_)

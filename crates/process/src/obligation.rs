@@ -18,6 +18,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
+use aggountant_ledger::{EditableVouchersGate, Ledger};
 use aggountant_model::PeriodId;
 
 use crate::error::ProcessError;
@@ -52,13 +53,21 @@ pub struct Obligation {
 
 /// The git-native obligation store (`<home>/process/obligations`).
 pub struct Obligations {
+    home: PathBuf,
     root: PathBuf,
+    gate: EditableVouchersGate,
 }
 
 impl Obligations {
     pub fn open(home: &Path) -> Self {
+        Self::open_with_gate(home, EditableVouchersGate::Disabled)
+    }
+
+    pub(crate) fn open_with_gate(home: &Path, gate: EditableVouchersGate) -> Self {
         Obligations {
+            home: home.to_path_buf(),
             root: home.join("process").join("obligations"),
+            gate,
         }
     }
 
@@ -181,6 +190,16 @@ impl Obligations {
         let mut o = self.get(id)?;
         if o.status == ObligationStatus::Resolved {
             return Ok(o);
+        }
+        if self.gate == EditableVouchersGate::Enabled {
+            let ledger = Ledger::open_with_gate(&self.home, self.gate)?;
+            if ledger.journal_enabled() {
+                crate::journal_refs::release_obligation_dependency(
+                    &ledger,
+                    id,
+                    "process:obligation",
+                )?;
+            }
         }
         o.status = ObligationStatus::Resolved;
         self.write(&o)?;

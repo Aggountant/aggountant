@@ -45,8 +45,9 @@ fn check_proposals(
     let accrual_key = payment.requires_accrual_natural_key.clone();
     if accrual_key.is_none() {
         let key = hourly_pay::accrual_natural_key(calculation.pay_reference);
-        if let Some(number) = context.sealed_number(&key)? {
-            let message = format!("Accrual voucher #{number} is already in the books under {key}. The same-year payment proposal would book the expense again. Reconcile the accrual with the bookkeeper before recording payment.");
+        if let Some(view) = context.sealed_key(&key)? {
+            let label = voucher_label(&view);
+            let message = format!("Accrual voucher {label} is already in the books under {key}. The same-year payment proposal would book the expense again. Reconcile the accrual with the bookkeeper before recording payment.");
             block_proposals(calculation, "PAYROLL_ACCRUAL_ALREADY_SEALED", key, message);
             return Ok(());
         }
@@ -62,7 +63,11 @@ fn check_proposals(
             }
             Ok(Some(_)) if accrual => continue,
             Ok(Some(number)) => {
-                let mut message = format!("Payment voucher #{number} is already in the books under {key}. No new proposals; reconcile the wage against the existing voucher.");
+                let label = match context.sealed_key(key)? {
+                    Some(view) => voucher_label(&view),
+                    None => format!("#{number}"),
+                };
+                let mut message = format!("Payment voucher {label} is already in the books under {key}. No new proposals; reconcile the wage against the existing voucher.");
                 if let Some(missing) = usable.first() {
                     let _ = write!(message, " Its required accrual {} is not sealed; reconcile both entries with the bookkeeper.", missing.natural_key);
                 }
@@ -100,6 +105,31 @@ fn check_proposals(
     }
     calculation.voucher_proposals = usable;
     Ok(())
+}
+
+fn voucher_label(view: &aggountant_ledger::ProposalKeyView) -> String {
+    if view.current_entries.is_empty() {
+        return format!(
+            "{} (retired; current entries: none)",
+            if view.original_entry_id.is_empty() {
+                "voucher"
+            } else {
+                view.original_entry_id.as_str()
+            }
+        );
+    }
+    let parts: Vec<String> = view
+        .current_entries
+        .iter()
+        .map(|entry| {
+            if entry.id.is_empty() {
+                format!("#{}", entry.number)
+            } else {
+                format!("{} (#{})", entry.id, entry.number)
+            }
+        })
+        .collect();
+    parts.join(", ")
 }
 
 fn block_proposals(

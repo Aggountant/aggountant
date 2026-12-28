@@ -1,4 +1,4 @@
-//! Editable-voucher journal store (schema v11, slice R4a).
+//! Editable-voucher journal store (schema v12, slices R4a/R5).
 //!
 //! Every accepted entry is kept. A change reverses its inputs and posts fresh
 //! entries in one changeset; a logical slot gets the next number of the series
@@ -35,7 +35,7 @@ use crate::store::{
 };
 
 /// `PRAGMA user_version` of the gated editable-voucher store.
-pub(crate) const SCHEMA_VERSION: i32 = 11;
+pub(crate) const SCHEMA_VERSION: i32 = 12;
 const SERIES: &str = "main";
 const FORMAT_VERSION: u64 = 1;
 const OP_TAG: &str = "aggountant-journal-op-v1";
@@ -146,7 +146,7 @@ impl Drop for JournalLock {
 }
 
 // ---------------------------------------------------------------------------
-// Schema v11: reversals, slots and immutable numbers
+// Schema v12: reversals, slots, immutable numbers and process/year references
 // ---------------------------------------------------------------------------
 
 const JOURNAL_SCHEMA_SQL: &str = r#"
@@ -359,6 +359,56 @@ CREATE TABLE IF NOT EXISTS adjustment_attribution(
     ts TEXT NOT NULL,
     hash BLOB NOT NULL UNIQUE
 );
+CREATE TABLE IF NOT EXISTS process_effect(
+    run_id TEXT NOT NULL,
+    effect_key TEXT NOT NULL,
+    resume_key TEXT NOT NULL,
+    producer TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    entry_id TEXT NOT NULL,
+    document_id TEXT NOT NULL,
+    slot_id TEXT NOT NULL,
+    snapshot_version INTEGER NOT NULL CHECK(snapshot_version >= 1),
+    snapshot_hash BLOB NOT NULL,
+    state TEXT NOT NULL CHECK(state IN ('pending','completed')),
+    origin_cs INTEGER NOT NULL,
+    completed_cs INTEGER,
+    PRIMARY KEY(run_id, effect_key, resume_key),
+    FOREIGN KEY(entry_id) REFERENCES voucher_registry(id) DEFERRABLE INITIALLY DEFERRED
+);
+CREATE INDEX IF NOT EXISTS process_effect_by_entry ON process_effect(entry_id);
+CREATE INDEX IF NOT EXISTS process_effect_by_run ON process_effect(run_id, effect_key, state);
+CREATE TABLE IF NOT EXISTS voucher_dependency(
+    dep_id TEXT PRIMARY KEY,
+    entry_id TEXT NOT NULL,
+    document_id TEXT NOT NULL,
+    slot_id TEXT NOT NULL,
+    snapshot_version INTEGER NOT NULL CHECK(snapshot_version >= 1),
+    snapshot_hash BLOB NOT NULL,
+    kind TEXT NOT NULL CHECK(kind IN ('Attribution','Obligation','MatchedReceipt','Proposal','Payroll','YearClose','Correction')),
+    reference TEXT NOT NULL,
+    state TEXT NOT NULL CHECK(state IN ('open','released')),
+    origin_cs INTEGER NOT NULL,
+    released_cs INTEGER,
+    FOREIGN KEY(entry_id) REFERENCES voucher_registry(id) DEFERRABLE INITIALLY DEFERRED
+);
+CREATE INDEX IF NOT EXISTS voucher_dependency_by_entry ON voucher_dependency(entry_id);
+CREATE TABLE IF NOT EXISTS journal_attribution(
+    seq INTEGER PRIMARY KEY CHECK(seq >= 1),
+    entry_id TEXT NOT NULL UNIQUE,
+    document_id TEXT NOT NULL,
+    slot_id TEXT NOT NULL,
+    number INTEGER NOT NULL CHECK(number >= 1),
+    snapshot_version INTEGER NOT NULL CHECK(snapshot_version >= 1),
+    snapshot_hash BLOB NOT NULL,
+    effective_year INTEGER NOT NULL,
+    run_id TEXT NOT NULL,
+    actor TEXT NOT NULL,
+    ts TEXT NOT NULL,
+    origin_cs INTEGER NOT NULL,
+    FOREIGN KEY(entry_id) REFERENCES voucher_registry(id) DEFERRABLE INITIALLY DEFERRED
+);
+CREATE INDEX IF NOT EXISTS journal_attribution_by_number ON journal_attribution(number);
 
 INSERT OR IGNORE INTO chain_head(series, head_hash, head_seq)
     VALUES('main', X'0000000000000000000000000000000000000000000000000000000000000000', 0);
@@ -444,6 +494,41 @@ WHEN NEW.head_seq < OLD.head_seq
   OR (NEW.head_seq = 0 AND NEW.head_hash IS NOT X'0000000000000000000000000000000000000000000000000000000000000000')
   OR (NEW.head_seq > 0 AND NEW.head_hash IS NOT (SELECT hash FROM voucher_content WHERE seq = NEW.head_seq))
 BEGIN SELECT RAISE(ABORT, 'chain_head must advance contiguously to a content hash'); END;
+
+CREATE TRIGGER IF NOT EXISTS process_effect_no_delete BEFORE DELETE ON process_effect
+BEGIN SELECT RAISE(ABORT, 'process effects cannot be deleted'); END;
+CREATE TRIGGER IF NOT EXISTS process_effect_immutable BEFORE UPDATE ON process_effect
+WHEN NEW.run_id IS NOT OLD.run_id
+  OR NEW.effect_key IS NOT OLD.effect_key
+  OR NEW.resume_key IS NOT OLD.resume_key
+  OR NEW.producer IS NOT OLD.producer
+  OR NEW.kind IS NOT OLD.kind
+  OR NEW.entry_id IS NOT OLD.entry_id
+  OR NEW.document_id IS NOT OLD.document_id
+  OR NEW.slot_id IS NOT OLD.slot_id
+  OR NEW.snapshot_version IS NOT OLD.snapshot_version
+  OR NEW.snapshot_hash IS NOT OLD.snapshot_hash
+  OR NEW.origin_cs IS NOT OLD.origin_cs
+  OR NOT (OLD.state = 'pending' AND NEW.state = 'completed')
+BEGIN SELECT RAISE(ABORT, 'process effect is immutable except pending to completed'); END;
+CREATE TRIGGER IF NOT EXISTS voucher_dependency_no_delete BEFORE DELETE ON voucher_dependency
+BEGIN SELECT RAISE(ABORT, 'voucher dependencies cannot be deleted'); END;
+CREATE TRIGGER IF NOT EXISTS voucher_dependency_immutable BEFORE UPDATE ON voucher_dependency
+WHEN NEW.dep_id IS NOT OLD.dep_id
+  OR NEW.entry_id IS NOT OLD.entry_id
+  OR NEW.document_id IS NOT OLD.document_id
+  OR NEW.slot_id IS NOT OLD.slot_id
+  OR NEW.snapshot_version IS NOT OLD.snapshot_version
+  OR NEW.snapshot_hash IS NOT OLD.snapshot_hash
+  OR NEW.kind IS NOT OLD.kind
+  OR NEW.reference IS NOT OLD.reference
+  OR NEW.origin_cs IS NOT OLD.origin_cs
+  OR NOT (OLD.state = 'open' AND NEW.state = 'released')
+BEGIN SELECT RAISE(ABORT, 'voucher dependency is immutable except open to released'); END;
+CREATE TRIGGER IF NOT EXISTS journal_attribution_no_update BEFORE UPDATE ON journal_attribution
+BEGIN SELECT RAISE(ABORT, 'journal attribution is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS journal_attribution_no_delete BEFORE DELETE ON journal_attribution
+BEGIN SELECT RAISE(ABORT, 'journal attribution is append-only'); END;
 "#;
 
 /// Public activation gate for the editable-voucher journal store.
@@ -2358,6 +2443,17 @@ impl<'a> OpBuilder<'a> {
                 .map_err(|e| self.reject(e.into(), target.clone()))?;
             evidence_rows.push(new_row);
         }
+        let dependency_rows = crate::store::voucher_process::insert_create_dependencies(
+            self.tx,
+            entry_id.as_str(),
+            document_id.as_str(),
+            slot_id.as_str(),
+            hash,
+            spec.draft,
+            spec.natural_keys,
+            self.cs_seq,
+        )
+        .map_err(|e| self.reject(e, target.clone()))?;
         let payload = json!({
             "format_version": FORMAT_VERSION,
             "id": entry_id.as_str(),
@@ -2390,6 +2486,7 @@ impl<'a> OpBuilder<'a> {
             "link_before": Value::Null,
             "link_after": link.as_ref().map(LinkRow::to_value).unwrap_or(Value::Null),
             "evidence_attached": evidence_rows.iter().map(EvidenceRow::to_value).collect::<Vec<_>>(),
+            "dependencies_added": dependency_rows.iter().map(|d| d.to_value()).collect::<Vec<_>>(),
         });
         self.push_op(
             Some(entry_id.as_str().to_string()),
@@ -2429,6 +2526,8 @@ impl<'a> OpBuilder<'a> {
                 target.clone(),
             ));
         }
+        crate::store::voucher_process::check_entry_change_allowed(self.tx, id.as_str(), "retire")
+            .map_err(|e| self.reject(e, target.clone()))?;
         if registry.version != expected.version() || registry.id != expected.id().as_str() {
             return Err(self.reject(
                 LedgerError::StaleBaseVersion(format!(
@@ -2872,6 +2971,17 @@ pub(crate) enum JournalInternalChange<'a> {
         source_fingerprint: Option<&'a str>,
         chart_version: &'a str,
         closing_authority: Option<&'a ClosingAuthority>,
+        process: Option<&'a crate::store::voucher_process::ProcessBinding>,
+    },
+    CompleteProcess {
+        change: &'a VoucherChangeMeta,
+        run_id: &'a str,
+        effect_key: &'a str,
+        resume_key: Option<&'a str>,
+    },
+    ReleaseDependency {
+        change: &'a VoucherChangeMeta,
+        dependency_id: &'a str,
     },
     Edit {
         change: &'a VoucherChangeMeta,
@@ -2936,7 +3046,9 @@ impl JournalInternalChange<'_> {
             | JournalInternalChange::Void { change, .. }
             | JournalInternalChange::Undo { change, .. }
             | JournalInternalChange::Rebook { change, .. }
-            | JournalInternalChange::AttachEvidence { change, .. } => change,
+            | JournalInternalChange::AttachEvidence { change, .. }
+            | JournalInternalChange::CompleteProcess { change, .. }
+            | JournalInternalChange::ReleaseDependency { change, .. } => change,
         }
     }
 
@@ -2974,6 +3086,7 @@ impl JournalInternalChange<'_> {
                 policy_set,
                 source_fingerprint,
                 closing_authority,
+                process,
                 ..
             } => {
                 let mut v = base("voucher.create");
@@ -2987,6 +3100,13 @@ impl JournalInternalChange<'_> {
                     authority(*closing_authority),
                 );
                 obj.insert("draft".to_string(), draft_value(draft)?);
+                if let Some(binding) = process {
+                    obj.insert(
+                        "process".to_string(),
+                        serde_json::to_value(binding)
+                            .map_err(|e| LedgerError::Store(e.to_string()))?,
+                    );
+                }
                 v
             }
             JournalInternalChange::Edit {
@@ -3118,6 +3238,25 @@ impl JournalInternalChange<'_> {
                 obj.insert("reference".to_string(), json!(reference));
                 v
             }
+            JournalInternalChange::CompleteProcess {
+                run_id,
+                effect_key,
+                resume_key,
+                ..
+            } => {
+                let mut v = base("process.completed");
+                let obj = v.as_object_mut().expect("object");
+                obj.insert("run_id".to_string(), json!(run_id));
+                obj.insert("effect_key".to_string(), json!(effect_key));
+                obj.insert("resume_key".to_string(), json!(resume_key));
+                v
+            }
+            JournalInternalChange::ReleaseDependency { dependency_id, .. } => {
+                let mut v = base("process.release");
+                let obj = v.as_object_mut().expect("object");
+                obj.insert("dependency_id".to_string(), json!(dependency_id));
+                v
+            }
         })
     }
 
@@ -3233,6 +3372,7 @@ fn build_command(
             source_fingerprint,
             chart_version,
             closing_authority,
+            process,
             ..
         } => {
             if natural_keys.is_empty() {
@@ -3281,6 +3421,41 @@ fn build_command(
                 created.slot_id.as_str(),
                 created.entry_id.as_str(),
                 "new_posting",
+            )?;
+            if let Some(binding) = process {
+                crate::store::voucher_process::validate_binding(binding, natural_keys)
+                    .map_err(|e| builder.reject(e, "fiscal:voucher:create".to_string()))?;
+                crate::store::voucher_process::append_process_effect(
+                    builder,
+                    binding,
+                    created.entry_id.as_str(),
+                    natural_keys,
+                    producer,
+                    cs_seq,
+                )?;
+            }
+        }
+        JournalInternalChange::CompleteProcess {
+            run_id,
+            effect_key,
+            resume_key,
+            ..
+        } => {
+            header_kind = "process_change";
+            crate::store::voucher_process::build_complete_process(
+                builder,
+                run_id,
+                effect_key,
+                *resume_key,
+                cs_seq,
+            )?;
+        }
+        JournalInternalChange::ReleaseDependency { dependency_id, .. } => {
+            header_kind = "process_change";
+            crate::store::voucher_process::build_release_dependency(
+                builder,
+                dependency_id,
+                cs_seq,
             )?;
         }
         JournalInternalChange::Edit {
@@ -3665,6 +3840,8 @@ fn build_command(
             for op in &target.ops {
                 if (op.kind.starts_with("bank.") && op.kind != "bank.transfer")
                     || op.kind.starts_with("period.")
+                    || op.kind.starts_with("process.")
+                    || op.kind.starts_with("year.")
                     || op.kind == "evidence.attached"
                     || op.kind == "changeset.undo"
                 {
@@ -4012,6 +4189,12 @@ fn build_command(
                     format!("fiscal:voucher:{id}"),
                 ));
             }
+            crate::store::voucher_process::check_entry_change_allowed(
+                builder.tx,
+                id.as_str(),
+                "rebook",
+            )
+            .map_err(|e| builder.reject(e, format!("fiscal:voucher:{id}")))?;
             let slot_id = registry.slot_id.clone().ok_or_else(|| {
                 builder.reject(
                     LedgerError::VoucherStateConflict(format!("void entry {id} has no slot")),
@@ -4449,6 +4632,58 @@ pub(crate) fn apply_change(
         return Err(rejection.error);
     }
 
+    if let JournalInternalChange::CompleteProcess {
+        run_id,
+        effect_key,
+        resume_key,
+        ..
+    } = &change
+    {
+        let matching: Vec<(String, Option<i64>)> = {
+            let mut stmt = tx.prepare(
+                "SELECT state, completed_cs FROM process_effect
+                 WHERE run_id = ?1 AND effect_key = ?2
+                   AND (?3 IS NULL OR resume_key = ?3)
+                 ORDER BY resume_key",
+            )?;
+            let rows = stmt
+                .query_map(params![run_id, effect_key, resume_key], |r| {
+                    Ok((r.get::<_, String>(0)?, r.get::<_, Option<i64>>(1)?))
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            rows
+        };
+        if !matching.is_empty() && matching.iter().all(|(state, _)| state == "completed") {
+            let cs_seq = matching
+                .iter()
+                .filter_map(|(_, cs)| *cs)
+                .max()
+                .unwrap_or(0) as u64;
+            let cs = read_changeset(&tx, cs_seq)?;
+            let result = result_from_changeset(&tx, &cs, true)?;
+            tx.commit()?;
+            return Ok(result);
+        }
+    }
+    if let JournalInternalChange::ReleaseDependency { dependency_id, .. } = &change {
+        let row: Option<(String, Option<i64>)> = tx
+            .query_row(
+                "SELECT state, released_cs FROM voucher_dependency WHERE dep_id = ?1",
+                params![dependency_id],
+                |r| Ok((r.get(0)?, r.get::<_, Option<i64>>(1)?)),
+            )
+            .optional()?;
+        if let Some((state, released_cs)) = row {
+            if state == "released" {
+                let cs_seq = released_cs.unwrap_or(0) as u64;
+                let cs = read_changeset(&tx, cs_seq)?;
+                let result = result_from_changeset(&tx, &cs, true)?;
+                tx.commit()?;
+                return Ok(result);
+            }
+        }
+    }
+
     if let JournalInternalChange::Create { natural_keys, .. } = &change {
         if natural_keys.is_empty() {
             return Err(LedgerError::InvalidChangeRequest(
@@ -4495,7 +4730,43 @@ pub(crate) fn apply_change(
             }
         }
         if let Some((id, original_hash)) = existing_binding {
-            if original_hash != intent_digest {
+            let mut process_reuse: Option<String> = None;
+            if let JournalInternalChange::Create {
+                draft,
+                producer,
+                policy_set,
+                source_fingerprint,
+                process: Some(binding),
+                ..
+            } = &change
+            {
+                crate::store::voucher_process::validate_binding(binding, natural_keys)?;
+                let matches = crate::store::voucher_process::create_matches_existing(
+                    &tx,
+                    &id,
+                    draft,
+                    &policy_set.id,
+                    producer,
+                    *source_fingerprint,
+                )?;
+                if !matches {
+                    return refuse_with_rejection(
+                        tx,
+                        &store_path,
+                        meta,
+                        &intent_digest,
+                        Reject {
+                            error: LedgerError::IdempotencyKeyReuse(format!(
+                                "natural key(s) already bind voucher {id} with different content; \
+                                 a repeated process run must use the original key and content"
+                            )),
+                            target: format!("fiscal:voucher:{id}"),
+                        },
+                    );
+                }
+                process_reuse = Some(binding.resume_key.clone());
+            }
+            if process_reuse.is_none() && original_hash != intent_digest {
                 return refuse_with_rejection(
                     tx,
                     &store_path,
@@ -4509,6 +4780,41 @@ pub(crate) fn apply_change(
                         target: format!("fiscal:voucher:{id}"),
                     },
                 );
+            }
+            if let Some(resume_key) = process_reuse {
+                let lookup = crate::store::voucher_process::lookup_key(&tx, &resume_key)?
+                    .ok_or_else(|| {
+                        LedgerError::Store(format!(
+                            "process reuse key {resume_key:?} vanished after binding {id}"
+                        ))
+                    })?;
+                let (cs_seq, cs_hash): (u64, String) = tx
+                    .query_row(
+                        "SELECT created_cs FROM voucher_registry WHERE id = ?1",
+                        params![&id],
+                        |r| r.get::<_, i64>(0),
+                    )
+                    .optional()?
+                    .map(|v| v as u64)
+                    .map(|seq| -> Result<(u64, String), LedgerError> {
+                        let cs = read_changeset(&tx, seq)?;
+                        Ok((seq, cs.hash.to_hex()))
+                    })
+                    .transpose()?
+                    .ok_or_else(|| {
+                        LedgerError::Store(format!("idempotency binding to {id} vanished"))
+                    })?;
+                tx.commit()?;
+                return Ok(JournalChangeResult {
+                    changeset_seq: cs_seq,
+                    changeset_hash: cs_hash,
+                    request_id: meta.request_id.clone(),
+                    replayed: true,
+                    entries: lookup.current_entries.clone(),
+                    created: lookup.current_entries,
+                    retired: Vec::new(),
+                    reversals: Vec::new(),
+                });
             }
             let (cs_seq, cs_hash): (u64, String) = tx
                 .query_row(
@@ -5170,6 +5476,21 @@ pub(crate) fn append_rejection_with_checkpoint(
 /// bridge only, never stored or returned as a final number.
 pub(crate) fn load_mapped_snapshot(conn: &Connection) -> Result<FiscalSnapshot, LedgerError> {
     let mut vouchers = Vec::new();
+    let external_keys_by_doc: BTreeMap<String, Vec<String>> = {
+        let mut stmt = conn.prepare(
+            "SELECT i.natural_key, r.document_id
+             FROM idempotency i JOIN voucher_registry r ON r.id = i.id
+             ORDER BY i.natural_key",
+        )?;
+        let rows = stmt
+            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut out: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for (key, document_id) in rows {
+            out.entry(document_id).or_default().push(key);
+        }
+        out
+    };
     {
         // A journal home's projected legacy voucher number is the live slot's
         // real assigned number, never a synthetic creation rank. The
@@ -5213,9 +5534,14 @@ pub(crate) fn load_mapped_snapshot(conn: &Connection) -> Result<FiscalSnapshot, 
             })?;
             // A live registry entry is always an ordinary entry; reversals are terminal.
             let _ = read_v2_body(&content)?;
+            let external_key = external_keys_by_doc
+                .get(&registry.document_id)
+                .and_then(|keys| keys.first())
+                .cloned()
+                .unwrap_or_else(|| content.natural_key.clone());
             let provenance = StoredProvenance {
                 actor: content.actor.clone(),
-                natural_key: content.natural_key.clone(),
+                natural_key: external_key,
                 request_hash: content.request_hash.clone(),
                 source_fingerprint: content.source_fingerprint.clone(),
                 policy_set: content.policy_set.clone(),
@@ -5496,6 +5822,33 @@ fn read_attributions(conn: &Connection) -> Result<Vec<StoredAttribution>, Ledger
             actor,
             ts,
             hash: hash_from_blob(&hash)?,
+        });
+    }
+    let mut next_seq = out.iter().map(|a| a.seq).max().unwrap_or(0);
+    let mut stmt = conn.prepare(
+        "SELECT number, effective_year, run_id, actor, ts FROM journal_attribution ORDER BY seq ASC",
+    )?;
+    let rows = stmt.query_map([], |r| {
+        Ok((
+            r.get::<_, i64>(0)? as u64,
+            r.get::<_, i64>(1)? as i32,
+            r.get::<_, String>(2)?,
+            r.get::<_, String>(3)?,
+            r.get::<_, String>(4)?,
+        ))
+    })?;
+    for row in rows {
+        let (voucher_number, effective_year, run_id, actor, ts) = row?;
+        next_seq += 1;
+        out.push(StoredAttribution {
+            seq: next_seq,
+            voucher_number,
+            effective_year,
+            prev_hash: Hash::zero(),
+            run_id,
+            actor,
+            ts,
+            hash: Hash::zero(),
         });
     }
     Ok(out)

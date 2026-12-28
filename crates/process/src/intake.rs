@@ -31,6 +31,30 @@ pub enum MatchStatus {
     Discarded,
 }
 
+/// One current live entry pinned by a matched candidate.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MatchedVoucherEntry {
+    pub id: String,
+    pub document_id: String,
+    pub slot_id: String,
+    pub number: u64,
+    pub version: u64,
+    pub content_hash: String,
+}
+
+/// The journal voucher a match was sealed into, by exact snapshot.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MatchedVoucherRef {
+    pub original_entry_id: String,
+    pub document_id: String,
+    #[serde(default)]
+    pub current_entries: Vec<MatchedVoucherEntry>,
+    #[serde(default)]
+    pub retired: bool,
+}
+
 /// A typed match candidate: the evidence a hunt found for one bank transaction. No raw
 /// email/marketplace body — only the derived fields + the artifact pointer.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -48,6 +72,10 @@ pub struct MatchCandidate {
     /// The `sha256` of the stored attachment blob (the only thing kept from the raw pull).
     pub artifact_ref: String,
     pub status: MatchStatus,
+    /// The exact journal entry/document this candidate was sealed into, when
+    /// the home uses the gated editable-voucher journal.
+    #[serde(default)]
+    pub matched_voucher: Option<MatchedVoucherRef>,
 }
 
 /// The git-native intake store (`<home>/intake`).
@@ -120,6 +148,7 @@ impl Intake {
             source: source.to_string(),
             artifact_ref: artifact_ref.to_string(),
             status: MatchStatus::Pending,
+            matched_voucher: None,
         };
         self.write(&candidate)?;
         Ok(candidate)
@@ -159,6 +188,20 @@ impl Intake {
     pub fn mark_matched(&self, id: &str) -> Result<MatchCandidate, ProcessError> {
         let mut c = self.get(id)?;
         c.status = MatchStatus::Matched;
+        self.write(&c)?;
+        Ok(c)
+    }
+
+    /// Mark a candidate matched and pin the exact journal voucher snapshot it
+    /// was sealed into. Idempotent.
+    pub fn mark_matched_with_voucher(
+        &self,
+        id: &str,
+        voucher: MatchedVoucherRef,
+    ) -> Result<MatchCandidate, ProcessError> {
+        let mut c = self.get(id)?;
+        c.status = MatchStatus::Matched;
+        c.matched_voucher = Some(voucher);
         self.write(&c)?;
         Ok(c)
     }

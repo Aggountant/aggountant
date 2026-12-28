@@ -83,6 +83,11 @@ pub use store::voucher_journal::{
     MergeVoucherRequest, RebookVoucherRequest, SplitVoucherRequest, UndoChangesetRequest,
     VoidVoucherRequest, VoucherChangeActor, VoucherChangeMeta, VoucherEntryBodyView,
 };
+pub use store::voucher_process::{
+    CreateProcessVoucherRequest, JournalKeyLookup, ProcessBinding, ProcessDependencyKind,
+    ProcessDependencySpec, ProcessVoucherResult,
+};
+pub use store::voucher_year::{JournalAttributionOutcome, JournalAttributionRequest};
 pub use store::voucher_numbering::{
     JournalNumberEvent, JournalNumberSeriesEntry, JournalPeriodChangeResult, PeriodCloseApproval,
     PeriodCloseMember, PeriodClosePreview, PeriodClosePreviewMember,
@@ -457,6 +462,28 @@ pub struct Ledger {
     pii: SqlitePiiStore,
 }
 
+/// One live entry resolved from a proposal natural key.
+#[derive(Debug, Clone, Serialize)]
+pub struct ProposalEntryView {
+    pub id: String,
+    pub document_id: String,
+    pub slot_id: String,
+    pub number: u64,
+    pub version: u64,
+    pub content_hash: String,
+}
+
+/// A proposal key's current binding: the original entry and the document's
+/// current live entries.
+#[derive(Debug, Clone, Serialize)]
+pub struct ProposalKeyView {
+    pub key: String,
+    pub original_entry_id: String,
+    pub document_id: String,
+    pub current_entries: Vec<ProposalEntryView>,
+    pub retired: bool,
+}
+
 /// The reference and fiscal data needed to prepare vouchers without write access.
 pub struct VoucherProposalContext {
     pub chart: Vec<Account>,
@@ -467,8 +494,57 @@ pub struct VoucherProposalContext {
 }
 
 impl VoucherProposalContext {
-    /// Read the voucher number sealed under this key, if any.
+    /// The original binding and current live entries under a natural key.
+    pub fn sealed_key(&self, natural_key: &str) -> Result<Option<ProposalKeyView>, LedgerError> {
+        if self.fiscal.is_journal() {
+            let guard = self.fiscal.conn.lock().unwrap();
+            let state = store::voucher_process::proposal_key_state(&guard, natural_key)?;
+            return Ok(state.map(|s| ProposalKeyView {
+                key: natural_key.to_string(),
+                original_entry_id: s.original_entry_id,
+                document_id: s.document_id,
+                current_entries: s
+                    .current_entries
+                    .into_iter()
+                    .map(|e| ProposalEntryView {
+                        id: e.id,
+                        document_id: e.document_id,
+                        slot_id: e.slot_id,
+                        number: e.number,
+                        version: e.version,
+                        content_hash: e.content_hash,
+                    })
+                    .collect(),
+                retired: s.retired,
+            }));
+        }
+        Ok(self
+            .fiscal
+            .read_voucher_by_natural_key(natural_key)?
+            .map(|v| ProposalKeyView {
+                key: natural_key.to_string(),
+                original_entry_id: String::new(),
+                document_id: String::new(),
+                current_entries: vec![ProposalEntryView {
+                    id: String::new(),
+                    document_id: String::new(),
+                    slot_id: String::new(),
+                    number: v.number,
+                    version: 0,
+                    content_hash: v.hash.to_hex(),
+                }],
+                retired: false,
+            }))
+    }
+
+    /// Read the voucher number currently live under this key, if any.
     pub fn sealed_number(&self, natural_key: &str) -> Result<Option<u64>, LedgerError> {
+        if self.fiscal.is_journal() {
+            let guard = self.fiscal.conn.lock().unwrap();
+            let state = store::voucher_process::proposal_key_state(&guard, natural_key)?;
+            return Ok(state
+                .and_then(|s| s.current_entries.first().map(|e| e.number)));
+        }
         Ok(self
             .fiscal
             .read_voucher_by_natural_key(natural_key)?
@@ -476,12 +552,59 @@ impl VoucherProposalContext {
     }
 
     /// Check the same key and posting gate as a bare seal. `Some` is the
-    /// existing voucher number on exact replay; `None` means it needs sealing.
+    /// existing live voucher number on exact replay; `None` means it needs sealing.
     pub fn check_seal(
         &self,
         draft: &VoucherDraft,
         natural_key: &str,
     ) -> Result<Option<u64>, LedgerError> {
+        if self.fiscal.is_journal() {
+            let guard = self.fiscal.conn.lock().unwrap();
+            let Some(state) =
+                store::voucher_process::proposal_key_state(&guard, natural_key)?
+            else {
+                let gate = store::PeriodGate {
+                    posting_date: draft.posting_date(),
+                    authority: None,
+                    corrects_vat_period: draft.corrects_vat_period(),
+                };
+                return match store::FiscalStore::posting_gate_refusal(&self.fiscal, &gate)? {
+                    Some(refusal) => Err(refusal),
+                    None => Ok(None),
+                };
+            };
+            let incoming = voucher_request_hash(draft)?;
+            let original = voucher_request_hash(&state.original_draft)?;
+            let current = state
+                .current_entries
+                .first()
+                .map(|e| format!("{} ({})", e.id, e.number))
+                .unwrap_or_else(|| "none".to_string());
+            if incoming != original {
+                return Err(LedgerError::IdempotencyKeyReuse(format!(
+                    "natural_key {natural_key:?} already sealed document {} (current live \
+                     entries: {current}) with different content; use a fresh natural_key for \
+                     a new voucher",
+                    state.document_id
+                )));
+            }
+            if let Some(fingerprint) = &state.source_fingerprint {
+                return Err(LedgerError::IdempotencyKeyReuse(format!(
+                    "natural_key {natural_key:?} already sealed document {} from a source \
+                     event (source fingerprint {fingerprint:?}; current live entries: {current}); \
+                     do not seal it again under a new natural_key",
+                    state.document_id
+                )));
+            }
+            if state.current_entries.is_empty() {
+                return Err(LedgerError::IdempotencyKeyReuse(format!(
+                    "natural_key {natural_key:?} already sealed document {}, whose current live \
+                     entries are none (retired); do not post it again",
+                    state.document_id
+                )));
+            }
+            return Ok(state.current_entries.first().map(|e| e.number));
+        }
         seal_replay_or_check_period(&self.fiscal, draft, natural_key)
     }
 }
@@ -811,6 +934,23 @@ impl Ledger {
         })
     }
 
+    /// Open an existing home in whichever store it already uses: a legacy v9
+    /// home keeps the gate-off path; an existing journal home is opened with the
+    /// journal reader enabled. This never migrates or creates a journal store.
+    pub fn open_existing(home: &Path) -> Result<Ledger, LedgerError> {
+        let probe = Self::probe_existing(home)?;
+        if probe.is_some_and(|p| p.version == EDITABLE_VOUCHERS_SCHEMA_VERSION) {
+            Self::open_with_gate(home, EditableVouchersGate::Enabled)
+        } else {
+            Self::open(home)
+        }
+    }
+
+    fn probe_existing(home: &Path) -> Result<Option<FiscalSchemaProbe>, LedgerError> {
+        inspect_fiscal_schema(home)
+            .map_err(|error| LedgerError::Store(format!("cannot inspect fiscal schema: {error:?}")))
+    }
+
     /// Whether this ledger handle uses the gated editable-voucher journal store.
     pub fn journal_enabled(&self) -> bool {
         self.fiscal.is_journal()
@@ -872,8 +1012,107 @@ impl Ledger {
             source_fingerprint: req.source_fingerprint.as_deref(),
             chart_version: &chart_version,
             closing_authority: authority,
+            process: None,
         };
         store::voucher_journal::apply_change(&self.fiscal, change, &validate)
+    }
+
+    /// Create a voucher on behalf of a process effect, recording producer, run
+    /// key, exact snapshot, pending state and dependencies in the same changeset.
+    pub fn create_process_voucher(
+        &self,
+        req: &CreateProcessVoucherRequest,
+    ) -> Result<ProcessVoucherResult, LedgerError> {
+        self.require_journal()?;
+        let chart_version = self.masterdata.chart_version()?;
+        let validate =
+            |draft: &VoucherDraft, policy: &str, chart: &str| -> Result<(), LedgerError> {
+                if self.masterdata.chart_version()? != chart {
+                    return Err(LedgerError::ChartVersionChanged(format!(
+                    "active chart version changed from {chart:?} while preparing the journal write"
+                )));
+                }
+                self.check_seal_content(draft, policy, chart, None)
+            };
+        let change = store::voucher_journal::JournalInternalChange::Create {
+            change: &req.change,
+            draft: &req.draft,
+            natural_keys: &req.natural_keys,
+            producer: &req.producer,
+            policy_set: &req.policy_set,
+            source_fingerprint: req.source_fingerprint.as_deref(),
+            chart_version: &chart_version,
+            closing_authority: None,
+            process: Some(&req.binding),
+        };
+        let result = store::voucher_journal::apply_change(&self.fiscal, change, &validate)?;
+        let lookup = self
+            .journal_lookup_key(&req.binding.resume_key)?
+            .ok_or_else(|| {
+                LedgerError::Store(format!(
+                    "process key {:?} was not found after its create",
+                    req.binding.resume_key
+                ))
+            })?;
+        Ok(ProcessVoucherResult {
+            changeset_seq: result.changeset_seq,
+            changeset_hash: result.changeset_hash,
+            request_id: result.request_id,
+            replayed: result.replayed,
+            posted: !result.replayed,
+            original: lookup.original,
+            current_entries: lookup.current_entries,
+            retired: lookup.retired,
+        })
+    }
+
+    /// Mark the process effect rows of a run/effect completed. An already
+    /// completed call replays the recorded changeset.
+    pub fn complete_process_effect(
+        &self,
+        change: &VoucherChangeMeta,
+        run_id: &str,
+        effect_key: &str,
+        resume_key: Option<&str>,
+    ) -> Result<JournalChangeResult, LedgerError> {
+        self.require_journal()?;
+        let validate = |_draft: &VoucherDraft, _policy: &str, _chart: &str| Ok(());
+        let internal = store::voucher_journal::JournalInternalChange::CompleteProcess {
+            change,
+            run_id,
+            effect_key,
+            resume_key,
+        };
+        store::voucher_journal::apply_change(&self.fiscal, internal, &validate)
+    }
+
+    /// Release one open process dependency (an obligation that was resolved).
+    pub fn release_process_dependency(
+        &self,
+        change: &VoucherChangeMeta,
+        dependency_id: &str,
+    ) -> Result<JournalChangeResult, LedgerError> {
+        self.require_journal()?;
+        let validate = |_draft: &VoucherDraft, _policy: &str, _chart: &str| Ok(());
+        let internal = store::voucher_journal::JournalInternalChange::ReleaseDependency {
+            change,
+            dependency_id,
+        };
+        store::voucher_journal::apply_change(&self.fiscal, internal, &validate)
+    }
+
+    /// Resolve a natural key to the original entry and the document's current
+    /// live entries, after edits, splits and voids.
+    pub fn journal_lookup_key(&self, key: &str) -> Result<Option<JournalKeyLookup>, LedgerError> {
+        self.require_journal()?;
+        let path = self.fiscal.require_journal_path()?;
+        let _file_lock = store::voucher_journal::JournalLock::acquire(&path)?;
+        let mut guard = self.fiscal.conn.lock().unwrap();
+        store::voucher_journal::recover_checkpoint(&guard, &path)?;
+        let tx = guard.transaction_with_behavior(rusqlite::TransactionBehavior::Deferred)?;
+        let found = store::voucher_process::lookup_key(&tx, key)?;
+        tx.commit()?;
+        Ok(found)
     }
 
     /// Edit a live entry 1→1: reverse the old entry and post a fresh entry in
@@ -1372,6 +1611,79 @@ impl Ledger {
     ) -> Result<std::collections::BTreeMap<Hash, Vec<u64>>, LedgerError> {
         let mut found: std::collections::BTreeMap<Hash, Vec<u64>> = Default::default();
         if wanted.is_empty() {
+            return Ok(found);
+        }
+        if self.fiscal.is_journal() {
+            let path = self.fiscal.require_journal_path()?;
+            let _file_lock = store::voucher_journal::JournalLock::acquire(&path)?;
+            let mut guard = self.fiscal.conn.lock().unwrap();
+            store::voucher_journal::recover_checkpoint(&guard, &path)?;
+            let tx = guard.transaction_with_behavior(rusqlite::TransactionBehavior::Deferred)?;
+            let mut rows_by_doc: std::collections::BTreeMap<String, Vec<(u64, String, u64)>> =
+                Default::default();
+            {
+                let mut stmt = tx.prepare(
+                    "SELECT r.id, r.document_id, s.number, r.content_seq
+                     FROM voucher_registry r
+                     JOIN voucher_slot s ON s.slot_id = r.slot_id
+                     WHERE r.state = 'live'
+                     ORDER BY r.document_id, s.number, r.id",
+                )?;
+                let rows = stmt
+                    .query_map([], |r| {
+                        Ok((
+                            r.get::<_, String>(0)?,
+                            r.get::<_, String>(1)?,
+                            r.get::<_, i64>(2)? as u64,
+                            r.get::<_, i64>(3)? as u64,
+                        ))
+                    })?
+                    .collect::<Result<Vec<_>, _>>()?;
+                for (entry_id, document_id, number, content_seq) in rows {
+                    rows_by_doc
+                        .entry(document_id)
+                        .or_default()
+                        .push((number, entry_id, content_seq));
+                }
+            }
+            for (document_id, parts) in rows_by_doc {
+                let mut matched: std::collections::BTreeSet<Hash> = Default::default();
+                for (_number, entry_id, content_seq) in &parts {
+                    let content = store::voucher_journal::read_content_opt(&tx, *content_seq)?
+                        .ok_or_else(|| {
+                            LedgerError::Store(format!(
+                                "registry {entry_id} points at missing content {content_seq}"
+                            ))
+                        })?;
+                    let body = store::voucher_journal::read_v2_body(&content)?;
+                    if let Some(hash) = body.draft().attachment_ref() {
+                        if wanted.contains(&hash) {
+                            matched.insert(hash);
+                        }
+                    }
+                    for evidence in
+                        store::voucher_journal::read_evidence_for_entry(&tx, entry_id)?
+                    {
+                        if let Ok(hash) = Hash::parse_hex(&evidence.evidence_hash) {
+                            if wanted.contains(&hash) {
+                                matched.insert(hash);
+                            }
+                        }
+                    }
+                }
+                if !matched.is_empty() {
+                    for hash in matched {
+                        let numbers = found.entry(hash).or_default();
+                        for (number, _, _) in &parts {
+                            if !numbers.contains(number) {
+                                numbers.push(*number);
+                            }
+                        }
+                        numbers.sort_unstable();
+                    }
+                }
+            }
+            tx.commit()?;
             return Ok(found);
         }
         let snapshot = self.fiscal.verification_snapshot()?;
@@ -2395,6 +2707,15 @@ impl Ledger {
         run_id: &str,
         actor: &str,
     ) -> Result<AdjustmentAttributionView, LedgerError> {
+        if self.fiscal.is_journal() {
+            return store::voucher_year::apply_attribution_number(
+                &self.fiscal,
+                voucher_number,
+                effective_year,
+                run_id,
+                actor,
+            );
+        }
         // Deterministic audit key so a repeated refusal is distinguishable in the
         // append-only rejection log (bound into every rejection this call produces).
         let request_hash = sha256_hex(
@@ -2442,6 +2763,15 @@ impl Ledger {
         Ok(attribution_to_view(row, replayed))
     }
 
+    /// Attribute one exact live journal entry snapshot to a statement year.
+    pub fn attribute_journal_voucher(
+        &self,
+        req: &JournalAttributionRequest,
+    ) -> Result<JournalAttributionOutcome, LedgerError> {
+        self.require_journal()?;
+        store::voucher_year::apply_attribution_snapshot(&self.fiscal, req)
+    }
+
     /// The statement year a voucher is attributed to, or `None` if it carries no
     /// attribution (its statement year is then its `posting_date` year). Read side of
     /// [`Ledger::attribute_adjustment`].
@@ -2485,44 +2815,8 @@ impl Ledger {
         year: i32,
         prefix: &str,
     ) -> Result<CloseYearVoucherKeys, LedgerError> {
-        let snapshot = self.fiscal.verification_snapshot()?;
-        let mut attributed_keys = std::collections::BTreeSet::new();
-        for attribution in snapshot
-            .attributions
-            .iter()
-            .filter(|attribution| attribution.effective_year == year)
-        {
-            let stored = snapshot
-                .vouchers
-                .iter()
-                .find(|voucher| voucher.number == attribution.voucher_number)
-                .ok_or_else(|| {
-                    LedgerError::VoucherNotFound(format!(
-                        "no sealed voucher exists with number {}",
-                        attribution.voucher_number
-                    ))
-                })?;
-            let view = voucher_read::decode_view(stored)?;
-            attributed_keys.insert(view.provenance.natural_key);
-        }
-        let attributed: std::collections::BTreeSet<u64> = snapshot
-            .attributions
-            .iter()
-            .map(|attribution| attribution.voucher_number)
-            .collect();
-        let unattributed = snapshot
-            .vouchers
-            .into_iter()
-            .filter(|voucher| {
-                voucher.provenance.natural_key.starts_with(prefix)
-                    && !attributed.contains(&voucher.number)
-            })
-            .map(|voucher| (voucher.number, voucher.provenance.natural_key))
-            .collect();
-        Ok(CloseYearVoucherKeys {
-            attributed: attributed_keys,
-            unattributed,
-        })
+        let snapshot = self.snapshot()?;
+        snapshot.close_year_voucher_keys(year, prefix)
     }
 
     /// Sealed vouchers whose natural key starts with `prefix` and that carry no

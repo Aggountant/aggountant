@@ -26,6 +26,7 @@ mod authority;
 mod capture_receipt;
 mod close_period;
 mod close_year;
+mod close_year_journal;
 mod company_knowledge;
 mod error;
 pub mod expense_claim;
@@ -33,6 +34,7 @@ mod file_vat;
 mod hunt_receipts;
 mod intake;
 mod journal;
+mod journal_refs;
 mod knowledge;
 mod obligation;
 mod run_payroll;
@@ -722,7 +724,7 @@ impl ProcessEngine {
     /// The F13 obligation store (git-native process namespace). Obligations live in
     /// process state and survive the Run that created them (`candidate.md §3`).
     pub fn obligations(&self) -> obligation::Obligations {
-        obligation::Obligations::open(&self.home)
+        obligation::Obligations::open_with_gate(&self.home, self.gate)
     }
 
     /// Consult Advice documents (git-native, review-gated writes). Company-local
