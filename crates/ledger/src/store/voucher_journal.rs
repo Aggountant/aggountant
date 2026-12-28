@@ -4265,20 +4265,65 @@ fn build_command(
                                 format!("fiscal:dependency:{}", from.dep_id),
                             )
                         })?;
-                if current.last_cs != *target_changeset_seq {
+                let matches_target = if op.kind == "dependency.transfer" {
+                    // A nested undo may restore the target output's slot to a
+                    // fresh representative. Accept the current live
+                    // representative there when the slot still originates from
+                    // the target and the dependency is open; a later payment
+                    // is not open and a later non-undone edit moved the slot.
+                    if current.state == "open"
+                        && current.dep_id == expected.dep_id
+                        && current.document_id == expected.document_id
+                        && current.kind == expected.kind
+                        && current.reference == expected.reference
+                        && current.origin_cs == expected.origin_cs
+                        && current.slot_id == expected.slot_id
+                        && current.released_cs.is_none()
+                        && current.release_action.is_none()
+                        && current.release_reason.is_none()
+                    {
+                        let slot = read_slot_opt(builder.tx, &current.slot_id).map_err(|e| {
+                            builder.reject(e, format!("fiscal:dependency:{}", current.dep_id))
+                        })?;
+                        let entry_ok = match &slot {
+                            Some(slot) => {
+                                slot.origin_cs == *target_changeset_seq
+                                    && slot.current_entry_id.as_deref()
+                                        == Some(current.entry_id.as_str())
+                            }
+                            None => false,
+                        };
+                        if entry_ok {
+                            match read_registry_opt(builder.tx, &current.entry_id) {
+                                Ok(Some(reg)) if reg.state == "live" => {
+                                    reg.version == current.snapshot_version
+                                        && reg.document_id == current.document_id
+                                        && reg.slot_id.as_deref() == Some(current.slot_id.as_str())
+                                        && read_content_opt(builder.tx, reg.content_seq)
+                                            .ok()
+                                            .flatten()
+                                            .is_some_and(|content| {
+                                                content.hash == current.snapshot_hash
+                                            })
+                                }
+                                _ => false,
+                            }
+                        } else {
+                            false
+                        }
+                    } else {
+                        false
+                    }
+                } else {
+                    current.last_cs == *target_changeset_seq && current == expected
+                };
+                if !matches_target {
                     return Err(builder.reject(
                         LedgerError::VoucherStateConflict(format!(
-                            "dependency {} was changed in changeset {} after target changeset                              {target_changeset_seq}; a payment or other dependency change                              recorded meanwhile refuses the undo",
+                            "dependency {} was changed after target changeset \
+                             {target_changeset_seq} (last change {}); a payment or other \
+                             dependency change recorded meanwhile refuses the undo",
                             current.dep_id, current.last_cs
-                        )),
-                        format!("fiscal:dependency:{}", current.dep_id),
-                    ));
-                }
-                if current != expected {
-                    return Err(builder.reject(
-                        LedgerError::VoucherStateConflict(format!(
-                            "dependency {} does not match the state changeset                              {target_changeset_seq} left; reconcile dependencies before undoing",
-                            current.dep_id
                         )),
                         format!("fiscal:dependency:{}", current.dep_id),
                     ));
@@ -4289,7 +4334,8 @@ fn build_command(
                     .ok_or_else(|| {
                         builder.reject(
                             LedgerError::VoucherStateConflict(format!(
-                                "dependency {} names prior entry {} which changeset                                  {target_changeset_seq} did not retire",
+                                "dependency {} names prior entry {} which changeset {target_changeset_seq} \
+                             did not retire",
                                 from.dep_id, from.entry_id
                             )),
                             format!("fiscal:dependency:{}", from.dep_id),

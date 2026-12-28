@@ -1522,11 +1522,28 @@ fn split_names_the_dependency_part_and_merge_refuses_untrue_joins() {
     assert!(err.to_string().contains("obl-run-split"), "{err}");
     assert!(err.to_string().contains("transfer_target_index"), "{err}");
 
+    // Naming the part changes the obligation amount, so the request must also
+    // state that the obligation follows the new amount.
+    let err = ledger
+        .split_voucher_with_dependencies(
+            &base,
+            &aggountant_ledger::DependencyDisposition {
+                transfer_target_index: Some(1),
+                ..Default::default()
+            },
+        )
+        .unwrap_err();
+    assert_eq!(err.error_code(), "DEPENDENCY_PROTECTED");
+    assert!(
+        err.to_string().contains("ObligationDisposition::Follow"),
+        "{err}"
+    );
     let split = ledger
         .split_voucher_with_dependencies(
             &base,
             &aggountant_ledger::DependencyDisposition {
                 transfer_target_index: Some(1),
+                obligation: Some(aggountant_ledger::ObligationDisposition::Follow),
                 ..Default::default()
             },
         )
@@ -1619,6 +1636,7 @@ fn split_names_the_dependency_part_and_merge_refuses_untrue_joins() {
             },
             &aggountant_ledger::DependencyDisposition {
                 target_indices: targets,
+                obligation: Some(aggountant_ledger::ObligationDisposition::Follow),
                 ..Default::default()
             },
         )
@@ -2391,4 +2409,265 @@ fn ledger_content_hash(home: &std::path::Path, id: &str) -> String {
         )
         .unwrap();
     hex::encode(blob)
+}
+
+#[test]
+fn nested_undo_restores_dependencies_through_fresh_slot_representatives() {
+    let home = tempfile::tempdir().unwrap();
+    let ledger = init_journal(home.path());
+    let key = "capture:2026:nested-undo";
+    let a = process_voucher(
+        &ledger,
+        "n1",
+        key,
+        "run-nested",
+        "seal-voucher",
+        draft("100.00", "2026-01-15"),
+        vec![dep_spec(
+            "obligation:obl-run-nested",
+            ProcessDependencyKind::Obligation,
+            "obligation obl-run-nested",
+        )],
+    );
+    complete(&ledger, "n2", "run-nested", "seal-voucher", key);
+    let follow = || aggountant_ledger::DependencyDisposition {
+        obligation: Some(aggountant_ledger::ObligationDisposition::Follow),
+        ..Default::default()
+    };
+    let edit1 = ledger
+        .edit_voucher_with_dependencies(
+            &EditVoucherRequest {
+                change: meta("n3", "edit a to b"),
+                snapshot: snapshot(&ledger, &a),
+                draft: draft_with("7010", "Synthetic b", "100.00", "2026-01-15", None, None),
+                policy_set: PolicySet::default(),
+            },
+            &follow(),
+        )
+        .unwrap();
+    let b = VoucherId::parse(&edit1.created[0].id).unwrap();
+    let edit2 = ledger
+        .edit_voucher_with_dependencies(
+            &EditVoucherRequest {
+                change: meta("n4", "edit b to c"),
+                snapshot: snapshot(&ledger, &b),
+                draft: draft_with("7010", "Synthetic c", "100.00", "2026-01-15", None, None),
+                policy_set: PolicySet::default(),
+            },
+            &follow(),
+        )
+        .unwrap();
+    let undo2 = ledger
+        .undo_changeset(&UndoChangesetRequest {
+            change: meta("n5", "undo second edit"),
+            target_changeset_seq: edit2.changeset_seq,
+            target_changeset_hash: edit2.changeset_hash.clone(),
+        })
+        .unwrap();
+    let d = undo2.created[0].id.clone();
+    let dep = ledger
+        .journal_dependency("obligation:obl-run-nested")
+        .unwrap()
+        .unwrap();
+    assert_eq!(dep.state, "open");
+    assert_eq!(dep.entry_id, d);
+    // Undo the first edit too: the dependency follows to the fresh restoration.
+    let undo1 = ledger
+        .undo_changeset(&UndoChangesetRequest {
+            change: meta("n6", "undo first edit"),
+            target_changeset_seq: edit1.changeset_seq,
+            target_changeset_hash: edit1.changeset_hash.clone(),
+        })
+        .unwrap();
+    let restored = undo1.created[0].id.clone();
+    let dep = ledger
+        .journal_dependency("obligation:obl-run-nested")
+        .unwrap()
+        .unwrap();
+    assert_eq!(dep.state, "open");
+    assert_eq!(dep.entry_id, restored);
+    let lookup = ledger.journal_lookup_key(key).unwrap().unwrap();
+    assert_eq!(lookup.current_entries[0].id, restored);
+    assert!(ledger.verify_journal().unwrap().ok);
+}
+
+#[test]
+fn verifier_refuses_receipt_release_during_an_edit_and_missing_undo_restore() {
+    fn copy_home(from: &std::path::Path, to: &std::path::Path) {
+        std::fs::create_dir_all(to).unwrap();
+        for entry in std::fs::read_dir(from).unwrap() {
+            let entry = entry.unwrap();
+            let src = entry.path();
+            let dst = to.join(entry.file_name());
+            if src.is_dir() {
+                copy_home(&src, &dst);
+            } else {
+                std::fs::copy(&src, &dst).unwrap();
+            }
+        }
+    }
+    // A matched receipt may only be released by a void, not by an edit.
+    let home = tempfile::tempdir().unwrap();
+    let ledger = init_journal(home.path());
+    let id = process_voucher(
+        &ledger,
+        "vr1",
+        "capture:2026:release-edit",
+        "run-release",
+        "seal-voucher",
+        draft("100.00", "2026-01-15"),
+        vec![dep_spec(
+            "matched-receipt:voucher-match:bank:release-edit",
+            ProcessDependencyKind::MatchedReceipt,
+            "intake candidate voucher-match:bank:release-edit of run run-hunt",
+        )],
+    );
+    complete(
+        &ledger,
+        "vr2",
+        "run-release",
+        "seal-voucher",
+        "capture:2026:release-edit",
+    );
+    let edit = ledger
+        .edit_voucher(&EditVoucherRequest {
+            change: meta("vr3", "edit matched receipt"),
+            snapshot: snapshot(&ledger, &id),
+            draft: draft_with(
+                "7010",
+                "Synthetic purchase",
+                "100.00",
+                "2026-01-15",
+                None,
+                None,
+            ),
+            policy_set: PolicySet::default(),
+        })
+        .unwrap();
+    let edit_seq = edit.changeset_seq;
+    drop(ledger);
+    let conn = Connection::open(home.path().join("fiscal.sqlite")).unwrap();
+    let mut ops: Vec<(String, Option<String>, Vec<u8>)> = conn
+        .prepare("SELECT kind, id, payload FROM changeset_op WHERE cs = ?1 ORDER BY idx")
+        .unwrap()
+        .query_map([edit_seq as i64], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    let idx = ops
+        .iter()
+        .position(|(kind, _, _)| kind == "dependency.transfer")
+        .unwrap();
+    let transfer: serde_json::Value = serde_json::from_slice(&ops[idx].2).unwrap();
+    let mut from = transfer["from"].clone();
+    let mut released = from.clone();
+    released["state"] = serde_json::json!("released");
+    released["last_cs"] = serde_json::json!(edit_seq);
+    released["released_cs"] = serde_json::json!(edit_seq);
+    released["release_action"] = serde_json::json!("discarded");
+    released["release_reason"] = serde_json::json!("not allowed on edit");
+    from["state"] = serde_json::json!("open");
+    ops[idx].0 = "dependency.release".into();
+    ops[idx].2 = aggountant_wire::canonical_bytes(&serde_json::json!({
+        "format_version": 1,
+        "from": from,
+        "dependency": released,
+    }))
+    .unwrap();
+    rewrite_last_changeset(home.path(), edit_seq, &ops);
+    conn.execute(
+        "UPDATE voucher_dependency SET state = 'released', released_cs = ?1, last_cs = ?1,
+            release_action = 'discarded', release_reason = 'not allowed on edit'
+         WHERE dep_id = 'matched-receipt:voucher-match:bank:release-edit'",
+        [edit_seq as i64],
+    )
+    .unwrap();
+    drop(conn);
+    let opened = Ledger::open_with_gate(home.path(), EditableVouchersGate::Enabled).unwrap();
+    let err = opened.verify_journal().unwrap_err();
+    assert_eq!(err.error_code(), "HASH_CHAIN_BROKEN");
+    assert!(err.to_string().contains("only a void"), "{err}");
+
+    // Undo of a void that released an obligation must restore it; removing the
+    // restore op from the undo changeset is refused.
+    let base = tempfile::tempdir().unwrap();
+    let ledger = init_journal(base.path());
+    let vid = process_voucher(
+        &ledger,
+        "vu1",
+        "capture:2026:undo-restore",
+        "run-undo-restore",
+        "seal-voucher",
+        draft("90.00", "2026-01-15"),
+        vec![dep_spec(
+            "obligation:obl-run-undo-restore",
+            ProcessDependencyKind::Obligation,
+            "obligation obl-run-undo-restore",
+        )],
+    );
+    complete(
+        &ledger,
+        "vu2",
+        "run-undo-restore",
+        "seal-voucher",
+        "capture:2026:undo-restore",
+    );
+    let void = ledger
+        .void_voucher_with_dependencies(
+            &VoidVoucherRequest {
+                change: meta("vu3", "void and end obligation"),
+                snapshot: snapshot(&ledger, &vid),
+            },
+            &aggountant_ledger::DependencyDisposition {
+                obligation: Some(aggountant_ledger::ObligationDisposition::Settle {
+                    reason: "duplicate".into(),
+                }),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let undo = ledger
+        .undo_changeset(&UndoChangesetRequest {
+            change: meta("vu4", "undo void"),
+            target_changeset_seq: void.changeset_seq,
+            target_changeset_hash: void.changeset_hash.clone(),
+        })
+        .unwrap();
+    drop(ledger);
+    let dir = tempfile::tempdir().unwrap();
+    copy_home(base.path(), dir.path());
+    let conn = Connection::open(dir.path().join("fiscal.sqlite")).unwrap();
+    let ops: Vec<(String, Option<String>, Vec<u8>)> = conn
+        .prepare("SELECT kind, id, payload FROM changeset_op WHERE cs = ?1 ORDER BY idx")
+        .unwrap()
+        .query_map([undo.changeset_seq as i64], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    let kept: Vec<_> = ops
+        .into_iter()
+        .filter(|(kind, _, _)| kind != "dependency.restore")
+        .collect();
+    rewrite_last_changeset(dir.path(), undo.changeset_seq, &kept);
+    // Projection stays as the target released it.
+    conn.execute_batch("DROP TRIGGER voucher_dependency_immutable;")
+        .unwrap();
+    conn.execute(
+        "UPDATE voucher_dependency SET state = 'released', entry_id = ?1,
+            released_cs = ?2, last_cs = ?2, release_action = 'ended',
+            release_reason = 'duplicate'
+         WHERE dep_id = 'obligation:obl-run-undo-restore'",
+        rusqlite::params![vid.as_str(), void.changeset_seq as i64],
+    )
+    .unwrap();
+    drop(conn);
+    let opened = Ledger::open_with_gate(dir.path(), EditableVouchersGate::Enabled).unwrap();
+    let err = opened.verify_journal().unwrap_err();
+    assert_eq!(err.error_code(), "HASH_CHAIN_BROKEN");
+    assert!(
+        err.to_string().contains("does not restore dependency"),
+        "{err}"
+    );
 }

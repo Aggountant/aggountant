@@ -1579,23 +1579,40 @@ pub(crate) fn plan_split_dependencies(
             )));
         }
         match dep.kind {
-            ProcessDependencyKind::Obligation => match &disposition.obligation {
-                None | Some(ObligationDisposition::Follow) => {
-                    plans.push(DependencyPlan {
-                        dep,
-                        outcome: DependencyPlanOutcome::Follow {
-                            target_index: target,
-                        },
-                    });
+            ProcessDependencyKind::Obligation => {
+                let selected = &drafts[target];
+                let changed = draft_amount_changed(old, selected)
+                    || draft_counterparty_changed(old, selected);
+                match (&disposition.obligation, changed) {
+                    (Some(ObligationDisposition::Settle { reason }), _) => {
+                        let reason = validate_release_reason(reason, "obligation settlement")?;
+                        plans.push(DependencyPlan {
+                            dep,
+                            outcome: DependencyPlanOutcome::Release {
+                                action: "settled",
+                                reason,
+                            },
+                        });
+                    }
+                    (Some(ObligationDisposition::Follow), _) | (None, false) => {
+                        plans.push(DependencyPlan {
+                            dep,
+                            outcome: DependencyPlanOutcome::Follow {
+                                target_index: target,
+                            },
+                        });
+                    }
+                    (None, true) => {
+                        return Err(LedgerError::DependencyProtected(format!(
+                            "split of voucher {entry_id} is refused: the named part {target} \
+                             changes the amount or counterparty of open obligation {}; state \
+                             ObligationDisposition::Follow to carry the obligation with the \
+                             new amount, or Settle {{ reason }} to settle it",
+                            dep.reference
+                        )));
+                    }
                 }
-                Some(ObligationDisposition::Settle { .. }) => {
-                    return Err(LedgerError::DependencyProtected(format!(
-                        "split of voucher {entry_id} is refused: obligation {} follows the part \
-                         named by transfer_target_index; settle is not available on a split",
-                        dep.reference
-                    )));
-                }
-            },
+            }
             ProcessDependencyKind::MatchedReceipt => match &disposition.matched_receipt {
                 None | Some(MatchedReceiptDisposition::Follow) => {
                     plans.push(DependencyPlan {

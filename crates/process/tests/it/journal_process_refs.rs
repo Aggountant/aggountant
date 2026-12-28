@@ -248,6 +248,13 @@ fn capture_crash_between_posting_and_obligation_converges_on_resume_once() {
         .unwrap();
     let posted = ledger.verify_journal().unwrap().live_count;
     assert_eq!(posted, 1);
+    // Before the obligation file exists, dependent process reads fail closed
+    // instead of reporting no blocker for the open journal obligation.
+    let missing = engine.obligations().list().unwrap_err();
+    assert!(
+        missing.to_string().contains(&format!("obl-{run_id}")),
+        "{missing}"
+    );
     // The pending effect protects the voucher before the dependent obligation.
     let live = ledger.list_journal_live().unwrap();
     let voucher_id = VoucherId::parse(&live[0].id).unwrap();

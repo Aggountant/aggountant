@@ -300,14 +300,49 @@ pub(crate) fn reconcile_with_ledger(
     Ok(())
 }
 
+fn missing_process_record(dep: &JournalDependencyView, what: &str) -> crate::error::ProcessError {
+    crate::error::ProcessError::Store(format!(
+        "journal dependency {} ({}: {}) has no {what} record; resume the run or restore the          record before relying on the process files",
+        dep.dep_id,
+        dep.kind.as_str(),
+        dep.reference
+    ))
+}
+
+fn read_obligation_record(
+    obligations: &crate::obligation::Obligations,
+    obligation_id: &str,
+    dep: &JournalDependencyView,
+) -> Result<crate::obligation::Obligation, crate::error::ProcessError> {
+    match obligations.get_raw(obligation_id) {
+        Ok(record) => Ok(record),
+        Err(crate::error::ProcessError::RunNotFound(_)) => {
+            Err(missing_process_record(dep, "obligation"))
+        }
+        Err(error) => Err(error),
+    }
+}
+
+fn read_intake_record(
+    intake: &crate::intake::Intake,
+    intake_id: &str,
+    dep: &JournalDependencyView,
+) -> Result<crate::intake::MatchCandidate, crate::error::ProcessError> {
+    match intake.get_raw(intake_id) {
+        Ok(record) => Ok(record),
+        Err(crate::error::ProcessError::RunNotFound(_)) => {
+            Err(missing_process_record(dep, "intake candidate"))
+        }
+        Err(error) => Err(error),
+    }
+}
+
 fn reconcile_obligation(
     obligations: &crate::obligation::Obligations,
     obligation_id: &str,
     dep: &JournalDependencyView,
 ) -> Result<(), crate::error::ProcessError> {
-    let Some(mut obligation) = obligations.get_raw(obligation_id).ok() else {
-        return Ok(());
-    };
+    let mut obligation = read_obligation_record(obligations, obligation_id, dep)?;
     use crate::obligation::ObligationStatus;
     let (status, action, reason) = match dep.state.as_str() {
         "open" => (ObligationStatus::Open, None, None),
@@ -336,9 +371,7 @@ fn reconcile_intake(
     intake_id: &str,
     dep: &JournalDependencyView,
 ) -> Result<(), crate::error::ProcessError> {
-    let Some(mut candidate) = intake.get_raw(intake_id).ok() else {
-        return Ok(());
-    };
+    let mut candidate = read_intake_record(intake, intake_id, dep)?;
     use crate::intake::{MatchStatus, MatchedVoucherEntry, MatchedVoucherRef};
     match dep.state.as_str() {
         "open" => {

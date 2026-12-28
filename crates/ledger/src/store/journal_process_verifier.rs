@@ -833,6 +833,9 @@ pub(crate) fn verify_process_and_years(
         let mut retired_in_cs: BTreeSet<String> = BTreeSet::new();
         let mut created_in_cs: BTreeSet<String> = BTreeSet::new();
         let mut undo_target_in_cs: Option<u64> = None;
+        let mut undo_required_deps: Option<BTreeSet<String>> = None;
+        let mut restored_deps: BTreeSet<String> = BTreeSet::new();
+        let mut release_shapes: Vec<(String, String, String)> = Vec::new();
         for op in &cs.ops {
             let payload = &op.payload;
             match op.kind.as_str() {
@@ -1543,6 +1546,7 @@ pub(crate) fn verify_process_and_years(
                             cs.seq, from.dep_id, from.entry_id
                         )));
                     }
+                    release_shapes.push((dep.dep_id.clone(), dep.kind.clone(), action.to_string()));
                     replay.dependencies.insert(dep.dep_id.clone(), dep);
                 }
                 "dependency.restore" => {
@@ -1633,8 +1637,8 @@ pub(crate) fn verify_process_and_years(
                                 return false;
                             };
                             tfrom.dep_id == from.dep_id
-                                && tto.entry_id == from.entry_id
                                 && tfrom.slot_id == to.slot_id
+                                && tto.slot_id == from.slot_id
                         });
                         if !matched {
                             return Err(verify_error(format!(
@@ -1677,6 +1681,7 @@ pub(crate) fn verify_process_and_years(
                             cs.seq, from.dep_id, from.state
                         )));
                     }
+                    restored_deps.insert(to.dep_id.clone());
                     replay.dependencies.insert(to.dep_id.clone(), to);
                 }
                 "year.define" => {
@@ -2199,9 +2204,54 @@ pub(crate) fn verify_process_and_years(
                                 )));
                             }
                         }
+                        let mut required = BTreeSet::new();
+                        for op in &target.ops {
+                            let dep_id = match op.kind.as_str() {
+                                "dependency.transfer" => op
+                                    .payload
+                                    .get("to")
+                                    .and_then(|v| v.get("dep_id"))
+                                    .and_then(Value::as_str),
+                                "dependency.release" => op
+                                    .payload
+                                    .get("dependency")
+                                    .and_then(|v| v.get("dep_id"))
+                                    .and_then(Value::as_str),
+                                _ => None,
+                            };
+                            if let Some(dep_id) = dep_id {
+                                required.insert(dep_id.to_string());
+                            }
+                        }
+                        undo_required_deps = Some(required);
                     }
                 }
                 _ => {}
+            }
+        }
+        if let Some(required) = undo_required_deps {
+            for dep_id in required {
+                if !restored_deps.contains(&dep_id) {
+                    return Err(verify_error(format!(
+                        "changeset {} undo does not restore dependency {}",
+                        cs.seq, dep_id
+                    )));
+                }
+            }
+        }
+        for (dep_id, kind, action) in &release_shapes {
+            let void_only = kind == "MatchedReceipt" || (kind == "Obligation" && action == "ended");
+            if void_only && !created_in_cs.is_empty() {
+                return Err(verify_error(format!(
+                    "changeset {} releases {} dependency {} during a replacement; only a void may do that",
+                    cs.seq, kind, dep_id
+                )));
+            }
+            if kind == "Obligation" && action == "settled" && created_in_cs.is_empty() {
+                return Err(verify_error(format!(
+                    "changeset {} settles obligation {} without a replacement entry",
+                    cs.seq, dep_id
+                )));
             }
         }
         for id in &retired_in_cs {
