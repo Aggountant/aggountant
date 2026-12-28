@@ -76,13 +76,17 @@ log, sidecar lock, pending/trusted checkpoint crash points 1–4 and 11–14):
   producer, run/effect/resume key, exact snapshot and dependency specs. A
   natural key already bound to the same content is not posted again: it returns
   the original binding and the document's **current** live entries (relocated
-  by `journal_lookup_key`), never the retired original. Different content is
-  `IDEMPOTENCY_KEY_REUSE`.
+  by `journal_lookup_key`), never the retired original. When a repeated run
+  names dependencies not yet recorded and the document has one live entry, a
+  `process.adopt` changeset records the pending effect and missing dependencies
+  against that exact snapshot; split or retired documents refuse and name the
+  recorded run to resume. Different content is `IDEMPOTENCY_KEY_REUSE`.
 * `Ledger::complete_process_effect` — null-id `process.completed` op moves
   matching pending rows to completed; an already-completed call replays the
   recorded changeset without a new one.
 * `Ledger::release_process_dependency` — null-id `process.release` op releases
-  an open obligation dependency; already released replays.
+  an open `Obligation` dependency only (permanent kinds are refused);
+  already released replays.
 * `Ledger::journal_lookup_key` — resolves key → original entry → document and
   returns the original snapshot plus the ordered current live entries and
   whether the original was retired.
@@ -97,6 +101,10 @@ log, sidecar lock, pending/trusted checkpoint crash points 1–4 and 11–14):
 * Journal `Ledger::define_fiscal_year` — null-id `year.define` op appends a
   fiscal-year definition after the same move/recorded-state/active-quarter
   checks; existing definitions replay.
+* Legacy numeric attribution rows are a frozen prefix: every changeset header
+  binds the same `attribution_head` and the final legacy table must equal it;
+  rows existing before the first journal changeset (migration) are folded with
+  new ID attributions.
 * Journal `Ledger::seal_year` — null-id `year.transition` op writes the
   transition row, year row, optional asset register and the ordered
   `source_members` (effective year == year), `opening_members` (effective year

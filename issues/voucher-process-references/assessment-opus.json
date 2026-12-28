@@ -1,0 +1,182 @@
+{
+  "schema_version": 1,
+  "source_review": "issues/voucher-process-references/review-opus.md",
+  "head_sha": "f3731f2",
+  "generated_at": "2026-12-28T17:50:00Z",
+  "findings": [
+    {
+      "id": "V1",
+      "cluster_key": "sha1:0000000000000000000000000000000000000001",
+      "title": "The verifier judged past year definitions by today's active quarters",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/voucher-process-references/review-opus.md",
+          "line": null,
+          "section": "The verifier judged past year definitions by today's active quarters",
+          "model": null
+        }
+      ],
+      "target_file": null,
+      "target_symbol": null,
+      "claim": "The verifier judged past year definitions by today's active quarters",
+      "suggested_fix": "confirmed in year definition replay; uses header-bound period states",
+      "confirmation": "CONFIRMED",
+      "likelihood": "OCCASIONAL",
+      "readability": "IMPROVES",
+      "architecture": "MODERATE",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": null,
+      "write_up": null,
+      "user_override": false,
+      "evidence": "confirmed in year definition replay; uses header-bound period states"
+    },
+    {
+      "id": "V2",
+      "cluster_key": "sha1:0000000000000000000000000000000000000002",
+      "title": "A repeated capture run with an obligation could never succeed",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/voucher-process-references/review-opus.md",
+          "line": null,
+          "section": "A repeated capture run with an obligation could never succeed",
+          "model": null
+        }
+      ],
+      "target_file": null,
+      "target_symbol": null,
+      "claim": "A repeated capture run with an obligation could never succeed",
+      "suggested_fix": "confirmed in reuse; process.adopt records missing dependencies atomically and refusal names run",
+      "confirmation": "CONFIRMED",
+      "likelihood": "OCCASIONAL",
+      "readability": "IMPROVES",
+      "architecture": "MODERATE",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": null,
+      "write_up": null,
+      "user_override": false,
+      "evidence": "confirmed in reuse; process.adopt records missing dependencies atomically and refusal names run"
+    },
+    {
+      "id": "V3",
+      "cluster_key": "sha1:0000000000000000000000000000000000000003",
+      "title": "The verifier trusted the seal's own list of required periods",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/voucher-process-references/review-opus.md",
+          "line": null,
+          "section": "The verifier trusted the seal's own list of required periods",
+          "model": null
+        }
+      ],
+      "target_file": null,
+      "target_symbol": null,
+      "claim": "The verifier trusted the seal's own list of required periods",
+      "suggested_fix": "confirmed in transition writer/verifier; both derive coverage and compare exact set",
+      "confirmation": "CONFIRMED",
+      "likelihood": "OCCASIONAL",
+      "readability": "IMPROVES",
+      "architecture": "MODERATE",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": null,
+      "write_up": null,
+      "user_override": false,
+      "evidence": "confirmed in transition writer/verifier; both derive coverage and compare exact set"
+    },
+    {
+      "id": "V4",
+      "cluster_key": "sha1:0000000000000000000000000000000000000004",
+      "title": "A missing payroll dependency passed verification",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/voucher-process-references/review-opus.md",
+          "line": null,
+          "section": "A missing payroll dependency passed verification",
+          "model": null
+        }
+      ],
+      "target_file": null,
+      "target_symbol": null,
+      "claim": "A missing payroll dependency passed verification",
+      "suggested_fix": "confirmed in create replay; expected hourly-pay dependencies compared exactly",
+      "confirmation": "CONFIRMED",
+      "likelihood": "OCCASIONAL",
+      "readability": "IMPROVES",
+      "architecture": "MINOR",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": null,
+      "write_up": null,
+      "user_override": false,
+      "evidence": "confirmed in create replay; expected hourly-pay dependencies compared exactly"
+    },
+    {
+      "id": "V5",
+      "cluster_key": "sha1:0000000000000000000000000000000000000005",
+      "title": "Hunting a matched transaction again erased its match record",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/voucher-process-references/review-opus.md",
+          "line": null,
+          "section": "Hunting a matched transaction again erased its match record",
+          "model": null
+        }
+      ],
+      "target_file": null,
+      "target_symbol": null,
+      "claim": "Hunting a matched transaction again erased its match record",
+      "suggested_fix": "confirmed in intake upsert/mark_discarded; matched candidate stays matched",
+      "confirmation": "CONFIRMED",
+      "likelihood": "OCCASIONAL",
+      "readability": "IMPROVES",
+      "architecture": "MINOR",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": null,
+      "write_up": null,
+      "user_override": false,
+      "evidence": "confirmed in intake upsert/mark_discarded; matched candidate stays matched"
+    },
+    {
+      "id": "V6",
+      "cluster_key": "sha1:0000000000000000000000000000000000000006",
+      "title": "Gate-off homes got a changed intake format",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/voucher-process-references/review-opus.md",
+          "line": null,
+          "section": "Gate-off homes got a changed intake format",
+          "model": null
+        }
+      ],
+      "target_file": null,
+      "target_symbol": null,
+      "claim": "Gate-off homes got a changed intake format",
+      "suggested_fix": "confirmed in serialization; matched_voucher skipped when absent",
+      "confirmation": "CONFIRMED",
+      "likelihood": "REGULAR",
+      "readability": "IMPROVES",
+      "architecture": "MINOR",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": null,
+      "write_up": null,
+      "user_override": false,
+      "evidence": "confirmed in serialization; matched_voucher skipped when absent"
+    }
+  ]
+}

@@ -1,0 +1,124 @@
+{
+  "schema_version": 1,
+  "source_review": "issues/voucher-process-references/review.md",
+  "head_sha": "f3731f2",
+  "generated_at": "2026-12-28T17:30:00Z",
+  "findings": [
+    {
+      "id": "F1",
+      "cluster_key": "sha1:0000000000000000000000000000000000000001",
+      "title": "Permanent dependencies could be released through the public writer",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/voucher-process-references/review.md",
+          "line": null,
+          "section": "Permanent dependencies could be released through the public writer",
+          "model": null
+        }
+      ],
+      "target_file": null,
+      "target_symbol": null,
+      "claim": "Permanent dependencies could be released through the public writer",
+      "suggested_fix": "confirmed in build_release_dependency and process-year verifier; release now only Obligation",
+      "confirmation": "CONFIRMED",
+      "likelihood": "REGULAR",
+      "readability": "IMPROVES",
+      "architecture": "MINOR",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": null,
+      "write_up": null,
+      "user_override": false,
+      "evidence": "confirmed in build_release_dependency and process-year verifier; release now only Obligation"
+    },
+    {
+      "id": "F2",
+      "cluster_key": "sha1:0000000000000000000000000000000000000002",
+      "title": "Natural-key reuse silently discarded newly requested dependencies",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/voucher-process-references/review.md",
+          "line": null,
+          "section": "Natural-key reuse silently discarded newly requested dependencies",
+          "model": null
+        }
+      ],
+      "target_file": null,
+      "target_symbol": null,
+      "claim": "Natural-key reuse silently discarded newly requested dependencies",
+      "suggested_fix": "confirmed in process reuse; process.adopt records dependencies atomically or refuses naming run",
+      "confirmation": "CONFIRMED",
+      "likelihood": "REGULAR",
+      "readability": "IMPROVES",
+      "architecture": "MODERATE",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": null,
+      "write_up": null,
+      "user_override": false,
+      "evidence": "confirmed in process reuse; process.adopt records dependencies atomically or refuses naming run"
+    },
+    {
+      "id": "F3",
+      "cluster_key": "sha1:0000000000000000000000000000000000000003",
+      "title": "Legacy attribution rows were folded without proving their frozen boundary",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/voucher-process-references/review.md",
+          "line": null,
+          "section": "Legacy attribution rows were folded without proving their frozen boundary",
+          "model": null
+        }
+      ],
+      "target_file": null,
+      "target_symbol": null,
+      "claim": "Legacy attribution rows were folded without proving their frozen boundary",
+      "suggested_fix": "confirmed; changeset headers must bind the frozen legacy head and extensions are refused",
+      "confirmation": "CONFIRMED",
+      "likelihood": "OCCASIONAL",
+      "readability": "IMPROVES",
+      "architecture": "MODERATE",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": null,
+      "write_up": null,
+      "user_override": false,
+      "evidence": "confirmed; changeset headers must bind the frozen legacy head and extensions are refused"
+    },
+    {
+      "id": "F4",
+      "cluster_key": "sha1:0000000000000000000000000000000000000004",
+      "title": "Same-year replay of a legacy attribution looked in the wrong table",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/voucher-process-references/review.md",
+          "line": null,
+          "section": "Same-year replay of a legacy attribution looked in the wrong table",
+          "model": null
+        }
+      ],
+      "target_file": null,
+      "target_symbol": null,
+      "claim": "Same-year replay of a legacy attribution looked in the wrong table",
+      "suggested_fix": "confirmed; replay reads owning legacy row and snapshot lookup falls back to it",
+      "confirmation": "CONFIRMED",
+      "likelihood": "OCCASIONAL",
+      "readability": "IMPROVES",
+      "architecture": "MINOR",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": null,
+      "write_up": null,
+      "user_override": false,
+      "evidence": "confirmed; replay reads owning legacy row and snapshot lookup falls back to it"
+    }
+  ]
+}
