@@ -238,6 +238,100 @@ fn missing_vero_readiness_is_status_unknown_not_not_filed() {
 }
 
 #[test]
+fn dotfile_only_run_directories_are_ignored_by_status_start_and_doctor() {
+    let home = tempfile::tempdir().unwrap();
+    sealed_q1(home.path());
+    let runs = home.path().join("process/runs");
+    let lone = runs.join("rp-0000-lone");
+    std::fs::create_dir_all(&lone).unwrap();
+    std::fs::write(lone.join(".DS_Store"), b"stray").unwrap();
+    let lease = runs.join("rp-0000-lease");
+    std::fs::create_dir_all(&lease).unwrap();
+    std::fs::write(lease.join("lease"), b"2099-01-01T00:00:00Z\n").unwrap();
+    std::fs::write(lease.join(".DS_Store"), b"stray").unwrap();
+
+    let (code, listed, err) = run(home.path(), None, &["run", "list", "--open"], "");
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(listed["runs"], json!([]));
+
+    let (code, status, err) = run(home.path(), None, &STATUS, "");
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(status["status"], "not_filed");
+
+    let (code, diagnostics, err) = run(home.path(), None, &["doctor"], "");
+    assert_eq!(code, 0, "{diagnostics} {err}");
+    let open_runs = diagnostics["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|check| check["id"] == "process.open_runs")
+        .unwrap();
+    assert_eq!(open_runs["status"], "ok", "{diagnostics}");
+
+    let script = home.path().join("start-script.json");
+    std::fs::write(
+        &script,
+        json!({"vero-vat-periods": missing_q1_periods()}).to_string(),
+    )
+    .unwrap();
+    let (code, started, err) = run(home.path(), Some(&script), &["file-vat", "start"], INPUT);
+    assert_eq!(code, 0, "{err}");
+    assert!(started["run_id"].as_str().is_some(), "{started}");
+}
+
+#[test]
+fn run_state_without_journal_names_the_directory_and_next_step() {
+    let home = tempfile::tempdir().unwrap();
+    sealed_q1(home.path());
+    let dir = home.path().join("process/runs/rp-0000-synthetic");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("payroll_intent.json"), b"{}").unwrap();
+
+    let script = home.path().join("start-script.json");
+    std::fs::write(
+        &script,
+        json!({
+            "vero-vat-periods": missing_q1_periods(),
+            "vero-file-vat-return": [{"status": 200, "body": {
+                "UniqueIdentifier": "VERO-R2", "AcceptedTimestamp": "2026-05-01T10:00:00Z"
+            }}],
+        })
+        .to_string(),
+    )
+    .unwrap();
+    for (script, args, input) in [
+        (None, &STATUS[..], ""),
+        (Some(&script), &["file-vat", "start"][..], INPUT),
+    ] {
+        let (code, _, stderr) = run(home.path(), script.map(|path| path.as_path()), args, input);
+        assert_ne!(code, 0, "{args:?}");
+        assert!(stderr.contains("JOURNAL_CORRUPT"), "{args:?}: {stderr}");
+        assert!(
+            stderr.contains("process/runs/rp-0000-synthetic"),
+            "{args:?}: {stderr}"
+        );
+        assert!(stderr.contains("evidence"), "{args:?}: {stderr}");
+        assert!(
+            stderr.contains("move it out of process/runs"),
+            "{args:?}: {stderr}"
+        );
+    }
+
+    let (code, diagnostics, err) = run(home.path(), None, &["doctor"], "");
+    assert_eq!(code, 1, "{diagnostics} {err}");
+    let open_runs = diagnostics["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|check| check["id"] == "process.open_runs")
+        .unwrap();
+    assert_eq!(open_runs["status"], "fail", "{diagnostics}");
+    let next = open_runs["fix_suggestion"].as_str().unwrap();
+    assert!(next.contains("move it out of `process/runs`"), "{next}");
+    assert!(next.contains("evidence"), "{next}");
+}
+
+#[test]
 fn an_unfiled_period_needs_no_credentials() {
     let home = tempfile::tempdir().unwrap();
     sealed_q1(home.path());

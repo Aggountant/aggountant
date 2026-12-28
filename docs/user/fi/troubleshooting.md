@@ -86,6 +86,24 @@ komentoon `file-vat status`.
 viranomaisilmoitusta uudelleen itsestään, eikä sitä pidä lähettää käsinkään,
 ennen kuin tiedät, menikö ensimmäinen perille.
 
+## Ajohakemistosta puuttuu loki
+
+**Mitä todennäköisesti tapahtui.** Hakemistossa `process/runs` olevassa
+ajohakemistossa on ajon tilaa mutta ei lokihakemistoa `events`. Kaatuminen
+ajon tilan tallentamisen ja ensimmäisen lokitapahtuman välissä voi jättää
+sellaisen, tai tyhjään hakemistoon voi päätyä ylimääräinen tiedosto. aggountant
+kieltäytyy koodilla `JOURNAL_CORRUPT` ja pysäyttää ALV-komennot, kunnes
+hakemisto siirretään pois, koska se voi kuulua ilmoitukselle, jonka lopputulos
+on epävarma.
+
+**Tee näin.** Säilytä hakemisto todisteena ja siirrä se pois hakemistosta
+`process/runs`, esimerkiksi varmuuskopioon kirjanpitokodin ulkopuolelle, ja aja
+komento uudelleen. Hakemisto, jossa on vain `lease` ja pistealkuisia tiedostoja
+kuten `.DS_Store`, käsitellään tyhjänä jäänteenä ja ohitetaan.
+
+**Älä** poista hakemistoa säilyttämisen sijaan. Jos ilmoitus on voitu lähettää,
+tarkista ensin OmaVero.
+
 ## Kuukausi jäi suljettavaksi
 
 **Mitä todennäköisesti tapahtui.** Kuukauden sulku odottaa yhä vastaustasi.
