@@ -9,14 +9,92 @@ use serde::{Deserialize, Serialize};
 
 use aggountant_model::{
     AccountId, AccountKind, Currency, Date, GeneratedVatRole, Hash, Money, PeriodId, Posting, Side,
-    VatCode, VatExpansionDeductibility, VatExpansionDeductibilityProvenance, VatExpansionScope,
-    VatExpansionTreatment, VoucherBody, VoucherDraft,
+    VatCode, VatExpansion, VatExpansionDeductibility, VatExpansionDeductibilityProvenance,
+    VatExpansionScope, VatExpansionTreatment, VoucherBody, VoucherDraft, VoucherFields,
+    VoucherId,
 };
 
 use crate::DomainError;
 
+/// Internal read view over every voucher body shape that VAT law projects.
+pub(crate) trait VatVoucher {
+    fn voucher_label(&self) -> String;
+    fn in_vat_period(&self, period: &PeriodId) -> bool;
+    fn document_date(&self) -> Date;
+    fn posting_date(&self) -> Date;
+    fn description(&self) -> &str;
+    fn attachment_ref(&self) -> Option<Hash>;
+    fn chart_version(&self) -> &str;
+    fn postings(&self) -> &[Posting];
+    fn vat_expansions(&self) -> &[VatExpansion];
+}
+
+impl VatVoucher for VoucherBody {
+    fn voucher_label(&self) -> String {
+        self.number().to_string()
+    }
+    fn in_vat_period(&self, period: &PeriodId) -> bool {
+        VoucherBody::in_vat_period(self, period)
+    }
+    fn document_date(&self) -> Date {
+        self.fields().document_date()
+    }
+    fn posting_date(&self) -> Date {
+        self.fields().posting_date()
+    }
+    fn description(&self) -> &str {
+        self.fields().description()
+    }
+    fn attachment_ref(&self) -> Option<Hash> {
+        self.fields().attachment_ref()
+    }
+    fn chart_version(&self) -> &str {
+        self.fields().chart_version()
+    }
+    fn postings(&self) -> &[Posting] {
+        self.fields().postings()
+    }
+    fn vat_expansions(&self) -> &[VatExpansion] {
+        self.fields().vat_expansions()
+    }
+}
+
+/// Wrapper giving VAT law a body over the shared validated fields.
+pub(crate) struct FieldsVoucher<'a>(pub(crate) &'a VoucherFields, pub(crate) &'a str);
+
+impl VatVoucher for FieldsVoucher<'_> {
+    fn voucher_label(&self) -> String {
+        self.1.to_string()
+    }
+    fn in_vat_period(&self, period: &PeriodId) -> bool {
+        self.0.in_vat_period(period)
+    }
+    fn document_date(&self) -> Date {
+        self.0.document_date()
+    }
+    fn posting_date(&self) -> Date {
+        self.0.posting_date()
+    }
+    fn description(&self) -> &str {
+        self.0.description()
+    }
+    fn attachment_ref(&self) -> Option<Hash> {
+        self.0.attachment_ref()
+    }
+    fn chart_version(&self) -> &str {
+        self.0.chart_version()
+    }
+    fn postings(&self) -> &[Posting] {
+        self.0.postings()
+    }
+    fn vat_expansions(&self) -> &[VatExpansion] {
+        self.0.vat_expansions()
+    }
+}
+
 mod code;
 mod derive;
+mod effects;
 mod expand;
 mod filing;
 mod guards;
@@ -25,6 +103,7 @@ mod roles;
 
 pub use code::*;
 pub use derive::*;
+pub use effects::*;
 pub use expand::*;
 pub use filing::*;
 pub use guards::*;

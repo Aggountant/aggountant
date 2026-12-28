@@ -36,6 +36,14 @@ pub fn derive_vat_figures(
     period: &PeriodId,
     vouchers: &[VoucherBody],
 ) -> Result<DerivedVatFigures, DomainError> {
+    let views: Vec<&dyn VatVoucher> = vouchers.iter().map(|v| v as &dyn VatVoucher).collect();
+    derive_vat_figures_views(period, &views)
+}
+
+pub(crate) fn derive_vat_figures_views(
+    period: &PeriodId,
+    vouchers: &[&dyn VatVoucher],
+) -> Result<DerivedVatFigures, DomainError> {
     let eur = Currency::new("EUR").expect("EUR is a valid currency code");
     let mut sales = Decimal::ZERO;
     let mut purchase = Decimal::ZERO;
@@ -54,7 +62,7 @@ pub fn derive_vat_figures(
             if posting.amount.currency() != &eur {
                 return Err(DomainError::VatCurrency(format!(
                     "VAT posting on voucher {} is {}, but derivation is EUR-only",
-                    voucher.number(),
+                    voucher.voucher_label(),
                     posting.amount.currency()
                 )));
             }

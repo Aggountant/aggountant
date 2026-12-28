@@ -41,10 +41,13 @@ pub use vat_expansion::{
 };
 pub use vero::{BusinessId, FilingContactName, FilingContactPhone};
 pub use voucher::{
-    OsEntropy, Posting, Side, VoucherBody, VoucherBodyV2, VoucherDraft, VoucherFields, VoucherId,
-    VoucherIdEntropy, VoucherIdPrefix, VoucherSnapshot, MIN_VOUCHER_ID_PREFIX_DIGITS,
-    RECORD_TYPE_VOUCHER, RECORD_TYPE_VOUCHER_V2, SCHEMA_VERSION_VOUCHER, SCHEMA_VERSION_VOUCHER_V2,
-    VOUCHER_ID_DOMAIN, VOUCHER_ID_ENTROPY_BYTES, VOUCHER_ID_GENERATION_ATTEMPTS, WIRE_VERSION,
+    DocumentId, OsEntropy, Posting, Side, SlotId, VoucherBody, VoucherBodyV2, VoucherDraft,
+    VoucherEntryBody, VoucherFields, VoucherId, VoucherIdEntropy, VoucherIdPrefix, VoucherReversal,
+    VoucherSnapshot, DOCUMENT_ID_DOMAIN, DOCUMENT_ID_ENTROPY_BYTES,
+    DOCUMENT_ID_GENERATION_ATTEMPTS, MIN_VOUCHER_ID_PREFIX_DIGITS, RECORD_TYPE_VOUCHER,
+    RECORD_TYPE_VOUCHER_REVERSAL, RECORD_TYPE_VOUCHER_V2, SCHEMA_VERSION_VOUCHER,
+    SCHEMA_VERSION_VOUCHER_REVERSAL, SCHEMA_VERSION_VOUCHER_V2, VOUCHER_ID_DOMAIN,
+    VOUCHER_ID_ENTROPY_BYTES, VOUCHER_ID_GENERATION_ATTEMPTS, WIRE_VERSION,
 };
 
 #[cfg(test)]
@@ -312,4 +315,36 @@ mod tests {
             opening
         );
     }
+    #[test]
+    fn document_and_slot_ids_are_typed_and_roundtrip() {
+        let doc = DocumentId::from_entropy([7u8; 16]);
+        assert!(doc.as_str().starts_with("d-"));
+        assert_eq!(doc.as_str().len(), 34);
+        assert_eq!(DocumentId::parse(doc.as_str()).unwrap(), doc);
+        assert!(DocumentId::parse("v-0123456789abcdef0123456789abcdef").is_err());
+        assert!(DocumentId::parse("d-XYZ").is_err());
+        let id = VoucherId::from_entropy([3u8; 16]);
+        let slot = SlotId::from_voucher_id(id.clone());
+        assert_eq!(slot.as_str(), id.as_str());
+        assert_eq!(SlotId::parse(slot.as_str()).unwrap(), slot);
+        assert!(SlotId::parse("d-0123456789abcdef0123456789abcdef").is_err());
+    }
+
+    #[test]
+    fn reversal_body_roundtrips_and_refuses_self_target() {
+        let id = VoucherId::from_entropy([1u8; 16]);
+        let target_id = VoucherId::from_entropy([2u8; 16]);
+        let snapshot = VoucherSnapshot::new(target_id.clone(), 1, Hash::from_bytes([9; 32])).unwrap();
+        let body = VoucherReversal::from_target(id.clone(), snapshot.clone(), 12).unwrap();
+        let bytes = serde_json::to_vec(&body).unwrap();
+        assert_eq!(serde_json::from_slice::<VoucherReversal>(&bytes).unwrap(), body);
+        assert!(VoucherReversal::from_target(id.clone(), VoucherSnapshot::new(id, 1, Hash::from_bytes([9; 32])).unwrap(), 1).is_err());
+        let mut value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        value["amount"] = serde_json::json!("1.00");
+        assert!(serde_json::from_value::<VoucherReversal>(value).is_err());
+        let mut value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        value["target_seq"] = serde_json::json!(0);
+        assert!(serde_json::from_value::<VoucherReversal>(value).is_err());
+    }
+
 }

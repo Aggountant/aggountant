@@ -24,7 +24,9 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
-use aggountant_model::{Hash, VoucherBody, VoucherBodyV2, VoucherId};
+use aggountant_model::{
+    Hash, VoucherBody, VoucherBodyV2, VoucherEntryBody, VoucherId, VoucherReversal,
+};
 
 #[derive(Debug, Error)]
 pub enum WireError {
@@ -223,6 +225,86 @@ pub fn decode_voucher_body_v2(
     Ok(body)
 }
 
+/// Canonicalize a reversal body and compute its chain hash.
+pub fn seal_voucher_reversal(
+    prev_hash: &Hash,
+    body: &VoucherReversal,
+) -> Result<(Vec<u8>, Hash), WireError> {
+    let canonical = canonical_bytes(body)?;
+    let hash = chain_hash(prev_hash, &canonical);
+    Ok((canonical, hash))
+}
+
+/// Strict read path for a tagged reversal body. Owner ID equality and byte
+/// equality with the frozen encoder are required.
+pub fn decode_voucher_reversal(
+    stored: &[u8],
+    owner_id: &VoucherId,
+) -> Result<VoucherReversal, WireError> {
+    let body: VoucherReversal =
+        serde_json::from_slice(stored).map_err(|e| WireError::Decode(e.to_string()))?;
+    if body.id() != owner_id {
+        return Err(WireError::VoucherIdMismatch(format!(
+            "reversal id {} does not match owner {owner_id}",
+            body.id()
+        )));
+    }
+    let reencoded = canonical_bytes(&body)?;
+    if reencoded != stored {
+        return Err(WireError::NonCanonical(format!(
+            "stored bytes are not canonical for reversal schema {}",
+            body.schema_version()
+        )));
+    }
+    Ok(body)
+}
+
+/// Decode any stored journal entry body by its tagged record type, strictly and
+/// byte-canonically, and require the body's own ID to equal its owner.
+pub fn decode_voucher_entry(
+    stored: &[u8],
+    owner_id: &VoucherId,
+) -> Result<VoucherEntryBody, WireError> {
+    let raw: serde_json::Value =
+        serde_json::from_slice(stored).map_err(|e| WireError::Decode(e.to_string()))?;
+    let record_type = raw
+        .get("record_type")
+        .and_then(serde_json::Value::as_str)
+        .ok_or_else(|| WireError::Decode("body has no string record_type".into()))?;
+    match record_type {
+        aggountant_model::RECORD_TYPE_VOUCHER_V2 => {
+            decode_voucher_body_v2(stored, owner_id).map(VoucherEntryBody::Ordinary)
+        }
+        aggountant_model::RECORD_TYPE_VOUCHER_REVERSAL => {
+            decode_voucher_reversal(stored, owner_id).map(VoucherEntryBody::Reversal)
+        }
+        other => Err(WireError::Decode(format!(
+            "unknown or non-journal record_type {other:?}"
+        ))),
+    }
+}
+
+/// Verify any journal entry body's stored bytes against its owner ID, prev hash
+/// and expected chain hash.
+pub fn verify_voucher_entry(
+    stored: &[u8],
+    owner_id: &VoucherId,
+    prev_hash: &Hash,
+    expected_hash: &Hash,
+) -> Result<VoucherEntryBody, WireError> {
+    let body = decode_voucher_entry(stored, owner_id)?;
+    let recomputed = chain_hash(prev_hash, stored);
+    if &recomputed != expected_hash {
+        return Err(WireError::NonCanonical(format!(
+            "HASH_CHAIN_BROKEN at voucher {}: recomputed {} != stored {}",
+            body.id(),
+            recomputed,
+            expected_hash
+        )));
+    }
+    Ok(body)
+}
+
 /// Verify a numberless body's stored bytes against its owner ID, `prev_hash`
 /// and the expected chain hash.
 pub fn verify_voucher_body_v2(
@@ -290,4 +372,36 @@ mod tests {
         assert_eq!(utf16_cmp("amount", "currency"), std::cmp::Ordering::Less);
         assert_eq!(utf16_cmp("z", "aa"), std::cmp::Ordering::Greater);
     }
+    #[test]
+    fn reversal_codec_is_strict_and_owner_bound() {
+        use aggountant_model::{Hash, VoucherReversal, VoucherSnapshot};
+        let id = aggountant_model::VoucherId::from_entropy([4u8; 16]);
+        let target = VoucherSnapshot::new(
+            aggountant_model::VoucherId::from_entropy([5u8; 16]),
+            1,
+            Hash::from_bytes([8; 32]),
+        )
+        .unwrap();
+        let body = VoucherReversal::from_target(id.clone(), target, 3).unwrap();
+        let (canonical, hash) = seal_voucher_reversal(&Hash::zero(), &body).unwrap();
+        assert_eq!(
+            decode_voucher_reversal(&canonical, &id).unwrap(),
+            body
+        );
+        let wrong = aggountant_model::VoucherId::from_entropy([6u8; 16]);
+        assert!(matches!(
+            decode_voucher_reversal(&canonical, &wrong),
+            Err(WireError::VoucherIdMismatch(_))
+        ));
+        let mut value: serde_json::Value = serde_json::from_slice(&canonical).unwrap();
+        value["target"]["amount"] = serde_json::json!("5.00");
+        assert!(decode_voucher_reversal(&serde_json::to_vec(&value).unwrap(), &id).is_err());
+        let mut value: serde_json::Value = serde_json::from_slice(&canonical).unwrap();
+        value["number"] = serde_json::json!(1);
+        assert!(decode_voucher_reversal(&serde_json::to_vec(&value).unwrap(), &id).is_err());
+        let spaced = String::from_utf8(canonical).unwrap().replace(',', ", ");
+        assert!(decode_voucher_reversal(spaced.as_bytes(), &id).is_err());
+        assert!(verify_voucher_entry(&spaced.into_bytes(), &id, &Hash::zero(), &hash).is_err());
+    }
+
 }

@@ -624,6 +624,15 @@ pub fn sum_vat_account_figures_with_role_table(
     vouchers: &[VoucherBody],
     role_table: &VatAccountRoleTable,
 ) -> Result<DerivedVatFigures, DomainError> {
+    let views: Vec<&dyn VatVoucher> = vouchers.iter().map(|v| v as &dyn VatVoucher).collect();
+    sum_vat_account_figures_views(period, &views, role_table)
+}
+
+fn sum_vat_account_figures_views(
+    period: &PeriodId,
+    vouchers: &[&dyn VatVoucher],
+    role_table: &VatAccountRoleTable,
+) -> Result<DerivedVatFigures, DomainError> {
     let eur = Currency::new("EUR").expect("EUR is a valid currency code");
     let mut sales = Decimal::ZERO;
     let mut purchase = Decimal::ZERO;
@@ -636,7 +645,7 @@ pub fn sum_vat_account_figures_with_role_table(
         let roles = role_table
             .resolve(voucher.chart_version())
             .map_err(|error| {
-                DomainError::VatStructure(format!("voucher {}: {error}", voucher.number()))
+                DomainError::VatStructure(format!("voucher {}: {error}", voucher.voucher_label()))
             })?;
         // Tagged vouchers remain wholly owned by the legacy base×rate projection.
         if voucher.postings().iter().any(|p| p.vat_code.is_some()) {
@@ -691,7 +700,7 @@ pub fn sum_vat_account_figures_with_role_table(
                 if expansion.source_amount().currency() != &eur {
                     return Err(DomainError::VatCurrency(format!(
                         "VAT expansion source amount on voucher {} is {}, but filing is EUR-only",
-                        voucher.number(),
+                        voucher.voucher_label(),
                         expansion.source_amount().currency()
                     )));
                 }
@@ -712,20 +721,20 @@ pub fn sum_vat_account_figures_with_role_table(
                 if actual_role != Some(marker.role) {
                     return Err(DomainError::VatStructure(format!(
                         "voucher {} marks posting {} on account {} as generated {:?}, but chart_version {:?} does not assign that VAT role",
-                        voucher.number(), marker.posting_index, posting.account, marker.role, voucher.chart_version()
+                        voucher.voucher_label(), marker.posting_index, posting.account, marker.role, voucher.chart_version()
                     )));
                 }
                 if posting.amount.currency() != &eur {
                     return Err(DomainError::VatCurrency(format!(
                         "generated VAT leg on voucher {} is {}, but the filing projection is EUR-only",
-                        voucher.number(),
+                        voucher.voucher_label(),
                         posting.amount.currency()
                     )));
                 }
                 if posting.amount.amount() != round_eur(posting.amount.amount()) {
                     return Err(DomainError::VatCurrency(format!(
                         "generated VAT leg on voucher {} is {}, not an exact EUR-cent amount",
-                        voucher.number(),
+                        voucher.voucher_label(),
                         posting.amount.amount_str()
                     )));
                 }
@@ -778,13 +787,35 @@ pub fn derive_filing_figures_with_role_table(
     vouchers: &[VoucherBody],
     role_table: &VatAccountRoleTable,
 ) -> Result<DerivedVatFigures, DomainError> {
+    let views: Vec<&dyn VatVoucher> = vouchers.iter().map(|v| v as &dyn VatVoucher).collect();
+    derive_filing_figures_views(period, &views, role_table)
+}
+
+/// Combined filing projection for one validated field set, used by the signed
+/// effect projection where entry bodies are the numberless journal shape.
+pub fn derive_filing_figures_fields_with_role_table(
+    period: &PeriodId,
+    fields: &VoucherFields,
+    label: &str,
+    role_table: &VatAccountRoleTable,
+) -> Result<DerivedVatFigures, DomainError> {
+    let view = FieldsVoucher(fields, label);
+    let views: [&dyn VatVoucher; 1] = [&view];
+    derive_filing_figures_views(period, &views, role_table)
+}
+
+pub(crate) fn derive_filing_figures_views(
+    period: &PeriodId,
+    vouchers: &[&dyn VatVoucher],
+    role_table: &VatAccountRoleTable,
+) -> Result<DerivedVatFigures, DomainError> {
     for voucher in vouchers {
         if voucher.in_vat_period(period) {
-            verify_vat_expansion_with_role_table(voucher, role_table)?;
+            verify_vat_expansion_view_with_role_table(*voucher, role_table)?;
         }
     }
-    let tagged = derive_vat_figures(period, vouchers)?;
-    let accounts = sum_vat_account_figures_with_role_table(period, vouchers, role_table)?;
+    let tagged = derive_vat_figures_views(period, vouchers)?;
+    let accounts = sum_vat_account_figures_views(period, vouchers, role_table)?;
     let eur = Currency::new("EUR").expect("EUR is a valid currency code");
     let mut fields = tagged.fields.clone();
     fields
@@ -1142,8 +1173,24 @@ pub fn verify_vat_expansion_with_role_table(
     verify_vat_expansion_impl(voucher, role_table, true)
 }
 
-fn verify_vat_expansion_impl(
-    voucher: &VoucherBody,
+pub fn verify_vat_expansion_fields_with_role_table(
+    fields: &VoucherFields,
+    label: &str,
+    role_table: &VatAccountRoleTable,
+) -> Result<VatRecompute, DomainError> {
+    let view = FieldsVoucher(fields, label);
+    verify_vat_expansion_impl(&view, role_table, true)
+}
+
+fn verify_vat_expansion_view_with_role_table(
+    voucher: &dyn VatVoucher,
+    role_table: &VatAccountRoleTable,
+) -> Result<VatRecompute, DomainError> {
+    verify_vat_expansion_impl(voucher, role_table, true)
+}
+
+fn verify_vat_expansion_impl<V: VatVoucher + ?Sized>(
+    voucher: &V,
     role_table: &VatAccountRoleTable,
     use_sealed_resolution: bool,
 ) -> Result<VatRecompute, DomainError> {
@@ -1158,7 +1205,7 @@ fn verify_vat_expansion_impl(
     let roles = role_table
         .resolve(voucher.chart_version())
         .map_err(|error| {
-            DomainError::VatStructure(format!("voucher {}: {error}", voucher.number()))
+            DomainError::VatStructure(format!("voucher {}: {error}", voucher.voucher_label()))
         })?;
     for expansion in expansions {
         for marker in expansion.generated_vat_legs() {
@@ -1166,7 +1213,7 @@ fn verify_vat_expansion_impl(
             if roles.generated_role_of(posting.account.as_str()) != Some(marker.role) {
                 return Err(DomainError::VatStructure(format!(
                     "voucher {} generated VAT marker {} disagrees with chart_version {:?}",
-                    voucher.number(),
+                    voucher.voucher_label(),
                     marker.posting_index,
                     voucher.chart_version()
                 )));
@@ -1181,7 +1228,7 @@ fn verify_vat_expansion_impl(
                 value.parse::<Decimal>().map_err(|_| {
                     DomainError::VatStructure(format!(
                         "voucher {} has an invalid sealed resolved VAT percentage",
-                        voucher.number()
+                        voucher.voucher_label()
                     ))
                 })
             })
@@ -1195,7 +1242,7 @@ fn verify_vat_expansion_impl(
     let not_reproduced = || {
         DomainError::VatStructure(format!(
             "voucher {} does not exactly reproduce from its sealed VAT treatment and resolved policy provenance",
-            voucher.number()
+            voucher.voucher_label()
         ))
     };
 

@@ -31,6 +31,8 @@ pub enum ModelError {
     InvalidVoucherBody(String),
     #[error("INVALID_VOUCHER_ID: {0}")]
     InvalidVoucherId(String),
+    #[error("INVALID_DOCUMENT_ID: {0}")]
+    InvalidDocumentId(String),
     #[error("INVALID_VOUCHER_ID_PREFIX: {0}")]
     InvalidVoucherIdPrefix(String),
     #[error("VOUCHER_ID_NOT_FOUND: {0}")]
@@ -78,6 +80,7 @@ impl ModelError {
             ModelError::EmptyDescription(_) => "EMPTY_DESCRIPTION",
             ModelError::InvalidVoucherBody(_) => "INVALID_VOUCHER_BODY",
             ModelError::InvalidVoucherId(_) => "INVALID_VOUCHER_ID",
+            ModelError::InvalidDocumentId(_) => "INVALID_DOCUMENT_ID",
             ModelError::InvalidVoucherIdPrefix(_) => "INVALID_VOUCHER_ID_PREFIX",
             ModelError::VoucherIdNotFound(_) => "VOUCHER_ID_NOT_FOUND",
             ModelError::AmbiguousVoucherIdPrefix(_) => "AMBIGUOUS_VOUCHER_ID_PREFIX",

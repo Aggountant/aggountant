@@ -28,6 +28,16 @@ pub const SCHEMA_VERSION_VOUCHER_V2: u32 = 2;
 pub const RECORD_TYPE_VOUCHER: &str = "voucher";
 /// Record-type tag of the identity-bearing numberless voucher body.
 pub const RECORD_TYPE_VOUCHER_V2: &str = "voucher-v2";
+/// Schema version of the tagged reversal body.
+pub const SCHEMA_VERSION_VOUCHER_REVERSAL: u32 = 3;
+/// Record-type tag of the tagged reversal body.
+pub const RECORD_TYPE_VOUCHER_REVERSAL: &str = "voucher-reversal";
+/// ASCII domain separation prefix hashed with the OS entropy of a new document ID.
+pub const DOCUMENT_ID_DOMAIN: &[u8] = b"document-id/v1:";
+/// Random bytes hashed into one generated document ID.
+pub const DOCUMENT_ID_ENTROPY_BYTES: usize = 16;
+/// Fresh draws attempted when a document ID collides before the generator fails closed.
+pub const DOCUMENT_ID_GENERATION_ATTEMPTS: usize = 8;
 /// ASCII domain separation prefix hashed with the OS entropy of a new voucher ID.
 pub const VOUCHER_ID_DOMAIN: &[u8] = b"voucher-id/v1:";
 /// Random bytes hashed into one generated voucher ID.
@@ -444,6 +454,145 @@ impl<'de> Deserialize<'de> for VoucherSnapshot {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         let w = VoucherSnapshotWire::deserialize(d)?;
         VoucherSnapshot::new(w.id, w.version, w.content_hash).map_err(D::Error::custom)
+    }
+}
+
+// ----------------------------------------------------------------------------
+// SlotId and DocumentId
+// ----------------------------------------------------------------------------
+
+/// A logical voucher slot, named by its first ordinary entry ID and never
+/// reassigned. It is a distinct type from [`VoucherId`] so slot lookup and
+/// historical entry lookup cannot be confused even where their text coincides.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct SlotId(VoucherId);
+
+impl SlotId {
+    pub fn parse(text: &str) -> Result<Self, ModelError> {
+        Ok(SlotId(VoucherId::parse(text)?))
+    }
+
+    pub fn from_voucher_id(id: VoucherId) -> Self {
+        SlotId(id)
+    }
+
+    pub fn as_voucher_id(&self) -> &VoucherId {
+        &self.0
+    }
+
+    pub fn as_str(&self) -> &str {
+        self.0.as_str()
+    }
+}
+
+impl fmt::Display for SlotId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl FromStr for SlotId {
+    type Err = ModelError;
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        SlotId::parse(s)
+    }
+}
+
+impl Serialize for SlotId {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        self.0.serialize(s)
+    }
+}
+
+impl<'de> Deserialize<'de> for SlotId {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        Ok(SlotId(VoucherId::deserialize(d)?))
+    }
+}
+
+/// A permanent document identity in the disjoint `d-<32 lowercase hex>` namespace,
+/// generated from OS entropy and collision checked on first persistence.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct DocumentId(String);
+
+impl DocumentId {
+    pub fn parse(text: &str) -> Result<Self, ModelError> {
+        let Some(hex_digits) = text.strip_prefix("d-") else {
+            return Err(ModelError::InvalidDocumentId(format!(
+                "expected d-<32 lowercase hex digits>, got {text:?}"
+            )));
+        };
+        if hex_digits.len() == 32
+            && hex_digits
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        {
+            Ok(DocumentId(text.to_owned()))
+        } else {
+            Err(ModelError::InvalidDocumentId(format!(
+                "document ID must be d- followed by 32 lowercase hex digits, got {text:?}"
+            )))
+        }
+    }
+
+    pub fn from_entropy(entropy: [u8; DOCUMENT_ID_ENTROPY_BYTES]) -> Self {
+        let mut hasher = Sha256::new();
+        hasher.update(DOCUMENT_ID_DOMAIN);
+        hasher.update(entropy);
+        let digest = hasher.finalize();
+        DocumentId(format!(
+            "d-{}",
+            hex::encode(&digest[..DOCUMENT_ID_ENTROPY_BYTES])
+        ))
+    }
+
+    pub fn generate() -> Result<Self, ModelError> {
+        let mut entropy = OsEntropy;
+        let mut bytes = [0u8; DOCUMENT_ID_ENTROPY_BYTES];
+        entropy.fill(&mut bytes)?;
+        Ok(Self::from_entropy(bytes))
+    }
+
+    pub fn generate_unused(taken: impl FnMut(&DocumentId) -> bool) -> Result<Self, ModelError> {
+        let mut taken = taken;
+        for _ in 0..DOCUMENT_ID_GENERATION_ATTEMPTS {
+            let id = Self::generate()?;
+            if !taken(&id) {
+                return Ok(id);
+            }
+        }
+        Err(ModelError::VoucherIdCollision(format!(
+            "no unused document ID after {DOCUMENT_ID_GENERATION_ATTEMPTS} fresh draws"
+        )))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for DocumentId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl FromStr for DocumentId {
+    type Err = ModelError;
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        DocumentId::parse(s)
+    }
+}
+
+impl Serialize for DocumentId {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(&self.0)
+    }
+}
+
+impl<'de> Deserialize<'de> for DocumentId {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        DocumentId::parse(&String::deserialize(d)?).map_err(D::Error::custom)
     }
 }
 
@@ -1332,5 +1481,151 @@ impl<'de> Deserialize<'de> for VoucherBodyV2 {
             w.corrects,
         )
         .map_err(D::Error::custom)
+    }
+}
+
+// ----------------------------------------------------------------------------
+// VoucherReversal — the tagged reversal body
+// ----------------------------------------------------------------------------
+
+/// A reversal entry is immutable and carries no caller-supplied amounts, dates,
+/// VAT expansion, number or correction link: only its own ID, the exact target
+/// snapshot it cancels and the target's content sequence. Only the writer
+/// constructs one; the strict read path rebuilds and byte-compares it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VoucherReversal {
+    wire_version: u32,
+    schema_version: u32,
+    id: VoucherId,
+    target: VoucherSnapshot,
+    target_seq: u64,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct VoucherReversalWire {
+    wire_version: u32,
+    schema_version: u32,
+    record_type: String,
+    id: VoucherId,
+    target: VoucherSnapshot,
+    target_seq: u64,
+}
+
+impl VoucherReversal {
+    pub fn new(
+        wire_version: u32,
+        schema_version: u32,
+        id: VoucherId,
+        target: VoucherSnapshot,
+        target_seq: u64,
+    ) -> Result<Self, ModelError> {
+        if wire_version != WIRE_VERSION {
+            return Err(ModelError::InvalidVoucherBody(format!(
+                "unsupported wire_version {wire_version}"
+            )));
+        }
+        if schema_version != SCHEMA_VERSION_VOUCHER_REVERSAL {
+            return Err(ModelError::InvalidVoucherBody(format!(
+                "unsupported schema_version {schema_version}"
+            )));
+        }
+        if target_seq < 1 {
+            return Err(ModelError::InvalidVoucherBody(
+                "reversal target_seq must be >= 1".into(),
+            ));
+        }
+        if target.id() == &id {
+            return Err(ModelError::InvalidVoucherBody(
+                "a reversal cannot target itself".into(),
+            ));
+        }
+        Ok(VoucherReversal {
+            wire_version,
+            schema_version,
+            id,
+            target,
+            target_seq,
+        })
+    }
+
+    pub fn from_target(
+        id: VoucherId,
+        target: VoucherSnapshot,
+        target_seq: u64,
+    ) -> Result<Self, ModelError> {
+        Self::new(
+            WIRE_VERSION,
+            SCHEMA_VERSION_VOUCHER_REVERSAL,
+            id,
+            target,
+            target_seq,
+        )
+    }
+
+    pub fn wire_version(&self) -> u32 {
+        self.wire_version
+    }
+    pub fn schema_version(&self) -> u32 {
+        self.schema_version
+    }
+    pub fn id(&self) -> &VoucherId {
+        &self.id
+    }
+    pub fn target(&self) -> &VoucherSnapshot {
+        &self.target
+    }
+    pub fn target_seq(&self) -> u64 {
+        self.target_seq
+    }
+}
+
+impl Serialize for VoucherReversal {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        VoucherReversalWire {
+            wire_version: self.wire_version,
+            schema_version: self.schema_version,
+            record_type: RECORD_TYPE_VOUCHER_REVERSAL.to_string(),
+            id: self.id.clone(),
+            target: self.target.clone(),
+            target_seq: self.target_seq,
+        }
+        .serialize(s)
+    }
+}
+
+impl<'de> Deserialize<'de> for VoucherReversal {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let w = VoucherReversalWire::deserialize(d)?;
+        if w.record_type != RECORD_TYPE_VOUCHER_REVERSAL {
+            return Err(D::Error::custom(format!(
+                "INVALID_RECORD_TYPE: expected {RECORD_TYPE_VOUCHER_REVERSAL:?}, got {:?}",
+                w.record_type
+            )));
+        }
+        VoucherReversal::new(
+            w.wire_version,
+            w.schema_version,
+            w.id,
+            w.target,
+            w.target_seq,
+        )
+        .map_err(D::Error::custom)
+    }
+}
+
+/// A stored journal entry body: an ordinary numberless body or a tagged reversal.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum VoucherEntryBody {
+    Ordinary(VoucherBodyV2),
+    Reversal(VoucherReversal),
+}
+
+impl VoucherEntryBody {
+    pub fn id(&self) -> &VoucherId {
+        match self {
+            VoucherEntryBody::Ordinary(body) => body.id(),
+            VoucherEntryBody::Reversal(body) => body.id(),
+        }
     }
 }
