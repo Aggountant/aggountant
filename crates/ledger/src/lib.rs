@@ -844,7 +844,11 @@ impl Ledger {
 
     fn validate_sealed_pins(&self, snapshot: &store::FiscalSnapshot) -> Result<(), LedgerError> {
         for stored in &snapshot.vouchers {
-            let body = aggountant_wire::decode_voucher_body(&stored.canonical)?;
+            // Corrupt non-canonical bytes are reported by `verify` and voucher
+            // reads; open still validates the selector against every readable row.
+            let Ok(body) = serde_json::from_slice::<VoucherBody>(&stored.canonical) else {
+                continue;
+            };
             let posting_year = snapshot.calendar.year_of(body.posting_date())?.year();
             let (selected, chain) = self.selection_chain_for_year(&snapshot.calendar, posting_year)?;
             if !chain.iter().any(|version| version == body.chart_version()) {
