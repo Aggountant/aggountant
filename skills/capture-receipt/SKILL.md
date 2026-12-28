@@ -283,8 +283,20 @@ käyttäjä on päättänyt, mitä `TODO.md`:n avoimille kohdille tehdään.
 Hyväksyntäportti näyttää, mitä hyväksyntä lukitsee, ja sen tiiviste sitoo juuri
 sen sisällön. Näytä se käyttäjälle ja lisää siihen, mitä ohjelma ei kokoa
 porttiin: täsmääkö pankkitili tiliotteeseen, ALV-täsmäytyksen tila,
-selittyvätkö ostovelat ja mitä jää avoimeksi. Vastaa porttiin komennolla
-`aggountant run answer` vasta hänen vastauksensa jälkeen.
+selittyvätkö ostovelat ja mitä jää avoimeksi.
+
+Esikatselu ja hyväksyntäportti näyttävät myös huomautukset kohdassa
+`content.notices`. Ne eivät ole esteitä eivätkä muuta esikatselun `ready`- tai
+`next_command`-kenttää. `CLOSE_VAT_UNCOMPUTABLE` tarkoittaa, ettei kauden
+ALV-ilmoitusta voi laskea sellaisenaan, esimerkiksi kun hyvityslaskut ylittävät
+myynnin. Kerro käyttäjälle syy ja se, että jos ALV ilmoitetaan pidemmältä
+kaudelta, kuukauden luku on vain osa sitä; sulku on silti sallittu.
+`CLOSE_WRONG_SIGN_BALANCE` nimeää saamis- tai velkatilin, jonka saldo on
+vastakkaisella puolella. Selvitä käyttäjälle syy, esimerkiksi ennakkoon
+maksettu ostolasku tai kahdesti maksettu lasku, ennen sulkua. Jos avaavat saldot
+puuttuvat, saldon puolen tarkistusta ei tehty, ja sisältö sanoo sen; kerro se.
+Kumpikaan huomautus ei estä sulkua tai hyväksyntää. Vastaa porttiin komennolla
+`aggountant run answer` vasta käyttäjän vastauksen jälkeen.
 Avoin kohta ei estä sulkua, jos käyttäjä päättää niin tietäen, että se jää pois
 tämän kauden luvuista ja ilmoituksesta. Hylkäys palauttaa kuukauden avoimeksi
 eikä poista mitään, joten se on oikea vastaus, kun kuukaudelle halutaan vielä

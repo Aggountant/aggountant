@@ -834,9 +834,10 @@ enum PeriodCmd {
 enum RunCmd {
     /// Start a Run: `run start close-period --period 2026-03`. Moves the period
     /// to Closing at once and returns the ApproveClose gate with `open_gate.content`
-    /// (vouchers, income statement, closing balances, open obligations), the
-    /// `message` and the `next_command` that answers it. The period must have
-    /// ended; closing on its last day or earlier is refused with `PERIOD_NOT_ENDED`.
+    /// (vouchers, income statement, closing balances, open obligations, and
+    /// non-blocking `notices` to check), the `message` and the `next_command` that
+    /// answers it. The period must have ended; closing on its last day or earlier
+    /// is refused with `PERIOD_NOT_ENDED`.
     Start {
         /// Workflow name (only `close-period`).
         workflow: String,
@@ -847,6 +848,8 @@ enum RunCmd {
     /// --period 2026-03` returns the content ApproveClose would show, its
     /// `content_hash`, and whether a close can start now (`ready`, `blockers`),
     /// including `period-not-ended` until the period's last day has passed.
+    /// `content.notices` holds non-blocking findings to check; a notice never
+    /// changes `ready` or `next_command`.
     Preview {
         /// Workflow name (only `close-period`).
         workflow: String,
@@ -3146,6 +3149,14 @@ balances at {}:",
 open obligation {}: {}",
             obligation["id"].as_str().unwrap_or("?"),
             obligation["description"].as_str().unwrap_or("?")
+        ));
+    }
+    for notice in content["notices"].as_array().into_iter().flatten() {
+        out.push_str(&format!(
+            "
+notice {}: {}",
+            notice["code"].as_str().unwrap_or("?"),
+            notice["message"].as_str().unwrap_or("?")
         ));
     }
     out.push_str(&format!(

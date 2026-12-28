@@ -34,6 +34,20 @@ figures. A close cannot be undone, so do it only when the month is finished.
    is finished or you have decided that something named as open will be
    recorded later.
 
+   The preview and the approval gate also show notices in `content.notices`.
+   They do not block the close and do not change the preview's `ready` or
+   `next_command`; they name something to check. If the period's VAT return
+   cannot be computed as such, for example when credit notes exceed its sales,
+   the notice `CLOSE_VAT_UNCOMPUTABLE` gives the reason and refers to
+   `vat-negative-period-filing`. If VAT is filed for a longer period than the
+   one being closed, the month's figure counts only as part of it. If a
+   receivable or payable account ends on the opposite side of its normal
+   balance, the notice `CLOSE_WRONG_SIGN_BALANCE` names the account and the
+   amount. The reason can be a timing difference: a supplier was paid before
+   its invoice, or a payment was recorded twice. Find out why and correct a
+   wrong entry with a new voucher if needed; the close is still allowed,
+   because the balance can be correct.
+
 3. **The agent starts the close.** The month moves to the state `closing`.
    Nothing more can be recorded in it, and the close waits for your approval.
 
@@ -57,7 +71,8 @@ figures. A close cannot be undone, so do it only when the month is finished.
 
    If the previous fiscal year has not been closed yet, the balances show only
    this fiscal year's transactions without the opening balances, and the
-   content says so. The close does not wait for the year-end close.
+   content says so. The sign check is not made then either, and the content
+   says that too. The close does not wait for the year-end close.
 
    You approve exactly the content you were shown. If the books change after
    that, for example because a voucher recorded in an earlier open month
@@ -88,7 +103,8 @@ attention item `VAT_PERIOD_NOT_SEALED`. Its `vat_reconciliation.status` must be
 ones that do not belong in a return.
 
 `run preview` changes nothing. Its `ready` and `blockers` say whether a close
-can start.
+can start. Notices are in `content.notices`, separate from the blockers, and do
+not change `ready` or `next_command`.
 
 The close waits at the approval `ApproveClose`. `run start` and `run show`
 return the content to approve in `open_gate.content` and the command that

@@ -2,7 +2,7 @@
 created: 2026-12-28
 updated: 2026-12-28
 type: improvement
-status: open
+status: in-progress
 priority: high
 related: ['@vat-negative-period-filing']
 preparation: ready
@@ -27,7 +27,7 @@ The preview and the gate of the month close name the finding and what to check. 
 
 - [ ] A period whose VAT return cannot be computed gives a notice in the preview and at the gate, with the reason and the reference to `vat-negative-period-filing`. The gate text no longer says that the return is made from these figures in that case.
 - [ ] Only a refusal of the VAT computation becomes a notice. A store or masterdata failure keeps its own error.
-- [ ] A company that closes by month but files VAT by quarter or year is judged by its VAT period, not by one month.
+- [ ] A VAT notice about a month's return says it cannot be computed as such, and that if VAT is filed for a longer period (a quarter or a year) these figures count only as part of it. In aggountant the closed period is the filing period; no filing-frequency setting is added.
 - [ ] A receivable or payable account with the opposite sign gives a notice that names the account and the amount. Which accounts count comes from the chart and the statement layout, not from account numbers in code.
 - [ ] If the opening balances are unavailable, the output says that the sign check was not made.
 - [ ] `ready` and `next_command` of the preview are unchanged by a notice, and a client can tell notices from blockers in `--json`.

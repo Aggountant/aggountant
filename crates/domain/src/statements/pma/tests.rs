@@ -297,6 +297,26 @@ fn every_bundled_account_has_one_compatible_row_or_a_named_refusal() {
 }
 
 #[test]
+fn receivable_and_payable_accounts_are_recognised_from_the_layout() {
+    for account in ["1250", "1700", "1710", "1730", "2500", "2700", "2740"] {
+        assert!(
+            is_receivable_or_payable_account(account),
+            "{account} is a receivable or payable account"
+        );
+    }
+    // Legitimately opposite-side accounts (VAT, accruals, overdraft), contra
+    // assets, cash and other balance-sheet accounts are not this finding.
+    for account in [
+        "1130", "1160", "1750", "1763", "1900", "1910", "2760", "2939",
+    ] {
+        assert!(
+            !is_receivable_or_payable_account(account),
+            "{account} is not a wrong-sign receivable or payable"
+        );
+    }
+}
+
+#[test]
 fn generic_impairment_does_not_reduce_operating_result_by_guess() {
     let error = compute(&[("1910", 0, 1000), ("1800", 1000, 500), ("6100", 500, 0)]).unwrap_err();
     assert!(error.to_string().contains("account 6100"));
