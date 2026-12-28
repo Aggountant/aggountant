@@ -1,0 +1,66 @@
+{
+  "schema_version": 1,
+  "source_review": "issues/weekly-wage-period-cap/review.md",
+  "head_sha": "85989b2",
+  "generated_at": "2026-12-28T00:00:00Z",
+  "findings": [
+    {
+      "id": "F1",
+      "cluster_key": "sha1:e43659021dfe0784a88c596ea19cb477f88dee40",
+      "title": "Whole-week ceiling rejects fully earned boundary weeks",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/weekly-wage-period-cap/review.md",
+          "line": 17,
+          "section": "F1 — Must fix: whole-week ceiling rejects fully earned boundary weeks",
+          "model": "gpt-6-astra"
+        }
+      ],
+      "target_file": "crates/domain/src/hourly_pay.rs",
+      "target_symbol": "week_caps",
+      "claim": "The whole-week cap computed from the endpoint difference rejects two completed weeks whose agreed hours fit at the boundaries of a short earnings period.",
+      "suggested_fix": "Use the existing schedule-independent week-slot ceiling for whole weeks too, keeping the explicit one-day whole-week refusal.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "OCCASIONAL",
+      "readability": "IMPROVES",
+      "architecture": "NONE",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "manual",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "The reviewed week_caps returned (1, 2) for 2026-12-03..2026-12-08 and refused weeks=2; fixed in fb354fe and covered by domain and CLI regressions."
+    },
+    {
+      "id": "F2",
+      "cluster_key": "sha1:885aaa9ab56b1ffd1b315414e7f62cbfa7922ce6",
+      "title": "Prose defines whole and split weeks by worked hours",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/weekly-wage-period-cap/review.md",
+          "line": 34,
+          "section": "F2 — Should fix: prose defines whole and split weeks by worked hours",
+          "model": "gpt-6-astra"
+        }
+      ],
+      "target_file": "docs/user/en/tasks/compute-hourly-pay.md",
+      "target_symbol": "When the wage is agreed per week",
+      "claim": "The guide, help and skill defined whole weeks and split-month allocation by hours worked rather than payable hours including paid absence, contradicting the partial-week hours field.",
+      "suggested_fix": "Say hours payable, including paid absence, for whole and split weeks, and assign absence hours to the month containing the absence dates.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "REGULAR",
+      "readability": "IMPROVES",
+      "architecture": "NONE",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "manual",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "Read all four artifacts and the hours < agreed_hours validation; wording was corrected in fb354fe and the full CI bilingual guide check passed."
+    }
+  ]
+}
