@@ -625,6 +625,8 @@ impl Ledger {
             calendar: fiscal.fiscal_calendar()?,
             fiscal,
         })
+    }
+
     /// Verify that the PII store's tables can be read without loading any rows.
     pub fn check_pii_snapshot(conn: &rusqlite::Connection) -> Result<(), LedgerError> {
         SqlitePiiStore::check_snapshot(conn)
