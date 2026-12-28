@@ -3,9 +3,11 @@ created: 2026-12-28
 updated: 2026-12-28
 type: bug
 reporter: akonan
-status: in-progress
+status: fixed
 priority: high
 related: ['@year-end-blocking-checks']
+closed: 2026-12-28
+closed_by: agent
 ---
 
 # Year close refuses correctly kept books whose depreciation the register does not compute
@@ -34,11 +36,11 @@ Matching the register to the books account by account, new asset classes, and pr
 
 ## Acceptance criteria
 
-- [ ] One integration test per case, each including the dry run agreeing with the real run.
-- [ ] A two-year test: an asset kept by hand closes year N and opens year N+1 at the stored book value.
-- [ ] A test of the shape 'equipment in the books, empty register' with its refusal.
-- [ ] New refusals have their own error codes, explained by `aggountant explain` in Finnish and English.
-- [ ] The user guide and the input help describe the path that works.
+- [x] One integration test per case, each including the dry run agreeing with the real run.
+- [x] A two-year test: an asset kept by hand closes year N and opens year N+1 at the stored book value.
+- [x] A test of the shape 'equipment in the books, empty register' with its refusal.
+- [x] New refusals have their own error codes, explained by `aggountant explain` in Finnish and English.
+- [x] The user guide and the input help describe the path that works.
 
 ## Agent Runs
 
@@ -57,3 +59,9 @@ Verified on the built binary with Esimerkki Oy homes and made-up amounts (machin
 Gates: `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `scripts/check-user-guide.sh` and `cargo test --workspace` pass.
 
 Open for whoever judges it: a carried asset without a class closes a later year with no depreciation and no warning when nothing is booked for it; an asset without a class still has to name an expense and an accumulated-depreciation account; a build older than this change cannot read a register that holds an asset without a class. No review report or assessment is beside the issue yet.
+
+## Resolution
+
+### 2026-12-28T14:36:55Z · @agent
+
+Reviewed on the built binary in fresh synthetic homes, corrected as recorded in review.md, result.md and assessment.md; implemented and gated in c31cfa8, cf6fe06 and 1b030c9.
