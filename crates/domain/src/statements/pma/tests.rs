@@ -451,7 +451,7 @@ fn a_leaf_row_that_carries_its_own_postings_is_not_a_subtotal_and_rows_sum() {
 const A_VERSION: &str =
     "fi-general-2026@dd5d3f339cebfbc670f55cbd0942c775904c58523d9b07ad8eb48b589c79b63b";
 const B_VERSION: &str =
-    "fi-general-2026@673801e2c4012574b776aa9bf5c67f621c93e63b4f2958b0a83b5069c7ed607c";
+    "fi-general-2026@212addbd06cac86fc0f7600cd8d43de8317fa14aaf806e8a0544c6520e7e302e";
 
 fn a_accounts() -> Vec<Account> {
     #[derive(Deserialize)]
@@ -619,6 +619,7 @@ fn proposed_additions_map_to_the_checked_rows_and_maturity_terms() {
         ("1722", "BS-A-BII2", false),
         ("1723", "BS-A-BII2", true),
         ("1751", "BS-A-BII7", false),
+        ("2030", "BS-LAIV2", false),
         ("2510", "BS-LD-subordinated", true),
         ("2520", "BS-LD9", true),
         ("2521", "BS-LD8", true),

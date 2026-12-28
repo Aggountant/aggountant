@@ -64,7 +64,7 @@ List installed/available versions, selection, boundaries and eligibility. For ei
 
 ## B's additions over A
 
-Edition B adds 35 accounts over edition A. Numbers are local choices that follow
+Edition B adds 36 accounts over edition A. Numbers are local choices that follow
 the chart's grouping; row suffixes correspond to the annex items, not statutory
 account numbers. `L` adds the id to `long_term` (over one year at closing); other
 receivables and debts below are short unless fixed investments. No new contra or
@@ -81,6 +81,7 @@ opposite mapping: reclassify wrong-side balances explicitly.
 | 1722 | Lyhytaikaiset saamiset saman konsernin yrityksiltä | asset | BS-A-BII2 | | Current receivables from group companies. |
 | 1723 | Pitkäaikaiset saamiset saman konsernin yrityksiltä (vaihtuvat vastaavat) | asset | BS-A-BII2 | L | Long-term portion of receivables from group companies. |
 | 1751 | Tuloverosaaminen (jaksotus) | asset | BS-A-BII7 | | Closing tax accrual receivable (KPL 1336/1997 ch. 4 §6), not VAT or the current tax account 8900. |
+| 2030 | Vararahasto | equity | BS-LAIV2 | | Older limited companies still carry a reserve fund. |
 | 2510 | Pitkäaikaiset pääomalainat | liability | BS-LD-subordinated | L | Long-term subordinated debt (OYL 624/2006 ch. 12 §2; KPL ch. 5 §5c). |
 | 2520 | Pitkäaikaiset velat omistusyhteysyrityksille | liability | BS-LD9 | L | Long-term debts to participating-interest companies. |
 | 2521 | Pitkäaikaiset velat saman konsernin yrityksille | liability | BS-LD8 | L | Long-term debts to group companies. |
@@ -135,7 +136,7 @@ chart's case").
 | BS-A-BI4 | Another chart's case: other inventories; a company needing one adds its own account. |
 | BS-A-BII6 | Another chart's case: unpaid shares or participations. |
 | BS-A-BIII1 | Another chart's case: a group holding held as a current security; the fixed holding uses 1200. |
-| BS-LAIV2, BS-LAIV3, BS-LAIV4 | Another chart's case: reserve fund, charter or rules reserves, and fair-value reserve; a company needing one adds its own account. |
+| BS-LAIV3, BS-LAIV4 | Another chart's case: charter or rules reserves, and fair-value reserve; a company needing one adds its own account. |
 | BS-LC2 | Another chart's case: tax provisions. |
 | BS-LD1, BS-LD2, BS-LD4, BS-LD7 | Another chart's case: bonds, convertible bonds, loans from pension insurers and financing bills; a company needing one adds its own account. |
 

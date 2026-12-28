@@ -161,28 +161,29 @@ findings, both dispositioned:
 ## 6. Second edition — `fi-general-2026-02.json`
 
 The second edition of the same authored family (`fi-general-2026`, `chart_date`
-`2026-12-28`, 133 accounts) adds the accounts proposed in
+`2026-12-28`, 134 accounts) adds the accounts proposed in
 `issues/bundled-chart-edition-activation/plan.md`: the earlier 19 for
 associated-company holdings, long-term receivables and liabilities, accrual
 tax accounts, dividend payable, non-deductible fines and tax penalties,
 associate income, late-tax interest, investment and financial-security
-impairments and prior-year taxes, and 16 more for stock changes, production for
+impairments and prior-year taxes, 16 more for stock changes, production for
 own use, operating and current-asset impairments, other non-current investment
 income and income, receivables, debts and group contribution between group
-companies. Its decimal-free account records (`id`, `name`, `kind`) are
+companies, and one for the reserve fund (`Vararahasto`) under equity. Its decimal-free account records (`id`, `name`, `kind`) are
 author-written Finnish general-chart terms; no third-party compilation was
 copied. The row destinations and maturity terms were checked against the same
 Raportointikoodisto/PMA basis and Government Decree 1753/2015 (Finlex) Annexes
 I and V: stock changes and production for own use under IS-2, IS-3 and IS-5ab,
 operating and current-asset impairments under IS-7b and IS-7c, financial income
 and expenses (including the group portions) under IS-10 and the group
-contribution under IS-12c, receivables, debts and investments under B II, D and
-A III, operating fines and tax surcharges under IS-8, investment and
+contribution under IS-12c, the reserve fund under BS-LAIV2, receivables, debts
+and investments under B II, D and A III, operating fines and tax surcharges
+under IS-8, investment and
 financial-security impairments under IS-10, and taxes under IS-13. The
 `of which` group portions add to their parent rows in the projection rather
 than being omitted from them. Capital loans use the existing separate detail
 under D for debt only; the Annex has no numbered capital-loan line. The full
 content hash
-`fi-general-2026@673801e2c4012574b776aa9bf5c67f621c93e63b4f2958b0a83b5069c7ed607c`
+`fi-general-2026@212addbd06cac86fc0f7600cd8d43de8317fa14aaf806e8a0544c6520e7e302e`
 is computed by the production function; its frozen role sidecar is in
-`crates/ledger/data/chart-roles/673801e2c4012574b776aa9bf5c67f621c93e63b4f2958b0a83b5069c7ed607c.json`.
+`crates/ledger/data/chart-roles/212addbd06cac86fc0f7600cd8d43de8317fa14aaf806e8a0544c6520e7e302e.json`.

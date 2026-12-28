@@ -46,6 +46,7 @@
     { "id": "2000", "name": "Osake- tai osuuspääoma", "kind": "equity" },
     { "id": "2010", "name": "Ylikurssirahasto", "kind": "equity" },
     { "id": "2020", "name": "Arvonkorotusrahasto", "kind": "equity" },
+    { "id": "2030", "name": "Vararahasto", "kind": "equity" },
     { "id": "2050", "name": "Sijoitetun vapaan oman pääoman rahasto", "kind": "equity" },
     { "id": "2070", "name": "Muut rahastot", "kind": "equity" },
     { "id": "2250", "name": "Edellisten tilikausien voitto tai tappio", "kind": "equity" },

@@ -734,7 +734,7 @@ fn a_synthetic_year_using_every_new_chart_edition_account_closes_on_the_built_bi
     .unwrap();
     assert_eq!(
         archived["statements"]["provenance"]["chart_version"],
-        "fi-general-2026@673801e2c4012574b776aa9bf5c67f621c93e63b4f2958b0a83b5069c7ed607c"
+        "fi-general-2026@212addbd06cac86fc0f7600cd8d43de8317fa14aaf806e8a0544c6520e7e302e"
     );
     assert_eq!(archived["statements"]["result"], "595.00");
     assert_eq!(archived["statements"]["balanced"], true);

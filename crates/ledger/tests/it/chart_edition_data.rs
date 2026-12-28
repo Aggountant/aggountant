@@ -19,11 +19,11 @@ use sha2::{Digest, Sha256};
 const A_VERSION: &str =
     "fi-general-2026@dd5d3f339cebfbc670f55cbd0942c775904c58523d9b07ad8eb48b589c79b63b";
 const B_VERSION: &str =
-    "fi-general-2026@673801e2c4012574b776aa9bf5c67f621c93e63b4f2958b0a83b5069c7ed607c";
+    "fi-general-2026@212addbd06cac86fc0f7600cd8d43de8317fa14aaf806e8a0544c6520e7e302e";
 const A_DIGEST: &str = "dd5d3f339cebfbc670f55cbd0942c775904c58523d9b07ad8eb48b589c79b63b";
-const B_DIGEST: &str = "673801e2c4012574b776aa9bf5c67f621c93e63b4f2958b0a83b5069c7ed607c";
+const B_DIGEST: &str = "212addbd06cac86fc0f7600cd8d43de8317fa14aaf806e8a0544c6520e7e302e";
 const B_SIDECAR: &str = include_str!(
-    "../../data/chart-roles/673801e2c4012574b776aa9bf5c67f621c93e63b4f2958b0a83b5069c7ed607c.json"
+    "../../data/chart-roles/212addbd06cac86fc0f7600cd8d43de8317fa14aaf806e8a0544c6520e7e302e.json"
 );
 const STATEMENT_ROLES: &str = include_str!("../../data/statement-account-roles.json");
 
@@ -325,7 +325,7 @@ fn fresh_init_stages_b_and_home_upgrade_is_a_noop() {
     let home = tempfile::tempdir().unwrap();
     let ledger = Ledger::init(home.path()).unwrap();
     assert_eq!(ledger.chart_version().unwrap(), B_VERSION);
-    assert_eq!(ledger.chart_list(None).unwrap().len(), 133);
+    assert_eq!(ledger.chart_list(None).unwrap().len(), 134);
     let reference = reference(home.path());
 
     // A fresh home boots on B through the strict v2 selector with base B and
@@ -536,7 +536,7 @@ fn b_statement_roles_use_the_canonical_sidecar_projection_hash() {
     }
     let ledger = Ledger::open(home.path()).unwrap();
     assert_eq!(ledger.chart_version().unwrap(), B_VERSION);
-    assert_eq!(ledger.chart_list(None).unwrap().len(), 133);
+    assert_eq!(ledger.chart_list(None).unwrap().len(), 134);
 
     // Seal a B year with a new-only income account and open the next year.
     seal(&ledger, "2026-03-14", "1910", "8020", "100.00", "b-income");

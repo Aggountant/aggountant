@@ -44,10 +44,10 @@ The agent runs `aggountant --home ~/aggountant-practice init`, and aggountant
 replies:
 
 ```
-initialized /…/aggountant-practice — chart_version fi-general-2026@…, 133 accounts
+initialized /…/aggountant-practice — chart_version fi-general-2026@…, 134 accounts
 ```
 
-The practice home now has the default chart of accounts with 133 accounts and
+The practice home now has the default chart of accounts with 134 accounts and
 an empty voucher store. The account names are in Finnish, as in every Finnish
 chart of accounts.
 

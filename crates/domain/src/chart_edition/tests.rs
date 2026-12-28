@@ -1,7 +1,8 @@
 use super::*;
 use crate::statements::{
-    compute_statements, kpa_policy, kpa_policy_for_chart, kpa_policy_version_for_chart,
-    validate_kpa_policy, RowNature, StatementProvenance, StatementRow, Statements,
+    compute_statements, entered_statement_comparison, kpa_policy, kpa_policy_for_chart,
+    kpa_policy_version_for_chart, validate_kpa_policy, RowNature, StatementComparison,
+    StatementProvenance, StatementRow, Statements,
 };
 use aggountant_model::{
     AccountId, Currency, Date, FiscalYear, Money, Posting, Side, VoucherBody, VoucherDraft,
@@ -12,7 +13,7 @@ use serde::Deserialize;
 const A_VERSION: &str =
     "fi-general-2026@dd5d3f339cebfbc670f55cbd0942c775904c58523d9b07ad8eb48b589c79b63b";
 const B_VERSION: &str =
-    "fi-general-2026@673801e2c4012574b776aa9bf5c67f621c93e63b4f2958b0a83b5069c7ed607c";
+    "fi-general-2026@212addbd06cac86fc0f7600cd8d43de8317fa14aaf806e8a0544c6520e7e302e";
 
 const A_JSON: &str = include_str!("../../../ledger/data/fi-general-2026.json");
 const B_JSON: &str = include_str!("../../../ledger/data/fi-general-2026-02.json");
@@ -99,7 +100,7 @@ fn baseline() -> (
 #[test]
 fn bundled_registry_proves_a_to_b_and_pins_the_versions() {
     assert_eq!(accounts(A_JSON).len(), 98);
-    assert_eq!(accounts(B_JSON).len(), 133);
+    assert_eq!(accounts(B_JSON).len(), 134);
     let (a, av, aset, b, bv, bset) = baseline();
     proof(&a, &av, &aset, &retained(), &b, &bv, &bset, &retained())
         .expect("registered pair proves");
@@ -371,6 +372,16 @@ fn kpa_b_policy_is_scoped_to_b_and_keeps_legacy_for_third_party_charts() {
             "{account} missing from {row_id}"
         );
     }
+    assert_eq!(
+        crate::statements::row_for_account(
+            b_policy,
+            crate::statements::StatementKind::Balance,
+            "2030"
+        )
+        .unwrap()
+        .row_id,
+        "BS-OMA-PAAOMA"
+    );
     // The legacy policy is unchanged.
     assert!(!kpa_policy()
         .rows
@@ -619,6 +630,47 @@ fn b_pma_rendering_covers_new_accounts_maturity_and_both_impairment_signs() {
         reversed_rows.contains(&("IS-10f", "-3.00")),
         "{reversed_rows:?}"
     );
+}
+
+#[test]
+fn b_reserve_fund_row_shows_when_used_stays_hidden_at_zero_and_entered_comparison_uses_it() {
+    let shown = b_statements(&[("1910", 1500, 0), ("2000", 0, 1250), ("2030", 0, 250)]);
+    let balance = figures(&shown.balance);
+    assert!(balance.contains(&("BS-LAIV2", "250.00")), "{balance:?}");
+    assert!(balance.contains(&("BS-LAIV", "250.00")), "{balance:?}");
+    assert!(shown.balanced);
+
+    let zero = b_statements(&[("1910", 1000, 0), ("2000", 0, 1000)]);
+    let zero_rows = figures(&zero.balance);
+    assert!(
+        !zero.balance.iter().any(|row| row.row_id == "BS-LAIV2"),
+        "{zero_rows:?}"
+    );
+    assert!(
+        !zero.balance.iter().any(|row| row.row_id == "BS-LAIV"),
+        "{zero_rows:?}"
+    );
+
+    let comparison = entered_statement_comparison(
+        2025,
+        None,
+        &[
+            ("BS-A-BIV".into(), Decimal::from(1500)),
+            ("BS-LAI".into(), Decimal::from(1250)),
+            ("BS-LAIV2".into(), Decimal::from(250)),
+        ],
+    )
+    .unwrap();
+    let StatementComparison::Entered(entered) = comparison else {
+        panic!("expected entered comparison");
+    };
+    let entered_balance = figures(&entered.balance);
+    assert!(
+        entered_balance.contains(&("BS-LAIV2", "250.00")),
+        "{entered_balance:?}"
+    );
+    assert_eq!(entered.assets_total, "1500.00");
+    assert_eq!(entered.equity_liabilities_total, "1500.00");
 }
 
 #[test]
