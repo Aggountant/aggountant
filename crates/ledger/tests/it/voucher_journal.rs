@@ -688,14 +688,12 @@ fn randomized_long_sequence_matches_a_source_document_model() {
             .map(|(i, _)| i)
             .collect();
         let mut op = if sealed { 4 } else { next(&mut seed) % 5 };
-        if op == 1 || op == 2 {
-            if live_indices.is_empty() {
-                op = if void_indices.is_empty() || next(&mut seed) % 2 == 0 {
-                    0
-                } else {
-                    3
-                };
-            }
+        if (op == 1 || op == 2) && live_indices.is_empty() {
+            op = if void_indices.is_empty() || next(&mut seed) % 2 == 0 {
+                0
+            } else {
+                3
+            };
         }
         if op == 3 && (void_indices.is_empty() || sealed) {
             op = if model.len() < 18 { 0 } else { 4 };

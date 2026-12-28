@@ -1221,7 +1221,7 @@ mod tests {
                 Some(1),
                 "point {point}"
             );
-            assert_eq!(ledger.verify_journal().unwrap().ok, true, "point {point}");
+            assert!(ledger.verify_journal().unwrap().ok, "point {point}");
         }
     }
 
