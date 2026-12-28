@@ -1,0 +1,153 @@
+{
+  "schema_version": 1,
+  "source_review": "issues/voucher-number-at-close/review-opus.md",
+  "head_sha": "2a85d2d",
+  "generated_at": "2026-12-28T12:23:52Z",
+  "findings": [
+    {
+      "id": "F1",
+      "cluster_key": "sha1:d9eb24e9a7d5ffbb74725c6ceebbcee50029bc86",
+      "title": "Any unrelated journal write invalidated an open close approval",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/voucher-number-at-close/review-opus.md",
+          "line": null,
+          "section": "1 \u2014 Any unrelated journal write invalidated an open close approval",
+          "model": "claude-opus-5-6"
+        }
+      ],
+      "target_file": "crates/process/src/close_period.rs",
+      "target_symbol": "content_hash",
+      "claim": "Close content hash included informational global snapshot_head, so an unrelated February posting invalidated an open January close approval.",
+      "suggested_fix": "Exclude snapshot_head from the bound content hash while keeping H, membership, approval image and figures bound.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "REGULAR",
+      "readability": "IMPROVES",
+      "architecture": "MINOR",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "clean",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "Confirmed in content hash path; process test journal_close_gate_ignores_unrelated_posting_and_hides_bridge_numbers passes."
+    },
+    {
+      "id": "F2",
+      "cluster_key": "sha1:40993cdd0458b2ddc346b6b859a80a551ae4ee45",
+      "title": "The stale-approval recovery changed behaviour on gate-off homes",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/voucher-number-at-close/review-opus.md",
+          "line": null,
+          "section": "2 \u2014 The stale-approval recovery changed behaviour on gate-off homes",
+          "model": "claude-opus-5-6"
+        }
+      ],
+      "target_file": "crates/process/src/lib.rs",
+      "target_symbol": "answer_seam",
+      "claim": "Allowing reject on an approved-but-unsealed close applied to legacy homes too, changing gate-off answer behavior.",
+      "suggested_fix": "Require ledger.journal_enabled() for the recovery reject and add a legacy regression test.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "OCCASIONAL",
+      "readability": "IMPROVES",
+      "architecture": "MINOR",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "clean",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "Confirmed in answer_seam; legacy_approved_crash_still_refuses_reject_and_resume_seals and journal stale tests pass."
+    },
+    {
+      "id": "F3",
+      "cluster_key": "sha1:1423ea7857154c7882ca569efa7bda50c445cf54",
+      "title": "Per-voucher previews could name a period that cannot be closed",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/voucher-number-at-close/review-opus.md",
+          "line": null,
+          "section": "3 \u2014 Per-voucher previews could name a period that cannot be closed",
+          "model": "claude-opus-5-6"
+        }
+      ],
+      "target_file": "crates/ledger/src/store/voucher_numbering.rs",
+      "target_symbol": "membership_period_for_date",
+      "claim": "Preview period resolution looked only at the containing month/quarter, so it missed year-wide active quarter/month coverage.",
+      "suggested_fix": "Resolve the calendar year active coverage before falling back to local period remnants.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "REGULAR",
+      "readability": "IMPROVES",
+      "architecture": "MINOR",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "clean",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "Confirmed by Q1 sealed/April preview and reopened Q1/month cases; previews_follow_year_wide_active_coverage passes."
+    },
+    {
+      "id": "F4",
+      "cluster_key": "sha1:dd2e3ea689ccacdaabc76c38232d2c604873b15f",
+      "title": "seal_period assigned permanent numbers without an approval",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/voucher-number-at-close/review-opus.md",
+          "line": null,
+          "section": "4 \u2014 `Ledger::seal_period` assigned permanent numbers without an approval",
+          "model": "claude-opus-5-6"
+        }
+      ],
+      "target_file": "crates/ledger/src/lib.rs",
+      "target_symbol": "seal_period",
+      "claim": "Journal seal_period auto-built a fresh approval and random request ID, bypassing preview-bound approval and request-ID replay.",
+      "suggested_fix": "Refuse journal Closing to Sealed without an explicit approved image and delete ApprovalMode::Fresh.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "OCCASIONAL",
+      "readability": "IMPROVES",
+      "architecture": "MINOR",
+      "confidence": "MED",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "clean",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "Confirmed in apply_period_transition_request; journal_seal_period_without_explicit_approval_refuses passes."
+    },
+    {
+      "id": "F5",
+      "cluster_key": "sha1:1678c5b20a72f6a3f514257044147ad2eb03b061",
+      "title": "The journal close gate displayed creation ranks as voucher numbers",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/voucher-number-at-close/review-opus.md",
+          "line": null,
+          "section": "5 \u2014 The journal close gate displayed creation ranks as voucher numbers",
+          "model": "claude-opus-5-6"
+        }
+      ],
+      "target_file": "crates/process/src/close_period.rs",
+      "target_symbol": "close_period_content_in",
+      "claim": "Journal close content surfaced compatibility creation ranks in PeriodVouchers first_number/last_number beside the real preview.",
+      "suggested_fix": "Set first_number and last_number to None when the journal is enabled.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "REGULAR",
+      "readability": "IMPROVES",
+      "architecture": "MINOR",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "clean",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "Confirmed in close_period_content_in; journal close gate test asserts both None and preview present."
+    }
+  ]
+}
