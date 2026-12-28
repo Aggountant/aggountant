@@ -8,9 +8,9 @@
 //! without walking the chain, preserving their existing refusal semantics.
 
 use std::cell::Cell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-use aggountant_model::{FiscalCalendar, Hash, Instant, PeriodId, VoucherBody};
+use aggountant_model::{Date, FiscalCalendar, Hash, Instant, PeriodId, VoucherBody};
 
 use crate::period::{
     ManualVatFilingEvidence, PeriodState, PeriodView, VatFilingReceipt, VatFilingRecord,
@@ -338,7 +338,7 @@ impl BookSnapshot {
     }
 
     /// The sealed vouchers whose statement year is `year`, in number order.
-    pub(crate) fn year_vouchers(&self, year: i32) -> Result<Vec<VoucherBody>, LedgerError> {
+    pub fn year_vouchers(&self, year: i32) -> Result<Vec<VoucherBody>, LedgerError> {
         let effective_of: BTreeMap<u64, i32> = self
             .attributions
             .iter()
@@ -358,6 +358,56 @@ impl BookSnapshot {
         Ok(vouchers)
     }
 
+    /// Canonical close coverage for fiscal year `year`, from this snapshot's
+    /// calendar and period rows.
+    pub fn year_close_periods(&self, year: i32) -> Result<Vec<PeriodId>, LedgerError> {
+        year_close_periods_from(&self.calendar, &self.periods, year)
+    }
+
+    /// The natural keys of vouchers attributed to statement year `year`, and the
+    /// `(number, natural key)` rows sealed under `prefix` with no attribution.
+    /// Each attributed voucher passes the same local record check `voucher(number)`
+    /// makes, so a corrupt attributed voucher refuses here instead of being
+    /// silently left out of the year's plan.
+    pub fn close_year_voucher_keys(
+        &self,
+        year: i32,
+        prefix: &str,
+    ) -> Result<crate::CloseYearVoucherKeys, LedgerError> {
+        let mut attributed_keys = BTreeSet::new();
+        for attribution in self
+            .attributions
+            .iter()
+            .filter(|attribution| attribution.effective_year == year)
+        {
+            let view = self.voucher(attribution.voucher_number)?;
+            attributed_keys.insert(view.provenance.natural_key);
+        }
+        let attributed: BTreeSet<u64> = self
+            .attributions
+            .iter()
+            .map(|attribution| attribution.voucher_number)
+            .collect();
+        let unattributed = self
+            .vouchers
+            .iter()
+            .filter(|voucher| {
+                voucher.stored.provenance.natural_key.starts_with(prefix)
+                    && !attributed.contains(&voucher.stored.number)
+            })
+            .map(|voucher| {
+                (
+                    voucher.stored.number,
+                    voucher.stored.provenance.natural_key.clone(),
+                )
+            })
+            .collect();
+        Ok(crate::CloseYearVoucherKeys {
+            attributed: attributed_keys,
+            unattributed,
+        })
+    }
+
     /// Every stored voucher paired with its decoded body, in number order.
     pub(crate) fn voucher_entries(&self) -> impl Iterator<Item = (&StoredVoucher, &VoucherBody)> {
         self.vouchers
@@ -375,5 +425,66 @@ impl BookSnapshot {
 
     pub(crate) fn attributions(&self) -> &[StoredAttribution] {
         &self.attributions
+    }
+}
+
+/// Canonical close coverage for fiscal year `year` over a calendar and its
+/// authoritative period rows. A calendar year keeps its existing rule: an active
+/// monthly row selects all twelve months; otherwise retained legacy years use
+/// four quarters. Reopened `Open` remnants do not select a mode, so a year can
+/// deliberately switch only after all old coverage has been reopened. A fiscal
+/// year that is not a calendar year is closed by its months only; active quarter
+/// coverage inside it is refused rather than mapped.
+pub(crate) fn year_close_periods_from(
+    calendar: &FiscalCalendar,
+    periods: &[PeriodRow],
+    year: i32,
+) -> Result<Vec<PeriodId>, LedgerError> {
+    let fiscal_year = calendar.year(year)?;
+    let mut uses_months = false;
+    for row in periods {
+        let period = PeriodId::parse(&row.period_id).map_err(|error| {
+            LedgerError::Store(format!(
+                "invalid period_id {:?} in fiscal store: {error}",
+                row.period_id
+            ))
+        })?;
+        let active = row.state != PeriodState::Open || row.vat_filed;
+        if !active {
+            continue;
+        }
+        if fiscal_year.is_calendar_year() {
+            if period.year() == year && period.is_month() {
+                uses_months = true;
+                break;
+            }
+        } else if !period.is_month() {
+            let (first, last) = period.month_bounds();
+            let overlaps = (first..=last).any(|month| {
+                Date::from_ymd(period.year(), month.into(), 1)
+                    .is_ok_and(|day| fiscal_year.contains(day))
+            });
+            if overlaps {
+                return Err(LedgerError::PeriodTransitionConflict(format!(
+                    "fiscal year {year} ({}..{}) is closed by month, but quarter {period} \
+                     inside it is {}",
+                    fiscal_year.start(),
+                    fiscal_year.end(),
+                    row.state.as_str()
+                )));
+            }
+        }
+    }
+    if !fiscal_year.is_calendar_year() {
+        return Ok(fiscal_year.month_periods()?);
+    }
+    if uses_months {
+        (1..=12)
+            .map(|month| PeriodId::new_month(year, month).map_err(LedgerError::from))
+            .collect()
+    } else {
+        (1..=4)
+            .map(|quarter| PeriodId::new(year, quarter).map_err(LedgerError::from))
+            .collect()
     }
 }

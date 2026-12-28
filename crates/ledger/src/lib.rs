@@ -1766,53 +1766,7 @@ impl Ledger {
     /// only; active quarter coverage inside it is refused rather than mapped.
     pub fn year_close_periods(&self, year: i32) -> Result<Vec<PeriodId>, LedgerError> {
         let snapshot = self.fiscal.verification_snapshot()?;
-        let fiscal_year = snapshot.calendar.year(year)?;
-        let mut uses_months = false;
-        for row in &snapshot.periods {
-            let period = PeriodId::parse(&row.period_id).map_err(|error| {
-                LedgerError::Store(format!(
-                    "invalid period_id {:?} in fiscal store: {error}",
-                    row.period_id
-                ))
-            })?;
-            let active = row.state != PeriodState::Open || row.vat_filed;
-            if !active {
-                continue;
-            }
-            if fiscal_year.is_calendar_year() {
-                if period.year() == year && period.is_month() {
-                    uses_months = true;
-                    break;
-                }
-            } else if !period.is_month() {
-                let (first, last) = period.month_bounds();
-                let overlaps = (first..=last).any(|month| {
-                    Date::from_ymd(period.year(), month.into(), 1)
-                        .is_ok_and(|day| fiscal_year.contains(day))
-                });
-                if overlaps {
-                    return Err(LedgerError::PeriodTransitionConflict(format!(
-                        "fiscal year {year} ({}..{}) is closed by month, but quarter {period} \
-                         inside it is {}",
-                        fiscal_year.start(),
-                        fiscal_year.end(),
-                        row.state.as_str()
-                    )));
-                }
-            }
-        }
-        if !fiscal_year.is_calendar_year() {
-            return Ok(fiscal_year.month_periods()?);
-        }
-        if uses_months {
-            (1..=12)
-                .map(|month| PeriodId::new_month(year, month).map_err(LedgerError::from))
-                .collect()
-        } else {
-            (1..=4)
-                .map(|quarter| PeriodId::new(year, quarter).map_err(LedgerError::from))
-                .collect()
-        }
+        snapshot::year_close_periods_from(&snapshot.calendar, &snapshot.periods, year)
     }
 
     /// `Effect::SealYear` — lock the fiscal `year` (S6). Verifies (inside the writer

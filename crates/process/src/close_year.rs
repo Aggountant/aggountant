@@ -34,7 +34,7 @@ use aggountant_domain::{
     tase_erittelyt, AccrualInput, AssetInput, AssetRegister, DepreciationLine, Liitetiedot,
     PolicySet, StatementProvenance, Statements, TaseErittelyt,
 };
-use aggountant_ledger::{FiscalYearState, Ledger, PeriodState};
+use aggountant_ledger::{BookSnapshot, FiscalYearState, Ledger, PeriodState};
 use aggountant_model::{AccountId, Date, Money, PeriodId};
 
 use crate::journal::{EventPayload, Journal};
@@ -312,12 +312,18 @@ impl ProcessEngine {
     ) -> Result<CloseYearStart, ProcessError> {
         let year = input.year;
         let ledger = Ledger::open(&self.home)?;
+        // Start from one verified read: a broken chain refuses the close before a
+        // run is created, and the plan below comes from that snapshot.
+        let book = ledger.verified_snapshot()?;
         // The year's dates come from the company's fiscal calendar; `year` is the
         // calendar year the fiscal year ends in.
-        let fiscal_year = ledger.fiscal_year(year)?;
+        let fiscal_year = book
+            .calendar()
+            .year(year)
+            .map_err(aggountant_ledger::LedgerError::from)?;
         assert_not_sealed(&ledger, year)?;
-        let subperiods = ledger.year_close_periods(year)?;
-        let blockers = self.close_year_blockers(&ledger, &fiscal_year, &subperiods)?;
+        let subperiods = book.year_close_periods(year)?;
+        let blockers = self.close_year_blockers(&ledger, &book, &fiscal_year, &subperiods)?;
         if !blockers.is_empty() {
             return Err(ProcessError::CloseYearBlocked(format!(
                 "close-year for {year} is blocked by {} item(s): [{}]",
@@ -326,7 +332,7 @@ impl ProcessEngine {
             )));
         }
         assert_input_ids(input)?;
-        let next_open = adjustment_period(&ledger, &fiscal_year, &subperiods)?;
+        let next_open = adjustment_period(&book, &fiscal_year, &subperiods)?;
         let assets = plan_assets(&ledger, &fiscal_year, input)?;
         let state = build_state(
             input,
@@ -336,7 +342,7 @@ impl ProcessEngine {
             &next_open,
             &assets,
         )?;
-        self.assert_no_unplanned_close_year_vouchers(&state)?;
+        self.assert_no_unplanned_close_year_vouchers_in(&state, &book)?;
         let AssetPlan {
             opening_register_year,
             register,
@@ -422,15 +428,19 @@ impl ProcessEngine {
     ) -> Result<CloseYearPreview, ProcessError> {
         let year = input.year;
         let ledger = Ledger::open(&self.home)?;
-        let fiscal_year = ledger.fiscal_year(year)?;
+        let book = ledger.verified_snapshot()?;
+        let fiscal_year = book
+            .calendar()
+            .year(year)
+            .map_err(aggountant_ledger::LedgerError::from)?;
         assert_not_sealed(&ledger, year)?;
         assert_input_ids(input)?;
         let assets = plan_assets(&ledger, &fiscal_year, input)?;
-        let subperiods = ledger.year_close_periods(year)?;
-        let mut blockers = self.close_year_blockers(&ledger, &fiscal_year, &subperiods)?;
+        let subperiods = book.year_close_periods(year)?;
+        let mut blockers = self.close_year_blockers(&ledger, &book, &fiscal_year, &subperiods)?;
         // The remaining checks need the period the adjustments would be posted in.
         let mut adjustment_period_id = None;
-        match adjustment_period(&ledger, &fiscal_year, &subperiods) {
+        match adjustment_period(&book, &fiscal_year, &subperiods) {
             Ok(next_open) => {
                 let state = build_state(
                     input,
@@ -440,7 +450,7 @@ impl ProcessEngine {
                     &next_open,
                     &assets,
                 )?;
-                if let Err(error) = self.assert_no_unplanned_close_year_vouchers(&state) {
+                if let Err(error) = self.assert_no_unplanned_close_year_vouchers_in(&state, &book) {
                     blockers.push(blocked_message(error)?);
                 }
                 adjustment_period_id = Some(next_open.to_string());
@@ -479,6 +489,7 @@ impl ProcessEngine {
     fn close_year_blockers(
         &self,
         ledger: &Ledger,
+        book: &BookSnapshot,
         fiscal_year: &aggountant_model::FiscalYear,
         subperiods: &[PeriodId],
     ) -> Result<Vec<String>, ProcessError> {
@@ -486,7 +497,7 @@ impl ProcessEngine {
         // years require all twelve months; untouched legacy years retain four quarters.
         let mut blockers = Vec::new();
         for p in subperiods {
-            if ledger.period_view(p)?.state != PeriodState::Sealed {
+            if book.period_view(p).state != PeriodState::Sealed {
                 blockers.push(format!("subperiod-not-sealed:{p}"));
             }
         }
@@ -496,10 +507,10 @@ impl ProcessEngine {
         // here so that it stops the start, not the statements after the adjustment
         // vouchers are already sealed.
         if let Err(aggountant_ledger::LedgerError::PeriodNotSealed(_)) =
-            ledger.fiscal_year_data(fiscal_year.year())
+            ledger.fiscal_year_data_in(book, fiscal_year.year())
         {
-            let previous = ledger
-                .fiscal_calendar()?
+            let previous = book
+                .calendar()
                 .previous(fiscal_year)
                 .map_err(aggountant_ledger::LedgerError::from)?;
             blockers.push(format!("previous-year-not-sealed:{}", previous.year()));
@@ -1255,12 +1266,30 @@ impl ProcessEngine {
         &self,
         state: &CloseYearState,
     ) -> Result<(), ProcessError> {
-        let year = state.year;
-        let planned = self.planned_natural_keys(state)?;
         // One read of the books answers both what is attributed to the year and
         // what is unattributed, so the two lists describe the same state.
         let ledger = Ledger::open(&self.home)?;
-        let keys = ledger.close_year_voucher_keys(year, &close_year_key_prefix(year))?;
+        let keys =
+            ledger.close_year_voucher_keys(state.year, &close_year_key_prefix(state.year))?;
+        self.check_unplanned_close_year_vouchers(state, keys)
+    }
+
+    fn assert_no_unplanned_close_year_vouchers_in(
+        &self,
+        state: &CloseYearState,
+        book: &BookSnapshot,
+    ) -> Result<(), ProcessError> {
+        let keys = book.close_year_voucher_keys(state.year, &close_year_key_prefix(state.year))?;
+        self.check_unplanned_close_year_vouchers(state, keys)
+    }
+
+    fn check_unplanned_close_year_vouchers(
+        &self,
+        state: &CloseYearState,
+        keys: aggountant_ledger::CloseYearVoucherKeys,
+    ) -> Result<(), ProcessError> {
+        let year = state.year;
+        let planned = self.planned_natural_keys(state)?;
         let unplanned: Vec<String> = keys
             .attributed
             .into_iter()
@@ -1732,7 +1761,7 @@ fn assert_input_ids(input: &CloseYearInput) -> Result<(), ProcessError> {
 /// the closing year's mode (monthly books continue at January, legacy books at Q1).
 /// A non-calendar fiscal year is closed by its months only.
 fn adjustment_period(
-    ledger: &Ledger,
+    book: &BookSnapshot,
     fiscal_year: &aggountant_model::FiscalYear,
     subperiods: &[PeriodId],
 ) -> Result<PeriodId, ProcessError> {
@@ -1741,8 +1770,8 @@ fn adjustment_period(
     // A calendar target year owns its granularity once active; otherwise it
     // continues the closing year's mode (monthly books continue at January, legacy
     // books at Q1). A non-calendar fiscal year is closed by its months only.
-    let next_year = ledger
-        .fiscal_calendar()?
+    let next_year = book
+        .calendar()
         .next(fiscal_year)
         .map_err(aggountant_ledger::LedgerError::from)?;
     let target_year = next_year.year();
@@ -1755,12 +1784,12 @@ fn adjustment_period(
             .map(|quarter| PeriodId::new(target_year, quarter))
             .collect::<Result<Vec<_>, _>>()
             .map_err(|e| ProcessError::Store(format!("bad next-open year: {e}")))?;
-        let month_active = target_months.iter().try_fold(false, |active, period| {
-            Ok::<_, ProcessError>(active || ledger.period_view(period)?.state != PeriodState::Open)
-        })?;
-        let quarter_active = target_quarters.iter().try_fold(false, |active, period| {
-            Ok::<_, ProcessError>(active || ledger.period_view(period)?.state != PeriodState::Open)
-        })?;
+        let month_active = target_months
+            .iter()
+            .any(|period| book.period_view(period).state != PeriodState::Open);
+        let quarter_active = target_quarters
+            .iter()
+            .any(|period| book.period_view(period).state != PeriodState::Open);
         if month_active && quarter_active {
             return Err(ProcessError::CloseYearBlocked(format!(
                 "close-year for {year} is blocked: target year {target_year} has mixed active month and quarter coverage"
@@ -1778,12 +1807,7 @@ fn adjustment_period(
     };
     target_periods
         .into_iter()
-        .find_map(|period| match ledger.period_view(&period) {
-            Ok(view) if view.state == PeriodState::Open => Some(Ok(period)),
-            Ok(_) => None,
-            Err(error) => Some(Err(ProcessError::from(error))),
-        })
-        .transpose()?
+        .find(|period| book.period_view(period).state == PeriodState::Open)
         .ok_or_else(|| {
             ProcessError::CloseYearBlocked(format!(
                 "close-year for {year} is blocked: target year {target_year} has no open adjustment period"

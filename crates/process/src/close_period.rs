@@ -20,7 +20,7 @@ use aggountant_domain::{
     compute_statements, kpa_policy, kpa_policy_version, tase_erittelyt, PolicySet,
     StatementProvenance, StatementRow,
 };
-use aggountant_ledger::{Ledger, PeriodState};
+use aggountant_ledger::{BookSnapshot, Ledger, PeriodState};
 use aggountant_model::{Date, PeriodId};
 
 use crate::close_year::map_domain;
@@ -152,17 +152,33 @@ fn non_zero(rows: Vec<StatementRow>) -> Vec<StatementRow> {
 }
 
 impl ProcessEngine {
-    /// Build the period's close content from the sealed books (read-only).
+    /// Build the period's close content from one verified snapshot of the books
+    /// (read-only).
     pub(crate) fn close_period_content(
         &self,
         ledger: &Ledger,
+        period: &PeriodId,
+    ) -> Result<ClosePeriodContent, ProcessError> {
+        let book = ledger.verified_snapshot()?;
+        self.close_period_content_in(ledger, &book, period)
+    }
+
+    /// Build the period's close content from an already read, verified snapshot of
+    /// the books, so one close command verifies the chain once.
+    pub(crate) fn close_period_content_in(
+        &self,
+        ledger: &Ledger,
+        book: &BookSnapshot,
         period: &PeriodId,
     ) -> Result<ClosePeriodContent, ProcessError> {
         let (first_month, _) = period.month_bounds();
         let first_date = Date::from_ymd(period.year(), first_month.into(), 1)
             .map_err(|e| ProcessError::Ledger(e.into()))?;
         let last_date = period.last_date();
-        let fiscal_year = ledger.fiscal_year_of(last_date)?;
+        let fiscal_year = book
+            .calendar()
+            .year_of(last_date)
+            .map_err(aggountant_ledger::LedgerError::from)?;
         if !fiscal_year.contains(first_date) {
             // The ledger refuses to close such a quarter (`begin_close`); refuse it
             // here too, with the same code, because one fiscal year's statements
@@ -181,11 +197,11 @@ impl ProcessEngine {
         // close does not wait for the year-end close: the balances then show this
         // fiscal year's movements only, and the content says so.
         let (opening_balance, vouchers, opening_note) =
-            match ledger.fiscal_year_data(fiscal_year.year()) {
+            match ledger.fiscal_year_data_in(book, fiscal_year.year()) {
                 Ok(data) => (data.opening_balance, data.vouchers, None),
                 Err(aggountant_ledger::LedgerError::PeriodNotSealed(reason)) => (
                     None,
-                    ledger.year_vouchers(fiscal_year.year())?,
+                    book.year_vouchers(fiscal_year.year())?,
                     Some(format!(
                         "Balances exclude the opening position (movements of fiscal year {} \
                          only): {reason}",
@@ -290,8 +306,9 @@ impl ProcessEngine {
         period: &PeriodId,
     ) -> Result<ClosePeriodPreview, ProcessError> {
         let ledger = Ledger::open(&self.home)?;
-        let view = ledger.period_view(period)?;
-        let content = self.close_period_content(&ledger, period)?;
+        let book = ledger.verified_snapshot()?;
+        let view = book.period_view(period);
+        let content = self.close_period_content_in(&ledger, &book, period)?;
         let content_hash = content.content_hash();
         let mut blockers = Vec::new();
         let mut next_command = None;

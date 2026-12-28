@@ -730,10 +730,14 @@ impl ProcessEngine {
         policy_set: &PolicySet,
         seam: Seam,
     ) -> Result<RunView, ProcessError> {
+        // Start from one verified read: a broken chain refuses the close before a
+        // run is created, and the content the gate shows comes from that snapshot.
+        let ledger = Ledger::open(&self.home)?;
+        let book = ledger.verified_snapshot()?;
         self.refuse_open_obligations(period)?;
         // Build the content the gate will show before anything changes, so a
         // period whose content cannot be built is refused while still Open.
-        self.close_period_content(&Ledger::open(&self.home)?, period)?;
+        let content = self.close_period_content_in(&ledger, &book, period)?;
         let run_id = new_run_id();
         let run_dir = self.run_dir(&run_id);
         fs::create_dir_all(&run_dir).map_err(|e| ProcessError::Store(e.to_string()))?;
@@ -763,7 +767,6 @@ impl ProcessEngine {
         if seam == Seam::CrashBeforeFiscalCommit {
             return Ok(fold(&run_id, &journal.read_all()?)?.to_view());
         }
-        let ledger = Ledger::open(&self.home)?;
         let auth = match ledger.begin_close(period, &run_id, ACTOR) {
             Ok(a) => a,
             Err(e) => {
@@ -790,7 +793,7 @@ impl ProcessEngine {
         // persisted; the seal step re-acquires it from authoritative fiscal state.
         drop(auth);
 
-        self.open_close_gate(&journal, period)?;
+        self.open_close_gate_with_content(&journal, &ledger, period, &content)?;
 
         let events = journal.read_all()?;
         Ok(fold(&run_id, &events)?.to_view())
@@ -844,8 +847,9 @@ impl ProcessEngine {
             // obligations, so it is recomputed and compared. A gate opened by an
             // older version bound only the period lock; it is checked as it was.
             let ledger = Ledger::open(&self.home)?;
+            let book = ledger.verified_snapshot()?;
             if self.snapshot_hash(&ledger, &period, None)? != gate.snapshot_hash {
-                let content = self.close_period_content(&ledger, &period)?;
+                let content = self.close_period_content_in(&ledger, &book, &period)?;
                 let recomputed =
                     self.snapshot_hash(&ledger, &period, Some(&content.content_hash()))?;
                 if recomputed != gate.snapshot_hash {
@@ -1218,7 +1222,17 @@ impl ProcessEngine {
     ) -> Result<(), ProcessError> {
         let ledger = Ledger::open(&self.home)?;
         let content = self.close_period_content(&ledger, period)?;
-        let snapshot_hash = self.snapshot_hash(&ledger, period, Some(&content.content_hash()))?;
+        self.open_close_gate_with_content(journal, &ledger, period, &content)
+    }
+
+    fn open_close_gate_with_content(
+        &self,
+        journal: &journal::Journal,
+        ledger: &Ledger,
+        period: &PeriodId,
+        content: &ClosePeriodContent,
+    ) -> Result<(), ProcessError> {
+        let snapshot_hash = self.snapshot_hash(ledger, period, Some(&content.content_hash()))?;
         journal.append(EventPayload::GateOpened {
             gate_id: GATE_APPROVE_CLOSE.to_string(),
             gate_kind: "Approval".to_string(),
