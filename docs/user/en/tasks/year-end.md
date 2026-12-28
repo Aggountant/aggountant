@@ -64,6 +64,10 @@ with an accounting firm or a bookkeeper, or by yourself.
    > Run the year-end close for 2026: one machine of 2,000.00 euros in
    > machinery and equipment, no accruals and no corrections.
 
+   The run's dry run and start check the whole voucher chain the same way
+   `aggountant voucher verify` does. If the chain is broken, the run does not
+   start and nothing is recorded: the error is `HASH_CHAIN_BROKEN`.
+
    The run asks for the approvals in turn, and before each one the agent
    shows you what you are approving:
 
@@ -133,6 +137,9 @@ More detail: [What is ready and what is not](../reference/status.md#year-end-fin
   the sealed year's, the run refuses.
 - If writing `tilinpaatos.json` fails, the agent tells you and writes the
   file again by continuing the run. The books are correct either way.
+- `HASH_CHAIN_BROKEN`: the voucher chain check failed, so the run did not
+  start and changed nothing. Restore the home from a backup and check the
+  chain again: [The chain check fails](../troubleshooting.md#the-chain-check-fails).
 - `PERIOD_NOT_SEALED`: the monthly report for the next fiscal year's months
   is refused until this year is sealed, because its balance sheet starts
   from this year's closing balances. Recording, closing months and filing

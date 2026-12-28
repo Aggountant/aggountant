@@ -33,7 +33,10 @@ ei voi perua, joten tee se vasta, kun kuukausi on valmis.
    kirjataan myöhemmin.
 
 3. **Agentti aloittaa sulun.** Kuukausi siirtyy tilaan `closing`. Siihen ei voi
-   enää kirjata, ja sulku jää odottamaan hyväksyntääsi.
+   enää kirjata, ja sulku jää odottamaan hyväksyntääsi. Sulun esikatselu ja
+   aloitus tarkistavat koko tositeketjun samalla tavalla kuin
+   `aggountant voucher verify`. Jos ketju on rikki, sulku ei ala: virhe on
+   `HASH_CHAIN_BROKEN` eikä mitään kirjata.
 
 4. **Tarkista ja hyväksy.** Ohjelma kokoaa sisällön, jonka hyväksyt: kuukauden
    tositteiden määrän ja numerot, kuukauden tuloksen ja tuloksen tilikauden
@@ -125,6 +128,9 @@ Tarkemmin: [Mitä on valmista ja mitä ei](../reference/status.md#tilikausi-ja-k
   Muuten kirjaa seuraavalle kuukaudelle.
 - `PERIOD_SEALED`: kuukausi on suljettu. Kirjaa seuraavalle avoimelle
   kuukaudelle.
+- `HASH_CHAIN_BROKEN`: tositeketjun tarkistus epäonnistui, joten sulku ei
+  alkanut eikä muuttanut mitään. Palauta koti varmuuskopiosta ja tarkista
+  ketju uudelleen: [Ketjun tarkistus epäonnistuu](../troubleshooting.md#ketjun-tarkistus-epäonnistuu).
 - Jos kone kaatui tai yhteys katkesi sulun aikana, mitään ei menetetty, ja
   agentti jatkaa ajoa: [Ajo keskeytyi](../troubleshooting.md#ajo-keskeytyi).
 - Jos kuukausi jäi tilaan `closing`, katso

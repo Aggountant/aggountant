@@ -34,6 +34,9 @@ figures. A close cannot be undone, so do it only when the month is finished.
 
 3. **The agent starts the close.** The month moves to the state `closing`.
    Nothing more can be recorded in it, and the close waits for your approval.
+   The close preview and start check the whole voucher chain the same way
+   `aggountant voucher verify` does. If the chain is broken, the close does not
+   start: the error is `HASH_CHAIN_BROKEN` and nothing is recorded.
 
 4. **Check and approve.** The program puts together what you approve: the
    count and numbers of the month's vouchers, the month's result and the
@@ -127,6 +130,9 @@ More detail: [What is ready and what is not](../reference/status.md#fiscal-year-
   the close again. Otherwise record it in the next month.
 - `PERIOD_SEALED`: the month is closed. Record the entry in the next open
   month.
+- `HASH_CHAIN_BROKEN`: the voucher chain check failed, so the close did not
+  start and changed nothing. Restore the home from a backup and check the
+  chain again: [The chain check fails](../troubleshooting.md#the-chain-check-fails).
 - If the computer crashed or the connection dropped during the close, nothing
   was lost, and the agent continues the run:
   [A run was interrupted](../troubleshooting.md#a-run-was-interrupted).

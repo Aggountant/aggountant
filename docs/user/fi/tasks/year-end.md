@@ -60,6 +60,10 @@ tilitoimiston tai kirjanpitäjän kanssa tai itse.
    > Tee vuoden 2026 tilinpäätösajo: kone 2 000,00 euroa koneisiin ja
    > kalustoon, ei jaksotuksia eikä oikaisuja.
 
+   Ajon kuivaharjoitus ja aloitus tarkistavat koko tositeketjun samalla
+   tavalla kuin `aggountant voucher verify`. Jos ketju on rikki, ajo ei ala
+   eikä mitään kirjata: virhe on `HASH_CHAIN_BROKEN`.
+
    Ajo pyytää hyväksynnät vuorollaan, ja ennen jokaista agentti näyttää,
    mitä olet hyväksymässä:
 
@@ -127,6 +131,9 @@ Tarkemmin: [Mitä on valmista ja mitä ei](../reference/status.md#tilinpäätös
 - Jos tiedoston `tilinpaatos.json` kirjoitus epäonnistuu, agentti kertoo sen
   ja kirjoittaa tiedoston uudelleen jatkamalla ajoa. Kirjanpito on joka
   tapauksessa oikein.
+- `HASH_CHAIN_BROKEN`: tositeketjun tarkistus epäonnistui, joten ajo ei
+  alkanut eikä muuttanut mitään. Palauta koti varmuuskopiosta ja tarkista
+  ketju uudelleen: [Ketjun tarkistus epäonnistuu](../troubleshooting.md#ketjun-tarkistus-epäonnistuu).
 - `PERIOD_NOT_SEALED`: seuraavan tilikauden kuukausien kuukausiraportti
   torjutaan, kunnes tämä vuosi on sinetöity, koska sen tase alkaa tämän
   vuoden loppusaldoista. Kirjaaminen, kuukausien sulku ja ALV-ilmoitukset

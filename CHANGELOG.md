@@ -277,6 +277,13 @@ While the version is 0.x, a minor version bump may contain breaking changes.
 
 ### Changed
 
+- **Month and year closes verify the whole voucher chain before they start.**
+  A close preview and start read one verified snapshot of the books and
+  refuse with `HASH_CHAIN_BROKEN` before creating a run or writing anything
+  when verification fails. The same verified read feeds the close content,
+  period coverage and plan checks, so one command verifies the chain once.
+  Guide: "Sulje kuukausi" / "Close the month" and "Valmistele tilinpäätös" /
+  "Prepare the financial statements". No store migration.
 - **`run-payroll` no longer computes wages.** Its contribution rates were
   placeholders. Starting, approving and driving more effects are refused with
   `PAYROLL_RATES`. Use `run show` to inspect existing runs. A run still awaiting
