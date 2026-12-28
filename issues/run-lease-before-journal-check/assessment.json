@@ -1,0 +1,37 @@
+{
+  "schema_version": 1,
+  "source_review": "issues/run-lease-before-journal-check/review.md",
+  "head_sha": "c4a43a417f89819222693f8fa8ce681ecff3f044",
+  "generated_at": "2026-12-28T17:16:00Z",
+  "findings": [
+    {
+      "id": "F1",
+      "cluster_key": "sha1:9b1064e4a09d68b7a7996dcc97c24854d1a2bded",
+      "title": "Recovery instruction removes the filing guard before resolving uncertainty",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/run-lease-before-journal-check/review.md",
+          "line": 7,
+          "section": "F1: Recovery instruction removes the filing guard before resolving uncertainty",
+          "model": "gpt-6-astra"
+        }
+      ],
+      "target_file": "crates/process/src/lib.rs",
+      "target_symbol": "ProcessEngine::open_journal",
+      "claim": "The error and doctor hint unconditionally told the owner to move a state-without-journal directory out of process/runs, removing the unresolved-filing guard before establishing whether a filing was sent.",
+      "suggested_fix": "Make the remediation conditional: keep the directory as evidence, check whether a filing was sent and resolve any uncertain outcome or restore the journal before moving it out of process/runs.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "OCCASIONAL",
+      "readability": "IMPROVES",
+      "architecture": "MINOR",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "unclear",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "unresolved_filing iterates file_vat_filing_runs(period) from self.list(); moving the directory removes it from the guard. Replacement outbox keys include the payload hash. The refusal, doctor hint and guide were changed to require checking OmaVero and resolving any uncertain outcome or restoring the journal before moving; tests assert the conditional text."
+    }
+  ]
+}
