@@ -496,7 +496,9 @@ fn calculation_id(calculation: &Output<'_>) -> String {
     let bytes = serde_json::to_vec(&value).expect("a JSON value serializes to bytes");
     let mut hasher = Sha256::new();
     hasher.update(bytes);
-    hex::encode(hasher.finalize())
+    // Short enough for a person to read aloud from the page. It only tells the
+    // calculations under one pay reference apart; it proves nothing.
+    hex::encode(&hasher.finalize()[..6])
 }
 
 fn format_decimal(raw: &str, min_decimals: usize) -> String {
