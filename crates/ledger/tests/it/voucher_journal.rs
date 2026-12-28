@@ -687,11 +687,7 @@ fn randomized_long_sequence_matches_a_source_document_model() {
             .filter(|(_, inv)| !inv.live)
             .map(|(i, _)| i)
             .collect();
-        let mut op = if sealed {
-            4
-        } else {
-            next(&mut seed) % 5
-        };
+        let mut op = if sealed { 4 } else { next(&mut seed) % 5 };
         if op == 1 || op == 2 {
             if live_indices.is_empty() {
                 op = if void_indices.is_empty() || next(&mut seed) % 2 == 0 {
@@ -705,7 +701,11 @@ fn randomized_long_sequence_matches_a_source_document_model() {
             op = if model.len() < 18 { 0 } else { 4 };
         }
         if op == 0 && model.len() >= 18 {
-            op = if !void_indices.is_empty() && !sealed { 3 } else { 4 };
+            op = if !void_indices.is_empty() && !sealed {
+                3
+            } else {
+                4
+            };
         }
         if op == 4 && sealed {
             // Reopen before filing: all assignments stay; later closes only add
@@ -805,7 +805,11 @@ fn randomized_long_sequence_matches_a_source_document_model() {
                 let auth = ledger
                     .begin_close(&period, &format!("run-{request_counter}"), "fuzzer")
                     .unwrap();
-                let h = model.iter().filter_map(|inv| inv.final_no).max().unwrap_or(0);
+                let h = model
+                    .iter()
+                    .filter_map(|inv| inv.final_no)
+                    .max()
+                    .unwrap_or(0);
                 let expected_assignments: Vec<(String, u64)> = model
                     .iter()
                     .filter(|inv| inv.live && inv.final_no.is_none())

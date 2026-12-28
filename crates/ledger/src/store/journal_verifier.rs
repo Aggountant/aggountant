@@ -1003,8 +1003,7 @@ fn check_historical_posting_gate(
                 )));
             }
             if state == "Closing" {
-                let owner_ok = closing_authority.is_some()
-                    && owner.as_deref() == closing_authority;
+                let owner_ok = closing_authority.is_some() && owner.as_deref() == closing_authority;
                 if !owner_ok {
                     return Err(verify_error(format!(
                         "changeset {cs} voucher {id} posts into Closing period {period} without its owning authority"

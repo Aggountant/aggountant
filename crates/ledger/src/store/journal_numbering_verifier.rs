@@ -239,7 +239,9 @@ fn read_period_transitions(conn: &Connection) -> Result<Vec<Pt>, LedgerError> {
     Ok(out)
 }
 
-fn read_actual_final_numbers(conn: &Connection) -> Result<BTreeMap<String, Option<u64>>, LedgerError> {
+fn read_actual_final_numbers(
+    conn: &Connection,
+) -> Result<BTreeMap<String, Option<u64>>, LedgerError> {
     let mut stmt = conn.prepare("SELECT id, final_no FROM voucher_registry ORDER BY id ASC")?;
     let rows = stmt
         .query_map([], |r| {
@@ -293,9 +295,7 @@ fn check_header_transition(
             )));
         }
     }
-    if expect_u64(payload, "log_seq")? != pt.seq
-        || expect_u64(header_pt, "log_seq")? != pt.seq
-    {
+    if expect_u64(payload, "log_seq")? != pt.seq || expect_u64(header_pt, "log_seq")? != pt.seq {
         return Err(verify_error(format!(
             "period transition {} op/header log_seq disagrees",
             pt.seq
@@ -406,9 +406,9 @@ pub(crate) fn verify_numbering(conn: &Connection) -> Result<(), LedgerError> {
                 cs.seq
             )));
         }
-        let header_head = header
-            .get("period_head")
-            .ok_or_else(|| verify_error(format!("changeset {} header lacks period_head", cs.seq)))?;
+        let header_head = header.get("period_head").ok_or_else(|| {
+            verify_error(format!("changeset {} header lacks period_head", cs.seq))
+        })?;
         let claimed_seq = expect_u64(header_head, "seq")?;
         let claimed_hash = parse_hash(expect_str(header_head, "hash")?, "period_head")?;
         if claimed_seq != last_log_seq || claimed_hash != last_log_hash {
@@ -452,7 +452,10 @@ pub(crate) fn verify_numbering(conn: &Connection) -> Result<(), LedgerError> {
         if header_kind == "voucher_change" {
             for op in &cs.ops {
                 let payload: Value = serde_json::from_slice(&op.payload).map_err(|e| {
-                    verify_error(format!("changeset {} op {} payload is not JSON: {e}", cs.seq, op.idx))
+                    verify_error(format!(
+                        "changeset {} op {} payload is not JSON: {e}",
+                        cs.seq, op.idx
+                    ))
                 })?;
                 if expect_u64(&payload, "format_version")? != 1 {
                     return Err(verify_error(format!(
@@ -670,10 +673,13 @@ pub(crate) fn verify_numbering(conn: &Connection) -> Result<(), LedgerError> {
         }
         check_header_transition(&header, &payload, pt, last_log_seq, last_log_hash)?;
 
-        let head = period_heads
-            .get(&pt.period_id)
-            .cloned()
-            .unwrap_or((0, Hash::zero(), None, "Open".into(), false));
+        let head = period_heads.get(&pt.period_id).cloned().unwrap_or((
+            0,
+            Hash::zero(),
+            None,
+            "Open".into(),
+            false,
+        ));
         if pt.period_seq != head.0 + 1 || pt.prev_hash != head.1 {
             return Err(verify_error(format!(
                 "period {} transition {} does not chain from the previous period head",
@@ -743,9 +749,9 @@ pub(crate) fn verify_numbering(conn: &Connection) -> Result<(), LedgerError> {
             )));
         }
         let new_filed = head.4 || (pt.from_state == "Sealed" && pt.to_state == "Sealed");
-        let after = payload
-            .get("after_period")
-            .ok_or_else(|| verify_error(format!("period transition {} lacks after_period", pt.seq)))?;
+        let after = payload.get("after_period").ok_or_else(|| {
+            verify_error(format!("period transition {} lacks after_period", pt.seq))
+        })?;
         if expect_str(after, "period_id")? != pt.period_id
             || expect_str(after, "state")? != pt.to_state
             || expect_opt_str(after, "owning_run_id")? != pt.owning_run_id
@@ -808,7 +814,9 @@ pub(crate) fn verify_numbering(conn: &Connection) -> Result<(), LedgerError> {
                 .filter(|v| v.final_no.is_none())
                 .collect();
             let count = unnumbered.len() as u64;
-            if h.checked_add(count).is_none_or(|last| last > i64::MAX as u64) {
+            if h.checked_add(count)
+                .is_none_or(|last| last > i64::MAX as u64)
+            {
                 return Err(verify_error(format!(
                     "changeset {} close overflows the permanent number space",
                     cs.seq
@@ -834,7 +842,10 @@ pub(crate) fn verify_numbering(conn: &Connection) -> Result<(), LedgerError> {
                 )));
             }
         }
-        if close_inputs_hash.as_deref().is_some_and(|s| s.trim().is_empty()) {
+        if close_inputs_hash
+            .as_deref()
+            .is_some_and(|s| s.trim().is_empty())
+        {
             return Err(verify_error(format!(
                 "changeset {} close_inputs_hash is blank",
                 cs.seq
@@ -924,9 +935,7 @@ pub(crate) fn verify_numbering(conn: &Connection) -> Result<(), LedgerError> {
         )));
     }
     if last_log_seq != pts.len() as u64 {
-        return Err(verify_error(
-            "period_transition global sequence has a gap",
-        ));
+        return Err(verify_error("period_transition global sequence has a gap"));
     }
     check_registry_final_numbers(conn, &vouchers)?;
     Ok(())
@@ -1354,5 +1363,4 @@ mod tests {
         assert_eq!(err.error_code(), "HASH_CHAIN_BROKEN", "{err}");
         assert!(err.to_string().contains("owner"), "{err}");
     }
-
 }

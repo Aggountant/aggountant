@@ -1348,9 +1348,7 @@ impl ProcessEngine {
                 .seal_period_with_approval(period, &auth, &approval, &meta)
                 .map(|_| ())
         } else {
-            ledger
-                .seal_period(period, &auth, ACTOR)
-                .map(|_| ())
+            ledger.seal_period(period, &auth, ACTOR).map(|_| ())
         };
         match sealed {
             Ok(()) => {

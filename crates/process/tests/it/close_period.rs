@@ -965,10 +965,7 @@ fn journal_close_gate_binds_the_preview_and_assigns_permanent_numbers() {
         .expect("journal close content carries a preview");
     assert_eq!(numbering.old_h, 0);
     assert_eq!(numbering.members[0].id, id);
-    assert_eq!(
-        numbering.members[0].preview.as_deref(),
-        Some("~2026-01:1")
-    );
+    assert_eq!(numbering.members[0].preview.as_deref(), Some("~2026-01:1"));
     let done = engine
         .answer(&started.run_id, "ApproveClose", "approve")
         .unwrap();
@@ -1056,12 +1053,7 @@ fn a_stale_approved_journal_close_can_be_rejected_and_refreshed() {
     let feb_auth = ledger.begin_close(&feb, "close-feb", "closer").unwrap();
     let feb_approval = ledger.period_close_approval(&feb).unwrap();
     let feb_closed = ledger
-        .seal_period_with_approval(
-            &feb,
-            &feb_auth,
-            &feb_approval,
-            &meta("close-feb"),
-        )
+        .seal_period_with_approval(&feb, &feb_auth, &feb_approval, &meta("close-feb"))
         .unwrap();
     assert_eq!(feb_closed.assignments[0].id, feb_id);
     assert_eq!(feb_closed.assignments[0].number, 1);
@@ -1073,10 +1065,7 @@ fn a_stale_approved_journal_close_can_be_rejected_and_refreshed() {
         .answer(&started.run_id, "ApproveClose", "reject")
         .unwrap();
     assert_eq!(rejected.status, RunStatus::Rejected);
-    assert_eq!(
-        ledger.period_view(&jan).unwrap().state,
-        PeriodState::Open
-    );
+    assert_eq!(ledger.period_view(&jan).unwrap().state, PeriodState::Open);
 
     let restarted = engine
         .start_close_period(&jan, &PolicySet::default())

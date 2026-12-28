@@ -2148,8 +2148,7 @@ pub(crate) fn transition_period_in_tx(
     // require the presented run to still own the period (fencing re-check);
     // Reopen requires the VAT return not yet filed (ADR-6 §5).
     let state_ok = cur.state == req.from;
-    let owner_ok =
-        !req.match_owner || cur.owning_run_id.as_deref() == Some(req.run_id.as_str());
+    let owner_ok = !req.match_owner || cur.owning_run_id.as_deref() == Some(req.run_id.as_str());
     let filed_ok = !req.require_unfiled || !cur.vat_filed;
     // A filing event is either the first return (`set_filed`) or a replacement
     // of exactly the filings recorded so far; no other `Sealed→Sealed` exists.
@@ -2537,7 +2536,11 @@ fn read_attribution(
 /// (issue `closeyear-adjustment-attribution`). Drives the seal-guards that keep a
 /// voucher, a period transition or an attribution out of a year at or before a
 /// sealed one (`hi = i32::MAX`).
-pub(crate) fn first_sealed_year_in(conn: &Connection, lo: i32, hi: i32) -> Result<Option<i32>, LedgerError> {
+pub(crate) fn first_sealed_year_in(
+    conn: &Connection,
+    lo: i32,
+    hi: i32,
+) -> Result<Option<i32>, LedgerError> {
     let y: Option<i64> = conn
         .query_row(
             "SELECT year FROM fiscal_year
@@ -2614,7 +2617,10 @@ pub(crate) fn fiscal_years_of_period(
 /// Whether calendar year `year` may carry active quarter coverage: every one of its
 /// months lies in one calendar fiscal year. The define path and the period-transition
 /// path both ask this, so neither order of operations can strand a quarter.
-pub(crate) fn quarters_allowed_in(calendar: &FiscalCalendar, year: i32) -> Result<bool, LedgerError> {
+pub(crate) fn quarters_allowed_in(
+    calendar: &FiscalCalendar,
+    year: i32,
+) -> Result<bool, LedgerError> {
     for month in 1..=12 {
         let day = Date::from_ymd(year, month, 1)?;
         if !calendar

@@ -24,7 +24,7 @@ use crate::store::sqlite_fiscal::{
 use crate::store::voucher_journal::{
     canonical_json, changeset_hash, changeset_head, crash_at, insert_changeset_row, insert_op_row,
     log_head, op_digest, pending_checkpoint_from_conn, promote_checkpoint, publish_checkpoint,
-    read_changeset_by_request_id, recover_checkpoint, record_rejection_in_tx, rejection_head,
+    read_changeset_by_request_id, record_rejection_in_tx, recover_checkpoint, rejection_head,
     validate_meta, JournalLock, JournalVoucherView, Reject, StoredChangeset, VoucherChangeActor,
     VoucherChangeMeta,
 };
@@ -338,9 +338,9 @@ pub(crate) fn period_close_preview(
     let mut rows = Vec::with_capacity(members.len());
     for member in &members {
         let preview = if member.final_no.is_none() {
-            next = next
-                .checked_add(1)
-                .ok_or_else(|| LedgerError::NumberAssignmentConflict("voucher number space exhausted".into()))?;
+            next = next.checked_add(1).ok_or_else(|| {
+                LedgerError::NumberAssignmentConflict("voucher number space exhausted".into())
+            })?;
             Some(format!("~{period}:{next}"))
         } else {
             None
@@ -374,8 +374,7 @@ pub(crate) fn period_close_approval(
 ) -> Result<PeriodCloseApproval, LedgerError> {
     if !store.is_journal() {
         return Err(LedgerError::JournalNotEnabled(
-            "period close approvals exist only on the gated editable-voucher journal store"
-                .into(),
+            "period close approvals exist only on the gated editable-voucher journal store".into(),
         ));
     }
     let mut guard = store.conn.lock().unwrap();
@@ -462,9 +461,9 @@ pub(crate) fn attach_vouchers_previews(
         members.sort_by_key(|m| (m.posting_date, m.created_cs, m.created_idx));
         let mut next = old_h;
         for member in members {
-            next = next
-                .checked_add(1)
-                .ok_or_else(|| LedgerError::NumberAssignmentConflict("voucher number space exhausted".into()))?;
+            next = next.checked_add(1).ok_or_else(|| {
+                LedgerError::NumberAssignmentConflict("voucher number space exhausted".into())
+            })?;
             let label = format!("~{period}:{next}");
             previews.insert(
                 member.id,
@@ -616,7 +615,12 @@ fn build_period_change(
     let meta = request.change;
     let req = request.req;
     let target = format!("fiscal:period:{}", req.period_id);
-    let domain = |error: LedgerError| BuildFailure::Domain(Reject { error, target: target.clone() });
+    let domain = |error: LedgerError| {
+        BuildFailure::Domain(Reject {
+            error,
+            target: target.clone(),
+        })
+    };
     let storage = |error: LedgerError| BuildFailure::Rollback(error);
 
     let requested = PeriodId::parse(&req.period_id).map_err(|error| {
@@ -690,18 +694,18 @@ fn build_period_change(
                     .into(),
             )));
         }
-        let mut next = h
-            .checked_add(1)
-            .ok_or_else(|| domain(LedgerError::NumberAssignmentConflict(
+        let mut next = h.checked_add(1).ok_or_else(|| {
+            domain(LedgerError::NumberAssignmentConflict(
                 "voucher number space exhausted".into(),
-            )))?;
+            ))
+        })?;
         for member in unnumbered {
             planned_assignments.push((member.clone(), next));
-            next = next
-                .checked_add(1)
-                .ok_or_else(|| domain(LedgerError::NumberAssignmentConflict(
+            next = next.checked_add(1).ok_or_else(|| {
+                domain(LedgerError::NumberAssignmentConflict(
                     "voucher number space exhausted".into(),
-                )))?;
+                ))
+            })?;
         }
     }
 
@@ -770,7 +774,12 @@ fn build_period_change(
                 "UPDATE voucher_registry SET final_no = ?1
                  WHERE id = ?2 AND final_no IS NULL AND state = 'live'
                    AND version = ?3 AND content_seq = ?4",
-                params![*number as i64, member.id, member.version as i64, member.content_seq as i64],
+                params![
+                    *number as i64,
+                    member.id,
+                    member.version as i64,
+                    member.content_seq as i64
+                ],
             )
             .map_err(|error| storage(error.into()))?;
         if updated != 1 {
@@ -820,7 +829,12 @@ fn build_period_change(
         let digest = op_digest("number.assigned", Some(&member.id), &bytes);
         insert_op_row(tx, cs_seq, idx, "number.assigned", Some(&member.id), &bytes)
             .map_err(storage)?;
-        ops.push(("number.assigned".to_string(), Some(member.id.clone()), bytes, digest));
+        ops.push((
+            "number.assigned".to_string(),
+            Some(member.id.clone()),
+            bytes,
+            digest,
+        ));
         assigned.push(NumberAssignment {
             id: member.id.clone(),
             version: member.version,
@@ -905,7 +919,9 @@ fn replay_period_result(
                     .get("state")
                     .and_then(Value::as_str)
                     .and_then(PeriodState::parse)
-                    .ok_or_else(|| LedgerError::Store("period transition state is invalid".into()))?;
+                    .ok_or_else(|| {
+                        LedgerError::Store("period transition state is invalid".into())
+                    })?;
                 period = Some(PeriodView {
                     period: after
                         .get("period_id")
@@ -980,9 +996,7 @@ fn apply_period_change(
 ) -> Result<JournalPeriodChangeResult, LedgerError> {
     let meta = request.change;
     validate_meta(meta)?;
-    let intent_digest = sha256_hex(
-        &canonical_json(&intent_value(&request)?)?,
-    );
+    let intent_digest = sha256_hex(&canonical_json(&intent_value(&request)?)?);
     let store_path = store.require_journal_path()?;
     let _file_lock = JournalLock::acquire(&store_path)?;
     let mut guard = store.conn.lock().unwrap();
@@ -1016,8 +1030,7 @@ fn apply_period_change(
         return Err(rejection.error);
     }
 
-    let is_seal = request.req.from == PeriodState::Closing
-        && request.req.to == PeriodState::Sealed;
+    let is_seal = request.req.from == PeriodState::Closing && request.req.to == PeriodState::Sealed;
     if is_seal {
         // Recheck the whole journal state inside the immediate transaction before
         // a close can assign permanent numbers.
@@ -1027,29 +1040,29 @@ fn apply_period_change(
     let (prev_cs_seq, prev_cs_hash) = changeset_head(&tx)?;
     let cs_seq = prev_cs_seq + 1;
     let mut savepoint = tx.savepoint()?;
-    let built = match build_period_change(&savepoint, &request, cs_seq, &intent_digest, &prev_cs_hash)
-    {
-        Ok(built) => built,
-        Err(BuildFailure::Domain(rejection)) => {
-            savepoint.rollback()?;
-            drop(savepoint);
-            record_rejection_in_tx(&tx, meta, &intent_digest, &rejection)?;
-            crash_at(11)?;
-            let pending = pending_checkpoint_from_conn(&tx)?;
-            publish_checkpoint(&tx, &store_path, &pending)?;
-            crash_at(12)?;
-            tx.commit()?;
-            crash_at(13)?;
-            promote_checkpoint(&store_path)?;
-            crash_at(14)?;
-            return Err(rejection.error);
-        }
-        Err(BuildFailure::Rollback(error)) => {
-            savepoint.rollback()?;
-            drop(savepoint);
-            return Err(error);
-        }
-    };
+    let built =
+        match build_period_change(&savepoint, &request, cs_seq, &intent_digest, &prev_cs_hash) {
+            Ok(built) => built,
+            Err(BuildFailure::Domain(rejection)) => {
+                savepoint.rollback()?;
+                drop(savepoint);
+                record_rejection_in_tx(&tx, meta, &intent_digest, &rejection)?;
+                crash_at(11)?;
+                let pending = pending_checkpoint_from_conn(&tx)?;
+                publish_checkpoint(&tx, &store_path, &pending)?;
+                crash_at(12)?;
+                tx.commit()?;
+                crash_at(13)?;
+                promote_checkpoint(&store_path)?;
+                crash_at(14)?;
+                return Err(rejection.error);
+            }
+            Err(BuildFailure::Rollback(error)) => {
+                savepoint.rollback()?;
+                drop(savepoint);
+                return Err(error);
+            }
+        };
     savepoint.commit()?;
     let result = built.result;
 
@@ -1100,9 +1113,7 @@ pub(crate) fn seal_period_with_approval_request(
 mod tests {
     use super::*;
     use crate::store::voucher_journal::set_crash_point;
-    use crate::{
-        CreateVoucherRequest, EditableVouchersGate, Ledger, VoucherChangeMeta,
-    };
+    use crate::{CreateVoucherRequest, EditableVouchersGate, Ledger, VoucherChangeMeta};
     use aggountant_domain::PolicySet;
     use aggountant_model::{AccountId, Currency, Money, Posting, Side, VoucherDraft};
 
@@ -1140,7 +1151,15 @@ mod tests {
         }
     }
 
-    fn seed_close(home: &std::path::Path) -> (Ledger, PeriodId, crate::ClosingAuthority, PeriodCloseApproval, VoucherId) {
+    fn seed_close(
+        home: &std::path::Path,
+    ) -> (
+        Ledger,
+        PeriodId,
+        crate::ClosingAuthority,
+        PeriodCloseApproval,
+        VoucherId,
+    ) {
         let ledger = Ledger::init_with_gate(home, EditableVouchersGate::Enabled).unwrap();
         let created = ledger
             .create_voucher(&CreateVoucherRequest {
@@ -1154,7 +1173,9 @@ mod tests {
             .unwrap();
         let id = VoucherId::parse(&created.vouchers[0].id).unwrap();
         let period = PeriodId::parse("2026-01").unwrap();
-        let auth = ledger.begin_close(&period, "close-run", "test-closer").unwrap();
+        let auth = ledger
+            .begin_close(&period, "close-run", "test-closer")
+            .unwrap();
         let approval = ledger.period_close_approval(&period).unwrap();
         (ledger, period, auth, approval, id)
     }
@@ -1173,7 +1194,8 @@ mod tests {
                 "point {point}: {result:?}"
             );
             drop(ledger);
-            let ledger = Ledger::open_with_gate(home.path(), EditableVouchersGate::Enabled).unwrap();
+            let ledger =
+                Ledger::open_with_gate(home.path(), EditableVouchersGate::Enabled).unwrap();
             assert!(ledger.verify_journal().unwrap().ok, "point {point}");
             let row = ledger.period_view(&period).unwrap();
             let view = ledger.journal_voucher(&id).unwrap().unwrap();
@@ -1224,16 +1246,13 @@ mod tests {
                 .unwrap();
             let before = ledger.verify_journal().unwrap().changeset_count;
             set_crash_point(point);
-            let result = ledger.seal_period_with_approval(
-                &period,
-                &auth,
-                &approval,
-                &meta("close-stale"),
-            );
+            let result =
+                ledger.seal_period_with_approval(&period, &auth, &approval, &meta("close-stale"));
             set_crash_point(0);
             assert!(result.is_err(), "point {point}");
             drop(ledger);
-            let ledger = Ledger::open_with_gate(home.path(), EditableVouchersGate::Enabled).unwrap();
+            let ledger =
+                Ledger::open_with_gate(home.path(), EditableVouchersGate::Enabled).unwrap();
             assert!(ledger.verify_journal().unwrap().ok, "point {point}");
             let rejections = ledger.rejection_count().unwrap();
             if point <= 12 {

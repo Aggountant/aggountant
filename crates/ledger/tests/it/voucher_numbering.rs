@@ -77,7 +77,12 @@ fn seal_approved(
     request_id: &str,
 ) -> aggountant_ledger::JournalPeriodChangeResult {
     ledger
-        .seal_period_with_approval(period, authority, approval, &meta(request_id, "approve close"))
+        .seal_period_with_approval(
+            period,
+            authority,
+            approval,
+            &meta(request_id, "approve close"),
+        )
         .unwrap()
 }
 
@@ -351,10 +356,16 @@ fn empty_and_rejected_closes_record_their_changeset_boundaries() {
     let jan = PeriodId::parse("2026-01").unwrap();
     let initial = ledger.verify_journal().unwrap().changeset_count;
     let auth = ledger.begin_close(&jan, "close-1", "closer").unwrap();
-    assert_eq!(ledger.verify_journal().unwrap().changeset_count, initial + 1);
+    assert_eq!(
+        ledger.verify_journal().unwrap().changeset_count,
+        initial + 1
+    );
     let rejected = ledger.reject_close(&jan, &auth, "closer").unwrap();
     assert_eq!(rejected.state, PeriodState::Open);
-    assert_eq!(ledger.verify_journal().unwrap().changeset_count, initial + 2);
+    assert_eq!(
+        ledger.verify_journal().unwrap().changeset_count,
+        initial + 2
+    );
 
     let auth = ledger.begin_close(&jan, "close-2", "closer").unwrap();
     let approval = ledger.period_close_approval(&jan).unwrap();
@@ -362,7 +373,10 @@ fn empty_and_rejected_closes_record_their_changeset_boundaries() {
     let closed = seal_approved(&ledger, &jan, &auth, &approval, "close-empty");
     assert!(closed.assignments.is_empty());
     assert_eq!(closed.period.state, PeriodState::Sealed);
-    assert_eq!(ledger.verify_journal().unwrap().changeset_count, initial + 4);
+    assert_eq!(
+        ledger.verify_journal().unwrap().changeset_count,
+        initial + 4
+    );
     // Even an empty close changeset has a period.transition header/op.
     let conn = Connection::open(home.path().join("fiscal.sqlite")).unwrap();
     let close_ops: i64 = conn
@@ -415,7 +429,10 @@ fn owner_postings_into_closing_are_authorized_and_enter_the_approved_image() {
         )
         .unwrap();
     let owner_id = VoucherId::parse(&owner.vouchers[0].id).unwrap();
-    assert_eq!(owner.vouchers[0].preview.as_ref().unwrap().label, "~2026-01:2");
+    assert_eq!(
+        owner.vouchers[0].preview.as_ref().unwrap().label,
+        "~2026-01:2"
+    );
 
     // The pre-posting approval is stale.
     let err = ledger
@@ -476,7 +493,11 @@ fn legacy_quarter_close_numbers_once_and_reopen_retains_numbers() {
         ]
     );
     assert_eq!(
-        ledger.journal_voucher(&apr_v).unwrap().unwrap().final_number,
+        ledger
+            .journal_voucher(&apr_v)
+            .unwrap()
+            .unwrap()
+            .final_number,
         None
     );
 
@@ -495,15 +516,27 @@ fn legacy_quarter_close_numbers_once_and_reopen_retains_numbers() {
     let jan_closed = seal_approved(&ledger, &jan, &jan_auth, &jan_approval, "close-jan");
     assert!(jan_closed.assignments.is_empty());
     assert_eq!(
-        ledger.journal_voucher(&jan_v).unwrap().unwrap().final_number,
+        ledger
+            .journal_voucher(&jan_v)
+            .unwrap()
+            .unwrap()
+            .final_number,
         Some(1)
     );
     assert_eq!(
-        ledger.journal_voucher(&feb_v).unwrap().unwrap().final_number,
+        ledger
+            .journal_voucher(&feb_v)
+            .unwrap()
+            .unwrap()
+            .final_number,
         Some(2)
     );
     assert_eq!(
-        ledger.journal_voucher(&mar_v).unwrap().unwrap().final_number,
+        ledger
+            .journal_voucher(&mar_v)
+            .unwrap()
+            .unwrap()
+            .final_number,
         Some(3)
     );
     assert!(ledger.verify_journal().unwrap().ok);
@@ -526,7 +559,10 @@ fn vat_filing_self_edges_record_boundaries_without_assigning_numbers() {
         .file_vat(&jan, &filing, "sent-hash-1", "closer")
         .unwrap();
     let after_filing = ledger.verify_journal().unwrap();
-    assert_eq!(after_filing.changeset_count, after_close.changeset_count + 1);
+    assert_eq!(
+        after_filing.changeset_count,
+        after_close.changeset_count + 1
+    );
     assert_eq!(
         ledger.journal_voucher(&v).unwrap().unwrap().final_number,
         Some(1)
@@ -647,8 +683,18 @@ fn two_concurrent_closes_cannot_both_consume_the_same_next_number() {
     let barrier = Arc::new(Barrier::new(2));
     let mut handles = Vec::new();
     for (period, auth, approval, req_id) in [
-        (jan.clone(), jan_auth.clone(), jan_approval.clone(), "close-jan"),
-        (feb.clone(), feb_auth.clone(), feb_approval.clone(), "close-feb"),
+        (
+            jan.clone(),
+            jan_auth.clone(),
+            jan_approval.clone(),
+            "close-jan",
+        ),
+        (
+            feb.clone(),
+            feb_auth.clone(),
+            feb_approval.clone(),
+            "close-feb",
+        ),
     ] {
         let home_path = home.path().to_path_buf();
         let barrier = Arc::clone(&barrier);
@@ -666,24 +712,49 @@ fn two_concurrent_closes_cannot_both_consume_the_same_next_number() {
         }));
     }
     let results: Vec<_> = handles.into_iter().map(|h| h.join().unwrap()).collect();
-    assert_eq!(results.iter().filter(|r| r.is_ok()).count(), 1, "{results:?}");
+    assert_eq!(
+        results.iter().filter(|r| r.is_ok()).count(),
+        1,
+        "{results:?}"
+    );
     let failed = results.iter().find(|r| r.is_err()).unwrap();
     assert_eq!(failed.as_ref().unwrap_err(), "NUMBER_ASSIGNMENT_CONFLICT");
 
     let ledger = Ledger::open_with_gate(home.path(), EditableVouchersGate::Enabled).unwrap();
-    let jan_final = ledger.journal_voucher(&jan_id).unwrap().unwrap().final_number;
-    let feb_final = ledger.journal_voucher(&feb_id).unwrap().unwrap().final_number;
-    let first_number = if jan_final.is_some() { jan_final } else { feb_final };
-    let (closed_period, waiting_period, waiting_auth, waiting_id) =
-        if jan_final.is_some() {
-            (jan.clone(), feb.clone(), feb_auth, feb_id)
-        } else {
-            (feb.clone(), jan.clone(), jan_auth, jan_id)
-        };
-    assert_eq!(ledger.period_view(&closed_period).unwrap().state, PeriodState::Sealed);
-    assert_eq!(ledger.period_view(&waiting_period).unwrap().state, PeriodState::Closing);
+    let jan_final = ledger
+        .journal_voucher(&jan_id)
+        .unwrap()
+        .unwrap()
+        .final_number;
+    let feb_final = ledger
+        .journal_voucher(&feb_id)
+        .unwrap()
+        .unwrap()
+        .final_number;
+    let first_number = if jan_final.is_some() {
+        jan_final
+    } else {
+        feb_final
+    };
+    let (closed_period, waiting_period, waiting_auth, waiting_id) = if jan_final.is_some() {
+        (jan.clone(), feb.clone(), feb_auth, feb_id)
+    } else {
+        (feb.clone(), jan.clone(), jan_auth, jan_id)
+    };
     assert_eq!(
-        ledger.journal_voucher(&waiting_id).unwrap().unwrap().final_number,
+        ledger.period_view(&closed_period).unwrap().state,
+        PeriodState::Sealed
+    );
+    assert_eq!(
+        ledger.period_view(&waiting_period).unwrap().state,
+        PeriodState::Closing
+    );
+    assert_eq!(
+        ledger
+            .journal_voucher(&waiting_id)
+            .unwrap()
+            .unwrap()
+            .final_number,
         None
     );
     let refreshed = ledger.period_close_approval(&waiting_period).unwrap();
@@ -716,8 +787,18 @@ fn preview_uses_active_quarter_not_an_inactive_month_remnant() {
     ledger.reject_close(&jan, &jan_auth, "closer").unwrap();
     let _q1_auth = ledger.begin_close(&q1, "close-q1", "closer").unwrap();
 
-    let jan_preview = ledger.journal_voucher(&jan_id).unwrap().unwrap().preview.unwrap();
-    let feb_preview = ledger.journal_voucher(&feb_id).unwrap().unwrap().preview.unwrap();
+    let jan_preview = ledger
+        .journal_voucher(&jan_id)
+        .unwrap()
+        .unwrap()
+        .preview
+        .unwrap();
+    let feb_preview = ledger
+        .journal_voucher(&feb_id)
+        .unwrap()
+        .unwrap()
+        .preview
+        .unwrap();
     assert_eq!(jan_preview.period, "2026-Q1");
     assert_eq!(jan_preview.label, "~2026-Q1:1");
     assert_eq!(feb_preview.period, "2026-Q1");
@@ -729,7 +810,10 @@ fn preview_uses_active_quarter_not_an_inactive_month_remnant() {
             .iter()
             .map(|m| (m.id.as_str(), m.preview.as_deref().unwrap()))
             .collect::<Vec<_>>(),
-        vec![(jan_id.as_str(), "~2026-Q1:1"), (feb_id.as_str(), "~2026-Q1:2")]
+        vec![
+            (jan_id.as_str(), "~2026-Q1:1"),
+            (feb_id.as_str(), "~2026-Q1:2")
+        ]
     );
     assert!(ledger.verify_journal().unwrap().ok);
 }
@@ -769,8 +853,18 @@ fn previews_follow_year_wide_active_coverage() {
     let auth = ledger.begin_close(&q1, "close-q1", "closer").unwrap();
     let approval = ledger.period_close_approval(&q1).unwrap();
     seal_approved(&ledger, &q1, &auth, &approval, "close-q1");
-    let apr_preview = ledger.journal_voucher(&apr).unwrap().unwrap().preview.unwrap();
-    let may_preview = ledger.journal_voucher(&may).unwrap().unwrap().preview.unwrap();
+    let apr_preview = ledger
+        .journal_voucher(&apr)
+        .unwrap()
+        .unwrap()
+        .preview
+        .unwrap();
+    let may_preview = ledger
+        .journal_voucher(&may)
+        .unwrap()
+        .unwrap()
+        .preview
+        .unwrap();
     assert_eq!(apr_preview.period, "2026-Q2");
     assert_eq!(apr_preview.label, "~2026-Q2:2");
     assert_eq!(may_preview.period, "2026-Q2");
