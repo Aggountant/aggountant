@@ -645,6 +645,7 @@ fn write_home_gitignore(home: &Path) {
 # never the fiscal DB, artifact blobs, or the erasable PII store.
 /fiscal.sqlite
 /fiscal.sqlite-*
+/fiscal.sqlite.journal-*
 /artifacts/
 /masterdata/pii.sqlite
 /masterdata/pii.sqlite-*

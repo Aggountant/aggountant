@@ -1125,6 +1125,12 @@ fn classify_ledger_error(error: &aggountant_ledger::LedgerError) -> ErrorClass {
         | Statements(_)
         | InvalidHash(_)
         | StoreMigrationRequired(_)
+        | JournalNotEnabled(_)
+        | InvalidChangeRequest(_)
+        | StaleBaseVersion(_)
+        | VoucherStateConflict(_)
+        | StaleCorrectionTarget(_)
+        | CorrectionTargetProtected(_)
         | Wire(_)
         | Model(_) => ErrorClass::CallerActionable,
     }

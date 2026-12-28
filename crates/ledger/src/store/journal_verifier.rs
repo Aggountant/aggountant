@@ -1113,6 +1113,9 @@ fn replay_all(
             }
         }
         let request_digest = expect_str(&header_value, "request_digest")?.to_string();
+        let header_actor_id = expect_str(&header_value, "actor_id")?.to_string();
+        let header_software = expect_str(&header_value, "software")?.to_string();
+        parse_hex_hash(&request_digest, "request_digest")?;
         if request_digest.len() != 64 {
             return Err(verify_error(format!(
                 "changeset {} has malformed request_digest",
@@ -1358,6 +1361,19 @@ fn replay_all(
                         &content.hash,
                     )?;
                     check_content_fields(content, &payload, cs.seq, &id, &body)?;
+                    let first_key = keys
+                        .first()
+                        .and_then(Value::as_str)
+                        .ok_or_else(|| verify_error("create op has non-string natural key"))?;
+                    if content.actor != header_actor_id
+                        || content.request_hash != request_digest
+                        || content.software_version != header_software
+                        || content.natural_key != first_key
+                    {
+                        return Err(verify_error(format!(
+                            "create {id} provenance disagrees with the changeset header or keys"
+                        )));
+                    }
                     check_historical_posting_gate(
                         &id,
                         cs.seq,
@@ -1391,10 +1407,7 @@ fn replay_all(
                     }
                     let row = Registry {
                         id: id.clone(),
-                        final_no: payload
-                            .get("after")
-                            .and_then(|a| a.get("final_no"))
-                            .and_then(Value::as_u64),
+                        final_no: None,
                         state: "live".into(),
                         version: 1,
                         content_seq,
@@ -1519,6 +1532,16 @@ fn replay_all(
                         )));
                     }
                     check_content_fields(content, &payload, cs.seq, &id, &body)?;
+                    if content.actor != header_actor_id
+                        || content.request_hash != request_digest
+                        || content.software_version != header_software
+                        || content.natural_key != old_content.natural_key
+                    {
+                        return Err(verify_error(format!(
+                            "revise {id} provenance disagrees with the changeset header or \
+                             previous content"
+                        )));
+                    }
                     check_historical_posting_gate(
                         &id,
                         cs.seq,

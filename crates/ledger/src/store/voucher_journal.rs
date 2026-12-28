@@ -5,7 +5,7 @@
 //! plus the atomic writer and checkpoint publication. The independent verifier
 //! lives in `journal_verifier.rs` and replays this schema with its own code.
 
-use std::fs::{self, File};
+use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -85,6 +85,59 @@ fn checkpoint_tmp_path(path: &Path) -> PathBuf {
         COUNTER.fetch_add(1, Ordering::SeqCst)
     ));
     PathBuf::from(out)
+}
+
+fn lock_path(path: &Path) -> PathBuf {
+    let mut out = path.as_os_str().to_os_string();
+    out.push(".journal-lock");
+    PathBuf::from(out)
+}
+
+/// Cross-process sidecar lock serializing journal recovery, closing commit and
+/// checkpoint promotion. SQLite's own write lock covers the transaction, not
+/// the post-commit checkpoint publication, so the sidecar lock is held across
+/// the whole operation and by readers that inspect the checkpoint.
+struct JournalLock {
+    file: File,
+}
+
+impl JournalLock {
+    fn acquire(store_path: &Path) -> Result<Self, LedgerError> {
+        let path = lock_path(store_path);
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).map_err(|error| {
+                LedgerError::Store(format!(
+                    "cannot create journal lock directory {}: {error}",
+                    parent.display()
+                ))
+            })?;
+        }
+        let file = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(&path)
+            .map_err(|error| {
+                LedgerError::Store(format!(
+                    "cannot open journal lock {}: {error}",
+                    path.display()
+                ))
+            })?;
+        file.lock().map_err(|error| {
+            LedgerError::Store(format!(
+                "cannot lock journal sidecar {}: {error}",
+                path.display()
+            ))
+        })?;
+        Ok(Self { file })
+    }
+}
+
+impl Drop for JournalLock {
+    fn drop(&mut self) {
+        let _ = self.file.unlock();
+    }
 }
 
 const JOURNAL_SCHEMA_SQL: &str = r#"
@@ -456,6 +509,16 @@ impl Checkpoint {
 
 /// Open or initialize a fresh gated v10 fiscal store.
 pub(crate) fn open_or_init_journal(path: &Path) -> Result<SqliteFiscalStore, LedgerError> {
+    let _lock = JournalLock::acquire(path)?;
+    let cp_existing = checkpoint_path(path);
+    let pending_existing = pending_path(path);
+    if !path.exists() && (cp_existing.exists() || pending_existing.exists()) {
+        return Err(LedgerError::HashChainBroken(
+            "fiscal database is missing or empty while a journal checkpoint exists; refusing \
+             to initialize an empty store over it (restore the verified backup instead)"
+                .into(),
+        ));
+    }
     let mut conn = Connection::open(path)?;
     conn.busy_timeout(std::time::Duration::from_millis(5000))?;
     let version: i32 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
@@ -465,14 +528,20 @@ pub(crate) fn open_or_init_journal(path: &Path) -> Result<SqliteFiscalStore, Led
         |r| r.get(0),
     )?;
     if version == 0 && tables == 0 {
+        if cp_existing.exists() || pending_existing.exists() {
+            return Err(LedgerError::HashChainBroken(
+                "fiscal database has no schema while a journal checkpoint exists; refusing to \
+                 overwrite the trusted checkpoint with an empty store"
+                    .into(),
+            ));
+        }
         conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;")?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         tx.execute_batch(JOURNAL_SCHEMA_SQL)?;
         tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         tx.commit()?;
         conn.pragma_update(None, "foreign_keys", true)?;
-        let checkpoint = checkpoint_path(path);
-        write_checkpoint_atomic(&checkpoint, &Checkpoint::zero())?;
+        write_checkpoint_atomic(&cp_existing, &Checkpoint::zero())?;
     } else if version == SCHEMA_VERSION {
         conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;")?;
         conn.pragma_update(None, "foreign_keys", true)?;
@@ -678,13 +747,17 @@ fn publish_checkpoint(
 fn promote_checkpoint(store_path: &Path) -> Result<(), LedgerError> {
     let cp_path = checkpoint_path(store_path);
     let p = pending_path(store_path);
-    if let Some(cp) = read_secret_checkpoint(&p)? {
-        // Keep the pending file until the new trusted checkpoint has been
-        // atomically written and its directory fsynced, so a crash or fsync
-        // failure leaves the durable pending publication recoverable.
-        write_checkpoint_atomic(&cp_path, &cp)?;
-        let _ = fs::remove_file(&p);
-    }
+    let cp = read_secret_checkpoint(&p)?.ok_or_else(|| {
+        LedgerError::Store(format!(
+            "pending journal checkpoint {} disappeared before promotion",
+            p.display()
+        ))
+    })?;
+    // Keep the pending file until the new trusted checkpoint has been
+    // atomically written and its directory fsynced, so a crash or fsync
+    // failure leaves the durable pending publication recoverable.
+    write_checkpoint_atomic(&cp_path, &cp)?;
+    let _ = fs::remove_file(&p);
     Ok(())
 }
 
@@ -882,6 +955,11 @@ fn validate_meta(change: &VoucherChangeMeta) -> Result<(), LedgerError> {
     if change.actor.kind.trim().is_empty() || change.actor.id.trim().is_empty() {
         return Err(LedgerError::InvalidChangeRequest(
             "actor kind and id must be non-blank".into(),
+        ));
+    }
+    if change.principal.trim().is_empty() {
+        return Err(LedgerError::InvalidChangeRequest(
+            "principal must be non-blank".into(),
         ));
     }
     if change.reason.trim().is_empty() {
@@ -1520,6 +1598,21 @@ fn insert_op_row(
     Ok(())
 }
 
+fn is_storage_failure(error: &LedgerError) -> bool {
+    matches!(
+        error,
+        LedgerError::Store(_)
+            | LedgerError::CasConflict(_)
+            | LedgerError::HashChainBroken(_)
+            | LedgerError::VoucherReadCorrupt(_)
+            | LedgerError::AuditUnavailable(_)
+            | LedgerError::StoreMigrationRequired(_)
+            | LedgerError::BackupFailed(_)
+            | LedgerError::BackupUnverified(_)
+            | LedgerError::StoreMigrationFailed(_)
+    )
+}
+
 /// Apply one journal change atomically. `validate` runs inside the writer lock
 /// and validates draft accounting content (accounts, VAT, attachments).
 pub(crate) fn apply_change(
@@ -1538,6 +1631,7 @@ pub(crate) fn apply_change(
         PathBuf::from(cp_text.strip_suffix(".journal-checkpoint").ok_or_else(|| {
             LedgerError::JournalNotEnabled("invalid journal checkpoint path".into())
         })?);
+    let _file_lock = JournalLock::acquire(&store_path)?;
     let mut guard = store.conn.lock().unwrap();
     // Never overwrite an unpublished checkpoint from an earlier acknowledged
     // write: recover or reject it before this transaction can create a new
@@ -1687,7 +1781,7 @@ pub(crate) fn apply_change(
         Err((rejection, rollback_needed)) => {
             savepoint.rollback()?;
             drop(savepoint);
-            if rollback_needed {
+            if rollback_needed || is_storage_failure(&rejection.error) {
                 // Storage errors roll back completely; domain refusals log only.
                 let typed = rejection;
                 return Err(typed.error);
@@ -3070,6 +3164,7 @@ pub(crate) fn append_rejection_with_checkpoint(
     rej: &RejectionRecord,
 ) -> Result<(), LedgerError> {
     let store_path = store.require_journal_path()?;
+    let _file_lock = JournalLock::acquire(&store_path)?;
     let mut guard = store.conn.lock().unwrap();
     recover_checkpoint(&guard, &store_path)?;
     let tx = guard.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -3087,29 +3182,41 @@ pub(crate) fn append_rejection_with_checkpoint(
 pub(crate) fn load_mapped_snapshot(conn: &Connection) -> Result<FiscalSnapshot, LedgerError> {
     let mut vouchers = Vec::new();
     {
+        // The compatibility ordinal is the voucher's permanent creation rank
+        // among every voucher ever created (including void tombstones), so
+        // voiding or restoring another voucher never moves a reference. It is
+        // only a bridge until R6 moves consumers to voucher IDs.
         let mut stmt = conn.prepare(
-            "SELECT id, final_no, state, version, content_seq, created_cs, created_idx,
-                    last_cs, origin_cs, producer
-             FROM voucher_registry WHERE state = 'live'
-             ORDER BY created_cs, created_idx, id",
+            "WITH ranked AS (
+                 SELECT id, final_no, state, version, content_seq, created_cs, created_idx,
+                        last_cs, origin_cs, producer,
+                        ROW_NUMBER() OVER (ORDER BY created_cs, created_idx, id) AS creation_rank
+                 FROM voucher_registry
+             )
+             SELECT id, final_no, state, version, content_seq, created_cs, created_idx,
+                    last_cs, origin_cs, producer, creation_rank
+             FROM ranked WHERE state = 'live' ORDER BY creation_rank",
         )?;
         let registries = stmt
             .query_map([], |r| {
-                Ok(RegistryRow {
-                    id: r.get(0)?,
-                    final_no: r.get(1)?,
-                    state: r.get(2)?,
-                    version: r.get::<_, i64>(3)? as u64,
-                    content_seq: r.get::<_, i64>(4)? as u64,
-                    created_cs: r.get::<_, i64>(5)? as u64,
-                    created_idx: r.get::<_, i64>(6)? as u64,
-                    last_cs: r.get::<_, i64>(7)? as u64,
-                    origin_cs: r.get::<_, i64>(8)? as u64,
-                    producer: r.get(9)?,
-                })
+                Ok((
+                    RegistryRow {
+                        id: r.get(0)?,
+                        final_no: r.get(1)?,
+                        state: r.get(2)?,
+                        version: r.get::<_, i64>(3)? as u64,
+                        content_seq: r.get::<_, i64>(4)? as u64,
+                        created_cs: r.get::<_, i64>(5)? as u64,
+                        created_idx: r.get::<_, i64>(6)? as u64,
+                        last_cs: r.get::<_, i64>(7)? as u64,
+                        origin_cs: r.get::<_, i64>(8)? as u64,
+                        producer: r.get(9)?,
+                    },
+                    r.get::<_, i64>(10)? as u64,
+                ))
             })?
             .collect::<Result<Vec<_>, _>>()?;
-        for (index, registry) in registries.into_iter().enumerate() {
+        for (registry, ordinal) in registries.into_iter() {
             let content = read_content_opt(conn, registry.content_seq)?.ok_or_else(|| {
                 LedgerError::Store(format!(
                     "registry {} points at missing content {}",
@@ -3117,7 +3224,6 @@ pub(crate) fn load_mapped_snapshot(conn: &Connection) -> Result<FiscalSnapshot, 
                 ))
             })?;
             let body = read_v2_body(&content)?;
-            let ordinal = (index as u64) + 1;
             let provenance = StoredProvenance {
                 actor: content.actor.clone(),
                 natural_key: content.natural_key.clone(),
@@ -3488,6 +3594,7 @@ pub(crate) fn verified_mapped_snapshot(
     LedgerError,
 > {
     let path = store.require_journal_path()?;
+    let _file_lock = JournalLock::acquire(&path)?;
     let mut guard = store.conn.lock().unwrap();
     recover_checkpoint(&guard, &path)?;
     let tx = guard.transaction_with_behavior(TransactionBehavior::Deferred)?;
@@ -3501,6 +3608,7 @@ pub(crate) fn verify_journal_store(
     store: &SqliteFiscalStore,
 ) -> Result<crate::store::journal_verifier::JournalVerifyReport, LedgerError> {
     let path = store.require_journal_path()?;
+    let _file_lock = JournalLock::acquire(&path)?;
     let mut guard = store.conn.lock().unwrap();
     recover_checkpoint(&guard, &path)?;
     let tx = guard.transaction_with_behavior(TransactionBehavior::Deferred)?;
@@ -3774,6 +3882,126 @@ mod review_fix_tests {
             .unwrap();
         assert_eq!(ledger.list_journal_live().unwrap().len(), 2);
         assert!(ledger.verify_journal().unwrap().ok);
+    }
+
+    #[test]
+    fn blank_header_fields_are_refused_before_writing() {
+        let home = tempfile::tempdir().unwrap();
+        let ledger = Ledger::init_with_gate(home.path(), EditableVouchersGate::Enabled).unwrap();
+        for (field, value) in [("request_id", ""), ("principal", ""), ("reason", "")] {
+            let mut request = create_req("req-ok", "synthetic:ok", "100.00");
+            match field {
+                "request_id" => request.change.request_id = value.into(),
+                "principal" => request.change.principal = value.into(),
+                "reason" => request.change.reason = value.into(),
+                _ => unreachable!(),
+            }
+            let err = ledger.create_voucher(&request).unwrap_err();
+            assert_eq!(err.error_code(), "INVALID_CHANGE_REQUEST", "{field}: {err}");
+        }
+        let mut actor = create_req("req-actor", "synthetic:actor", "100.00");
+        actor.change.actor.id = " ".into();
+        assert_eq!(
+            ledger.create_voucher(&actor).unwrap_err().error_code(),
+            "INVALID_CHANGE_REQUEST"
+        );
+        assert_eq!(ledger.rejection_count().unwrap(), 0);
+        assert!(ledger.list_journal_live().unwrap().is_empty());
+        assert!(ledger.verify_journal().unwrap().ok);
+    }
+
+    #[test]
+    fn missing_database_with_a_checkpoint_fails_closed_without_overwriting_it() {
+        let home = tempfile::tempdir().unwrap();
+        let ledger = Ledger::init_with_gate(home.path(), EditableVouchersGate::Enabled).unwrap();
+        ledger
+            .create_voucher(&create_req("req-1", "synthetic:1", "100.00"))
+            .unwrap();
+        drop(ledger);
+        let cp = home.path().join("fiscal.sqlite.journal-checkpoint");
+        let before = fs::read(&cp).unwrap();
+        for suffix in ["", "-wal", "-shm"] {
+            let path = home.path().join(format!("fiscal.sqlite{suffix}"));
+            if path.exists() {
+                fs::remove_file(path).unwrap();
+            }
+        }
+        let err = match Ledger::open_with_gate(home.path(), EditableVouchersGate::Enabled) {
+            Ok(_) => panic!("missing database with a checkpoint must fail closed"),
+            Err(error) => error,
+        };
+        assert_eq!(err.error_code(), "HASH_CHAIN_BROKEN");
+        assert_eq!(fs::read(&cp).unwrap(), before);
+        assert!(!home.path().join("fiscal.sqlite").exists());
+    }
+
+    #[test]
+    fn promotion_requires_the_pending_file_and_the_sidecar_lock_serializes() {
+        let home = tempfile::tempdir().unwrap();
+        let ledger = Ledger::init_with_gate(home.path(), EditableVouchersGate::Enabled).unwrap();
+        let base = home.path().join("fiscal.sqlite");
+        drop(ledger);
+        assert!(promote_checkpoint(&base).is_err());
+
+        let lock = JournalLock::acquire(&base).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let path = home.path().to_path_buf();
+        let handle = std::thread::spawn(move || {
+            let result = Ledger::open_with_gate(&path, EditableVouchersGate::Enabled);
+            let _ = tx.send(result.is_ok());
+        });
+        assert!(
+            rx.recv_timeout(std::time::Duration::from_millis(150))
+                .is_err(),
+            "open must wait for the journal sidecar lock"
+        );
+        drop(lock);
+        assert!(rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap());
+        handle.join().unwrap();
+    }
+
+    #[test]
+    fn storage_failure_during_target_validation_rolls_back_without_rejection() {
+        let home = tempfile::tempdir().unwrap();
+        let ledger = Ledger::init_with_gate(home.path(), EditableVouchersGate::Enabled).unwrap();
+        let target = ledger
+            .create_voucher(&create_req("req-target", "synthetic:target", "100.00"))
+            .unwrap();
+        let id = VoucherId::parse(&target.vouchers[0].id).unwrap();
+        let view = ledger.journal_voucher(&id).unwrap().unwrap();
+        let snapshot = VoucherSnapshot::new(
+            id.clone(),
+            view.version,
+            Hash::parse_hex(&view.content_hash).unwrap(),
+        )
+        .unwrap();
+        drop(ledger);
+        {
+            let conn = Connection::open(home.path().join("fiscal.sqlite")).unwrap();
+            conn.execute_batch(
+                "PRAGMA foreign_keys=OFF;
+                 DROP TRIGGER voucher_content_no_delete;
+                 DROP TRIGGER voucher_content_no_update;
+                 DROP TRIGGER voucher_content_contiguous;
+                 DROP TRIGGER chain_head_no_delete;
+                 DROP TRIGGER chain_head_contiguous;
+                 DELETE FROM voucher_content;",
+            )
+            .unwrap();
+        }
+        let ledger = Ledger::open_with_gate(home.path(), EditableVouchersGate::Enabled).unwrap();
+        let err = ledger
+            .create_voucher(&CreateVoucherRequest {
+                change: meta("req-correction"),
+                draft: draft("10.00").with_corrects(snapshot).unwrap(),
+                natural_keys: vec!["synthetic:correction".into()],
+                producer: "voucher".into(),
+                policy_set: PolicySet::default(),
+                source_fingerprint: None,
+            })
+            .unwrap_err();
+        assert_eq!(err.error_code(), "STORE_ERROR");
+        assert_eq!(ledger.rejection_count().unwrap(), 0);
     }
 
     #[test]

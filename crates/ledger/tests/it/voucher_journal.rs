@@ -964,3 +964,30 @@ fn unmigrated_legacy_mutations_refuse_on_a_journal_home_without_poisoning_it() {
     assert_eq!(ledger.rejection_count().unwrap(), 0);
     assert!(ledger.verify_journal().unwrap().ok);
 }
+
+#[test]
+fn bridge_creation_rank_is_stable_for_other_report_consumers() {
+    let home = tempfile::tempdir().unwrap();
+    let ledger = init_journal(home.path());
+    let a = create(&ledger, "req-a", "synthetic:a", "100.00");
+    let _b = create(&ledger, "req-b", "synthetic:b", "200.00");
+    let number_of_b = |ledger: &Ledger| -> u64 {
+        ledger
+            .year_vouchers(2026)
+            .unwrap()
+            .into_iter()
+            .find(|v| v.postings()[0].amount.amount_str() == "200.00")
+            .unwrap()
+            .number()
+    };
+    let before = number_of_b(&ledger);
+    ledger
+        .void_voucher(&VoidVoucherRequest {
+            change: meta("req-void-a", "void a"),
+            id: a,
+            base_version: 1,
+        })
+        .unwrap();
+    assert_eq!(number_of_b(&ledger), before);
+    assert_eq!(ledger.year_vouchers(2026).unwrap().len(), 1);
+}

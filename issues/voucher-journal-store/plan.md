@@ -158,7 +158,10 @@ One `BEGIN IMMEDIATE` transaction inside the store mutex:
      otherwise);
    - the period/fiscal-year gate (`posting_gate_refusal`) is evaluated for both
      the old posting/VAT period (revise, void, restore) and the new one (create,
-     revise), without a ClosingAuthority in R2; a refusal is logged;
+     revise), without a ClosingAuthority in R2; a refusal is logged. Storage
+     failures (`Store`, CAS, chain corruption and related infrastructure
+     errors) always roll back without appending a rejection, even when they
+     surface through a validation or correction-target lookup;
    - producer, keys, reason and actor are validated as non-empty tokens.
 5. Compute the changeset seq (contiguous), operation payload/digest, header and
    changeset hash. Insert content/registry/idempotency/link changes and
@@ -172,7 +175,13 @@ One `BEGIN IMMEDIATE` transaction inside the store mutex:
    afterwards remove the pending file. Directory fsync failures propagate; a
    failed promotion leaves the pending file recoverable, and every writer
    recovers any pending publication before opening a new transaction so it can
-   never overwrite an earlier acknowledged write's recovery record.
+   never overwrite an earlier acknowledged write's recovery record. A sidecar
+   advisory lock (`<fiscal.sqlite>.journal-lock`) is held across recovery,
+   COMMIT and promotion by writers, and by opening/verifying readers, because
+   SQLite's own lock ends at COMMIT while checkpoint publication continues.
+   A missing pending file at promotion is an error. A fresh open that finds no
+   database schema but an existing checkpoint or pending file fails closed
+   instead of overwriting the trusted checkpoint with a new empty store.
 
 Domain refusal path: roll back to the savepoint (nothing but the rejection log
 changes), append one hash-chained rejection record with the intent digest, reason
@@ -229,12 +238,16 @@ decode helpers and shares no replay function with it). It proves:
    changes the recomputed changeset hash; a changed header changes its hash.
 3. **Replay in operation order**: maintain expected maps for registry, idempotency
    keys and correction links. Check every operation's kind, target ID, base
-   version, before content pointer/hash/state, content row identity/provenance,
-   result version/state/origin/last changeset, producer immutability, unique
-   natural keys, correction target liveness/exact snapshot, target-protection
-   guard on revise/void/restore, standalone-void restore rule, and content
-   chain append continuity. Reject unknown op kinds, self-links, stale targets
-   or a replayed state/set transition that the rules forbid.
+   version, before content pointer/hash/state, content row identity/provenance
+   (including actor, request digest, software version and natural-key binding
+   against the header, create keys and previous content, not merely against a
+   matching payload), result version/state/origin/last changeset, producer
+   immutability, unique natural keys, correction target liveness/exact snapshot,
+   target-protection guard on revise/void/restore, standalone-void restore rule,
+   and content chain append continuity. Create expects `final_no` null; R2 has
+   no assignment operation, so a number in a create row or payload is rejected.
+   Reject unknown op kinds, self-links, stale targets or a replayed state/set
+   transition that the rules forbid.
 4. **Exact derived-state equality**: compare the replay's registry, idempotency
    and link maps against the stored tables both ways (every column), so tampered
    metadata, a wrong `content_seq` pointer, a missing/extra registry row, key or
@@ -298,13 +311,17 @@ verifier keep it).
    bank facts, process references, period/year transition changeset boundaries
    and consumer changes remain for their slices; the schema keeps `final_no` and
    the period/year/attribution tables ready for them.
-5. **Gated report/export bridge carries the stable ID, not an ordinal.** Existing
-   report and export structs keep their legacy numeric field for gate-off homes,
-   but on a gate-on home the bridge sets `voucher_id` to the stable journal ID,
-   sets the numeric field to 0, and renders/prints the ID instead of a `#n`
-   number or hledger `voucher:n` code. This keeps existing figures readable
-   until R6 versions the consumer formats without exposing a changing ordinal as
-   a voucher number.
+5. **Gated report/export bridge carries the stable ID, not a shifting ordinal.**
+   Existing report and export structs keep their legacy numeric field for
+   gate-off homes, but on a gate-on home the bridge sets `voucher_id` to the
+   stable journal ID, sets the numeric field to 0, and renders/prints the ID
+   instead of a `#n` number or hledger `voucher:n` code. For the remaining
+   consumer projections that still take a legacy `VoucherBody` number
+   (year statements, VAT lists, close content), the bridge uses the voucher's
+   permanent creation rank among every voucher ever created, including void
+   tombstones, so voiding or restoring one voucher never moves another's
+   reference. R6 replaces those surfaces with IDs; the plan does not claim a
+   creation rank is a final number.
 6. **Refused requests are not changesets**; only accepted writes form the
    changeset chain. A refused request ID can be retried if state changes, while
    an accepted request ID replay always returns the recorded result.
