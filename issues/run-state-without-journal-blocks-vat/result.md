@@ -61,11 +61,18 @@ small.
 - Focused review with GPT-6.3 Astra (`review.md`, `assessment.md`) confirmed
   one must-fix finding in the next step; it was fixed and the tests assert the
   conditional wording.
-- The error-table pair and both troubleshooting pages pass the guide checks in
-  the final gate.
+- The error-table pair and both troubleshooting pages passed the guide checks in
+  the final local gate.
 
 ## Not done
 
 - Recovering the lost journal itself is not automated; the directory is kept as
   evidence and the whole home is restored from backup if the Run must continue.
-- A full gate was run once at the end of the three-issue branch.
+
+## Final verification
+
+- Full local gate passed after the review fix: format, Clippy, cargo-deny, stable
+  and Rust 1.89 builds and tests, and the bilingual user-guide and site check
+  with the practice month.
+- Review report and assessment are beside this issue (`review.md`,
+  `assessment.md`, `assessment.json`).

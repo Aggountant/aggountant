@@ -47,6 +47,10 @@ entry.
   1, `process.open_runs` fails and `process.unknown_filings` fails (not
   skipped) saying outcomes are unverified and not to resend.
 
-## Not done
+## Final verification
 
-- A full gate was run once at the end of the three-issue branch.
+- Full local gate passed after the review fix: format, Clippy, cargo-deny, stable
+  and Rust 1.89 builds and tests, and the bilingual user-guide and site check
+  with the practice month.
+- Review report and assessment are beside this issue (`review.md`,
+  `assessment.md`, `assessment.json`).

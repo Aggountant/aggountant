@@ -42,6 +42,10 @@ discovery rule). No files under `crates/process/src/file_vat/` changed.
 - All 289 `aggountant-process` integration tests and the 9
   `file_vat_status_cli` tests passed.
 
-## Not done
+## Final verification
 
-- A full gate was run once at the end of the three-issue branch.
+- Full local gate passed after the review fix: format, Clippy, cargo-deny, stable
+  and Rust 1.89 builds and tests, and the bilingual user-guide and site check
+  with the practice month.
+- Review report and assessment are beside this issue (`review.md`,
+  `assessment.md`, `assessment.json`).
