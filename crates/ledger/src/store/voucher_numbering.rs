@@ -295,17 +295,14 @@ pub(crate) fn period_close_preview(
     let (_, snapshot_hash) = changeset_head(&tx)?;
     let (old_h, members) = load_live_members(&tx, period)?;
     let row = read_period_row(&tx, &period.to_string())?;
-    let mut next = old_h
-        .checked_add(1)
-        .ok_or_else(|| LedgerError::NumberAssignmentConflict("voucher number space exhausted".into()))?;
+    let mut next = old_h;
     let mut rows = Vec::with_capacity(members.len());
     for member in &members {
         let preview = if member.final_no.is_none() {
-            let label = format!("~{period}:{next}");
             next = next
                 .checked_add(1)
                 .ok_or_else(|| LedgerError::NumberAssignmentConflict("voucher number space exhausted".into()))?;
-            Some(label)
+            Some(format!("~{period}:{next}"))
         } else {
             None
         };
@@ -421,14 +418,12 @@ pub(crate) fn attach_vouchers_previews(
             continue;
         }
         members.sort_by_key(|m| (m.posting_date, m.created_cs, m.created_idx));
-        let mut next = old_h
-            .checked_add(1)
-            .ok_or_else(|| LedgerError::NumberAssignmentConflict("voucher number space exhausted".into()))?;
+        let mut next = old_h;
         for member in members {
-            let label = format!("~{period}:{next}");
             next = next
                 .checked_add(1)
                 .ok_or_else(|| LedgerError::NumberAssignmentConflict("voucher number space exhausted".into()))?;
+            let label = format!("~{period}:{next}");
             previews.insert(
                 member.id,
                 VoucherNumberPreview {
@@ -633,6 +628,15 @@ fn build_period_change(
                 )));
             }
         };
+        if approval
+            .close_inputs_hash
+            .as_deref()
+            .is_some_and(|value| value.trim().is_empty())
+        {
+            return Err(domain(LedgerError::InvalidChangeRequest(
+                "close_inputs_hash must be non-blank when supplied".into(),
+            )));
+        }
         old_h = Some(approval.old_h);
         close_inputs_hash = approval.close_inputs_hash.clone();
         let unnumbered: Vec<&LiveMember> =

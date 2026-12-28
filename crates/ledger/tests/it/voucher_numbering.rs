@@ -627,3 +627,75 @@ fn simulated_reclose_retains_old_numbers_and_assigns_only_new_members() {
     assert_eq!(history.last().unwrap().kind, "number.assigned");
     assert!(ledger.verify_journal().unwrap().ok);
 }
+
+#[test]
+fn two_concurrent_closes_cannot_both_consume_the_same_next_number() {
+    use std::sync::{Arc, Barrier};
+
+    let home = tempfile::tempdir().unwrap();
+    let ledger = init_journal(home.path());
+    let jan = PeriodId::parse("2026-01").unwrap();
+    let feb = PeriodId::parse("2026-02").unwrap();
+    let jan_id = create_on(&ledger, "r1", "k:jan", "2026-01-10", "10.00");
+    let feb_id = create_on(&ledger, "r2", "k:feb", "2026-02-10", "20.00");
+    let jan_auth = ledger.begin_close(&jan, "close-jan", "closer").unwrap();
+    let jan_approval = ledger.period_close_approval(&jan).unwrap();
+    let feb_auth = ledger.begin_close(&feb, "close-feb", "closer").unwrap();
+    let feb_approval = ledger.period_close_approval(&feb).unwrap();
+    drop(ledger);
+
+    let barrier = Arc::new(Barrier::new(2));
+    let mut handles = Vec::new();
+    for (period, auth, approval, req_id) in [
+        (jan.clone(), jan_auth.clone(), jan_approval.clone(), "close-jan"),
+        (feb.clone(), feb_auth.clone(), feb_approval.clone(), "close-feb"),
+    ] {
+        let home_path = home.path().to_path_buf();
+        let barrier = Arc::clone(&barrier);
+        handles.push(std::thread::spawn(move || {
+            let ledger = Ledger::open_with_gate(&home_path, EditableVouchersGate::Enabled).unwrap();
+            barrier.wait();
+            ledger
+                .seal_period_with_approval(
+                    &period,
+                    &auth,
+                    &approval,
+                    &meta(req_id, "concurrent close"),
+                )
+                .map_err(|error| error.error_code().to_string())
+        }));
+    }
+    let results: Vec<_> = handles.into_iter().map(|h| h.join().unwrap()).collect();
+    assert_eq!(results.iter().filter(|r| r.is_ok()).count(), 1, "{results:?}");
+    let failed = results.iter().find(|r| r.is_err()).unwrap();
+    assert_eq!(failed.as_ref().unwrap_err(), "NUMBER_ASSIGNMENT_CONFLICT");
+
+    let ledger = Ledger::open_with_gate(home.path(), EditableVouchersGate::Enabled).unwrap();
+    let jan_final = ledger.journal_voucher(&jan_id).unwrap().unwrap().final_number;
+    let feb_final = ledger.journal_voucher(&feb_id).unwrap().unwrap().final_number;
+    let first_number = if jan_final.is_some() { jan_final } else { feb_final };
+    let (closed_period, waiting_period, waiting_auth, waiting_id) =
+        if jan_final.is_some() {
+            (jan.clone(), feb.clone(), feb_auth, feb_id)
+        } else {
+            (feb.clone(), jan.clone(), jan_auth, jan_id)
+        };
+    assert_eq!(ledger.period_view(&closed_period).unwrap().state, PeriodState::Sealed);
+    assert_eq!(ledger.period_view(&waiting_period).unwrap().state, PeriodState::Closing);
+    assert_eq!(
+        ledger.journal_voucher(&waiting_id).unwrap().unwrap().final_number,
+        None
+    );
+    let refreshed = ledger.period_close_approval(&waiting_period).unwrap();
+    assert_eq!(refreshed.old_h, 1);
+    let closed = seal_approved(
+        &ledger,
+        &waiting_period,
+        &waiting_auth,
+        &refreshed,
+        "close-waiting",
+    );
+    assert_eq!(closed.assignments[0].number, 2);
+    assert_eq!(first_number, Some(1));
+    assert!(ledger.verify_journal().unwrap().ok);
+}
