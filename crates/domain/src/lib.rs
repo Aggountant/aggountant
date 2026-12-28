@@ -49,8 +49,9 @@ pub use payroll::{
     TulorekisteriReport,
 };
 pub use statements::{
-    compute_statements, kpa_policy, kpa_policy_version, statement_amount_str, tase_erittelyt,
-    KpaPolicy, KpaRow, Liitetiedot, RowNature, StatementKind, StatementPeriod, StatementProvenance,
+    compute_statements, kpa_policy, kpa_policy_version, statement_amount_str,
+    statutory_policy_version, tase_erittelyt, KpaPolicy, KpaRow, Liitetiedot, MicroStatementRows,
+    PmaRowPresentation, RowNature, StatementKind, StatementPeriod, StatementProvenance,
     StatementRow, StatementSourceRef, Statements, TaseErittelyLine, TaseErittelyt,
 };
 pub use vat::{
