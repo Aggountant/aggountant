@@ -51,6 +51,9 @@ pub(crate) const CHANGE_HELP: &str = r#"INPUT (JSON on stdin)
   First run with --dry-run. It shows before/after, VAT and month-result effect
   and open obligations or matched receipts, and returns change_hash. Then:
     aggountant --home ./home voucher change --approved-change-hash H < change.json
+  Run the example after `aggountant --home ./accounting --json init --trial` and
+  a `voucher show --json` snapshot:
+    aggountant --home ./accounting --json voucher change --dry-run < change.json
 
 Example JSON (edit; input-shape demonstration only):
 ```json
@@ -381,6 +384,12 @@ fn validate_change_fields(input: &ChangeInput) -> Result<(), CliError> {
         _ => {}
     }
     Ok(())
+}
+
+#[cfg(test)]
+pub(crate) fn parse_example(json: &str) -> Result<(), String> {
+    let input: ChangeInput = serde_json::from_str(json).map_err(|error| error.to_string())?;
+    validate_change_fields(&input).map_err(|error| error.message)
 }
 
 fn snapshot_ids_from_input(input: &ChangeInput) -> Vec<String> {

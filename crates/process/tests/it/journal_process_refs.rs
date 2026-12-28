@@ -450,7 +450,7 @@ fn hunt_crash_between_posting_and_matched_marker_converges_and_protects_receipt(
             snapshot: snapshot(&ledger, &id),
         })
         .unwrap_err();
-    assert_eq!(err.error_code(), "DEPENDENCY_PROTECTED");
+    assert_eq!(err.error_code(), "DEPENDENCY_STATEMENT_REQUIRED");
     assert!(err.to_string().contains(&run_id), "{err}");
     assert!(err.to_string().contains(&intake_id), "{err}");
     assert!(ledger.verify_journal().unwrap().ok);
@@ -883,12 +883,9 @@ fn end_to_end_capture_same_invoice_twice_and_void_one() {
             snapshot: snapshot(&ledger, &duplicate),
         })
         .unwrap_err();
-    assert_eq!(err.error_code(), "DEPENDENCY_PROTECTED");
+    assert_eq!(err.error_code(), "DEPENDENCY_STATEMENT_REQUIRED");
     assert!(err.to_string().contains(&duplicate_obligation), "{err}");
-    assert!(
-        err.to_string().contains("ObligationDisposition::Settle"),
-        "{err}"
-    );
+    assert!(err.to_string().contains("\"action\":\"settle\""), "{err}");
     // State that the duplicate's obligation ends with it.
     let void = ledger
         .void_voucher_with_dependencies(

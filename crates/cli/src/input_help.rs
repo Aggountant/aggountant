@@ -1155,6 +1155,7 @@ mod tests {
                 parses::<aggountant_domain::hourly_pay::Input>,
             ),
             ("import camt seal", parses::<crate::ImportSealInput>),
+            ("voucher change", crate::voucher_change::parse_example),
             (
                 "claim compute",
                 parses::<aggountant_domain::travel::fi::ClaimInput>,

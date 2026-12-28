@@ -196,7 +196,7 @@ fn process_effect_is_atomic_protected_and_completed_by_run_key() {
             snapshot: snapshot(&ledger, &id),
         })
         .unwrap_err();
-    assert_eq!(err.error_code(), "DEPENDENCY_PROTECTED");
+    assert_eq!(err.error_code(), "DEPENDENCY_STATEMENT_REQUIRED");
     assert!(err.to_string().contains("obl-run-1"), "{err}");
     assert!(!err.to_string().contains("process effect"), "{err}");
 
@@ -1296,11 +1296,11 @@ fn obligation_amount_counterparty_and_period_change_need_a_statement() {
             policy_set: PolicySet::default(),
         })
         .unwrap_err();
-    assert_eq!(err.error_code(), "DEPENDENCY_PROTECTED");
+    assert_eq!(err.error_code(), "DEPENDENCY_STATEMENT_REQUIRED");
     let text = err.to_string();
     assert!(text.contains("obl-run-ob"), "{text}");
-    assert!(text.contains("ObligationDisposition::Follow"), "{text}");
-    assert!(text.contains("Settle"), "{text}");
+    assert!(text.contains("\"action\":\"follow\""), "{text}");
+    assert!(text.contains("\"action\":\"settle\""), "{text}");
     assert_eq!(
         ledger.journal_voucher(&current).unwrap().unwrap().state,
         "live"
@@ -1437,7 +1437,7 @@ fn obligation_amount_counterparty_and_period_change_need_a_statement() {
             policy_set: PolicySet::default(),
         })
         .unwrap_err();
-    assert_eq!(err.error_code(), "DEPENDENCY_PROTECTED");
+    assert_eq!(err.error_code(), "DEPENDENCY_STATEMENT_REQUIRED");
     assert!(err.to_string().contains("counterparty"), "{err}");
 
     // An open matched receipt is protected from a period move too.
@@ -1518,7 +1518,7 @@ fn split_names_the_dependency_part_and_merge_refuses_untrue_joins() {
         policy_set: PolicySet::default(),
     };
     let err = ledger.split_voucher(&base).unwrap_err();
-    assert_eq!(err.error_code(), "DEPENDENCY_PROTECTED");
+    assert_eq!(err.error_code(), "DEPENDENCY_STATEMENT_REQUIRED");
     assert!(err.to_string().contains("obl-run-split"), "{err}");
     assert!(err.to_string().contains("transfer_target_index"), "{err}");
 
@@ -1533,11 +1533,8 @@ fn split_names_the_dependency_part_and_merge_refuses_untrue_joins() {
             },
         )
         .unwrap_err();
-    assert_eq!(err.error_code(), "DEPENDENCY_PROTECTED");
-    assert!(
-        err.to_string().contains("ObligationDisposition::Follow"),
-        "{err}"
-    );
+    assert_eq!(err.error_code(), "DEPENDENCY_STATEMENT_REQUIRED");
+    assert!(err.to_string().contains("\"action\":\"follow\""), "{err}");
     let split = ledger
         .split_voucher_with_dependencies(
             &base,
@@ -1568,7 +1565,7 @@ fn split_names_the_dependency_part_and_merge_refuses_untrue_joins() {
         policy_set: PolicySet::default(),
     };
     let err = ledger.merge_vouchers(&merge_req).unwrap_err();
-    assert_eq!(err.error_code(), "DEPENDENCY_PROTECTED");
+    assert_eq!(err.error_code(), "DEPENDENCY_STATEMENT_REQUIRED");
     assert!(err.to_string().contains("obl-run-split"), "{err}");
     let merged = ledger
         .merge_vouchers_with_dependencies(
@@ -1780,9 +1777,9 @@ fn void_duplicate_states_obligation_end_and_receipt_disposition_and_undo_restore
             snapshot: snapshot(&ledger, &id),
         })
         .unwrap_err();
-    assert_eq!(err.error_code(), "DEPENDENCY_PROTECTED");
+    assert_eq!(err.error_code(), "DEPENDENCY_STATEMENT_REQUIRED");
     let text = err.to_string();
-    assert!(text.contains("ObligationDisposition::Settle"), "{text}");
+    assert!(text.contains("\"action\":\"settle\""), "{text}");
     assert!(text.contains("obl-run-dup"), "{text}");
 
     // Only the obligation stated: the receipt still refuses by name and says what to add.
@@ -1800,13 +1797,10 @@ fn void_duplicate_states_obligation_end_and_receipt_disposition_and_undo_restore
             },
         )
         .unwrap_err();
-    assert_eq!(err.error_code(), "DEPENDENCY_PROTECTED");
+    assert_eq!(err.error_code(), "DEPENDENCY_STATEMENT_REQUIRED");
     let text = err.to_string();
-    assert!(
-        text.contains("MatchedReceiptDisposition::Unmatch"),
-        "{text}"
-    );
-    assert!(text.contains("Discard"), "{text}");
+    assert!(text.contains("\"action\":\"unmatch\""), "{text}");
+    assert!(text.contains("\"action\":\"discard\""), "{text}");
     assert!(text.contains(intake_id), "{text}");
 
     let void = ledger
@@ -2749,7 +2743,7 @@ fn reverse_charge_to_domestic_vat_change_requires_obligation_statement() {
             policy_set: PolicySet::default(),
         })
         .unwrap_err();
-    assert_eq!(err.error_code(), "DEPENDENCY_PROTECTED");
+    assert_eq!(err.error_code(), "DEPENDENCY_STATEMENT_REQUIRED");
     assert!(err.to_string().contains("amount"), "{err}");
     let edit = ledger
         .edit_voucher_with_dependencies(

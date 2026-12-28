@@ -15,7 +15,7 @@
 - **Claim:** Apply can succeed after the state underlying the approved preview has changed.
 - **Evidence:** `change_hash` hashes only stdin JSON. Apply compares that input hash and then calls `execute_change`; it does not bind the previewed journal head or number allocation. The target snapshots are protected, but not the rest of the preview (for example a split whose new part would receive number 7 could get number 8 after another voucher was recorded).
 - **Failure mode:** The applied change differs from the before/after, VAT and month figures the user approved.
-- **Fix:** Bind the approved hash to the input and the journal state head, recheck under lock, keep request identity separate, and let an already recorded request replay before state drift is rejected. Fixed in the following commit with a CLI regression.
+- **Fix:** Bind the approved hash to the input and the journal state head, recheck under lock, keep request identity separate, and let an already recorded request replay before state drift is rejected. Fixed in `95531ee` with a CLI regression.
 
 ### F2 — Replayed dry runs calculate a fictitious financial change
 
@@ -25,7 +25,7 @@
 - **Claim:** A repeated request that will do nothing can report changed VAT and month-result figures on dry run.
 - **Evidence:** `preview_change` returns the original changeset with `replayed: true`; the CLI still calls `journal_change_impact`, which applies the historical touched slots to today's live entries. After undo, replaying the original void's dry run wrongly shows the restored expense disappearing.
 - **Failure mode:** The dry run shows a figure that applying the same request would not produce.
-- **Fix:** Treat replayed dry runs as no-ops against the current books: after equals before and no VAT/month effect is reported. Fixed in the following commit with a CLI regression.
+- **Fix:** Treat replayed dry runs as no-ops against the current books: after equals before and no VAT/month effect is reported. Fixed in `95531ee` with a CLI regression.
 
 ## Unresolved uncertainty
 

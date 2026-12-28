@@ -1056,7 +1056,7 @@ fn exact_retry_natural_key_replay_and_refusals() {
             policy_set: PolicySet::default(),
         })
         .unwrap_err();
-    assert_eq!(err.error_code(), "VOUCHER_STATE_CONFLICT");
+    assert_eq!(err.error_code(), "STALE_BASE_VERSION");
     assert!(ledger.verify_journal().unwrap().ok);
 }
 
@@ -2233,7 +2233,14 @@ fn randomized_source_document_sequence_checks_net_numbers_and_lineage() {
                         snapshot: snap,
                     })
                     .unwrap_err();
-                assert_eq!(err.error_code(), "DEPENDENCY_PROTECTED", "proc step {step}");
+                assert!(
+                    matches!(
+                        err.error_code(),
+                        "DEPENDENCY_PROTECTED" | "DEPENDENCY_STATEMENT_REQUIRED"
+                    ),
+                    "proc step {step}: {}",
+                    err.error_code()
+                );
             }
         }
         for item in model.iter().filter(|p| !p.live) {
@@ -2829,7 +2836,7 @@ fn corrupt_target_and_double_spend_are_refused() {
             policy_set: PolicySet::default(),
         })
         .unwrap_err();
-    assert_eq!(err.error_code(), "VOUCHER_STATE_CONFLICT");
+    assert_eq!(err.error_code(), "STALE_BASE_VERSION");
     assert_eq!(
         ledger
             .list_journal_history()

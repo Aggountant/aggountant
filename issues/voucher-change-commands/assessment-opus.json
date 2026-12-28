@@ -1,0 +1,153 @@
+{
+  "schema_version": 1,
+  "source_review": "issues/voucher-change-commands/review-opus.md",
+  "head_sha": "95531ee89b7a2f01e229a377c79bad4c4699e0",
+  "generated_at": "2026-12-28T16:24:05Z",
+  "findings": [
+    {
+      "id": "V1",
+      "cluster_key": "sha1:bcbd4d6e815b52c7a2daf0903345fd836c96d48f",
+      "title": "Recording a voided voucher again reports success though nothing is in the books",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/voucher-change-commands/review-opus.md",
+          "line": null,
+          "section": "V1",
+          "model": "claude-opus-5-6"
+        }
+      ],
+      "target_file": "crates/ledger/src/store/voucher_journal.rs",
+      "target_symbol": "read_sealed_voucher",
+      "claim": "A replayed seal of a voided document returns no state, so the CLI reports a sealed voucher although it is retired.",
+      "suggested_fix": "Add entry state and current live document numbers to SealedVoucher and make the human output say it is retired and how to restore it.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "REGULAR",
+      "readability": "IMPROVES",
+      "architecture": "MINOR",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "manual",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "Confirmed against the code and reproduced/covered by the added regressions in b942234; each affects a refusal, a displayed result or user-facing documentation."
+    },
+    {
+      "id": "V2",
+      "cluster_key": "sha1:b04b53732f7b51e92d532abc20b944053a49c878",
+      "title": "doctor reports every healthy trial home as broken",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/voucher-change-commands/review-opus.md",
+          "line": null,
+          "section": "V2",
+          "model": "claude-opus-5-6"
+        }
+      ],
+      "target_file": "crates/cli/src/doctor.rs",
+      "target_symbol": "fiscal_store",
+      "claim": "doctor expects the normal v9 fiscal schema and fails a healthy v13 trial home.",
+      "suggested_fix": "Read the trial marker, expect the journal schema on trial homes, report marker/store mismatch and add a test.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "REGULAR",
+      "readability": "IMPROVES",
+      "architecture": "MINOR",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "manual",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "Confirmed against the code and reproduced/covered by the added regressions in b942234; each affects a refusal, a displayed result or user-facing documentation."
+    },
+    {
+      "id": "V3",
+      "cluster_key": "sha1:472f7d46c2033cee033a347562d9df994f788fac",
+      "title": "A dry run asks for a statement when no statement can help",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/voucher-change-commands/review-opus.md",
+          "line": null,
+          "section": "V3",
+          "model": "claude-opus-5-6"
+        }
+      ],
+      "target_file": "crates/ledger/src/store/voucher_process.rs",
+      "target_symbol": null,
+      "claim": "All dependency refusals become applicable:false and messages use Rust names even when no statement can lift the block.",
+      "suggested_fix": "Separate DEPENDENCY_STATEMENT_REQUIRED from DEPENDENCY_PROTECTED, show JSON snippets and catalogue the new code.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "REGULAR",
+      "readability": "IMPROVES",
+      "architecture": "MODERATE",
+      "confidence": "HIGH",
+      "recommendation": "FIX_WITH_CARE",
+      "drop_rule": null,
+      "applicability": "manual",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "Confirmed against the code and reproduced/covered by the added regressions in b942234; each affects a refusal, a displayed result or user-facing documentation."
+    },
+    {
+      "id": "V4",
+      "cluster_key": "sha1:df526db72396b4f39978b7a1a05d1170c1b87857",
+      "title": "Statements and fields an action ignores are accepted and shown",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/voucher-change-commands/review-opus.md",
+          "line": null,
+          "section": "V4",
+          "model": "claude-opus-5-6"
+        }
+      ],
+      "target_file": "crates/cli/src/voucher_change.rs",
+      "target_symbol": null,
+      "claim": "Undo/rebook/evidence accept and display dependency statements they ignore, and edit silently prefers receipt over draft.",
+      "suggested_fix": "Validate allowed fields per action and refuse conflicting or ignored fields.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "REGULAR",
+      "readability": "IMPROVES",
+      "architecture": "MINOR",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "manual",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "Confirmed against the code and reproduced/covered by the added regressions in b942234; each affects a refusal, a displayed result or user-facing documentation."
+    },
+    {
+      "id": "V5",
+      "cluster_key": "sha1:ccf02e96aa762a3cc132a36f41baa0c7c46ec59f",
+      "title": "Error catalogue and bank refusal do not match the code",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/voucher-change-commands/review-opus.md",
+          "line": null,
+          "section": "V5",
+          "model": "claude-opus-5-6"
+        }
+      ],
+      "target_file": "docs/user/en/reference/error-codes.md",
+      "target_symbol": null,
+      "claim": "Catalogue descriptions are stale, BANK_LINK_CONFLICT is missing, bank refusal points at a non-existent CLI command, and a Finnish row has a typo.",
+      "suggested_fix": "Correct both language tables, add BANK_LINK_CONFLICT and state the trial limitation in the refusal.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "REGULAR",
+      "readability": "IMPROVES",
+      "architecture": "MINOR",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "manual",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "Confirmed against the code and reproduced/covered by the added regressions in b942234; each affects a refusal, a displayed result or user-facing documentation."
+    }
+  ]
+}
