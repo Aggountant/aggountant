@@ -20,7 +20,7 @@
       "target_file": "crates/ledger/src/store/journal_process_verifier.rs",
       "target_symbol": "journal_process_verifier.rs:2189",
       "claim": "Undo verification does not require released dependencies to be restored",
-      "suggested_fix": "Confirmed against replay and fixed in d68ca14: undo requires the target's dependency transfers/releases to be restored; regression test added.",
+      "suggested_fix": "Confirmed against replay and fixed in ea76c8e: undo requires the target's dependency transfers/releases to be restored; regression test added.",
       "confirmation": "CONFIRMED",
       "likelihood": "REGULAR",
       "readability": "IMPROVES",
@@ -31,7 +31,7 @@
       "applicability": "manual",
       "write_up": null,
       "user_override": false,
-      "evidence": "Confirmed against replay and fixed in d68ca14: undo requires the target's dependency transfers/releases to be restored; regression test added."
+      "evidence": "Confirmed against replay and fixed in ea76c8e: undo requires the target's dependency transfers/releases to be restored; regression test added."
     },
     {
       "id": "F2",
@@ -49,7 +49,7 @@
       "target_file": "crates/process/src/journal_refs.rs",
       "target_symbol": "journal_refs.rs:308",
       "claim": "Reconciliation silently drops missing obligation records, hiding close blockers",
-      "suggested_fix": "Confirmed: missing obligation files were skipped, hiding an open journal obligation from close blockers; fixed in d68ca14 to fail closed and reported in the capture crash test.",
+      "suggested_fix": "Confirmed: missing obligation files were skipped, hiding an open journal obligation from close blockers; fixed in ea76c8e to fail closed and reported in the capture crash test.",
       "confirmation": "CONFIRMED",
       "likelihood": "REGULAR",
       "readability": "IMPROVES",
@@ -60,7 +60,7 @@
       "applicability": "manual",
       "write_up": null,
       "user_override": false,
-      "evidence": "Confirmed: missing obligation files were skipped, hiding an open journal obligation from close blockers; fixed in d68ca14 to fail closed and reported in the capture crash test."
+      "evidence": "Confirmed: missing obligation files were skipped, hiding an open journal obligation from close blockers; fixed in ea76c8e to fail closed and reported in the capture crash test."
     },
     {
       "id": "F3",
@@ -78,7 +78,7 @@
       "target_file": "crates/ledger/src/store/voucher_journal.rs",
       "target_symbol": "voucher_journal.rs:4268",
       "claim": "Dependency-bearing edits break nested undo",
-      "suggested_fix": "Confirmed by the A-B-C, undo C, undo B sequence; fixed in d68ca14 using the slot's logical origin and fresh representative, with regression test.",
+      "suggested_fix": "Confirmed by the A-B-C, undo C, undo B sequence; fixed in ea76c8e using the slot's logical origin and fresh representative, with regression test.",
       "confirmation": "CONFIRMED",
       "likelihood": "OCCASIONAL",
       "readability": "IMPROVES",
@@ -89,7 +89,7 @@
       "applicability": "manual",
       "write_up": null,
       "user_override": false,
-      "evidence": "Confirmed by the A-B-C, undo C, undo B sequence; fixed in d68ca14 using the slot's logical origin and fresh representative, with regression test."
+      "evidence": "Confirmed by the A-B-C, undo C, undo B sequence; fixed in ea76c8e using the slot's logical origin and fresh representative, with regression test."
     },
     {
       "id": "F4",
@@ -107,7 +107,7 @@
       "target_file": "crates/ledger/src/store/voucher_process.rs",
       "target_symbol": "voucher_process.rs:1582",
       "claim": "Split changes an obligation's amount/counterparty without its required disposition",
-      "suggested_fix": "Confirmed that split routed without an obligation statement; fixed in d68ca14 to require Follow or Settle when the named part changes amount/currency/counterparty.",
+      "suggested_fix": "Confirmed that split routed without an obligation statement; fixed in ea76c8e to require Follow or Settle when the named part changes amount/currency/counterparty.",
       "confirmation": "CONFIRMED",
       "likelihood": "OCCASIONAL",
       "readability": "IMPROVES",
@@ -118,7 +118,7 @@
       "applicability": "manual",
       "write_up": null,
       "user_override": false,
-      "evidence": "Confirmed that split routed without an obligation statement; fixed in d68ca14 to require Follow or Settle when the named part changes amount/currency/counterparty."
+      "evidence": "Confirmed that split routed without an obligation statement; fixed in ea76c8e to require Follow or Settle when the named part changes amount/currency/counterparty."
     },
     {
       "id": "F5",
@@ -136,7 +136,7 @@
       "target_file": "crates/ledger/src/store/journal_process_verifier.rs",
       "target_symbol": "journal_process_verifier.rs:1480",
       "claim": "Replay accepts receipt release during edit, despite the void-only rule",
-      "suggested_fix": "Confirmed: replay lacked operation-shape validation; fixed in d68ca14 to require void for receipt releases/ended obligations and replacement for settled, with tamper test.",
+      "suggested_fix": "Confirmed: replay lacked operation-shape validation; fixed in ea76c8e to require void for receipt releases/ended obligations and replacement for settled, with tamper test.",
       "confirmation": "CONFIRMED",
       "likelihood": "OCCASIONAL",
       "readability": "IMPROVES",
@@ -147,7 +147,7 @@
       "applicability": "manual",
       "write_up": null,
       "user_override": false,
-      "evidence": "Confirmed: replay lacked operation-shape validation; fixed in d68ca14 to require void for receipt releases/ended obligations and replacement for settled, with tamper test."
+      "evidence": "Confirmed: replay lacked operation-shape validation; fixed in ea76c8e to require void for receipt releases/ended obligations and replacement for settled, with tamper test."
     }
   ]
 }

@@ -1,7 +1,7 @@
 # Assessment — voucher-edit-process-output (R5a) independent review
 
 - **Source review:** `issues/voucher-edit-process-output/review-opus.md`
-- **Head assessed:** `d68ca14`; findings fixed in `0e0123e`.
+- **Head assessed:** `ea76c8e`; findings fixed in `7aba265`.
 - **Generated:** 2026-12-28T20:45:00Z
 
 | # | Finding | Conf | Like | Read | Arch | Confidence | Recommendation |

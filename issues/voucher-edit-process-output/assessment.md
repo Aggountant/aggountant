@@ -1,7 +1,7 @@
 # Assessment — voucher-edit-process-output (R5a) focused review
 
 - **Source review:** `issues/voucher-edit-process-output/review.md`
-- **Head assessed:** `0fe3903`; findings fixed in `d68ca14`.
+- **Head assessed:** `0fe3903`; findings fixed in `ea76c8e`.
 - **Generated:** 2026-12-28T19:45:00Z
 
 | # | Finding | Conf | Like | Read | Arch | Confidence | Recommendation |

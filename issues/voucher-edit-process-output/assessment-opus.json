@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "source_review": "issues/voucher-edit-process-output/review-opus.md",
-  "head_sha": "d68ca14",
+  "head_sha": "ea76c8e",
   "generated_at": "2026-12-28T20:45:00Z",
   "findings": [
     {
@@ -20,7 +20,7 @@
       "target_file": "crates/process/src/journal_refs.rs",
       "target_symbol": "journal_refs.rs:410",
       "claim": "A receipt returned with Unmatch can never leave pending and blocks the year close",
-      "suggested_fix": "Confirmed: release reapplied every read, discard reverted, rehunt approval dead-ended and pending blocked close-year; fixed in 0e0123e with one-time release marker, upsert preservation, approve precheck, and tests.",
+      "suggested_fix": "Confirmed: release reapplied every read, discard reverted, rehunt approval dead-ended and pending blocked close-year; fixed in 7aba265 with one-time release marker, upsert preservation, approve precheck, and tests.",
       "confirmation": "CONFIRMED",
       "likelihood": "REGULAR",
       "readability": "IMPROVES",
@@ -31,7 +31,7 @@
       "applicability": "manual",
       "write_up": null,
       "user_override": false,
-      "evidence": "Confirmed: release reapplied every read, discard reverted, rehunt approval dead-ended and pending blocked close-year; fixed in 0e0123e with one-time release marker, upsert preservation, approve precheck, and tests."
+      "evidence": "Confirmed: release reapplied every read, discard reverted, rehunt approval dead-ended and pending blocked close-year; fixed in 7aba265 with one-time release marker, upsert preservation, approve precheck, and tests."
     },
     {
       "id": "V2",
@@ -49,7 +49,7 @@
       "target_file": "crates/ledger/src/store/voucher_process.rs",
       "target_symbol": "voucher_process.rs:1366",
       "claim": "Correcting reverse charge to domestic VAT changes the debt without a statement",
-      "suggested_fix": "Confirmed total debit treats reverse charge and domestic gross as equal; fixed in 0e0123e to compare VAT-expansion source amounts/payable, with regression test.",
+      "suggested_fix": "Confirmed total debit treats reverse charge and domestic gross as equal; fixed in 7aba265 to compare VAT-expansion source amounts/payable, with regression test.",
       "confirmation": "CONFIRMED",
       "likelihood": "OCCASIONAL",
       "readability": "IMPROVES",
@@ -60,7 +60,7 @@
       "applicability": "manual",
       "write_up": null,
       "user_override": false,
-      "evidence": "Confirmed total debit treats reverse charge and domestic gross as equal; fixed in 0e0123e to compare VAT-expansion source amounts/payable, with regression test."
+      "evidence": "Confirmed total debit treats reverse charge and domestic gross as equal; fixed in 7aba265 to compare VAT-expansion source amounts/payable, with regression test."
     },
     {
       "id": "V3",
@@ -78,7 +78,7 @@
       "target_file": "crates/ledger/src/store/voucher_journal_bank.rs",
       "target_symbol": "voucher_journal_bank.rs:2680",
       "claim": "A matched receipt with a bank link cannot be removed and the refusals point at each other",
-      "suggested_fix": "Confirmed void/dismissal dead end; fixed in 0e0123e via dismiss_bank_event_with_dependencies and release in the dismissal changeset, covered by E2E test.",
+      "suggested_fix": "Confirmed void/dismissal dead end; fixed in 7aba265 via dismiss_bank_event_with_dependencies and release in the dismissal changeset, covered by E2E test.",
       "confirmation": "CONFIRMED",
       "likelihood": "OCCASIONAL",
       "readability": "IMPROVES",
@@ -89,7 +89,7 @@
       "applicability": "manual",
       "write_up": null,
       "user_override": false,
-      "evidence": "Confirmed void/dismissal dead end; fixed in 0e0123e via dismiss_bank_event_with_dependencies and release in the dismissal changeset, covered by E2E test."
+      "evidence": "Confirmed void/dismissal dead end; fixed in 7aba265 via dismiss_bank_event_with_dependencies and release in the dismissal changeset, covered by E2E test."
     },
     {
       "id": "V4",
@@ -107,7 +107,7 @@
       "target_file": "crates/process/src/journal_refs.rs",
       "target_symbol": "journal_refs.rs:266",
       "claim": "Gate-off process-file reads began probing the fiscal store",
-      "suggested_fix": "Confirmed unreadable fiscal store would fail gate-off process reads; fixed in 0e0123e so reconciliation is a no-op unless a readable journal home exists.",
+      "suggested_fix": "Confirmed unreadable fiscal store would fail gate-off process reads; fixed in 7aba265 so reconciliation is a no-op unless a readable journal home exists.",
       "confirmation": "CONFIRMED",
       "likelihood": "RARE",
       "readability": "IMPROVES",
@@ -118,7 +118,7 @@
       "applicability": "manual",
       "write_up": null,
       "user_override": false,
-      "evidence": "Confirmed unreadable fiscal store would fail gate-off process reads; fixed in 0e0123e so reconciliation is a no-op unless a readable journal home exists."
+      "evidence": "Confirmed unreadable fiscal store would fail gate-off process reads; fixed in 7aba265 so reconciliation is a no-op unless a readable journal home exists."
     }
   ]
 }

@@ -1,8 +1,8 @@
 # Review — voucher-edit-process-output (R5a) independent review
 
 - **Reviewer:** `claude-opus-5-6` (call `05ad9f100589463d94f42ffa9fa72d62`, attempt `deffe6320bd14e188892949c87cab34a`, role verifier)
-- **Mode:** independent `/llm-review` after the first-review fixes (`d68ca14`); local evidence checking by the host agent
-- **Head reviewed:** `d68ca14` (fixes landed in `0e0123e`)
+- **Mode:** independent `/llm-review` after the first-review fixes (`ea76c8e`); local evidence checking by the host agent
+- **Head reviewed:** `ea76c8e` (fixes landed in `7aba265`)
 - **Generated:** 2026-12-28T20:30:00Z
 
 ## First-review fixes

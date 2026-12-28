@@ -80,15 +80,15 @@ existing code paths).
     `4d896352e4c2450d85973c8ebe30459b`, role finder at head `0fe3903`) found
     five confirmed defects F1–F5 (undo restore completeness, fail-closed
     reconciliation, nested undo, split payable statement, void-only receipt
-    release in replay). All fixed in `d68ca14` with regression tests;
+    release in replay). All fixed in `ea76c8e` with regression tests;
     `review.md`, `assessment.md`/`.json`.
   - Independent `/llm-review` with `claude-opus-5-6` (call
     `05ad9f100589463d94f42ffa9fa72d62`, attempt
-    `deffe6320bd14e188892949c87cab34a`, role verifier at head `d68ca14`)
+    `deffe6320bd14e188892949c87cab34a`, role verifier at head `ea76c8e`)
     confirmed F1–F5 hold and found four further confirmed defects V1–V4
     (unmatch release replay/discard/approve dead end, reverse-charge payable
     comparison, bank-link dismissal dead end, gate-off fiscal probe). All fixed
-    in `0e0123e` with regression tests; `review-opus.md`,
+    in `7aba265` with regression tests; `review-opus.md`,
     `assessment-opus.md`/`.json`.
   - Model-performance corpus entries logged with receipts
     `2026-12-28-llm-review-voucher-edit-process-output-focused-review` and
