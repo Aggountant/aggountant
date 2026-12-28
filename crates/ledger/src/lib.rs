@@ -641,6 +641,30 @@ impl Ledger {
         GitMasterDataRefStore::upgrade(&home.join("masterdata"), apply)
     }
 
+    /// Open an initialized company home for read-only planning: it creates no
+    /// directory, database, journal, artifact store or PII store, and opens the
+    /// existing fiscal database immutable read-only. Chart dry-run, editions and
+    /// approval recomputation use this path so a refusal or preview changes
+    /// nothing in the home.
+    pub fn open_read_only(home: &Path) -> Result<Ledger, LedgerError> {
+        let fiscal = SqliteFiscalStore::open_read_only(&home.join("fiscal.sqlite"))?;
+        let artifact = FsArtifactStore::without_creating(&home.join("artifacts"));
+        let masterdata = GitMasterDataRefStore::open(&home.join("masterdata"))?;
+        let pii = SqlitePiiStore::in_memory_read_only()?;
+        let ledger = Ledger {
+            fiscal,
+            artifact,
+            masterdata,
+            pii,
+        };
+        let snapshot = ledger.fiscal.verification_snapshot()?;
+        ledger.validate_selection_against_calendar(&snapshot.calendar)?;
+        if ledger.masterdata.is_selection_document() {
+            ledger.validate_sealed_pins(&snapshot)?;
+        }
+        Ok(ledger)
+    }
+
     /// Open an already-initialized company home for reading + sealing. The
     /// git-native reference masterdata is loaded read-only (no seeding side
     /// effect — the WRITE path is `init`); a home that was never initialized

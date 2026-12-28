@@ -337,10 +337,43 @@ fn row_to_stored_voucher(
 }
 
 impl SqliteFiscalStore {
+    /// Open an existing fiscal database for read-only planning: no directory,
+    /// WAL, journal or schema migration is created. Uses SQLite's immutable
+    /// read-only URI so even WAL-mode databases leave no `-wal`/`-shm` beside
+    /// the home; an uncheckpointed WAL is refused rather than silently ignored.
     pub(crate) fn open_read_only(path: &Path) -> Result<Self, LedgerError> {
-        let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        if !path.is_file() {
+            return Err(LedgerError::Store(format!(
+                "fiscal database {} is missing; nothing was created for a read-only planning open",
+                path.display()
+            )));
+        }
+        let wal = Path::new(&format!("{}-wal", path.display())).to_path_buf();
+        let has_wal = wal.metadata().is_ok_and(|meta| meta.len() > 0);
+        let escaped = path
+            .to_string_lossy()
+            .replace('%', "%25")
+            .replace('?', "%3F")
+            .replace('#', "%23")
+            .replace(' ', "%20");
+        // With no uncheckpointed WAL, immutable read-only is completely
+        // side-effect free. When another connection holds a non-empty WAL, read
+        // it through ordinary read-only mode instead of ignoring its content;
+        // the existing WAL is already part of that active home.
+        let uri = if has_wal {
+            format!("file:{escaped}?mode=ro")
+        } else {
+            format!("file:{escaped}?mode=ro&immutable=1")
+        };
+        let conn = Connection::open_with_flags(
+            &uri,
+            OpenFlags::SQLITE_OPEN_READ_ONLY
+                | OpenFlags::SQLITE_OPEN_URI
+                | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?;
         conn.busy_timeout(std::time::Duration::from_millis(5000))?;
-        Ok(Self {
+        conn.execute_batch("PRAGMA query_only=ON;")?;
+        Ok(SqliteFiscalStore {
             conn: Mutex::new(conn),
         })
     }

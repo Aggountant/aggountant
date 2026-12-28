@@ -366,7 +366,7 @@ impl ProcessEngine {
     /// `chart editions --year Y`: installed/available editions, selection,
     /// boundaries, resolved dates and per-edition activation/rollback eligibility.
     pub fn chart_editions(&self, year: i32) -> Result<Value, ProcessError> {
-        let ledger = Ledger::open(&self.home)?;
+        let ledger = Ledger::open_read_only(&self.home)?;
         let data = ledger.chart_editions_data(year)?;
         let preflight = self.preflight_chart_change(year, &ledger)?;
         let mut out =
@@ -414,14 +414,14 @@ impl ProcessEngine {
                         None => format!("{}: {}", b.code, b.reason),
                     })
                     .collect();
-                if eligibility[0].1 {
+                if !activate_already && eligibility[0].1 {
                     activate_reasons.extend(reasons.clone());
+                    eligibility[0].1 = false;
                 }
-                if eligibility[1].1 {
+                if !rollback_already && eligibility[1].1 {
                     rollback_reasons.extend(reasons);
+                    eligibility[1].1 = false;
                 }
-                eligibility[0].1 = false;
-                eligibility[1].1 = false;
             }
             activate_list.push(json!({
                 "chart_version": edition.chart_version,
@@ -521,7 +521,7 @@ impl ProcessEngine {
             _ => {}
         }
 
-        let ledger = Ledger::open(&self.home)?;
+        let ledger = Ledger::open_read_only(&self.home)?;
         let ledger_plan = ledger
             .plan_chart_change(action, from_year, version)
             .map_err(map_plan_error)?;

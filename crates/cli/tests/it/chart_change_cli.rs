@@ -119,6 +119,10 @@ fn activate_dry_run_writes_nothing_apply_retries_and_rollback_converges() {
         0
     );
 
+    // A home without its optional PII database or artifacts directory: a
+    // read-only dry-run must not create either.
+    std::fs::remove_file(home.path().join("masterdata").join("pii.sqlite")).unwrap();
+    std::fs::remove_dir_all(home.path().join("artifacts")).unwrap();
     let before = tree(home.path());
     let (code, dry, stderr) = run(
         home.path(),
@@ -283,6 +287,9 @@ fn stale_approval_wrong_target_and_rollback_after_use_have_structured_details() 
         .0,
         0
     );
+    std::fs::remove_file(home.path().join("masterdata").join("pii.sqlite")).unwrap();
+    std::fs::remove_dir_all(home.path().join("artifacts")).unwrap();
+    let before_stale = tree(home.path());
     let (code, _, stderr) = run(
         home.path(),
         &[
@@ -299,6 +306,11 @@ fn stale_approval_wrong_target_and_rollback_after_use_have_structured_details() 
         "",
     );
     assert_eq!(code, 1);
+    assert_eq!(
+        tree(home.path()),
+        before_stale,
+        "stale refusal wrote nothing"
+    );
     let err: Value = serde_json::from_str(stderr.trim()).unwrap();
     assert_eq!(err["error_code"], "CHART_APPROVAL_STALE");
     assert!(err["details"]["offending_id"].is_string());

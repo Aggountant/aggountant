@@ -316,6 +316,36 @@ fn unreadable_run_state_blocks_chart_changes() {
 }
 
 #[test]
+fn exact_achieved_activation_stays_eligible_and_succeeds_during_a_blocking_run() {
+    let home = tempfile::tempdir().unwrap();
+    Ledger::init(home.path()).unwrap();
+    let engine = open_engine(home.path());
+    activate(&engine, 2027, B_VERSION);
+    // An active close-period run blocks a new chart change, but repeating the
+    // exact already-achieved activation is still success without a rewrite.
+    let started = engine
+        .start_close_period(&PeriodId::parse("2026-01").unwrap(), &PolicySet::default())
+        .unwrap();
+    assert_eq!(started.status, RunStatus::AwaitingGate);
+    let again = engine
+        .chart_activate(2027, B_VERSION, ChartChangeMode::DryRun, None)
+        .unwrap();
+    assert_eq!(again["changed"], false);
+    // Editions reports the exact activation eligible while blockers still show.
+    let editions = engine.chart_editions(2027).unwrap();
+    let b = editions["editions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|edition| edition["chart_version"] == B_VERSION)
+        .unwrap();
+    assert_eq!(b["activate_already_achieved"], true);
+    assert_eq!(b["activate_eligible"], true);
+    assert_eq!(b["rollback_eligible"], false);
+    assert!(!editions["blockers"].as_array().unwrap().is_empty());
+}
+
+#[test]
 fn completed_close_year_with_missing_archive_counts_as_pending_archive() {
     let home = tempfile::tempdir().unwrap();
     {

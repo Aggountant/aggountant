@@ -447,6 +447,91 @@ fn validate_proposed_state(
         }
     }
 
+    // An opening-only source year (a company moving in at the turn of a year)
+    // must remain one edition. Changing the selection of that year itself would
+    // let further postings on its last day use another edition and split the
+    // source; selecting a later year as the cut-over target remains allowed
+    // because the source year stays on its own edition.
+    let attributed: std::collections::BTreeSet<u64> = snapshot
+        .attributions
+        .iter()
+        .map(|a| a.voucher_number)
+        .collect();
+    let mut by_posting_year: BTreeMap<
+        i32,
+        Vec<(&crate::store::StoredVoucher, aggountant_model::VoucherBody)>,
+    > = BTreeMap::new();
+    for stored in &snapshot.vouchers {
+        let body = decode_body(stored)?;
+        let posting_year = calendar.year_of(body.posting_date())?.year();
+        by_posting_year
+            .entry(posting_year)
+            .or_default()
+            .push((stored, body));
+    }
+    for (year, vouchers) in &by_posting_year {
+        let Ok(fy) = calendar.year(*year) else {
+            continue;
+        };
+        let all_opening_only = vouchers.iter().all(|(stored, body)| {
+            !attributed.contains(&stored.number)
+                && body.posting_date() == fy.end()
+                && body.postings().iter().all(|posting| {
+                    ledger
+                        .masterdata
+                        .list_accounts_at(body.chart_version())
+                        .ok()
+                        .is_some_and(|accounts| {
+                            accounts
+                                .iter()
+                                .find(|account| account.id == posting.account)
+                                .is_some_and(|account| {
+                                    matches!(
+                                        account.kind,
+                                        aggountant_model::AccountKind::Asset
+                                            | aggountant_model::AccountKind::Liability
+                                            | aggountant_model::AccountKind::Equity
+                                    )
+                                })
+                        })
+                })
+        });
+        if !all_opening_only {
+            continue;
+        }
+        let kept_periods = snapshot.periods.iter().any(|row| {
+            PeriodId::parse(&row.period_id).ok().is_some_and(|period| {
+                Date::from_ymd(period.year(), period.month_bounds().0.into(), 1).is_ok_and(
+                    |start| {
+                        start <= fy.end()
+                            && (row.head_seq > 0 || row.state != PeriodState::Open || row.vat_filed)
+                    },
+                )
+            })
+        });
+        if kept_periods {
+            continue;
+        }
+        let proposed = selection_at(new_schedule, old_base, fy.start());
+        if vouchers
+            .iter()
+            .any(|(stored, _)| stored.chart_version != proposed)
+        {
+            let last = vouchers
+                .iter()
+                .max_by_key(|(stored, _)| stored.number)
+                .map(|(stored, _)| stored.number)
+                .unwrap_or_default();
+            return Err(blocked(
+                Some(format!("voucher {last}")),
+                format!(
+                    "fiscal year {year} is an opening-only source year whose vouchers are pinned to another chart_version; selecting {proposed} for that year would allow a later opening voucher to split the source across editions"
+                ),
+                "select the successor only from the following fiscal year, leaving the opening-only source year on its own edition",
+            ));
+        }
+    }
+
     let effective_of: BTreeMap<u64, i32> = snapshot
         .attributions
         .iter()
@@ -1189,7 +1274,7 @@ impl Ledger {
         expected: &ChartChangeLedgerPlan,
         seam: ChartPublishSeam,
     ) -> Result<ChartChangeLedgerPlan, LedgerError> {
-        let ledger = Ledger::open(home)?;
+        let ledger = Ledger::open_read_only(home)?;
         let fresh =
             ledger.plan_chart_change(expected.action, expected.from_year, &expected.version)?;
         if &fresh != expected {
@@ -1305,7 +1390,7 @@ impl Ledger {
                 "after syncing the selector directory and before reopening",
             ));
         }
-        match Ledger::open(home) {
+        match Ledger::open_read_only(home) {
             Ok(opened) => {
                 if let Err(error) = opened.verify() {
                     return Err(change_error(
@@ -1584,7 +1669,7 @@ fn sync_selector_and_reopen(home: &Path, reference: &Path) -> Result<(), LedgerE
             "inspect masterdata/reference/chart_version and run the same command again to re-sync and verify",
         ));
     }
-    match Ledger::open(home) {
+    match Ledger::open_read_only(home) {
         Ok(opened) => {
             opened.verify()?;
             Ok(())

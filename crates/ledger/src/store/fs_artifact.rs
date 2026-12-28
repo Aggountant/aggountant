@@ -40,6 +40,15 @@ impl FsArtifactStore {
         })
     }
 
+    /// A view for read-only planning: it touches no directory and creates no
+    /// artifact store if the home does not have one yet.
+    pub(crate) fn without_creating(root: &Path) -> Self {
+        FsArtifactStore {
+            root: root.to_path_buf(),
+            cipher: IdentityCipher,
+        }
+    }
+
     fn blob_path(&self, addr: &Hash) -> PathBuf {
         blob_path_in(&self.root, addr)
     }

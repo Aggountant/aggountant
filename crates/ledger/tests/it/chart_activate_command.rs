@@ -515,6 +515,53 @@ fn rollback_never_pops_a_different_edge() {
 }
 
 #[test]
+fn activation_does_not_reselect_an_opening_only_source_year_but_can_target_the_next_year() {
+    let home = tempfile::tempdir().unwrap();
+    {
+        let ledger = Ledger::init(home.path()).unwrap();
+        // Opening-only source on 2026-12-31 under A (company starts in 2027).
+        seal(&ledger, "2026-12-31", "1910", "2000", "2500.00", "opening");
+    }
+    let ledger = Ledger::open(home.path()).unwrap();
+    // Selecting B from 2026 would change the opening-source year itself and let a
+    // later opening voucher split the source across editions: refused.
+    let err = ledger
+        .plan_chart_change(ChartChangeAction::Activate, 2026, B_VERSION)
+        .unwrap_err();
+    assert_eq!(err.error_code(), "CHART_CHANGE_BLOCKED");
+    let message = err.to_string();
+    assert!(
+        message.contains("opening-only") && message.contains("split"),
+        "{message}"
+    );
+
+    // Selecting B from the following year keeps the source year on A and derives
+    // the cut-over target B with the identity mapping proof.
+    let plan = ledger
+        .plan_chart_change(ChartChangeAction::Activate, 2027, B_VERSION)
+        .unwrap();
+    assert_eq!(plan.new_schedule.changes[0].year, 2027);
+    Ledger::publish_chart_change(home.path(), &plan).unwrap();
+    let reopened = Ledger::open(home.path()).unwrap();
+    let opening = reopened
+        .fiscal_year_data(2027)
+        .unwrap()
+        .opening_balance
+        .unwrap();
+    match opening.source() {
+        aggountant_model::OpeningBalanceSource::ExternalCutover {
+            source_chart_version,
+            target_chart_version,
+            ..
+        } => {
+            assert_eq!(source_chart_version, A_VERSION);
+            assert_eq!(target_chart_version, B_VERSION);
+        }
+        other => panic!("expected external cutover, got {other:?}"),
+    }
+}
+
+#[test]
 fn injected_publication_stops_leave_only_old_or_new_and_retry_converges() {
     let seams = [
         (ChartPublishSeam::BeforeTempWrite, false),
