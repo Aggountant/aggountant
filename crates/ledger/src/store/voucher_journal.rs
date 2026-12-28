@@ -1822,6 +1822,28 @@ pub(crate) fn apply_change(
         }
     };
 
+    if let Some(id) = &op_id {
+        if let Err(error) =
+            voucher_journal_bank::validate_ordinary_voucher_op(&savepoint, op_kind, id)
+        {
+            savepoint.rollback()?;
+            drop(savepoint);
+            if is_storage_failure(&error) {
+                return Err(error);
+            }
+            return refuse_with_rejection(
+                tx,
+                &store_path,
+                meta,
+                &intent_digest,
+                Reject {
+                    error,
+                    target: format!("fiscal:voucher:{id}"),
+                },
+            );
+        }
+    }
+
     let payload_bytes = canonical_json(&payload_value)?;
     let digest = op_digest(op_kind, op_id.as_deref(), &payload_bytes);
     insert_op_row(

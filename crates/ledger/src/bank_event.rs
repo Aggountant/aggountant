@@ -622,23 +622,7 @@ impl Ledger {
                         let body = aggountant_wire::decode_voucher_body(&existing.canonical)?;
                         projection_hash(&body.draft())?
                     }
-                    BankEventBooking::ExistingSnapshot { snapshot } => {
-                        let view = self.journal_voucher(snapshot.id())?.ok_or_else(|| {
-                            LedgerError::StaleBankDecision(format!(
-                                "bank binding names missing voucher {}",
-                                snapshot.id()
-                            ))
-                        })?;
-                        if view.version != snapshot.version()
-                            || view.content_hash != snapshot.content_hash().to_hex()
-                        {
-                            return Err(LedgerError::StaleBankDecision(format!(
-                                "bank binding snapshot for voucher {} is stale",
-                                snapshot.id()
-                            )));
-                        }
-                        projection_hash(&view.body.draft())?
-                    }
+                    BankEventBooking::ExistingSnapshot { .. } => String::new(),
                 },
                 booking,
             });
@@ -661,12 +645,17 @@ impl Ledger {
             balance_sheet: &balance_sheet,
             validate: &validate,
             entries,
+            unbooked: batch.unbooked.iter().map(|u| u.event_key.clone()).collect(),
             write,
         };
         let outcome = crate::store::voucher_journal::voucher_journal_bank::apply_bank_batch(
             &self.fiscal,
             &request,
         )?;
+        let committed = outcome.committed;
+        let replayed = outcome.replayed;
+        let backfilled = outcome.backfilled;
+        let request_hashes = outcome.request_hashes;
         let mut results = Vec::new();
         let mut conflicts = Vec::new();
         let mut conflict_hashes = Vec::new();
@@ -678,13 +667,7 @@ impl Ledger {
                     voucher,
                     message,
                 } => {
-                    conflict_hashes.push(
-                        outcome
-                            .request_hashes
-                            .get(index)
-                            .cloned()
-                            .unwrap_or_default(),
-                    );
+                    conflict_hashes.push(request_hashes.get(index).cloned().unwrap_or_default());
                     conflicts.push(BankEventConflict {
                         event_key: entry.event_key.clone(),
                         error_code: code.as_str(),
@@ -701,8 +684,6 @@ impl Ledger {
                     });
                 }
                 JournalBankResolution::New(v) => {
-                    let committed = outcome.committed;
-                    let replayed = outcome.replayed;
                     results.push(BankEventResult {
                         event_key: entry.event_key.clone(),
                         outcome: BankEventOutcome::NewVoucher,
@@ -711,7 +692,6 @@ impl Ledger {
                     });
                 }
                 JournalBankResolution::Duplicate(v) => {
-                    let replayed = outcome.replayed;
                     results.push(BankEventResult {
                         event_key: entry.event_key.clone(),
                         outcome: BankEventOutcome::DuplicateSourceObservation,
@@ -720,7 +700,6 @@ impl Ledger {
                     });
                 }
                 JournalBankResolution::Bound(v) => {
-                    let replayed = outcome.replayed;
                     results.push(BankEventResult {
                         event_key: entry.event_key.clone(),
                         outcome: BankEventOutcome::BoundExistingVoucher,
@@ -737,6 +716,19 @@ impl Ledger {
                     });
                 }
             }
+        }
+        for unbooked in outcome.unbooked_conflicts {
+            conflict_hashes.push(unbooked.request_hash);
+            conflicts.push(BankEventConflict {
+                event_key: unbooked.event_key,
+                error_code: BankEventConflictCode::SourceFactsChanged.as_str(),
+                code: BankEventConflictCode::SourceFactsChanged,
+                voucher_number: 0,
+                voucher_id: unbooked.voucher.as_ref().map(|v| v.id.clone()),
+                voucher_version: unbooked.voucher.as_ref().map(|v| v.version),
+                evidence: None,
+                message: unbooked.message,
+            });
         }
         if write {
             for (conflict, request_hash) in conflicts.iter().zip(&conflict_hashes) {
@@ -760,8 +752,8 @@ impl Ledger {
         Ok(BankBatchReport {
             results,
             conflicts,
-            backfilled_count: outcome.backfilled,
-            written: if write { outcome.committed } else { false },
+            backfilled_count: backfilled,
+            written: if write { committed } else { false },
         })
     }
 

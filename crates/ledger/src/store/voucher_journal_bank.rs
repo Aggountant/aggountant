@@ -592,7 +592,13 @@ impl JournalBankEntry {
             .count()
     }
 
-    fn fact_for(&self, resolution: &str, cs_seq: u64, op_idx: u64) -> FactRow {
+    fn fact_for(
+        &self,
+        resolution: &str,
+        cs_seq: u64,
+        op_idx: u64,
+        projection_hash: &str,
+    ) -> FactRow {
         FactRow {
             event_key: self.event_key.clone(),
             statement_identity: self.event_key.clone(),
@@ -603,7 +609,7 @@ impl JournalBankEntry {
             value_date: self.value_date.map(|d| d.to_string()),
             signed_amount: self.signed_amount(),
             currency: self.amount.currency().as_str().to_string(),
-            projection_hash: self.projection_hash.clone(),
+            projection_hash: projection_hash.to_string(),
             resolution: resolution.to_string(),
             created_cs: cs_seq,
             created_idx: op_idx,
@@ -621,6 +627,7 @@ pub(crate) struct JournalBankBatchRequest<'a> {
     pub balance_sheet: &'a BTreeSet<AccountId>,
     pub validate: &'a dyn Fn(&VoucherDraft, &str) -> Result<(), LedgerError>,
     pub entries: Vec<JournalBankEntry>,
+    pub unbooked: Vec<String>,
     pub write: bool,
 }
 
@@ -637,8 +644,16 @@ pub(crate) enum JournalBankResolution {
     },
 }
 
+pub(crate) struct JournalBankUnbookedConflict {
+    pub event_key: String,
+    pub voucher: Option<JournalBankVoucher>,
+    pub request_hash: String,
+    pub message: String,
+}
+
 pub(crate) struct JournalBankBatchOutcome {
     pub entries: Vec<JournalBankResolution>,
+    pub unbooked_conflicts: Vec<JournalBankUnbookedConflict>,
     pub committed: bool,
     pub replayed: bool,
     pub backfilled: usize,
@@ -668,7 +683,7 @@ fn batch_intent_value(req: &JournalBankBatchRequest<'_>) -> Result<Value, Ledger
                     "snapshot": snapshot,
                 }),
             };
-            Ok(json!({
+            let mut value = json!({
                 "event_key": entry.event_key,
                 "bank_ref": entry.bank_ref,
                 "bank_account": entry.bank_account,
@@ -677,9 +692,15 @@ fn batch_intent_value(req: &JournalBankBatchRequest<'_>) -> Result<Value, Ledger
                 "booking_date": entry.booking_date,
                 "value_date": entry.value_date,
                 "source_fingerprint": entry.source_fingerprint,
-                "projection_hash": entry.projection_hash,
                 "booking": booking,
-            }))
+            });
+            if matches!(entry.booking, JournalBankBooking::New { .. }) {
+                value
+                    .as_object_mut()
+                    .expect("object")
+                    .insert("projection_hash".into(), json!(entry.projection_hash));
+            }
+            Ok(value)
         })
         .collect::<Result<Vec<_>, _>>()?;
     Ok(json!({
@@ -693,6 +714,7 @@ fn batch_intent_value(req: &JournalBankBatchRequest<'_>) -> Result<Value, Ledger
         "event_key_prefix": req.event_key_prefix,
         "policy_set": req.policy_set,
         "entries": entries,
+        "unbooked": req.unbooked,
     }))
 }
 
@@ -802,6 +824,39 @@ fn active_links_by_voucher(
     Ok(map)
 }
 
+fn signed_amount_for(side: Side, amount: &Money) -> rust_decimal::Decimal {
+    match side {
+        Side::Debit => amount.amount(),
+        Side::Credit => -amount.amount(),
+    }
+}
+
+fn fact_signed_decimal(fact: &FactRow) -> Result<rust_decimal::Decimal, LedgerError> {
+    fact.signed_amount
+        .parse::<rust_decimal::Decimal>()
+        .map_err(|_| {
+            LedgerError::Store(format!(
+                "bank fact {:?} has invalid signed amount {:?}",
+                fact.event_key, fact.signed_amount
+            ))
+        })
+}
+
+fn fact_leg_signature(fact: &FactRow) -> Result<(String, String, String, String), LedgerError> {
+    let signed = fact_signed_decimal(fact)?;
+    let side = if signed.is_sign_negative() {
+        "credit"
+    } else {
+        "debit"
+    };
+    Ok((
+        fact.account.clone(),
+        side.to_string(),
+        signed.abs().normalize().to_string(),
+        fact.currency.clone(),
+    ))
+}
+
 fn used_legs_for(
     conn: &Connection,
     voucher_id: &str,
@@ -810,6 +865,7 @@ fn used_legs_for(
     amount: &Money,
 ) -> Result<usize, LedgerError> {
     let mut used = 0;
+    let wanted = signed_amount_for(side, amount);
     for link in list_links(conn)? {
         if link.voucher_id.as_deref() != Some(voucher_id) {
             continue;
@@ -819,19 +875,12 @@ fn used_legs_for(
         };
         if fact.account == account.as_str()
             && fact.currency == amount.currency().as_str()
-            && fact.signed_amount == signed_amount_for(side, amount)
+            && fact_signed_decimal(&fact)? == wanted
         {
             used += 1;
         }
     }
     Ok(used)
-}
-
-fn signed_amount_for(side: Side, amount: &Money) -> String {
-    match side {
-        Side::Debit => amount.amount_str(),
-        Side::Credit => format!("-{}", amount.amount_str()),
-    }
 }
 
 fn validate_body_owner_legs(
@@ -874,6 +923,111 @@ fn validate_new_owner_legs(
     }
     let body = read_v2_body(&view.content)?;
     validate_body_owner_legs(tx, voucher_id, &body, entry)
+}
+
+fn check_active_bank_links_for_voucher(
+    tx: &Connection,
+    voucher_id: &str,
+) -> Result<(), LedgerError> {
+    let links: Vec<BankLinkRow> = list_links(tx)?
+        .into_iter()
+        .filter(|l| l.voucher_id.as_deref() == Some(voucher_id))
+        .collect();
+    if links.is_empty() {
+        return Ok(());
+    }
+    let view = read_voucher_bank(tx, voucher_id)?.ok_or_else(|| {
+        LedgerError::BankLinkConflict(format!("bank link names missing voucher {voucher_id}"))
+    })?;
+    if view.registry.state != "live" {
+        return Err(LedgerError::BankLinkConflict(format!(
+            "voucher {voucher_id} is {} while bank event(s) are linked to it",
+            view.registry.state
+        )));
+    }
+    let body = read_v2_body(&view.content)?;
+    let mut needed: BTreeMap<(String, String, String, String), usize> = BTreeMap::new();
+    for link in links {
+        let fact = read_fact_opt(tx, &link.event_key)?.ok_or_else(|| {
+            LedgerError::HashChainBroken(format!("bank_link {:?} has no fact", link.event_key))
+        })?;
+        *needed.entry(fact_leg_signature(&fact)?).or_insert(0) += 1;
+    }
+    for (sig, need) in needed {
+        let available = body
+            .postings()
+            .iter()
+            .filter(|p| {
+                let pside = match p.side {
+                    Side::Debit => "debit",
+                    Side::Credit => "credit",
+                };
+                p.account.as_str() == sig.0
+                    && pside == sig.1
+                    && p.amount.currency().as_str() == sig.3
+                    && p.amount.amount().normalize().to_string() == sig.2
+            })
+            .count();
+        if need > available {
+            return Err(LedgerError::BankLinkConflict(format!(
+                "voucher {voucher_id} would leave {need} bank event(s) needing {} {} legs on                  account {}, but it has only {available}",
+                sig.2, sig.3, sig.0
+            )));
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn validate_ordinary_voucher_op(
+    tx: &Connection,
+    kind: &str,
+    id: &str,
+) -> Result<(), LedgerError> {
+    match kind {
+        "voucher.revise" => check_active_bank_links_for_voucher(tx, id),
+        "voucher.void" => {
+            let owned = list_links(tx)?
+                .into_iter()
+                .any(|l| l.voucher_id.as_deref() == Some(id));
+            if owned {
+                return Err(LedgerError::BankLinkConflict(format!(
+                    "voucher {id} owns an active bank event; dismiss the event by a person                      instead of voiding the voucher directly"
+                )));
+            }
+            Ok(())
+        }
+        "voucher.restore" => {
+            let last: Option<(u64, String)> = tx
+                .query_row(
+                    "SELECT cs, kind FROM changeset_op WHERE id = ?1 ORDER BY cs DESC, idx DESC                      LIMIT 1",
+                    params![id],
+                    |r| Ok((r.get::<_, i64>(0)? as u64, r.get::<_, String>(1)?)),
+                )
+                .optional()?;
+            if let Some((last_cs, last_kind)) = last {
+                if last_kind == "voucher.void" {
+                    let mut stmt = tx.prepare(
+                        "SELECT payload FROM changeset_op WHERE cs = ?1 AND kind = 'bank.dismiss'",
+                    )?;
+                    let rows = stmt
+                        .query_map(params![last_cs as i64], |r| r.get::<_, Vec<u8>>(0))?
+                        .collect::<Result<Vec<_>, _>>()?;
+                    for bytes in rows {
+                        let payload: Value = serde_json::from_slice(&bytes).map_err(|e| {
+                            LedgerError::Store(format!("bank.dismiss payload is not JSON: {e}"))
+                        })?;
+                        if payload.get("voucher_id").and_then(Value::as_str) == Some(id) {
+                            return Err(LedgerError::BankLinkConflict(format!(
+                                "voucher {id} was voided by a human bank dismissal; restore it                                  only by reinstating the bank event"
+                            )));
+                        }
+                    }
+                }
+            }
+            Ok(())
+        }
+        _ => Ok(()),
+    }
 }
 
 fn validate_link_gate(
@@ -1327,12 +1481,17 @@ pub(crate) fn apply_bank_batch(
             tx.commit()?;
             return Ok(outcome);
         }
+        let error = LedgerError::IdempotencyKeyReuse(format!(
+            "request_id {:?} was already recorded for a different intent; use a fresh \
+             request_id",
+            meta.request_id
+        ));
+        if !req.write {
+            tx.commit()?;
+            return Err(error);
+        }
         let rejection = Reject {
-            error: LedgerError::IdempotencyKeyReuse(format!(
-                "request_id {:?} was already recorded for a different intent; use a fresh \
-                 request_id",
-                meta.request_id
-            )),
+            error,
             target: format!("fiscal:changeset:{}", meta.request_id),
         };
         record_rejection_in_tx(&tx, meta, &intent_digest, &rejection)?;
@@ -1398,6 +1557,49 @@ pub(crate) fn apply_bank_batch(
         }
     }
 
+    let mut unbooked_conflicts = Vec::new();
+    for key in &req.unbooked {
+        let fact = read_fact_opt(&savepoint, key)?;
+        let alias_id: Option<String> = savepoint
+            .query_row(
+                "SELECT id FROM idempotency WHERE natural_key = ?1",
+                params![key],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if fact.is_none() && alias_id.is_none() {
+            continue;
+        }
+        let link = read_link_opt(&savepoint, key)?;
+        let voucher_id = link.and_then(|l| l.voucher_id).or(alias_id);
+        let voucher = match voucher_id {
+            Some(id) => read_voucher_bank(&savepoint, &id)?,
+            None => None,
+        };
+        let request_hash = voucher
+            .as_ref()
+            .map(|v| v.content.request_hash.clone())
+            .unwrap_or_else(|| intent_digest.clone());
+        let message = match &voucher {
+            Some(v) => format!(
+                "the statement lists bank transaction {key:?} as not booked, but voucher {} \
+                 booked it; the bank has changed its status",
+                v.id
+            ),
+            None => format!(
+                "the statement lists bank transaction {key:?} as not booked, but the books \
+                 recorded it as booked; the bank has changed its status"
+            ),
+        };
+        any_conflict = true;
+        unbooked_conflicts.push(JournalBankUnbookedConflict {
+            event_key: key.clone(),
+            voucher,
+            request_hash,
+            message,
+        });
+    }
+
     if let Some(reject) = refusal {
         savepoint.rollback()?;
         drop(savepoint);
@@ -1416,6 +1618,7 @@ pub(crate) fn apply_bank_batch(
         drop(savepoint);
         let outcome = JournalBankBatchOutcome {
             entries: resolutions,
+            unbooked_conflicts,
             committed: req.write && !any_conflict,
             replayed: false,
             backfilled: 0,
@@ -1448,6 +1651,7 @@ pub(crate) fn apply_bank_batch(
     let _ = cs_hash;
     Ok(JournalBankBatchOutcome {
         entries: resolutions,
+        unbooked_conflicts,
         committed: true,
         replayed: false,
         backfilled: 0,
@@ -1726,7 +1930,8 @@ fn resolve_entry_in_batch(
             {
                 return Err(BatchEntryError::Domain(bank_reject(error, target)));
             }
-            let fact = entry.fact_for("existing_voucher", cs_seq, ops.len() as u64);
+            let projection = crate::bank_event::projection_hash(&body.draft())?;
+            let fact = entry.fact_for("existing_voucher", cs_seq, ops.len() as u64, &projection);
             insert_fact(tx, &fact)?;
             let link = BankLinkRow {
                 event_key: key.clone(),
@@ -1782,6 +1987,11 @@ fn resolve_entry_in_batch(
                 corrects_vat_period: draft.corrects_vat_period(),
             };
             if let Some((error, target)) = posting_gate_refusal(tx, &gate)? {
+                return Err(BatchEntryError::Domain(bank_reject(error, target)));
+            }
+            if let Some((error, target)) =
+                validate_link_gate(tx, entry, Some(draft.posting_date()))?
+            {
                 return Err(BatchEntryError::Domain(bank_reject(error, target)));
             }
             if let Some((voucher, code, message)) =
@@ -1846,7 +2056,12 @@ fn resolve_entry_in_batch(
                 kind: kind.to_string(),
                 payload,
             });
-            let fact = entry.fact_for("new_voucher", cs_seq, ops.len() as u64);
+            let fact = entry.fact_for(
+                "new_voucher",
+                cs_seq,
+                ops.len() as u64,
+                &entry.projection_hash,
+            );
             insert_fact(tx, &fact)?;
             let link = BankLinkRow {
                 event_key: key.clone(),
@@ -1922,6 +2137,7 @@ fn record_op(
             "version": v.version,
             "content_hash": v.content_hash.to_hex(),
             "prev_hash": v.prev_hash.to_hex(),
+            "registry": v.registry.to_value(),
         })),
         "cs": cs_seq,
     });
@@ -1990,7 +2206,10 @@ fn replay_batch_changeset(
                     voucher_by_event.get(key).cloned()
                 } else if let Some(owner) = owner {
                     let id = owner.get("id").and_then(Value::as_str).unwrap_or("");
-                    read_voucher_bank(tx, id)?
+                    let registry = owner.get("registry").ok_or_else(|| {
+                        LedgerError::Store("bank.record owner lacks registry snapshot".into())
+                    })?;
+                    Some(voucher_from_after(tx, id, registry)?)
                 } else {
                     None
                 };
@@ -2039,6 +2258,7 @@ fn replay_batch_changeset(
         .collect::<Result<Vec<_>, _>>()?;
     Ok(JournalBankBatchOutcome {
         entries: resolutions,
+        unbooked_conflicts: Vec::new(),
         committed: true,
         replayed: true,
         backfilled: 0,
@@ -2079,6 +2299,115 @@ fn ensure_human(meta: &VoucherChangeMeta) -> Result<(), LedgerError> {
     Ok(())
 }
 
+fn parse_bank_link_value(v: &Value) -> Result<BankLinkRow, LedgerError> {
+    Ok(BankLinkRow {
+        event_key: v
+            .get("event_key")
+            .and_then(Value::as_str)
+            .ok_or_else(|| LedgerError::Store("bank link value lacks event_key".into()))?
+            .to_string(),
+        voucher_id: match v.get("voucher_id") {
+            Some(Value::Null) | None => None,
+            Some(Value::String(s)) => Some(s.clone()),
+            _ => return Err(LedgerError::Store("bank link voucher_id is invalid".into())),
+        },
+        origin_cs: v
+            .get("origin_cs")
+            .and_then(Value::as_u64)
+            .ok_or_else(|| LedgerError::Store("bank link value lacks origin_cs".into()))?,
+    })
+}
+
+fn replay_exception_outcome(
+    tx: &Connection,
+    existing: &StoredChangeset,
+    req: &BankExceptionRequest,
+) -> Result<JournalBankChangeResult, LedgerError> {
+    let key = &req.event_key;
+    let mut stmt = tx.prepare(
+        "SELECT kind, payload FROM changeset_op WHERE cs = ?1 AND id = ?2
+         AND kind IN ('bank.dismiss','bank.reinstate')",
+    )?;
+    let row = stmt
+        .query_row(params![existing.seq as i64, key.as_str()], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?))
+        })
+        .optional()?
+        .ok_or_else(|| {
+            LedgerError::Store(format!(
+                "changeset {} has no bank exception op for {key:?}",
+                existing.seq
+            ))
+        })?;
+    let payload: Value = serde_json::from_slice(&row.1)
+        .map_err(|e| LedgerError::Store(format!("bank exception payload is not JSON: {e}")))?;
+    let link = parse_bank_link_value(
+        payload
+            .get("link_after")
+            .ok_or_else(|| LedgerError::Store("bank exception lacks link_after".into()))?,
+    )?;
+    let voucher_id = match &link.voucher_id {
+        Some(id) => id.clone(),
+        None => payload
+            .get("voucher_id")
+            .and_then(Value::as_str)
+            .ok_or_else(|| LedgerError::Store("dismiss payload lacks voucher_id".into()))?
+            .to_string(),
+    };
+    let voucher_after = payload
+        .get("voucher_after")
+        .ok_or_else(|| LedgerError::Store("bank exception lacks voucher_after".into()))?;
+    let voucher = voucher_from_after(tx, &voucher_id, voucher_after)?;
+    let body = read_v2_body(&voucher.content)?;
+    let voucher_view = view_from_rows(&voucher.registry, &voucher.content, body)?;
+    let fact = read_fact_opt(tx, key)?
+        .ok_or_else(|| LedgerError::Store(format!("bank event {key:?} vanished on replay")))?;
+    let observations = list_observations(tx, Some(key))?
+        .into_iter()
+        .filter(|o| o.cs <= existing.seq)
+        .map(|o| JournalBankObservationView {
+            artifact_ref: o.artifact_ref,
+            origin: o.origin,
+            observed_at: o.observed_at,
+            changeset_seq: o.cs,
+        })
+        .collect();
+    let (voucher_version, voucher_hash) = match &link.voucher_id {
+        Some(_) => (
+            Some(voucher.registry.version),
+            Some(voucher.content_hash.to_hex()),
+        ),
+        None => (None, None),
+    };
+    let event = JournalBankEventView {
+        event_key: fact.event_key.clone(),
+        statement_identity: fact.statement_identity,
+        bank_ref: fact.bank_ref,
+        source_fingerprint: fact.source_fingerprint,
+        account: fact.account,
+        booking_date: Date::parse(&fact.booking_date)?,
+        value_date: fact.value_date.as_deref().map(Date::parse).transpose()?,
+        signed_amount: fact.signed_amount,
+        currency: fact.currency,
+        projection_hash: fact.projection_hash,
+        resolution: fact.resolution,
+        created_changeset: fact.created_cs,
+        voucher_id: link.voucher_id.clone(),
+        voucher_version,
+        voucher_content_hash: voucher_hash,
+        link_origin_changeset: link.origin_cs,
+        observations,
+    };
+    Ok(JournalBankChangeResult {
+        changeset_seq: existing.seq,
+        changeset_hash: existing.hash.to_hex(),
+        request_id: existing.request_id.clone(),
+        replayed: true,
+        event,
+        voucher: Some(voucher_view),
+    })
+}
+
 fn apply_exception(
     store: &SqliteFiscalStore,
     action: &str,
@@ -2107,17 +2436,9 @@ fn apply_exception(
     if let Some(existing) = read_changeset_by_request_id(&tx, &meta.request_id)? {
         let stored = header_request_digest(&existing.header)?;
         if stored == intent_digest {
-            let view = event_view_from_conn(&tx, &req.event_key)?;
-            let cs_hash = existing.hash.to_hex();
+            let result = replay_exception_outcome(&tx, &existing, req)?;
             tx.commit()?;
-            return Ok(JournalBankChangeResult {
-                changeset_seq: existing.seq,
-                changeset_hash: cs_hash,
-                request_id: meta.request_id.clone(),
-                replayed: true,
-                event: view,
-                voucher: None,
-            });
+            return Ok(result);
         }
         let rejection = Reject {
             error: LedgerError::IdempotencyKeyReuse(format!(
@@ -2194,6 +2515,36 @@ fn apply_exception(
     })
 }
 
+fn entry_from_fact(
+    fact: &FactRow,
+    snapshot: VoucherSnapshot,
+) -> Result<JournalBankEntry, LedgerError> {
+    let signed: rust_decimal::Decimal = fact.signed_amount.parse().map_err(|_| {
+        LedgerError::Store(format!(
+            "bank fact {:?} signed amount is invalid",
+            fact.event_key
+        ))
+    })?;
+    let bank_side = if signed.is_sign_negative() {
+        Side::Credit
+    } else {
+        Side::Debit
+    };
+    let currency = aggountant_model::Currency::new(&fact.currency)?;
+    Ok(JournalBankEntry {
+        event_key: fact.event_key.clone(),
+        bank_ref: fact.bank_ref.clone(),
+        bank_account: AccountId::new(&fact.account)?,
+        amount: Money::new(signed.abs(), currency),
+        bank_side,
+        booking_date: Date::parse(&fact.booking_date)?,
+        value_date: fact.value_date.as_deref().map(Date::parse).transpose()?,
+        source_fingerprint: fact.source_fingerprint.clone(),
+        projection_hash: fact.projection_hash.clone(),
+        booking: JournalBankBooking::Existing { snapshot },
+    })
+}
+
 fn build_dismiss_ops(
     tx: &Connection,
     req: &BankExceptionRequest,
@@ -2261,6 +2612,15 @@ fn build_dismiss_ops(
             )),
             format!("fiscal:voucher:{owner_id}"),
         ));
+    }
+    let entry = entry_from_fact(&fact, req.voucher.clone())
+        .map_err(|e| bank_reject(e, format!("fiscal:bank:{key}")))?;
+    let owner_body = read_v2_body(&owner.content)
+        .map_err(|e| bank_reject(e, format!("fiscal:voucher:{owner_id}")))?;
+    if let Some((error, target)) = validate_link_gate(tx, &entry, Some(owner_body.posting_date()))
+        .map_err(|e| bank_reject(e, format!("fiscal:bank:{key}")))?
+    {
+        return Err(bank_reject(error, target));
     }
     let owner_voucher_id = VoucherId::parse(&owner_id)
         .map_err(|e| bank_reject(e.into(), format!("fiscal:voucher:{owner_id}")))?;
@@ -2378,40 +2738,8 @@ fn build_reinstate_ops(
             format!("fiscal:voucher:{}", req.voucher.id()),
         ));
     }
-    let signed: rust_decimal::Decimal = fact.signed_amount.parse().map_err(|_| {
-        bank_reject(
-            LedgerError::Store(format!("bank fact {key:?} signed amount is invalid")),
-            format!("fiscal:bank:{key}"),
-        )
-    })?;
-    let bank_side = if signed.is_sign_negative() {
-        Side::Credit
-    } else {
-        Side::Debit
-    };
-    let currency = aggountant_model::Currency::new(&fact.currency)
-        .map_err(|e| bank_reject(e.into(), format!("fiscal:bank:{key}")))?;
-    let entry = JournalBankEntry {
-        event_key: key.clone(),
-        bank_ref: fact.bank_ref.clone(),
-        bank_account: AccountId::new(&fact.account)
-            .map_err(|e| bank_reject(e.into(), format!("fiscal:bank:{key}")))?,
-        amount: Money::new(signed.abs(), currency),
-        bank_side,
-        booking_date: Date::parse(&fact.booking_date)
-            .map_err(|e| bank_reject(e.into(), format!("fiscal:bank:{key}")))?,
-        value_date: fact
-            .value_date
-            .as_deref()
-            .map(Date::parse)
-            .transpose()
-            .map_err(|e| bank_reject(e.into(), format!("fiscal:bank:{key}")))?,
-        source_fingerprint: fact.source_fingerprint.clone(),
-        projection_hash: fact.projection_hash.clone(),
-        booking: JournalBankBooking::Existing {
-            snapshot: req.voucher.clone(),
-        },
-    };
+    let entry = entry_from_fact(&fact, req.voucher.clone())
+        .map_err(|e| bank_reject(e, format!("fiscal:bank:{key}")))?;
     let body = read_v2_body(&owner.content)
         .map_err(|e| bank_reject(e, format!("fiscal:voucher:{}", req.voucher.id())))?;
     let body_words = body.postings();
@@ -2804,5 +3132,162 @@ mod bank_crash_tests {
             let expected_rejections = if point <= 42 { 0 } else { 1 };
             assert_eq!(report.rejection_count, expected_rejections, "point {point}");
         }
+    }
+
+    fn seed_closing_period(home: &std::path::Path, period: &str) {
+        use crate::store::sqlite_fiscal::period_transition_hash;
+        use rusqlite::params;
+        let conn = Connection::open(home.join("fiscal.sqlite")).unwrap();
+        let prev = Hash::zero();
+        let ts = "2026-01-31T00:00:00Z";
+        let hash = period_transition_hash(
+            &prev,
+            period,
+            1,
+            "Open",
+            "Closing",
+            Some("close-run"),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            "test",
+            ts,
+        );
+        conn.execute(
+            "INSERT INTO period_transition(period_id, period_seq, prev_hash, from_state,
+                to_state, owning_run_id, sent_hash, receipt_unique_identifier,
+                receipt_accepted_timestamp, manual_channel, manual_evidence_ref,
+                remote_status_evidence_ref, actor, ts, hash)
+             VALUES(?1, 1, ?2, 'Open', 'Closing', 'close-run', NULL, NULL, NULL, NULL,
+                NULL, NULL, 'test', ?3, ?4)",
+            params![
+                period,
+                prev.as_bytes().as_slice(),
+                ts,
+                hash.as_bytes().as_slice()
+            ],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO period(period_id, state, owning_run_id, vat_filed, head_seq, head_hash)
+             VALUES(?1, 'Closing', 'close-run', 0, 1, ?2)",
+            params![period, hash.as_bytes().as_slice()],
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn bank_booking_date_gate_refuses_imports_and_dismissals_into_closed_period() {
+        // New import: bank booking date January, voucher posting date February.
+        let home = tempfile::tempdir().unwrap();
+        let ledger = Ledger::init_with_gate(home.path(), EditableVouchersGate::Enabled).unwrap();
+        seed_closing_period(home.path(), "2026-01");
+        let statement = ledger.attach_artifact(b"<gate statement/>").unwrap();
+        let entries = [entry(
+            "REF-GATE",
+            statement,
+            draft("2026-02-15", "20.00", statement),
+            Vec::new(),
+        )];
+        let err = seal(&ledger, statement, &entries, &meta("gate-new", "agent")).unwrap_err();
+        assert_eq!(err.error_code(), "PERIOD_CLOSING", "{err}");
+        let verify = ledger.verify_journal().unwrap();
+        assert_eq!(verify.changeset_count, 0);
+        assert_eq!(verify.bank_event_count, 0);
+        assert_eq!(verify.rejection_count, 1);
+        assert!(verify.ok);
+
+        // Dismissal: event imported while February was open, then February closes.
+        let home2 = tempfile::tempdir().unwrap();
+        let ledger2 = Ledger::init_with_gate(home2.path(), EditableVouchersGate::Enabled).unwrap();
+        let statement2 = ledger2.attach_artifact(b"<gate dismiss/>").unwrap();
+        let entries2 = [entry(
+            "REF-GATE-D",
+            statement2,
+            draft("2026-02-15", "20.00", statement2),
+            Vec::new(),
+        )];
+        let report = seal(
+            &ledger2,
+            statement2,
+            &entries2,
+            &meta("gate-dismiss-import", "agent"),
+        )
+        .unwrap();
+        assert!(report.written);
+        let id = VoucherId::parse(
+            report.results[0]
+                .voucher
+                .as_ref()
+                .unwrap()
+                .voucher_id
+                .as_ref()
+                .unwrap(),
+        )
+        .unwrap();
+        let snapshot = snapshot_of(&ledger2, &id);
+        seed_closing_period(home2.path(), "2026-02");
+        let err = ledger2
+            .dismiss_bank_event(&crate::BankExceptionRequest {
+                change: meta("gate-dismiss", "human"),
+                event_key: bank_key("REF-GATE-D"),
+                voucher: snapshot,
+            })
+            .unwrap_err();
+        assert_eq!(err.error_code(), "PERIOD_CLOSING", "{err}");
+        let verify = ledger2.verify_journal().unwrap();
+        assert_eq!(verify.changeset_count, 1);
+        assert_eq!(verify.dismissed_count, 0);
+        assert_eq!(verify.rejection_count, 1);
+        assert!(verify.ok);
+    }
+
+    #[test]
+    fn observation_after_period_close_verifies_without_changing_ownership() {
+        let home = tempfile::tempdir().unwrap();
+        let ledger = Ledger::init_with_gate(home.path(), EditableVouchersGate::Enabled).unwrap();
+        let statement = ledger.attach_artifact(b"<observation open/>").unwrap();
+        let entries = [entry(
+            "REF-OBS",
+            statement,
+            draft("2026-01-15", "20.00", statement),
+            Vec::new(),
+        )];
+        assert!(
+            seal(&ledger, statement, &entries, &meta("obs-import", "agent"))
+                .unwrap()
+                .written
+        );
+        seed_closing_period(home.path(), "2026-01");
+
+        let overlap = ledger
+            .attach_artifact(b"<observation after close/>")
+            .unwrap();
+        let overlap_entries = [entry(
+            "REF-OBS",
+            overlap,
+            draft("2026-01-15", "20.00", overlap),
+            Vec::new(),
+        )];
+        let report = seal(
+            &ledger,
+            overlap,
+            &overlap_entries,
+            &meta("obs-overlap", "agent"),
+        )
+        .unwrap();
+        assert!(report.written, "{:?}", report.conflicts);
+        assert_eq!(
+            report.results[0].outcome,
+            crate::BankEventOutcome::DuplicateSourceObservation
+        );
+        let verify = ledger.verify_journal().unwrap();
+        assert_eq!(verify.changeset_count, 2);
+        assert_eq!(verify.bank_observation_count, 2);
+        assert_eq!(verify.bank_link_count, 1);
+        assert!(verify.ok);
     }
 }

@@ -509,15 +509,28 @@ fn body_for(contents: &BTreeMap<u64, ContentInfo>, seq: u64) -> Result<VoucherBo
     .map_err(|e| fail(format!("content seq {seq} does not decode: {e}")))
 }
 
-fn parse_stored_amount(fact: &Fact) -> Result<(String, String, String), LedgerError> {
-    let negative = fact.signed_amount.starts_with('-');
-    let magnitude = fact.signed_amount.trim_start_matches('-').to_string();
-    let side = if negative { "credit" } else { "debit" };
-    Ok((fact.account.clone(), side.to_string(), magnitude))
+fn fact_signature(fact: &Fact) -> Result<(String, String, String, String), LedgerError> {
+    let signed: rust_decimal::Decimal = fact.signed_amount.parse().map_err(|_| {
+        fail(format!(
+            "bank fact {:?} signed amount is invalid",
+            fact.event_key
+        ))
+    })?;
+    let side = if signed.is_sign_negative() {
+        "credit"
+    } else {
+        "debit"
+    };
+    Ok((
+        fact.account.clone(),
+        side.to_string(),
+        signed.abs().normalize().to_string(),
+        fact.currency.clone(),
+    ))
 }
 
 fn leg_matches_fact(body: &VoucherBodyV2, fact: &Fact) -> usize {
-    let Ok((account, side, amount)) = parse_stored_amount(fact) else {
+    let Ok((account, side, amount, currency)) = fact_signature(fact) else {
         return 0;
     };
     body.postings()
@@ -529,8 +542,8 @@ fn leg_matches_fact(body: &VoucherBodyV2, fact: &Fact) -> usize {
             };
             p.account.as_str() == account
                 && pside == side
-                && p.amount.currency().as_str() == fact.currency
-                && p.amount.amount_str() == amount
+                && p.amount.currency().as_str() == currency
+                && p.amount.amount().normalize().to_string() == amount
         })
         .count()
 }
@@ -566,13 +579,7 @@ fn check_active_links_for_voucher(
         let fact = facts
             .get(&key)
             .ok_or_else(|| fail(format!("active bank link {key:?} has no fact")))?;
-        let sig = (
-            fact.account.clone(),
-            parse_stored_amount(fact)?.1,
-            parse_stored_amount(fact)?.2,
-            fact.currency.clone(),
-        );
-        *by_sig.entry(sig).or_insert(0) += 1;
+        *by_sig.entry(fact_signature(fact)?).or_insert(0) += 1;
     }
     for (sig, need) in by_sig {
         let available = body
@@ -585,7 +592,7 @@ fn check_active_links_for_voucher(
                 };
                 p.account.as_str() == sig.0
                     && pside == sig.1
-                    && p.amount.amount_str() == sig.2
+                    && p.amount.amount().normalize().to_string() == sig.2
                     && p.amount.currency().as_str() == sig.3
             })
             .count();
@@ -814,6 +821,23 @@ pub(crate) fn verify_bank_facts(conn: &Connection) -> Result<BankVerifyCounts, L
                         .id
                         .clone()
                         .ok_or_else(|| fail(format!("changeset {} restore has no id", cs.seq)))?;
+                    if let Some(event_key) = state.dismissed_owner_event.get(&id).cloned() {
+                        let paired = cs.ops.iter().any(|o| {
+                            o.kind == "bank.reinstate"
+                                && o.id.as_deref() == Some(event_key.as_str())
+                                && o.payload
+                                    .get("link_after")
+                                    .and_then(|l| l.get("voucher_id"))
+                                    .and_then(Value::as_str)
+                                    == Some(id.as_str())
+                        });
+                        if !paired {
+                            return Err(fail(format!(
+                                "changeset {} restores voucher {id}, which was voided by dismissal                                  of bank event {event_key:?}, without bank.reinstate in the same set",
+                                cs.seq
+                            )));
+                        }
+                    }
                     let after = op
                         .payload
                         .get("after")
@@ -1111,43 +1135,45 @@ fn replay_bank_record(
             )));
         }
     }
-    if let Some(link) = &link_after {
-        if let Some(voucher_id) = &link.voucher_id {
-            let reg = state.registry.get(voucher_id).ok_or_else(|| {
-                fail(format!(
-                    "changeset {cs} bank.record links {key:?} to missing voucher {voucher_id}"
-                ))
-            })?;
-            if reg.state != "live" {
+    if link_changed {
+        if let Some(link) = &link_after {
+            if let Some(voucher_id) = &link.voucher_id {
+                let reg = state.registry.get(voucher_id).ok_or_else(|| {
+                    fail(format!(
+                        "changeset {cs} bank.record links {key:?} to missing voucher {voucher_id}"
+                    ))
+                })?;
+                if reg.state != "live" {
+                    return Err(fail(format!(
+                        "changeset {cs} bank.record links {key:?} to {} voucher {voucher_id}",
+                        reg.state
+                    )));
+                }
+                let fact = state.facts.get(key).unwrap();
+                let body = body_for(contents, reg.content_seq)?;
+                if leg_matches_fact(&body, fact) == 0 {
+                    return Err(fail(format!(
+                        "changeset {cs} bank.record links {key:?} to voucher {voucher_id} with no \
+                         matching leg"
+                    )));
+                }
+                state.links.insert(key.to_string(), link.clone());
+                check_active_links_for_voucher(
+                    voucher_id,
+                    &state.links,
+                    &state.facts,
+                    contents,
+                    &state.registry,
+                    cs,
+                )?;
+                let booking_date = Date::parse(&fact.booking_date)?;
+                gate_state.check_date(booking_date, history, "bank link booking date")?;
+                gate_state.check_date(body.posting_date(), history, "bank link voucher date")?;
+            } else if state.facts.contains_key(key) && old_link.is_none() {
                 return Err(fail(format!(
-                    "changeset {cs} bank.record links {key:?} to {} voucher {voucher_id}",
-                    reg.state
+                    "changeset {cs} bank.record creates a dismissed link for new event {key:?}"
                 )));
             }
-            let fact = state.facts.get(key).unwrap();
-            let body = body_for(contents, reg.content_seq)?;
-            if leg_matches_fact(&body, fact) == 0 {
-                return Err(fail(format!(
-                    "changeset {cs} bank.record links {key:?} to voucher {voucher_id} with no \
-                     matching leg"
-                )));
-            }
-            state.links.insert(key.to_string(), link.clone());
-            check_active_links_for_voucher(
-                voucher_id,
-                &state.links,
-                &state.facts,
-                contents,
-                &state.registry,
-                cs,
-            )?;
-            let booking_date = Date::parse(&fact.booking_date)?;
-            gate_state.check_date(booking_date, history, "bank link booking date")?;
-            gate_state.check_date(body.posting_date(), history, "bank link voucher date")?;
-        } else if state.facts.contains_key(key) && old_link.is_none() {
-            return Err(fail(format!(
-                "changeset {cs} bank.record creates a dismissed link for new event {key:?}"
-            )));
         }
     }
     if !state.links.contains_key(key) {
@@ -1473,6 +1499,7 @@ fn replay_bank_reinstate(
         )));
     }
     state.links.insert(key.clone(), link_after);
+    state.dismissed_owner_event.remove(&owner_id);
     check_active_links_for_voucher(
         &owner_id,
         &state.links,
