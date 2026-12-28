@@ -1,0 +1,153 @@
+{
+  "schema_version": 1,
+  "source_review": "issues/voucher-number-at-close/review.md",
+  "head_sha": "ed4b3c7",
+  "generated_at": "2026-12-28T12:19:26Z",
+  "findings": [
+    {
+      "id": "F1",
+      "cluster_key": "sha1:f264860fd5a97e907d59e9e8a8d4fbd757960bd3",
+      "title": "Historical posting gates could use a stale transition boundary",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/voucher-number-at-close/review.md",
+          "line": null,
+          "section": "C1 \u2014 Historical posting gates could use a stale transition boundary",
+          "model": "gpt-6-astra"
+        }
+      ],
+      "target_file": "crates/ledger/src/store/journal_numbering_verifier.rs",
+      "target_symbol": "verify_numbering",
+      "claim": "Header period_head was only checked monotone, so a voucher changeset after a close could claim the pre-close period state and pass historical posting gates.",
+      "suggested_fix": "Require every changeset period_head to equal the exact transition head established by all preceding changesets.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "REGULAR",
+      "readability": "IMPROVES",
+      "architecture": "MINOR",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "clean",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "Confirmed in replay_all/numbering replay; exact period_head check added and verifier_rejects_a_stale_period_head_on_a_voucher_changeset passes."
+    },
+    {
+      "id": "F2",
+      "cluster_key": "sha1:d19cb40f4714dc90328cab1004ef7968ec35ce33",
+      "title": "Process sealing replaced the checked approval image with a fresh one",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/voucher-number-at-close/review.md",
+          "line": null,
+          "section": "C2 \u2014 Process sealing replaced the checked approval image with a fresh one",
+          "model": "gpt-6-astra"
+        }
+      ],
+      "target_file": "crates/process/src/lib.rs",
+      "target_symbol": "run_seal",
+      "claim": "run_seal checked the gate content then read a fresh approval, so an intervening close could increase H and let sealing assign numbers outside the approved image.",
+      "suggested_fix": "Embed the exact PeriodCloseApproval in the preview read and pass that approved image into the ledger transaction.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "OCCASIONAL",
+      "readability": "IMPROVES",
+      "architecture": "MINOR",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "clean",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "Confirmed by tracing the two reads in run_seal; preview now carries approval from the same read and run_seal binds it with content hash."
+    },
+    {
+      "id": "F3",
+      "cluster_key": "sha1:42e07fe155352b98551603edb319529040a43e82",
+      "title": "A stale approval after a crash left the close unrecoverably answered",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/voucher-number-at-close/review.md",
+          "line": null,
+          "section": "C3 \u2014 A stale approval after a crash left the close unrecoverably answered",
+          "model": "gpt-6-astra"
+        }
+      ],
+      "target_file": "crates/process/src/lib.rs",
+      "target_symbol": "answer_seam",
+      "claim": "An approved gate whose seal became stale after a crash could be neither completed nor rejected, leaving the period stranded Closing.",
+      "suggested_fix": "Allow rejecting an approved-but-unsealed ApproveClose gate for the run that still owns the Closing period.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "OCCASIONAL",
+      "readability": "IMPROVES",
+      "architecture": "MINOR",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "clean",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "Confirmed in answer_seam/resume; process test a_stale_approved_journal_close_can_be_rejected_and_refreshed passes."
+    },
+    {
+      "id": "F4",
+      "cluster_key": "sha1:d32cf01db7d3bfb735f1ace69f384a8a4bff0b18",
+      "title": "An inactive month row split an active quarter preview ranking",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/voucher-number-at-close/review.md",
+          "line": null,
+          "section": "C4 \u2014 An inactive month row split an active quarter's preview ranking",
+          "model": "gpt-6-astra"
+        }
+      ],
+      "target_file": "crates/ledger/src/store/voucher_numbering.rs",
+      "target_symbol": "membership_period_for_date",
+      "claim": "Any month row, including an inactive Open remnant, overrode the active quarter coverage in per-voucher previews.",
+      "suggested_fix": "Prefer active coverage (state != Open or vat_filed) before inactive remnants when resolving a posting date to a period.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "OCCASIONAL",
+      "readability": "IMPROVES",
+      "architecture": "MINOR",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "clean",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "Confirmed with rejected January then closing Q1; preview_uses_active_quarter_not_an_inactive_month_remnant passes."
+    },
+    {
+      "id": "F5",
+      "cluster_key": "sha1:8651b072fc4c526b1fddb91937c74ec9e0fb0bbd",
+      "title": "Close replay did not validate predecessor ownership",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/voucher-number-at-close/review.md",
+          "line": null,
+          "section": "C5 \u2014 Close replay did not validate predecessor ownership",
+          "model": "gpt-6-astra"
+        }
+      ],
+      "target_file": "crates/ledger/src/store/journal_numbering_verifier.rs",
+      "target_symbol": "verify_numbering",
+      "claim": "Numbering replay tracked period sequence/hash only, so a consistent log changing the owning run on Closing to Sealed passed.",
+      "suggested_fix": "Track period state and owner, enforce legal/continuous edges and predecessor ownership on owner-bound transitions.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "REGULAR",
+      "readability": "IMPROVES",
+      "architecture": "MINOR",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "clean",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "Confirmed in numbering replay; verifier_rejects_a_close_that_changes_the_owning_run passes."
+    }
+  ]
+}
