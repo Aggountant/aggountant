@@ -1132,6 +1132,9 @@ fn classify_ledger_error(error: &aggountant_ledger::LedgerError) -> ErrorClass {
         | StaleCorrectionTarget(_)
         | CorrectionTargetProtected(_)
         | NumberAssignmentConflict(_)
+        | BankLinkConflict(_)
+        | StaleBankDecision(_)
+        | BankHumanActionRequired(_)
         | Wire(_)
         | Model(_) => ErrorClass::CallerActionable,
     }

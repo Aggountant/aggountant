@@ -39,6 +39,9 @@ const FORMAT_VERSION: u64 = 1;
 const OP_TAG: &str = "aggountant-journal-op-v1";
 const CHANGESET_TAG: &str = "aggountant-journal-changeset-v1";
 
+#[path = "voucher_journal_bank.rs"]
+pub(crate) mod voucher_journal_bank;
+
 #[cfg(test)]
 thread_local! {
     static CRASH_POINT: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
@@ -540,6 +543,7 @@ pub(crate) fn open_or_init_journal(path: &Path) -> Result<SqliteFiscalStore, Led
         conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;")?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         tx.execute_batch(JOURNAL_SCHEMA_SQL)?;
+        voucher_journal_bank::install_schema(&tx)?;
         tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         tx.commit()?;
         conn.pragma_update(None, "foreign_keys", true)?;

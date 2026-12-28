@@ -401,6 +401,7 @@ pub(crate) struct StoredObservation {
     pub artifact_ref: String,
     pub event_key: String,
     pub voucher_number: u64,
+    pub voucher_id: Option<String>,
     pub observed_at: String,
     pub backfilled: bool,
 }

@@ -37,7 +37,9 @@ use aggountant_domain::{
     build_draft, vat_code_is_tax_bearing, vat_expand, vat_expand_with_role_table, DomainError,
     DraftInput, VatAccountRoleTable, VatExpandInput,
 };
-use aggountant_model::{AccountId, Date, Hash, Money, Posting, Side, VatCode, VoucherDraft};
+use aggountant_model::{
+    AccountId, Date, Hash, Money, Posting, Side, VatCode, VoucherDraft, VoucherSnapshot,
+};
 
 /// One skill-supplied contra leg of an [`Assignment`]. Its amount is a positive
 /// gross allocation. A legacy `vat_code` is accepted only when the canonical
@@ -91,6 +93,11 @@ pub struct Assignment {
     /// the entry be sealed despite exactly that voucher.
     #[serde(default)]
     pub not_booked_by: Vec<u64>,
+    /// Exact journal voucher snapshots the user has checked do not book this
+    /// entry. Used on the gated editable-voucher store, where a voucher is
+    /// selected by its stable ID/version/hash and a stale snapshot is refused.
+    #[serde(default)]
+    pub not_booked_by_snapshots: Vec<VoucherSnapshot>,
     /// Accounts the user has checked are not bank accounts whose statements are
     /// imported, although the import once sealed a voucher with its bank leg on
     /// one (a statement imported to the wrong account, since corrected). The
@@ -113,8 +120,14 @@ pub struct ExistingVoucher {
     pub bank_ref: String,
     /// The ledger account the statement's account is kept on (e.g. `1910`).
     pub bank_account: AccountId,
-    /// The voucher that books the entry.
-    pub voucher_number: u64,
+    /// The legacy voucher number on a gate-off home. Mutually exclusive with
+    /// `voucher_snapshot`.
+    #[serde(default)]
+    pub voucher_number: Option<u64>,
+    /// Exact journal voucher snapshot on a gate-on home. Mutually exclusive
+    /// with `voucher_number`.
+    #[serde(default)]
+    pub voucher_snapshot: Option<VoucherSnapshot>,
 }
 
 /// How the input books one parsed entry: a new voucher from an assignment, or
@@ -450,6 +463,12 @@ pub fn check_bookings(
     }
     let mut seen = std::collections::HashSet::new();
     for binding in existing {
+        if binding.voucher_number.is_some() == binding.voucher_snapshot.is_some() {
+            return Err(ImportError::InvalidAssignment(format!(
+                "existing_vouchers binding for bank_ref {} must name exactly one of voucher_number                  or voucher_snapshot (id, version, content_hash)",
+                binding.bank_ref
+            )));
+        }
         if !seen.insert(binding.bank_ref.as_str()) {
             return Err(ImportError::InvalidAssignment(format!(
                 "duplicate existing_vouchers binding for bank_ref {} — each entry is booked by \
@@ -515,10 +534,15 @@ pub struct PreparedEntryBinding<'a> {
     /// The Ledger's canonical request hash of the exact draft that will seal;
     /// `None` for an entry bound to an existing voucher.
     pub draft_request_hash: Option<&'a str>,
-    /// The existing voucher the entry is bound to, if it is.
+    /// The existing voucher the entry is bound to on a legacy home, if it is.
     pub existing_voucher: Option<u64>,
+    /// The exact existing voucher snapshot the entry is bound to on a journal
+    /// home, if it is.
+    pub existing_voucher_snapshot: Option<&'a VoucherSnapshot>,
     /// Vouchers the user ruled out as bookings of the entry.
     pub not_booked_by: &'a [u64],
+    /// Exact voucher snapshots the user ruled out on a journal home.
+    pub not_booked_by_snapshots: &'a [VoucherSnapshot],
     /// Accounts the user ruled out as imported bank accounts for the entry.
     pub not_imported_bank_accounts: &'a [AccountId],
 }
@@ -562,9 +586,36 @@ pub fn import_preparation_hash(
         if let Some(number) = entry.existing_voucher {
             field(&mut hasher, "existing_voucher", &number.to_string());
         }
+        if let Some(snapshot) = entry.existing_voucher_snapshot {
+            field(
+                &mut hasher,
+                "existing_voucher_snapshot",
+                &format!(
+                    "{}:{:x}:{}",
+                    snapshot.id(),
+                    snapshot.version(),
+                    snapshot.content_hash().to_hex()
+                ),
+            );
+        }
         if !entry.not_booked_by.is_empty() {
             let numbers: Vec<String> = entry.not_booked_by.iter().map(u64::to_string).collect();
             field(&mut hasher, "not_booked_by", &numbers.join(","));
+        }
+        if !entry.not_booked_by_snapshots.is_empty() {
+            let snapshots: Vec<String> = entry
+                .not_booked_by_snapshots
+                .iter()
+                .map(|snapshot| {
+                    format!(
+                        "{}:{}:{}",
+                        snapshot.id(),
+                        snapshot.version(),
+                        snapshot.content_hash().to_hex()
+                    )
+                })
+                .collect();
+            field(&mut hasher, "not_booked_by_snapshots", &snapshots.join(","));
         }
         if !entry.not_imported_bank_accounts.is_empty() {
             let accounts: Vec<&str> = entry

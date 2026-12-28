@@ -27,6 +27,9 @@ const OP_TAG: &str = "aggountant-journal-op-v1";
 const CHANGESET_TAG: &str = "aggountant-journal-changeset-v1";
 const FORMAT_VERSION: u64 = 1;
 
+#[path = "journal_verifier_bank.rs"]
+mod journal_verifier_bank;
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct JournalVerifyReport {
     pub ok: bool,
@@ -40,6 +43,10 @@ pub struct JournalVerifyReport {
     pub void_count: u64,
     pub idempotency_count: u64,
     pub link_count: u64,
+    pub bank_event_count: u64,
+    pub bank_link_count: u64,
+    pub dismissed_count: u64,
+    pub bank_observation_count: u64,
     pub rejection_count: u64,
     pub rejection_head: String,
     pub rejection_seq: u64,
@@ -1915,6 +1922,15 @@ fn replay_all(
                     }
                     replay.last_op.insert(id.clone(), op.kind.clone());
                 }
+                other if other.starts_with("bank.") => {
+                    journal_verifier_bank::replay_idempotency_alias_for_parent(
+                        other,
+                        &id,
+                        &payload,
+                        &request_digest,
+                        &mut replay.idempotency,
+                    )?;
+                }
                 other => {
                     return Err(verify_error(format!(
                         "changeset {} op {} has unknown kind {other:?}",
@@ -2593,6 +2609,8 @@ pub(crate) fn verify_journal(
         ));
     }
 
+    let bank_counts = journal_verifier_bank::verify_bank_facts(conn)?;
+
     // --- existing period, fiscal-year and attribution chains still hold ---
     let period_count = verify_period_chains(conn)?;
     let fiscal_year_count = verify_fiscal_year_chains(conn)?;
@@ -2631,6 +2649,10 @@ pub(crate) fn verify_journal(
         void_count,
         idempotency_count: actual_idempotency.len() as u64,
         link_count: actual_links.len() as u64,
+        bank_event_count: bank_counts.event_count,
+        bank_link_count: bank_counts.link_count,
+        dismissed_count: bank_counts.dismissed_count,
+        bank_observation_count: bank_counts.observation_count,
         rejection_count: rejections.len() as u64,
         rejection_head: rej_head.1,
         rejection_seq: rej_head.0,

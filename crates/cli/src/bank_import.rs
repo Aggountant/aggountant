@@ -91,18 +91,33 @@ fn prepare<'a>(
                     BankEventBooking::New {
                         draft,
                         not_booked_by: assignment.not_booked_by.clone(),
+                        not_booked_by_snapshots: assignment.not_booked_by_snapshots.clone(),
                         not_imported_bank_accounts: assignment.not_imported_bank_accounts.clone(),
                     },
                     Some(request_hash),
                 )
             }
-            EntryBooking::Existing(existing) => (
-                &existing.bank_account,
-                BankEventBooking::Existing {
-                    voucher_number: existing.voucher_number,
-                },
-                None,
-            ),
+            EntryBooking::Existing(existing) => {
+                let booking = if let Some(snapshot) = &existing.voucher_snapshot {
+                    BankEventBooking::ExistingSnapshot {
+                        snapshot: snapshot.clone(),
+                    }
+                } else {
+                    BankEventBooking::Existing {
+                        voucher_number: existing.voucher_number.ok_or_else(|| {
+                            CliError::user(
+                                "INVALID_ASSIGNMENT",
+                                format!(
+                                    "existing_vouchers binding for bank_ref {} names neither a \
+                                     voucher_number nor a voucher_snapshot",
+                                    existing.bank_ref
+                                ),
+                            )
+                        })?,
+                    }
+                };
+                (&existing.bank_account, booking, None)
+            }
         };
         request_hashes.push(request_hash);
         transactions.push(txn);
@@ -124,19 +139,30 @@ fn prepare<'a>(
         .iter()
         .zip(&request_hashes)
         .map(|(entry, request_hash)| {
-            let (existing_voucher, not_booked_by, not_imported_bank_accounts) = match &entry.booking
-            {
+            let (
+                existing_voucher,
+                existing_voucher_snapshot,
+                not_booked_by,
+                not_booked_by_snapshots,
+                not_imported_bank_accounts,
+            ) = match &entry.booking {
                 BankEventBooking::New {
                     not_booked_by,
+                    not_booked_by_snapshots,
                     not_imported_bank_accounts,
                     ..
                 } => (
                     None,
+                    None,
                     not_booked_by.as_slice(),
+                    not_booked_by_snapshots.as_slice(),
                     not_imported_bank_accounts.as_slice(),
                 ),
                 BankEventBooking::Existing { voucher_number } => {
-                    (Some(*voucher_number), &[][..], &[][..])
+                    (Some(*voucher_number), None, &[][..], &[][..], &[][..])
+                }
+                BankEventBooking::ExistingSnapshot { snapshot } => {
+                    (None, Some(snapshot), &[][..], &[][..], &[][..])
                 }
             };
             PreparedEntryBinding {
@@ -144,7 +170,9 @@ fn prepare<'a>(
                 source_fingerprint: &entry.source_fingerprint,
                 draft_request_hash: request_hash.as_deref(),
                 existing_voucher,
+                existing_voucher_snapshot,
                 not_booked_by,
+                not_booked_by_snapshots,
                 not_imported_bank_accounts,
             }
         })
@@ -341,6 +369,7 @@ pub(crate) fn seal_camt(
         actor: &input.actor,
         policy_set: &prepared.policy_set,
         event_key_prefix: EVENT_KEY_PREFIX,
+        change: None,
     };
 
     let preview = ledger.preview_bank_batch(&batch)?;

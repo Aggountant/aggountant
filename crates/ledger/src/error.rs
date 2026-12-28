@@ -131,6 +131,18 @@ pub enum LedgerError {
     /// membership or previous maximum differed, or numbering would overflow.
     #[error("NUMBER_ASSIGNMENT_CONFLICT: {0}")]
     NumberAssignmentConflict(String),
+    /// A bank event link operation conflicts with the current link state (for
+    /// example an entangled owner, an active event not dismissed, or a binding
+    /// that cannot be reversed).
+    #[error("BANK_LINK_CONFLICT: {0}")]
+    BankLinkConflict(String),
+    /// A bank matching decision named a voucher snapshot that is no longer the
+    /// voucher's current version/content hash, or a leg that no longer matches.
+    #[error("STALE_BANK_DECISION: {0}")]
+    StaleBankDecision(String),
+    /// Dismissal and reinstatement are human-only actions.
+    #[error("BANK_HUMAN_ACTION_REQUIRED: {0}")]
+    BankHumanActionRequired(String),
     /// A store is older than this binary and must be migrated explicitly by
     /// `aggountant home migrate` (which backs up and verifies the home first).
     #[error("STORE_MIGRATION_REQUIRED: {0}")]
@@ -190,6 +202,9 @@ impl LedgerError {
             LedgerError::StaleCorrectionTarget(_) => "STALE_CORRECTION_TARGET",
             LedgerError::CorrectionTargetProtected(_) => "CORRECTION_TARGET_PROTECTED",
             LedgerError::NumberAssignmentConflict(_) => "NUMBER_ASSIGNMENT_CONFLICT",
+            LedgerError::BankLinkConflict(_) => "BANK_LINK_CONFLICT",
+            LedgerError::StaleBankDecision(_) => "STALE_BANK_DECISION",
+            LedgerError::BankHumanActionRequired(_) => "BANK_HUMAN_ACTION_REQUIRED",
             LedgerError::StoreMigrationRequired(_) => "STORE_MIGRATION_REQUIRED",
             LedgerError::BackupFailed(_) => "BACKUP_FAILED",
             LedgerError::BackupUnverified(_) => "BACKUP_UNVERIFIED",

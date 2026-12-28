@@ -41,8 +41,14 @@ use serde::Serialize;
 
 use aggountant_model::{
     AccountId, Date, GeneratedVatLeg, Hash, Instant, Money, PeriodId, Posting, Side,
-    VatExpansionTreatment, VoucherBody, VoucherDraft,
+    VatExpansionTreatment, VoucherBody, VoucherDraft, VoucherSnapshot,
 };
+
+use crate::store::voucher_journal::voucher_journal_bank::{
+    BankExceptionRequest, JournalBankBatchRequest, JournalBankBatchResult, JournalBankBooking,
+    JournalBankEntry, JournalBankResolution, JournalBankVoucher,
+};
+use crate::store::voucher_journal::VoucherChangeMeta;
 
 use crate::store::{
     ArtifactStore, BankBatchRequest, BankBatchResult, BankEventBackfill, BankEventRequest,
@@ -116,6 +122,8 @@ pub enum BankEventBooking {
         /// Vouchers the user has checked do not book the transaction; they are
         /// not reported as candidates for it.
         not_booked_by: Vec<u64>,
+        /// Exact journal snapshots the user ruled out as bookings of the entry.
+        not_booked_by_snapshots: Vec<VoucherSnapshot>,
         /// Accounts the user has checked are not bank accounts whose statements
         /// are imported, although a voucher the import sealed has its bank leg
         /// on one (a statement once imported to the wrong account). Contra
@@ -124,6 +132,8 @@ pub enum BankEventBooking {
     },
     /// Bind the event key to this voucher, already sealed outside the import.
     Existing { voucher_number: u64 },
+    /// Bind the event key to an exact journal voucher snapshot.
+    ExistingSnapshot { snapshot: VoucherSnapshot },
 }
 
 impl BankEventEntry {
@@ -131,7 +141,7 @@ impl BankEventEntry {
     pub fn draft(&self) -> Option<&VoucherDraft> {
         match &self.booking {
             BankEventBooking::New { draft, .. } => Some(draft),
-            BankEventBooking::Existing { .. } => None,
+            BankEventBooking::Existing { .. } | BankEventBooking::ExistingSnapshot { .. } => None,
         }
     }
 }
@@ -251,6 +261,9 @@ pub struct BankBatch<'a> {
     /// The prefix of every event key the import writes. A voucher under such a
     /// key books its own transaction and is never a candidate for another.
     pub event_key_prefix: &'a str,
+    /// Request envelope required on the editable-voucher journal store; legacy
+    /// homes ignore it.
+    pub change: Option<&'a VoucherChangeMeta>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -260,6 +273,8 @@ pub enum BankEventOutcome {
     DuplicateSourceObservation,
     /// Bound to a voucher sealed outside the import; nothing was sealed.
     BoundExistingVoucher,
+    /// The statement entry was explicitly dismissed by a human; nothing changed.
+    Dismissed,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -282,6 +297,12 @@ pub struct BankEventConflict {
     /// The voucher already sealed for the event key, the candidate that may
     /// book it, or the voucher named for its binding.
     pub voucher_number: u64,
+    /// Stable journal voucher ID when the home uses the gated journal store.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub voucher_id: Option<String>,
+    /// Version of that journal voucher.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub voucher_version: Option<u64>,
     /// Why the voucher is a candidate (`BANK_ENTRY_POSSIBLY_BOOKED` only).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub evidence: Option<CandidateEvidence>,
@@ -313,6 +334,9 @@ pub struct BankSourceObservation {
     pub attachment_ref: String,
     pub event_key: String,
     pub voucher_number: u64,
+    /// Stable journal voucher ID when the home uses the gated journal store.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub voucher_id: Option<String>,
     pub observed_at: String,
     /// Recorded from the statement of a voucher sealed before bank events existed.
     pub backfilled: bool,
@@ -449,10 +473,309 @@ impl Ledger {
                 attachment_ref: o.artifact_ref,
                 event_key: o.event_key,
                 voucher_number: o.voucher_number,
+                voucher_id: o.voucher_id,
                 observed_at: o.observed_at,
                 backfilled: o.backfilled,
             })
             .collect())
+    }
+
+    /// Dismiss one active bank event by a person: voids its sole owner (or
+    /// refuses an entangled owner) and sets the link to explicitly dismissed.
+    pub fn dismiss_bank_event(
+        &self,
+        req: &BankExceptionRequest,
+    ) -> Result<crate::JournalBankChangeResult, LedgerError> {
+        self.require_journal()?;
+        crate::store::voucher_journal::voucher_journal_bank::apply_bank_exception(
+            &self.fiscal,
+            "bank.dismiss",
+            req,
+        )
+    }
+
+    /// Reinstate a dismissed bank event by a person with an exact simultaneous
+    /// binding; restores the dismissal's void voucher when that is the target.
+    pub fn reinstate_bank_event(
+        &self,
+        req: &BankExceptionRequest,
+    ) -> Result<crate::JournalBankChangeResult, LedgerError> {
+        self.require_journal()?;
+        crate::store::voucher_journal::voucher_journal_bank::apply_bank_exception(
+            &self.fiscal,
+            "bank.reinstate",
+            req,
+        )
+    }
+
+    /// Read one bank event fact, its current link (dismissed when no voucher ID)
+    /// and observations on a journal home.
+    pub fn journal_bank_event(
+        &self,
+        event_key: &str,
+    ) -> Result<Option<crate::JournalBankEventView>, LedgerError> {
+        self.require_journal()?;
+        crate::store::voucher_journal::voucher_journal_bank::read_bank_event(
+            &self.fiscal,
+            event_key,
+        )
+    }
+
+    /// All bank events on a journal home, ordered by event key.
+    pub fn list_journal_bank_events(
+        &self,
+    ) -> Result<Vec<crate::JournalBankEventView>, LedgerError> {
+        self.require_journal()?;
+        crate::store::voucher_journal::voucher_journal_bank::list_bank_events(&self.fiscal)
+    }
+
+    fn resolve_journal_bank_batch(
+        &self,
+        batch: &BankBatch<'_>,
+        write: bool,
+    ) -> Result<BankBatchReport, LedgerError> {
+        let Some(change) = batch.change else {
+            return Err(LedgerError::InvalidChangeRequest(
+                "a statement import on the editable-voucher journal store requires a change \
+                 envelope with request_id, actor, principal and reason"
+                    .into(),
+            ));
+        };
+        if !batch.backfill.is_empty() {
+            return Err(LedgerError::InvalidChangeRequest(
+                "backfilling legacy bank identities is not a journal-store operation; the \
+                 explicit cutover reconstructs legacy facts"
+                    .into(),
+            ));
+        }
+        let chart_version = self.masterdata.chart_version()?;
+        let pending = (!write).then_some(batch.artifact);
+        let balance_sheet: std::collections::BTreeSet<AccountId> = self
+            .masterdata
+            .list_accounts()?
+            .into_iter()
+            .filter(|a| {
+                matches!(
+                    a.kind,
+                    aggountant_model::AccountKind::Asset | aggountant_model::AccountKind::Liability
+                )
+            })
+            .map(|a| a.id)
+            .collect();
+        let mut entries = Vec::with_capacity(batch.entries.len());
+        let mut warnings = Vec::with_capacity(batch.entries.len());
+        for entry in batch.entries {
+            let booking = match &entry.booking {
+                BankEventBooking::New {
+                    draft,
+                    not_booked_by,
+                    not_booked_by_snapshots,
+                    not_imported_bank_accounts,
+                } => {
+                    if !not_booked_by.is_empty() {
+                        return Err(LedgerError::InvalidChangeRequest(
+                            "voucher numbers are not selectors on the editable-voucher journal \
+                             store; use exact voucher snapshots"
+                                .into(),
+                        ));
+                    }
+                    warnings.push(self.untagged_vat_warnings(draft, &chart_version)?);
+                    JournalBankBooking::New {
+                        draft: draft.clone(),
+                        not_booked_snapshots: not_booked_by_snapshots.clone(),
+                        not_imported_accounts: not_imported_bank_accounts.clone(),
+                    }
+                }
+                BankEventBooking::Existing { voucher_number } => {
+                    return Err(LedgerError::InvalidChangeRequest(format!(
+                        "voucher #{voucher_number} is not a journal selector; use the voucher's \
+                         exact (id, version, content_hash) snapshot"
+                    )));
+                }
+                BankEventBooking::ExistingSnapshot { snapshot } => {
+                    warnings.push(Vec::new());
+                    JournalBankBooking::Existing {
+                        snapshot: snapshot.clone(),
+                    }
+                }
+            };
+            entries.push(JournalBankEntry {
+                event_key: entry.event_key.clone(),
+                bank_ref: entry.facts.bank_ref.clone(),
+                bank_account: entry.facts.bank_account.clone(),
+                amount: entry.facts.amount.clone(),
+                bank_side: entry.facts.bank_side,
+                booking_date: entry.facts.booking_date,
+                value_date: entry.facts.value_date,
+                source_fingerprint: entry.source_fingerprint.clone(),
+                projection_hash: match &entry.booking {
+                    BankEventBooking::New { draft, .. } => projection_hash(draft)?,
+                    BankEventBooking::Existing { voucher_number } => {
+                        let existing =
+                            self.fiscal.read_voucher(*voucher_number)?.ok_or_else(|| {
+                                LedgerError::VoucherNotFound(format!(
+                                    "voucher #{voucher_number} named for bank transaction {:?} is \
+                                 not sealed",
+                                    entry.event_key
+                                ))
+                            })?;
+                        let body = aggountant_wire::decode_voucher_body(&existing.canonical)?;
+                        projection_hash(&body.draft())?
+                    }
+                    BankEventBooking::ExistingSnapshot { snapshot } => {
+                        let view = self.journal_voucher(snapshot.id())?.ok_or_else(|| {
+                            LedgerError::StaleBankDecision(format!(
+                                "bank binding names missing voucher {}",
+                                snapshot.id()
+                            ))
+                        })?;
+                        if view.version != snapshot.version()
+                            || view.content_hash != snapshot.content_hash().to_hex()
+                        {
+                            return Err(LedgerError::StaleBankDecision(format!(
+                                "bank binding snapshot for voucher {} is stale",
+                                snapshot.id()
+                            )));
+                        }
+                        projection_hash(&view.body.draft())?
+                    }
+                },
+                booking,
+            });
+        }
+        let validate = |draft: &VoucherDraft, chart: &str| -> Result<(), LedgerError> {
+            if self.masterdata.chart_version()? != chart {
+                return Err(LedgerError::ChartVersionChanged(format!(
+                    "active chart version changed from {chart:?} while preparing the journal write"
+                )));
+            }
+            self.check_seal_content(draft, batch.policy_set, chart, pending)
+        };
+        let request = JournalBankBatchRequest {
+            change,
+            artifact_ref: batch.artifact,
+            observed_at: Instant::now().to_string(),
+            event_key_prefix: batch.event_key_prefix,
+            chart_version: &chart_version,
+            policy_set: batch.policy_set,
+            balance_sheet: &balance_sheet,
+            validate: &validate,
+            entries,
+            write,
+        };
+        let outcome = match crate::store::voucher_journal::voucher_journal_bank::apply_bank_batch(
+            &self.fiscal,
+            &request,
+        )? {
+            JournalBankBatchResult::Refused { error, rejection } => {
+                if write {
+                    return Err(self.record_refusal(error, &rejection));
+                }
+                return Err(error);
+            }
+            JournalBankBatchResult::Resolved(outcome) => outcome,
+        };
+        let mut results = Vec::new();
+        let mut conflicts = Vec::new();
+        let mut conflict_hashes = Vec::new();
+        for (index, (entry, resolution)) in batch
+            .entries
+            .iter()
+            .zip(outcome.entries.into_iter())
+            .enumerate()
+        {
+            let entry_warnings = warnings.get(index).cloned().unwrap_or_default();
+            match resolution {
+                JournalBankResolution::Conflict {
+                    code,
+                    voucher,
+                    message,
+                } => {
+                    conflict_hashes.push(
+                        outcome
+                            .request_hashes
+                            .get(index)
+                            .cloned()
+                            .unwrap_or_default(),
+                    );
+                    conflicts.push(BankEventConflict {
+                        event_key: entry.event_key.clone(),
+                        error_code: code.as_str(),
+                        code,
+                        voucher_number: 0,
+                        voucher_id: voucher.as_ref().map(|v| v.id.clone()),
+                        voucher_version: voucher.as_ref().map(|v| v.version),
+                        evidence: if code == BankEventConflictCode::BankEntryPossiblyBooked {
+                            Some(CandidateEvidence::AccountAmountDate)
+                        } else {
+                            None
+                        },
+                        message,
+                    });
+                }
+                JournalBankResolution::New(v) => {
+                    let committed = outcome.committed;
+                    let replayed = outcome.replayed;
+                    results.push(BankEventResult {
+                        event_key: entry.event_key.clone(),
+                        outcome: BankEventOutcome::NewVoucher,
+                        voucher: committed.then(|| sealed_from_journal(v, replayed)),
+                        warnings: entry_warnings,
+                    });
+                }
+                JournalBankResolution::Duplicate(v) => {
+                    let replayed = outcome.replayed;
+                    results.push(BankEventResult {
+                        event_key: entry.event_key.clone(),
+                        outcome: BankEventOutcome::DuplicateSourceObservation,
+                        voucher: Some(sealed_from_journal(v, replayed || true)),
+                        warnings: entry_warnings,
+                    });
+                }
+                JournalBankResolution::Bound(v) => {
+                    let replayed = outcome.replayed;
+                    results.push(BankEventResult {
+                        event_key: entry.event_key.clone(),
+                        outcome: BankEventOutcome::BoundExistingVoucher,
+                        voucher: Some(sealed_from_journal(v, replayed || true)),
+                        warnings: entry_warnings,
+                    });
+                }
+                JournalBankResolution::Dismissed => {
+                    results.push(BankEventResult {
+                        event_key: entry.event_key.clone(),
+                        outcome: BankEventOutcome::Dismissed,
+                        voucher: None,
+                        warnings: entry_warnings,
+                    });
+                }
+            }
+        }
+        if write {
+            for (conflict, request_hash) in conflicts.iter().zip(&conflict_hashes) {
+                let rejection = RejectionRecord {
+                    reason_code: conflict.error_code.to_string(),
+                    request_hash: request_hash.clone(),
+                    actor: batch.actor.to_string(),
+                    target: "fiscal:main".to_string(),
+                    note: conflict.message.clone(),
+                };
+                self.fiscal
+                    .record_rejection(&rejection)
+                    .map_err(|audit_err| {
+                        LedgerError::AuditUnavailable(format!(
+                            "failed to persist rejection for {}: {audit_err}",
+                            conflict.error_code
+                        ))
+                    })?;
+            }
+        }
+        Ok(BankBatchReport {
+            results,
+            conflicts,
+            backfilled_count: outcome.backfilled,
+            written: if write { outcome.committed } else { false },
+        })
     }
 
     fn resolve_bank_batch(
@@ -460,6 +783,9 @@ impl Ledger {
         batch: &BankBatch<'_>,
         write: bool,
     ) -> Result<BankBatchReport, LedgerError> {
+        if self.fiscal.is_journal() {
+            return self.resolve_journal_bank_batch(batch, write);
+        }
         let chart_version = self.masterdata.chart_version()?;
         let pending = (!write).then_some(batch.artifact);
         let refusal = |err: LedgerError, request_hash: &str| {
@@ -551,6 +877,8 @@ impl Ledger {
                                 error_code: BankEventConflictCode::BankVoucherMismatch.as_str(),
                                 code: BankEventConflictCode::BankVoucherMismatch,
                                 voucher_number: *voucher_number,
+                                voucher_id: None,
+                                voucher_version: None,
                                 evidence: None,
                                 message: if imported {
                                     format!(
@@ -585,6 +913,13 @@ impl Ledger {
                         gate,
                     )
                 }
+                BankEventBooking::ExistingSnapshot { .. } => {
+                    return Err(LedgerError::InvalidChangeRequest(
+                        "exact voucher snapshot bindings are available only on the gated \
+                         editable-voucher journal store"
+                            .into(),
+                    ));
+                }
             };
             requests.push(BankEventRequest {
                 provenance: StoredProvenance {
@@ -610,6 +945,7 @@ impl Ledger {
                     draft,
                     not_booked_by,
                     not_imported_bank_accounts,
+                    ..
                 } = &entry.booking
                 {
                     early_conflicts.extend(
@@ -756,6 +1092,8 @@ impl Ledger {
                 error_code: BankEventConflictCode::SourceFactsChanged.as_str(),
                 code: BankEventConflictCode::SourceFactsChanged,
                 voucher_number: existing.number,
+                voucher_id: None,
+                voucher_version: None,
                 evidence: None,
                 message: format!(
                     "the statement lists bank transaction {:?} with status {:?}, but voucher \
@@ -905,6 +1243,8 @@ fn imported_account_contras(
             error_code: BankEventConflictCode::ContraIsImportedBankAccount.as_str(),
             code: BankEventConflictCode::ContraIsImportedBankAccount,
             voucher_number: number,
+            voucher_id: None,
+            voucher_version: None,
             evidence: None,
             message: format!(
                 "bank transaction {:?} posts its contra leg to account {account}, which is a \
@@ -958,6 +1298,8 @@ fn possible_bookings(
                 error_code: BankEventConflictCode::BankEntryPossiblyBooked.as_str(),
                 code: BankEventConflictCode::BankEntryPossiblyBooked,
                 voucher_number: number,
+                voucher_id: None,
+                voucher_version: None,
                 evidence: Some(CandidateEvidence::AccountAmountDate),
                 message: format!(
                     "bank transaction {:?} may already be booked by voucher #{number}, which \
@@ -1005,6 +1347,8 @@ fn possible_bookings(
             error_code: BankEventConflictCode::BankEntryPossiblyBooked.as_str(),
             code: BankEventConflictCode::BankEntryPossiblyBooked,
             voucher_number: number,
+            voucher_id: None,
+            voucher_version: None,
             evidence: Some(evidence),
             message: if !bound {
                 format!(
@@ -1029,6 +1373,10 @@ fn possible_bookings(
         });
     }
     conflicts
+}
+
+fn sealed_from_journal(v: JournalBankVoucher, replayed: bool) -> SealedVoucher {
+    v.into_sealed(replayed)
 }
 
 fn entry_conflict(
@@ -1080,6 +1428,8 @@ fn entry_conflict(
         error_code: code.as_str(),
         code,
         voucher_number: number,
+        voucher_id: None,
+        voucher_version: None,
         evidence: None,
         message,
     }

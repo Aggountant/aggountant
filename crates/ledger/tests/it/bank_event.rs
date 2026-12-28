@@ -78,6 +78,7 @@ fn new_entry(
         booking: BankEventBooking::New {
             draft,
             not_booked_by,
+            not_booked_by_snapshots: Vec::new(),
             not_imported_bank_accounts: Vec::new(),
         },
     }
@@ -109,6 +110,7 @@ fn batch<'a>(statement: Hash, entries: &'a [BankEventEntry]) -> BankBatch<'a> {
         actor: "importer",
         policy_set: "fi-default-2026",
         event_key_prefix: KEY_PREFIX,
+        change: None,
     }
 }
 

@@ -73,6 +73,9 @@ pub use store::git_masterdata::{MasterdataUpgrade, UpgradeItem, UpgradeResource,
 pub use store::journal_verifier::JournalVerifyReport;
 pub use store::migrations::{StoreMigrationApplied, StoreMigrationPlan, StoreMigrationStep};
 pub use store::read_only::{inspect_store_read_only, StoreInspection, StoreInspectionError};
+pub use store::voucher_journal::voucher_journal_bank::{
+    BankExceptionRequest, JournalBankChangeResult, JournalBankEventView, JournalBankObservationView,
+};
 pub use store::voucher_journal::{
     CreateVoucherRequest, EditableVouchersGate, JournalChangeResult, JournalCorrectionTarget,
     JournalVoucherEvent, JournalVoucherView, RestoreVoucherRequest, ReviseVoucherRequest,
@@ -274,6 +277,12 @@ pub struct SealRequest {
 #[derive(Debug, Clone, Serialize)]
 pub struct SealedVoucher {
     pub number: u64,
+    /// Stable journal voucher ID on a gate-on home; absent on legacy v9 homes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub voucher_id: Option<String>,
+    /// Journal voucher version on a gate-on home.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub voucher_version: Option<u64>,
     pub hash: String,
     pub prev_hash: String,
     pub chart_version: String,
@@ -295,6 +304,8 @@ impl SealedVoucher {
     fn from_stored(v: StoredVoucher, replayed: bool) -> Self {
         SealedVoucher {
             number: v.number,
+            voucher_id: None,
+            voucher_version: None,
             hash: v.hash.to_hex(),
             prev_hash: v.prev_hash.to_hex(),
             chart_version: v.chart_version,

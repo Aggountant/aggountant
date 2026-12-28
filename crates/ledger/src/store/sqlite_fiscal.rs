@@ -1901,6 +1901,11 @@ impl FiscalStore for SqliteFiscalStore {
     }
 
     fn vouchers_without_bank_event(&self, prefix: &str) -> Result<Vec<StoredVoucher>, LedgerError> {
+        if self.is_journal() {
+            return crate::store::voucher_journal::voucher_journal_bank::vouchers_without_bank_event(
+                self, prefix,
+            );
+        }
         let guard = self.conn.lock().unwrap();
         let mut stmt = guard.prepare(
             "SELECT i.number FROM idempotency i
@@ -1938,6 +1943,12 @@ impl FiscalStore for SqliteFiscalStore {
         &self,
         artifact_ref: Option<&str>,
     ) -> Result<Vec<StoredObservation>, LedgerError> {
+        if self.is_journal() {
+            return crate::store::voucher_journal::voucher_journal_bank::bank_observations(
+                self,
+                artifact_ref,
+            );
+        }
         let guard = self.conn.lock().unwrap();
         let mut stmt = guard.prepare(
             "SELECT o.artifact_ref, o.event_key, b.voucher_number, o.observed_at, o.origin
@@ -1951,6 +1962,7 @@ impl FiscalStore for SqliteFiscalStore {
                     artifact_ref: r.get(0)?,
                     event_key: r.get(1)?,
                     voucher_number: r.get(2)?,
+                    voucher_id: None,
                     observed_at: r.get(3)?,
                     backfilled: r.get::<_, String>(4)? == "backfill",
                 })
