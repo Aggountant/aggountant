@@ -133,6 +133,8 @@ struct EntryState {
     state: String,
     version: u64,
     content_seq: u64,
+    document_id: String,
+    create_kind: String,
 }
 
 struct Op {
@@ -552,6 +554,15 @@ pub(crate) fn verify_bank_facts(conn: &Connection) -> Result<BankVerifyCounts, L
             .get("actor_kind")
             .and_then(Value::as_str)
             .unwrap_or("");
+        let undo_target_seq = cs.ops.iter().find_map(|op| {
+            if op.kind == "changeset.undo" {
+                op.payload
+                    .get("target_changeset_seq")
+                    .and_then(Value::as_u64)
+            } else {
+                None
+            }
+        });
 
         // Pre-scan this changeset's entry ops for pairing checks.
         let mut created_ids: BTreeSet<String> = BTreeSet::new();
@@ -603,12 +614,25 @@ pub(crate) fn verify_bank_facts(conn: &Connection) -> Result<BankVerifyCounts, L
                         .ok_or_else(|| fail("create after lacks content_seq"))?;
                     let content_hash = content_seq_hash(&contents, content_seq)?;
                     let _ = content_hash;
+                    let document_id = after
+                        .get("document_id")
+                        .and_then(Value::as_str)
+                        .ok_or_else(|| fail("create after lacks document_id"))?
+                        .to_string();
+                    let create_kind = op
+                        .payload
+                        .get("create_kind")
+                        .and_then(Value::as_str)
+                        .unwrap_or("new")
+                        .to_string();
                     entries.insert(
                         id,
                         EntryState {
                             state: "live".into(),
                             version: 1,
                             content_seq,
+                            document_id,
+                            create_kind,
                         },
                     );
                 }
@@ -640,6 +664,8 @@ pub(crate) fn verify_bank_facts(conn: &Connection) -> Result<BankVerifyCounts, L
                             state: "reversal".into(),
                             version: 1,
                             content_seq: 0,
+                            document_id: String::new(),
+                            create_kind: "reversal".into(),
                         },
                     );
                 }
@@ -818,13 +844,22 @@ pub(crate) fn verify_bank_facts(conn: &Connection) -> Result<BankVerifyCounts, L
                         .get("link_before")
                         .cloned()
                         .unwrap_or(Value::Null);
-                    if links.get(&key) != Some(&Link::from_value(&before)?) {
+                    let before_link = Link::from_value(&before)?;
+                    if links.get(&key) != Some(&before_link) {
                         return Err(fail(format!(
                             "changeset {} bank.transfer link_before disagrees for {key:?}",
                             cs.seq
                         )));
                     }
-                    let old_owner = Link::from_value(&before)?
+                    if let Some(target_seq) = undo_target_seq {
+                        if before_link.origin_cs != target_seq {
+                            return Err(fail(format!(
+                                "changeset {} undo transfers a bank link whose origin {} is not the target {target_seq}",
+                                cs.seq, before_link.origin_cs
+                            )));
+                        }
+                    }
+                    let old_owner = before_link
                         .voucher_id
                         .ok_or_else(|| fail("bank.transfer source link is dismissed"))?;
                     let new_owner = link
@@ -853,6 +888,16 @@ pub(crate) fn verify_bank_facts(conn: &Connection) -> Result<BankVerifyCounts, L
                             cs.seq
                         )));
                     }
+                    gate_state.check_date(
+                        Date::parse(&fact.booking_date)?,
+                        &history,
+                        "bank transfer booking date",
+                    )?;
+                    gate_state.check_date(
+                        body.posting_date(),
+                        &history,
+                        "bank transfer voucher date",
+                    )?;
                     if link.origin_cs != cs.seq {
                         return Err(fail("bank.transfer link origin is not this changeset"));
                     }
@@ -885,6 +930,17 @@ pub(crate) fn verify_bank_facts(conn: &Connection) -> Result<BankVerifyCounts, L
                             "changeset {} bank.dismiss did not pair with retiring owner {owner}",
                             cs.seq
                         )));
+                    }
+                    if let Some(owner_entry) = entries.get(&owner) {
+                        if entries.values().any(|entry| {
+                            entry.document_id == owner_entry.document_id
+                                && matches!(entry.create_kind.as_str(), "split" | "merge")
+                        }) {
+                            return Err(fail(format!(
+                                "changeset {} bank.dismiss reverses an owner from a split or merged document",
+                                cs.seq
+                            )));
+                        }
                     }
                     let link_after = op
                         .payload

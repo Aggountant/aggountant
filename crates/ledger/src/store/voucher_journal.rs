@@ -3986,7 +3986,7 @@ fn build_command(
                 ));
             }
             for op in &target.ops {
-                if op.kind.starts_with("bank.")
+                if (op.kind.starts_with("bank.") && op.kind != "bank.transfer")
                     || op.kind.starts_with("period.")
                     || op.kind == "number.lock"
                     || op.kind == "number.citation"
@@ -4156,6 +4156,33 @@ fn build_command(
                     ));
                 }
             }
+            // Every bank link on a current output must have originated from the
+            // target changeset; a later import or decision is stale for undo.
+            for output_id in &output_ids {
+                let mut stmt = builder
+                    .tx
+                    .prepare("SELECT event_key, origin_cs FROM bank_link WHERE voucher_id = ?1")
+                    .map_err(|e| builder.reject(e.into(), format!("fiscal:voucher:{output_id}")))?;
+                let rows = stmt
+                    .query_map(params![output_id.as_str()], |r| {
+                        Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? as u64))
+                    })
+                    .map_err(|e| builder.reject(e.into(), format!("fiscal:voucher:{output_id}")))?
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(|e| builder.reject(e.into(), format!("fiscal:voucher:{output_id}")))?;
+                for (event_key, origin_cs) in rows {
+                    if origin_cs != *target_changeset_seq {
+                        return Err(builder.reject(
+                            LedgerError::BankLinkConflict(format!(
+                                "bank event {event_key:?} on output {output_id} was linked by \
+                                 changeset {origin_cs}, not target {target_changeset_seq}; \
+                                 reconcile the bank ownership before undoing"
+                            )),
+                            format!("fiscal:voucher:{output_id}"),
+                        ));
+                    }
+                }
+            }
             let undo_op_payload = json!({
                 "format_version": FORMAT_VERSION,
                 "target_changeset_seq": target_changeset_seq,
@@ -4209,6 +4236,7 @@ fn build_command(
             }
             type PendingReserve = (String, String, Option<(u64, Option<NumberTenure>)>);
             let mut pending_reserves: Vec<PendingReserve> = Vec::new();
+            let mut recreated: Vec<(String, VoucherBodyV2)> = Vec::new();
             for (id, registry, content, body, slot_id, preferred) in &prior_info {
                 let policy = PolicySet {
                     id: content.policy_set.clone(),
@@ -4238,6 +4266,7 @@ fn build_command(
                         retiring_ids: &BTreeSet::new(),
                     };
                 let created = builder.create_entry(&spec)?;
+                recreated.push((created.entry_id.as_str().to_string(), created.body.clone()));
                 let slot_after = read_slot_opt(builder.tx, slot_id)
                     .map_err(|e| builder.reject(e, format!("fiscal:slot:{slot_id}")))?
                     .ok_or_else(|| {
@@ -4280,10 +4309,7 @@ fn build_command(
                 builder.tx,
                 cs_seq,
                 &output_ids,
-                &prior_info
-                    .iter()
-                    .map(|(id, _, _, body, _, _)| (id.clone(), body.clone()))
-                    .collect::<Vec<_>>(),
+                &recreated,
                 &BTreeSet::new(),
                 &mut builder.ops,
             )?;
@@ -4353,10 +4379,15 @@ fn build_command(
                     format!("fiscal:voucher:{id}"),
                 ));
             };
-            if last_kind != "voucher.retire" {
+            if last_kind != "voucher.retire"
+                || !is_standalone_void_changeset(builder.tx, void_cs, id.as_str())?
+                || slot.origin_cs != void_cs
+            {
                 return Err(builder.reject(
                     LedgerError::VoucherStateConflict(format!(
-                        "voucher {id} latest operation is {last_kind}, not a standalone void"
+                        "voucher {id} latest operation is {last_kind} in changeset {void_cs}, not a \
+                         still-effective standalone void; absorbed merge parts and bank dismissals \
+                         cannot be rebooked"
                     )),
                     format!("fiscal:voucher:{id}"),
                 ));
@@ -4698,17 +4729,24 @@ fn build_command(
                             format!("fiscal:slot:{slot_id}"),
                         ));
                     }
-                } else if !snapshot_matches_contents
-                    || snapshot_belongs_to_slot(builder.tx, &slot.slot_id, snapshot)
-                        .map_err(|e| builder.reject(e, format!("fiscal:slot:{slot_id}")))?
-                {
-                    return Err(builder.reject(
-                        LedgerError::StaleBaseVersion(format!(
-                            "late number lock snapshot {} does not belong to slot {slot_id}",
-                            snapshot.id()
-                        )),
-                        format!("fiscal:slot:{slot_id}"),
-                    ));
+                } else {
+                    let belongs = snapshot_belongs_to_slot(builder.tx, &slot.slot_id, snapshot)
+                        .map_err(|e| builder.reject(e, format!("fiscal:slot:{slot_id}")))?;
+                    let in_tenure = read_registry_opt(builder.tx, snapshot.id().as_str())
+                        .map_err(|e| {
+                            builder.reject(e, format!("fiscal:voucher:{}", snapshot.id()))
+                        })?
+                        .is_some_and(|reg| reg.created_cs >= expected_tenure.reserve_cs);
+                    if !snapshot_matches_contents || !belongs || !in_tenure {
+                        return Err(builder.reject(
+                            LedgerError::StaleBaseVersion(format!(
+                                "citation snapshot {} does not belong to slot {slot_id}'s \
+                                 locked tenure",
+                                snapshot.id()
+                            )),
+                            format!("fiscal:slot:{slot_id}"),
+                        ));
+                    }
                 }
                 let report = json!({
                     "slot_id": slot.slot_id,
@@ -5141,6 +5179,47 @@ fn changeset_is_undone(conn: &Connection, target_seq: u64) -> Result<bool, Ledge
         }
     }
     Ok(false)
+}
+
+fn is_standalone_void_changeset(
+    conn: &Connection,
+    changeset_seq: u64,
+    entry_id: &str,
+) -> Result<bool, LedgerError> {
+    let Ok(cs) = read_changeset(conn, changeset_seq) else {
+        return Ok(false);
+    };
+    let header = header_value(&cs.header)?;
+    if header.get("kind").and_then(Value::as_str) != Some("voucher_change") {
+        return Ok(false);
+    }
+    let mut retire_ops = 0usize;
+    let mut reverse_ops = 0usize;
+    for op in &cs.ops {
+        let payload: Value = serde_json::from_slice(&op.payload)
+            .map_err(|e| LedgerError::Store(format!("op payload is not JSON: {e}")))?;
+        match op.kind.as_str() {
+            "voucher.retire" => {
+                if op.id.as_deref() != Some(entry_id) {
+                    return Ok(false);
+                }
+                retire_ops += 1;
+            }
+            "voucher.reverse" => {
+                let target = payload
+                    .get("target_snapshot")
+                    .and_then(|s| s.get("id"))
+                    .and_then(Value::as_str);
+                if target != Some(entry_id) {
+                    return Ok(false);
+                }
+                reverse_ops += 1;
+            }
+            "number.release" => {}
+            _ => return Ok(false),
+        }
+    }
+    Ok(retire_ops == 1 && reverse_ops == 1)
 }
 
 fn changeset_has_rebook_claim(conn: &Connection, retired_id: &str) -> Result<bool, LedgerError> {
@@ -6083,17 +6162,18 @@ pub(crate) fn append_rejection_with_checkpoint(
 pub(crate) fn load_mapped_snapshot(conn: &Connection) -> Result<FiscalSnapshot, LedgerError> {
     let mut vouchers = Vec::new();
     {
+        // A journal home's projected legacy voucher number is the live slot's
+        // real reserved/locked number, never a synthetic creation rank. The
+        // legacy body adapter only feeds the existing pure domain calculations
+        // until R6 moves consumer formats to IDs and snapshots.
         let mut stmt = conn.prepare(
-            "WITH ranked AS (
-                 SELECT id, state, version, content_seq, document_id, slot_id,
-                        created_cs, created_idx, last_cs, origin_cs, producer,
-                        ROW_NUMBER() OVER (ORDER BY created_cs, created_idx, id) AS creation_rank
-                 FROM voucher_registry
-                 WHERE state IN ('live','void')
-             )
-             SELECT id, state, version, content_seq, document_id, slot_id,
-                    created_cs, created_idx, last_cs, origin_cs, producer, creation_rank
-             FROM ranked WHERE state = 'live' ORDER BY creation_rank",
+            "SELECT r.id, r.state, r.version, r.content_seq, r.document_id, r.slot_id,
+                    r.created_cs, r.created_idx, r.last_cs, r.origin_cs, r.producer,
+                    s.number
+             FROM voucher_registry r
+             JOIN voucher_slot s ON s.slot_id = r.slot_id
+             WHERE r.state = 'live'
+             ORDER BY s.number, r.created_cs, r.created_idx, r.id",
         )?;
         let registries = stmt
             .query_map([], |r| {
@@ -6512,7 +6592,15 @@ pub(crate) fn collect_signed_effects(
     role_table: &aggountant_domain::VatAccountRoleTable,
     live_only: bool,
 ) -> Result<aggountant_domain::SignedEffectStream, LedgerError> {
-    let guard = store.conn.lock().unwrap();
+    let path = store.require_journal_path()?;
+    let _file_lock = JournalLock::acquire(&path)?;
+    let mut guard = store.conn.lock().unwrap();
+    recover_checkpoint(&guard, &path)?;
+    let tx = guard.transaction_with_behavior(TransactionBehavior::Deferred)?;
+    // Read and verify the whole journal image in the same SQLite transaction so
+    // the returned effects cannot be based on unverified registry state.
+    crate::store::journal_verifier::verify_journal(&tx, Some(&path))?;
+    let guard = tx;
     let sql = if live_only {
         "SELECT id, state, version, content_seq, document_id, slot_id,
                 created_cs, created_idx, last_cs, origin_cs, producer

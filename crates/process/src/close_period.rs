@@ -100,7 +100,14 @@ impl ClosePeriodContent {
     pub fn content_hash(&self) -> String {
         let mut bound = self.clone();
         if let Some(numbering) = bound.numbering.as_mut() {
+            // Informational lock status and the newly-locked subset are derived
+            // transactionally at seal; an intervening citation lock alone does
+            // not change the approved entries, numbers or tenures.
             numbering.snapshot_head.clear();
+            numbering.newly_locked.clear();
+            for member in &mut numbering.members {
+                member.locked = false;
+            }
         }
         let bytes = serde_json::to_vec(&bound).expect("close-period content serializes");
         hex::encode(Sha256::digest(bytes))

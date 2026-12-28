@@ -8,8 +8,8 @@ use aggountant_ledger::{
     VoucherChangeMeta,
 };
 use aggountant_model::{
-    AccountId, Currency, Date, Hash, Money, Posting, Side, SlotId, VoucherDraft, VoucherId,
-    VoucherSnapshot,
+    AccountId, Currency, Date, Hash, Money, PeriodId, Posting, Side, SlotId, VoucherDraft,
+    VoucherId, VoucherSnapshot,
 };
 
 const KEY_PREFIX: &str = "bank-import:test:";
@@ -1092,4 +1092,245 @@ fn differently_scaled_equal_amounts_match_and_gate_off_refuses_snapshots() {
         target_changeset_seq: 1,
         target_changeset_hash: String::new(),
     };
+}
+
+#[test]
+fn undo_maps_bank_transfer_links_to_fresh_ids_and_refuses_later_imports() {
+    let home = tempfile::tempdir().unwrap();
+    let ledger = init_journal(home.path());
+    let statement0 = ledger.attach_artifact(b"<bank undo manual/>").unwrap();
+    let manual = manual_voucher(
+        &ledger,
+        "req-undo-owner",
+        "manual:undo-owner",
+        draft_at("2026-01-15", "20.00", statement0),
+    );
+    let statement = ledger.attach_artifact(b"<bank undo bind/>").unwrap();
+    let entries = [bound_entry(
+        "REF-UNDO",
+        "fp-undo",
+        facts("REF-UNDO", "1910", Side::Credit, "2026-01-15", "20.00"),
+        snapshot_of(&ledger, &manual),
+    )];
+    ledger
+        .seal_bank_batch(&batch(statement, &entries, &meta("bank-undo-bind")))
+        .unwrap();
+    // Edit the bank owner: the link transfers to the fresh entry.
+    let good = VoucherDraft::new(
+        Date::parse("2026-01-15").unwrap(),
+        Date::parse("2026-01-15").unwrap(),
+        "Reclassified contra account".into(),
+        vec![
+            posting("7600", "20.00", Side::Debit),
+            posting("1910", "20.00", Side::Credit),
+        ],
+        Some(statement0),
+    )
+    .unwrap();
+    let edit = ledger
+        .edit_voucher(&EditVoucherRequest {
+            change: meta("bank-undo-edit"),
+            snapshot: snapshot_of(&ledger, &manual),
+            draft: good,
+            policy_set: PolicySet::default(),
+        })
+        .unwrap();
+    let fresh = VoucherId::parse(&edit.created[0].id).unwrap();
+    assert_eq!(
+        ledger
+            .journal_bank_event(&key("REF-UNDO"))
+            .unwrap()
+            .unwrap()
+            .voucher_id
+            .as_deref(),
+        Some(fresh.as_str())
+    );
+    // Undo the edit: the event link maps to the newly recreated prior entry,
+    // never to the retired historical ID.
+    let undo = ledger
+        .undo_changeset(&UndoChangesetRequest {
+            change: meta("bank-undo-edit-undo"),
+            target_changeset_seq: edit.changeset_seq,
+            target_changeset_hash: edit.changeset_hash.clone(),
+        })
+        .unwrap();
+    let recreated = VoucherId::parse(&undo.created[0].id).unwrap();
+    assert_ne!(recreated, manual);
+    let event = ledger
+        .journal_bank_event(&key("REF-UNDO"))
+        .unwrap()
+        .unwrap();
+    assert_eq!(event.voucher_id.as_deref(), Some(recreated.as_str()));
+    assert_eq!(
+        ledger.journal_voucher(&recreated).unwrap().unwrap().state,
+        "live"
+    );
+    assert!(ledger.verify_journal().unwrap().ok);
+
+    // If the link is imported after the edit changeset, undoing that edit is
+    // stale and refused before any reversal commits.
+    let statement2 = ledger.attach_artifact(b"<bank undo second/>").unwrap();
+    let manual2 = manual_voucher(
+        &ledger,
+        "req-undo-owner2",
+        "manual:undo-owner2",
+        draft_at("2026-01-15", "30.00", statement2),
+    );
+    let edit2 = ledger
+        .edit_voucher(&EditVoucherRequest {
+            change: meta("bank-undo-edit2"),
+            snapshot: snapshot_of(&ledger, &manual2),
+            draft: draft_at("2026-01-15", "31.00", statement2),
+            policy_set: PolicySet::default(),
+        })
+        .unwrap();
+    let fresh2 = VoucherId::parse(&edit2.created[0].id).unwrap();
+    let statement3 = ledger.attach_artifact(b"<bank undo bind2/>").unwrap();
+    let entries2 = [bound_entry(
+        "REF-UNDO-2",
+        "fp-undo-2",
+        facts("REF-UNDO-2", "1910", Side::Credit, "2026-01-15", "31.00"),
+        snapshot_of(&ledger, &fresh2),
+    )];
+    ledger
+        .seal_bank_batch(&batch(statement3, &entries2, &meta("bank-undo-bind2")))
+        .unwrap();
+    let changesets = ledger.verify_journal().unwrap().changeset_count;
+    let err = ledger
+        .undo_changeset(&UndoChangesetRequest {
+            change: meta("bank-undo-stale"),
+            target_changeset_seq: edit2.changeset_seq,
+            target_changeset_hash: edit2.changeset_hash.clone(),
+        })
+        .unwrap_err();
+    assert_eq!(err.error_code(), "BANK_LINK_CONFLICT", "{err}");
+    assert_eq!(ledger.verify_journal().unwrap().changeset_count, changesets);
+    assert!(ledger.verify_journal().unwrap().ok);
+}
+
+#[test]
+fn dismissal_refuses_split_owner_and_transfer_checks_booking_date_gate() {
+    let home = tempfile::tempdir().unwrap();
+    let ledger = init_journal(home.path());
+    // A bank owner split into two live parts cannot be dismissed by reversing
+    // only the bank-owning part.
+    let statement0 = ledger.attach_artifact(b"<bank split manual/>").unwrap();
+    let manual = manual_voucher(
+        &ledger,
+        "req-split-bank",
+        "manual:split-bank",
+        draft_at("2026-01-15", "40.00", statement0),
+    );
+    let statement = ledger.attach_artifact(b"<bank split bind/>").unwrap();
+    let entries = [bound_entry(
+        "REF-SPLIT",
+        "fp-split",
+        facts("REF-SPLIT", "1910", Side::Credit, "2026-01-15", "40.00"),
+        snapshot_of(&ledger, &manual),
+    )];
+    ledger
+        .seal_bank_batch(&batch(statement, &entries, &meta("bank-split-bind")))
+        .unwrap();
+    let part_a = VoucherDraft::new(
+        Date::parse("2026-01-15").unwrap(),
+        Date::parse("2026-01-15").unwrap(),
+        "bank part".into(),
+        vec![
+            posting("1910", "40.00", Side::Credit),
+            posting("1730", "40.00", Side::Debit),
+        ],
+        Some(statement0),
+    )
+    .unwrap();
+    let part_b = VoucherDraft::new(
+        Date::parse("2026-01-15").unwrap(),
+        Date::parse("2026-01-15").unwrap(),
+        "expense part".into(),
+        vec![
+            posting("7690", "40.00", Side::Debit),
+            posting("1730", "40.00", Side::Credit),
+        ],
+        Some(statement0),
+    )
+    .unwrap();
+    let split = ledger
+        .split_voucher(&aggountant_ledger::SplitVoucherRequest {
+            change: meta("bank-split"),
+            snapshot: snapshot_of(&ledger, &manual),
+            drafts: vec![part_a, part_b],
+            continuing_index: 1,
+            policy_set: PolicySet::default(),
+        })
+        .unwrap();
+    let bank_part = VoucherId::parse(&split.created[0].id).unwrap();
+    let event = ledger
+        .journal_bank_event(&key("REF-SPLIT"))
+        .unwrap()
+        .unwrap();
+    assert_eq!(event.voucher_id.as_deref(), Some(bank_part.as_str()));
+    let err = ledger
+        .dismiss_bank_event(&BankExceptionRequest {
+            change: human_meta("bank-split-dismiss", "dismiss split part"),
+            event_key: key("REF-SPLIT"),
+            voucher: snapshot_of(&ledger, &bank_part),
+        })
+        .unwrap_err();
+    assert_eq!(err.error_code(), "BANK_LINK_CONFLICT", "{err}");
+    assert!(ledger.verify_journal().unwrap().ok);
+
+    // A date-crossing event (booked January, posted February) cannot be edited
+    // after January is sealed even though February is open.
+    let date_draft = draft_at("2026-02-01", "50.00", statement);
+    let crossing = [BankEventEntry {
+        event_key: key("REF-CROSS"),
+        source_fingerprint: "fp-cross".into(),
+        facts: facts("REF-CROSS", "1910", Side::Credit, "2026-01-31", "50.00"),
+        booking: BankEventBooking::New {
+            draft: date_draft,
+            not_booked_by: Vec::new(),
+            not_booked_by_snapshots: Vec::new(),
+            not_imported_bank_accounts: Vec::new(),
+        },
+    }];
+    let report = ledger
+        .seal_bank_batch(&batch(statement, &crossing, &meta("bank-cross-1")))
+        .unwrap();
+    assert!(report.written, "{:?}", report.conflicts);
+    let cross_id = VoucherId::parse(
+        report.results[0]
+            .voucher
+            .as_ref()
+            .unwrap()
+            .voucher_id
+            .as_deref()
+            .unwrap(),
+    )
+    .unwrap();
+    let jan = PeriodId::parse("2026-01").unwrap();
+    let jan_auth = ledger.begin_close(&jan, "jan-cross", "closer").unwrap();
+    let jan_approval = ledger.period_close_approval(&jan).unwrap();
+    ledger
+        .seal_period_with_approval(&jan, &jan_auth, &jan_approval, &meta("jan-cross-close"))
+        .unwrap();
+    let edited = VoucherDraft::new(
+        Date::parse("2026-02-01").unwrap(),
+        Date::parse("2026-02-15").unwrap(),
+        "February accounting still books January bank date".into(),
+        vec![
+            posting("7600", "50.00", Side::Debit),
+            posting("1910", "50.00", Side::Credit),
+        ],
+        Some(statement),
+    )
+    .unwrap();
+    let err = ledger
+        .edit_voucher(&EditVoucherRequest {
+            change: meta("bank-cross-edit"),
+            snapshot: snapshot_of(&ledger, &cross_id),
+            draft: edited,
+            policy_set: PolicySet::default(),
+        })
+        .unwrap_err();
+    assert_eq!(err.error_code(), "PERIOD_SEALED", "{err}");
+    assert!(ledger.verify_journal().unwrap().ok);
 }

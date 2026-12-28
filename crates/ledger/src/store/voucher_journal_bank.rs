@@ -852,6 +852,34 @@ fn imported_bank_account(
     Ok(imported_bank_leg(body).filter(|a| req.balance_sheet.contains(a)))
 }
 
+fn document_has_split_or_merge(tx: &Connection, document_id: &str) -> Result<bool, LedgerError> {
+    let mut stmt = tx.prepare("SELECT id FROM voucher_registry WHERE document_id = ?1")?;
+    let ids = stmt
+        .query_map(params![document_id], |r| r.get::<_, String>(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    for id in ids {
+        let raw: Option<Vec<u8>> = tx
+            .query_row(
+                "SELECT payload FROM changeset_op WHERE id = ?1 AND kind = 'voucher.create' LIMIT 1",
+                params![id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let Some(bytes) = raw else {
+            continue;
+        };
+        let payload: Value = serde_json::from_slice(&bytes)
+            .map_err(|e| LedgerError::Store(format!("create payload is not JSON: {e}")))?;
+        if matches!(
+            payload.get("create_kind").and_then(Value::as_str),
+            Some("split") | Some("merge")
+        ) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 fn active_links_by_voucher(
     conn: &Connection,
 ) -> Result<BTreeMap<String, Vec<BankLinkRow>>, LedgerError> {
@@ -2660,6 +2688,17 @@ fn build_dismiss_ops(
             format!("fiscal:voucher:{owner_id}"),
         ));
     }
+    if document_has_split_or_merge(tx, &owner.registry.document_id)
+        .map_err(|e| bank_reject(e, format!("fiscal:voucher:{owner_id}")))?
+    {
+        return Err(bank_reject(
+            LedgerError::BankLinkConflict(format!(
+                "voucher {owner_id} belongs to a document that was split or merged; a human \
+                 dismissal cannot reverse only one part; reconcile the document first"
+            )),
+            format!("fiscal:voucher:{owner_id}"),
+        ));
+    }
     let entry = entry_from_fact(&fact, req.voucher.clone())
         .map_err(|e| bank_reject(e, format!("fiscal:bank:{key}")))?;
     let owner_body = read_v2_body(&owner.content)
@@ -3071,6 +3110,18 @@ pub(crate) fn transfer_links_in_change(
                     format!("fiscal:bank:{}", link.event_key),
                 )
             })?;
+        let booking_date = Date::parse(&fact.booking_date).map_err(Reject::from)?;
+        let gate = PeriodGate {
+            posting_date: booking_date,
+            authority: None,
+            corrects_vat_period: None,
+        };
+        if let Some((refusal, target)) = posting_gate_refusal(tx, &gate).map_err(Reject::from)? {
+            return Err(Reject {
+                error: refusal,
+                target,
+            });
+        }
         let sig = fact_leg_signature(&fact).map_err(Reject::from)?;
         let mut candidates = Vec::new();
         for (entry_id, body) in created {

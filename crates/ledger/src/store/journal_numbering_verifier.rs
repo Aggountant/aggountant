@@ -472,9 +472,18 @@ pub(crate) fn verify_numbering(conn: &Connection) -> Result<u64, LedgerError> {
                                 "new slot {slot_id} does not point at its creating entry {id}"
                             )));
                         }
-                        if after_slot.number.is_some() || after_slot.locked {
+                        if after_slot.number.is_some()
+                            || after_slot.tenure_cs.is_some()
+                            || after_slot.tenure_idx.is_some()
+                            || after_slot.locked
+                            || after_slot.lock_kind.is_some()
+                            || after_slot.lock_ref.is_some()
+                            || after_slot.lock_cs.is_some()
+                            || after_slot.lock_idx.is_some()
+                            || after_slot.current_entry_id.as_deref() != Some(id.as_str())
+                        {
                             return Err(verify_error(format!(
-                                "new slot {slot_id} already carries a number or lock"
+                                "new slot {slot_id} already carries a number, lock or wrong representative"
                             )));
                         }
                         replay.slots.insert(slot_id, after_slot);
@@ -492,18 +501,15 @@ pub(crate) fn verify_numbering(conn: &Connection) -> Result<u64, LedgerError> {
                                 cs.seq
                             )));
                         }
-                        if expected_before.number != after_slot.number
-                            || expected_before.tenure() != after_slot.tenure()
-                            || expected_before.locked != after_slot.locked
+                        let mut expected_after = expected_before.clone();
+                        expected_after.current_entry_id = Some(id.clone());
+                        expected_after.origin_cs = after_slot.origin_cs;
+                        if after_slot != expected_after
+                            || after_slot.current_entry_id.as_deref() != Some(id.as_str())
                         {
                             return Err(verify_error(format!(
-                                "changeset {} create on slot {slot_id} changes number or lock",
+                                "changeset {} create on slot {slot_id} changes immutable slot/tenure/lock fields",
                                 cs.seq
-                            )));
-                        }
-                        if after_slot.current_entry_id.as_deref() != Some(id.as_str()) {
-                            return Err(verify_error(format!(
-                                "slot {slot_id} after create does not name {id}"
                             )));
                         }
                         replay.slots.insert(slot_id, after_slot);
@@ -575,11 +581,20 @@ pub(crate) fn verify_numbering(conn: &Connection) -> Result<u64, LedgerError> {
                             cs.seq
                         )));
                     }
-                    if expected_before.number != after_slot.number
-                        || expected_before.locked != after_slot.locked
+                    if after_slot.origin_cs != expected_before.origin_cs
+                        && after_slot.origin_cs != cs.seq
                     {
                         return Err(verify_error(format!(
-                            "changeset {} retire changes slot {slot_id} number or lock",
+                            "changeset {} retire slot {slot_id} sets an illegal origin {}",
+                            cs.seq, after_slot.origin_cs
+                        )));
+                    }
+                    let mut expected_after = expected_before.clone();
+                    expected_after.current_entry_id = None;
+                    expected_after.origin_cs = after_slot.origin_cs;
+                    if after_slot != expected_after {
+                        return Err(verify_error(format!(
+                            "changeset {} retire changes slot {slot_id} beyond its representative/origin",
                             cs.seq
                         )));
                     }
@@ -1103,6 +1118,33 @@ pub(crate) fn verify_numbering(conn: &Connection) -> Result<u64, LedgerError> {
                         cs.seq
                     )));
                 }
+            }
+        }
+        for (slot_id, slot) in &replay.slots {
+            if slot.current_entry_id.is_some() {
+                if slot.number.is_none() || slot.tenure().is_none() {
+                    return Err(verify_error(format!(
+                        "changeset {} leaves live slot {slot_id} with no reserved number/tenure",
+                        cs.seq
+                    )));
+                }
+            } else if slot.locked {
+                if slot.number.is_none()
+                    || slot.tenure().is_none()
+                    || slot.lock_kind.is_none()
+                    || slot.lock_cs.is_none()
+                    || slot.lock_idx.is_none()
+                {
+                    return Err(verify_error(format!(
+                        "changeset {} leaves retired locked slot {slot_id} without its kept tenure/lock",
+                        cs.seq
+                    )));
+                }
+            } else if slot.number.is_some() || slot.tenure().is_some() {
+                return Err(verify_error(format!(
+                    "changeset {} leaves retired unlocked slot {slot_id} holding an unreleased number",
+                    cs.seq
+                )));
             }
         }
         if let Some(allowed) = allowed_new_locks {

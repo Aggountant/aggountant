@@ -627,6 +627,7 @@ struct Replay {
     content_claimed: BTreeSet<u64>,
     undo_targets: BTreeSet<u64>,
     rebooked_retired: BTreeSet<String>,
+    rebooked_void_changesets: BTreeMap<u64, String>,
     changeset_kinds: BTreeMap<u64, String>,
 }
 
@@ -817,6 +818,7 @@ fn replay_all(
         content_claimed: BTreeSet::new(),
         undo_targets: BTreeSet::new(),
         rebooked_retired: BTreeSet::new(),
+        rebooked_void_changesets: BTreeMap::new(),
         changeset_kinds: BTreeMap::new(),
     };
     let rejection_by_seq: BTreeMap<u64, &Rejection> =
@@ -1653,6 +1655,26 @@ fn replay_all(
                             cs.seq
                         )));
                     }
+                    if replay.rebooked_void_changesets.contains_key(&target_seq) {
+                        return Err(verify_error(format!(
+                            "changeset {} undoes void changeset {target_seq} after rebooking",
+                            cs.seq
+                        )));
+                    }
+                    for op in &target.ops {
+                        if (op.kind.starts_with("bank.") && op.kind != "bank.transfer")
+                            || op.kind.starts_with("period.")
+                            || op.kind == "number.lock"
+                            || op.kind == "number.citation"
+                            || op.kind == "evidence.attached"
+                            || op.kind == "changeset.undo"
+                        {
+                            return Err(verify_error(format!(
+                                "changeset {} undoes target containing non-undoable {}",
+                                cs.seq, op.kind
+                            )));
+                        }
+                    }
                     if !replay.undo_targets.insert(target_seq) {
                         return Err(verify_error(format!(
                             "changeset {target_seq} is undone twice"
@@ -1679,6 +1701,63 @@ fn replay_all(
                             retired.row.state
                         )));
                     }
+                    let void_seq = expect_u64(&payload, "void_changeset")?;
+                    let Some(void_cs) = changesets.get((void_seq.saturating_sub(1)) as usize)
+                    else {
+                        return Err(verify_error(format!(
+                            "rebook names missing void changeset {void_seq}"
+                        )));
+                    };
+                    if void_cs.seq != void_seq
+                        || replay.undo_targets.contains(&void_seq)
+                        || replay.rebooked_void_changesets.contains_key(&void_seq)
+                    {
+                        return Err(verify_error(
+                            "rebook names a void changeset that is not the effective standalone void",
+                        ));
+                    }
+                    let mut retire_count = 0usize;
+                    let mut reverse_count = 0usize;
+                    for op in &void_cs.ops {
+                        let p: Value = serde_json::from_slice(&op.payload)
+                            .map_err(|e| verify_error(e.to_string()))?;
+                        match op.kind.as_str() {
+                            "voucher.retire" => {
+                                if op.id.as_deref() != Some(retired_id.as_str()) {
+                                    return Err(verify_error(
+                                        "rebook void changeset retires another entry",
+                                    ));
+                                }
+                                retire_count += 1;
+                            }
+                            "voucher.reverse" => {
+                                let target = p
+                                    .get("target_snapshot")
+                                    .and_then(|v| v.get("id"))
+                                    .and_then(Value::as_str);
+                                if target != Some(retired_id.as_str()) {
+                                    return Err(verify_error(
+                                        "rebook void changeset reverses another entry",
+                                    ));
+                                }
+                                reverse_count += 1;
+                            }
+                            "number.release" => {}
+                            _ => {
+                                return Err(verify_error(
+                                    "rebook void changeset is not a standalone void",
+                                ))
+                            }
+                        }
+                    }
+                    if retire_count != 1 || reverse_count != 1 {
+                        return Err(verify_error(
+                            "rebook void changeset does not retire and reverse exactly the void entry",
+                        ));
+                    }
+                    replay
+                        .rebooked_void_changesets
+                        .insert(void_seq, retired_id.clone());
                     let snapshot = payload
                         .get("retired_snapshot")
                         .ok_or_else(|| verify_error("rebook.claimed lacks retired_snapshot"))?;

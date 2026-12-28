@@ -3104,3 +3104,476 @@ fn late_manual_lock_requires_the_snapshot_to_belong_to_that_tenure() {
         .unwrap();
     assert!(ledger.verify_journal().unwrap().ok);
 }
+
+#[test]
+fn rebook_refuses_absorbed_merge_input_and_bank_dismissed_void() {
+    let home = tempfile::tempdir().unwrap();
+    let ledger = init_journal(home.path());
+    let a = create(&ledger, "r1", "a", "100.00");
+    let split = ledger
+        .split_voucher(&SplitVoucherRequest {
+            change: meta("r2", "split"),
+            snapshot: snapshot(&ledger, &a),
+            drafts: vec![
+                draft_desc("part a", "60.00", "2026-01-15"),
+                draft_desc("part b", "40.00", "2026-01-15"),
+            ],
+            continuing_index: 0,
+            policy_set: PolicySet::default(),
+        })
+        .unwrap();
+    let p60 = VoucherId::parse(&split.created[0].id).unwrap();
+    let p40 = VoucherId::parse(&split.created[1].id).unwrap();
+    let merge = ledger
+        .merge_vouchers(&MergeVoucherRequest {
+            change: meta("r3", "merge"),
+            snapshots: vec![snapshot(&ledger, &p60), snapshot(&ledger, &p40)],
+            survivor_entry_id: p60.clone(),
+            draft: draft_desc("merged", "100.00", "2026-01-15"),
+            policy_set: PolicySet::default(),
+        })
+        .unwrap();
+    // The absorbed 40 is void only as part of a merge changeset, not a
+    // stand-alone void; rebooking it would duplicate 40.
+    let err = ledger
+        .rebook_voucher(&RebookVoucherRequest {
+            change: meta("r4", "bad rebook absorbed"),
+            retired: snapshot(&ledger, &p40),
+            siblings: vec![snapshot(
+                &ledger,
+                &VoucherId::parse(&merge.created[0].id).unwrap(),
+            )],
+            draft: draft_doc_post("2026-01-15", "2026-01-16", "40.00"),
+            missing_amount: Money::parse("40.00", eur()).unwrap(),
+            policy_set: PolicySet::default(),
+        })
+        .unwrap_err();
+    assert_eq!(err.error_code(), "VOUCHER_STATE_CONFLICT");
+
+    // A bank-dismissed owner is also not a standalone void for rebook.
+    let statement = ledger.attach_artifact(b"<rebook dismiss/>").unwrap();
+    let entries = [aggountant_ledger::BankEventEntry {
+        event_key: "bank-import:test:holvi:FI2112345600000785:REF-RB".into(),
+        source_fingerprint: "fp-rb".into(),
+        facts: aggountant_ledger::BankEntryFacts {
+            bank_ref: "REF-RB".into(),
+            bank_account: AccountId::new("1910").unwrap(),
+            amount: Money::parse("25.00", eur()).unwrap(),
+            bank_side: Side::Credit,
+            booking_date: Date::parse("2026-01-15").unwrap(),
+            value_date: None,
+        },
+        booking: aggountant_ledger::BankEventBooking::New {
+            draft: VoucherDraft::new(
+                Date::parse("2026-01-15").unwrap(),
+                Date::parse("2026-01-15").unwrap(),
+                "bank rebook target".into(),
+                vec![
+                    posting("7690", "25.00", Side::Debit),
+                    posting("1910", "25.00", Side::Credit),
+                ],
+                Some(statement),
+            )
+            .unwrap(),
+            not_booked_by: Vec::new(),
+            not_booked_by_snapshots: Vec::new(),
+            not_imported_bank_accounts: Vec::new(),
+        },
+    }];
+    let change = meta("bank-rb-import", "import");
+    let report = ledger
+        .seal_bank_batch(&aggountant_ledger::BankBatch {
+            artifact: statement,
+            entries: &entries,
+            unbooked: &[],
+            backfill: &[],
+            actor: &change.actor.id,
+            policy_set: "fi.core.2026-01@stub",
+            event_key_prefix: "bank-import:test:",
+            change: Some(&change),
+        })
+        .unwrap();
+    let owner = VoucherId::parse(
+        report.results[0]
+            .voucher
+            .as_ref()
+            .unwrap()
+            .voucher_id
+            .as_deref()
+            .unwrap(),
+    )
+    .unwrap();
+    let human = VoucherChangeMeta {
+        request_id: "bank-rb-dismiss".into(),
+        actor: VoucherChangeActor {
+            kind: "human".into(),
+            id: "fictional-person".into(),
+        },
+        principal: "Esimerkki Oy".into(),
+        reason: "dismiss".into(),
+    };
+    ledger
+        .dismiss_bank_event(&aggountant_ledger::BankExceptionRequest {
+            change: human,
+            event_key: "bank-import:test:holvi:FI2112345600000785:REF-RB".into(),
+            voucher: snapshot(&ledger, &owner),
+        })
+        .unwrap();
+    let err = ledger
+        .rebook_voucher(&RebookVoucherRequest {
+            change: meta("r5", "bad rebook dismissed"),
+            retired: snapshot(&ledger, &owner),
+            siblings: vec![],
+            draft: draft_doc_post("2026-01-15", "2026-01-16", "25.00"),
+            missing_amount: Money::parse("25.00", eur()).unwrap(),
+            policy_set: PolicySet::default(),
+        })
+        .unwrap_err();
+    assert_eq!(err.error_code(), "VOUCHER_STATE_CONFLICT");
+    assert!(ledger.verify_journal().unwrap().ok);
+}
+
+#[test]
+fn manual_citation_on_locked_retired_slot_checks_slot_membership() {
+    let home = tempfile::tempdir().unwrap();
+    let ledger = init_journal(home.path());
+    let a = create(&ledger, "r1", "a", "10.00");
+    let b = create(&ledger, "r2", "b", "20.00");
+    let av = ledger.journal_voucher(&a).unwrap().unwrap();
+    let slot_a = SlotId::parse(av.slot_id.as_deref().unwrap()).unwrap();
+    let number_a = av.number.unwrap();
+    let tenure_a = av.tenure.clone().unwrap();
+    ledger
+        .lock_number(&LockNumberRequest {
+            change: meta("r3", "lock a"),
+            slot_id: slot_a.clone(),
+            snapshot: snapshot(&ledger, &a),
+            expected_number: number_a,
+            expected_tenure: tenure_a.clone(),
+            reference: "first-lock".into(),
+        })
+        .unwrap();
+    ledger
+        .void_voucher(&VoidVoucherRequest {
+            change: meta("r4", "void a"),
+            snapshot: snapshot(&ledger, &a),
+        })
+        .unwrap();
+    // Another entry's snapshot cannot be attached to a's locked slot.
+    let err = ledger
+        .lock_number(&LockNumberRequest {
+            change: meta("r5", "wrong slot citation"),
+            slot_id: slot_a.clone(),
+            snapshot: snapshot(&ledger, &b),
+            expected_number: number_a,
+            expected_tenure: tenure_a.clone(),
+            reference: "wrong-slot".into(),
+        })
+        .unwrap_err();
+    assert_eq!(err.error_code(), "STALE_BASE_VERSION");
+    // a's own historical snapshot is accepted and adds citation evidence.
+    let result = ledger
+        .lock_number(&LockNumberRequest {
+            change: meta("r6", "right slot citation"),
+            slot_id: slot_a,
+            snapshot: snapshot(&ledger, &a),
+            expected_number: number_a,
+            expected_tenure: tenure_a,
+            reference: "right-slot".into(),
+        })
+        .unwrap();
+    assert_eq!(result.number_changes[0].reason, "manual_lock_evidence");
+    assert!(ledger.verify_journal().unwrap().ok);
+}
+
+#[test]
+fn gated_calculations_use_live_slot_number_not_creation_rank() {
+    let home = tempfile::tempdir().unwrap();
+    let ledger = init_journal(home.path());
+    let a = create(&ledger, "r1", "a", "10.00");
+    let edit = ledger
+        .edit_voucher(&EditVoucherRequest {
+            change: meta("r2", "edit"),
+            snapshot: snapshot(&ledger, &a),
+            draft: draft("12.00", "2026-01-15"),
+            policy_set: PolicySet::default(),
+        })
+        .unwrap();
+    let fresh = VoucherId::parse(&edit.created[0].id).unwrap();
+    let data = ledger.fiscal_year_data(2026).unwrap();
+    assert_eq!(data.vouchers.len(), 1);
+    assert_eq!(data.vouchers[0].number(), 1);
+    let period = PeriodId::parse("2026-01").unwrap();
+    let report = ledger
+        .monthly_statements_report(&period, "Esimerkki Oy", MonthlyReportOptions::default())
+        .unwrap();
+    assert_eq!(report.sources.len(), 1);
+    assert_eq!(
+        report.sources[0].voucher_id.as_deref(),
+        Some(fresh.as_str())
+    );
+    assert_eq!(report.sources[0].voucher_number, 0);
+    assert!(ledger.verify_journal().unwrap().ok);
+}
+
+#[test]
+fn signed_effect_reads_refuse_an_unverified_registry_state() {
+    let home = tempfile::tempdir().unwrap();
+    let ledger = init_journal(home.path());
+    let _ = create(&ledger, "r1", "a", "10.00");
+    let db = home.path().join("fiscal.sqlite");
+    let conn = Connection::open(&db).unwrap();
+    conn.execute_batch(
+        "DROP TRIGGER voucher_registry_state;
+         UPDATE voucher_registry SET state = 'void', version = 2;",
+    )
+    .unwrap();
+    drop(conn);
+    let opened = Ledger::open_with_gate(home.path(), EditableVouchersGate::Enabled).unwrap();
+    assert_eq!(
+        opened.journal_signed_effects().unwrap_err().error_code(),
+        "HASH_CHAIN_BROKEN"
+    );
+    assert_eq!(
+        opened
+            .journal_live_signed_effects()
+            .unwrap_err()
+            .error_code(),
+        "HASH_CHAIN_BROKEN"
+    );
+}
+
+fn test_frame_hash(tag: &str, parts: &[&[u8]]) -> Vec<u8> {
+    use sha2::{Digest, Sha256};
+    let mut h = Sha256::new();
+    h.update((tag.len() as u64).to_be_bytes());
+    h.update(tag.as_bytes());
+    for part in parts {
+        h.update((part.len() as u64).to_be_bytes());
+        h.update(part);
+    }
+    h.finalize().to_vec()
+}
+
+fn copy_home_dir(from: &std::path::Path, to: &std::path::Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let src = entry.path();
+        let dst = to.join(entry.file_name());
+        if src.is_dir() {
+            copy_home_dir(&src, &dst);
+        } else {
+            std::fs::copy(&src, &dst).unwrap();
+        }
+    }
+}
+
+fn rewrite_last_changeset(
+    home: &std::path::Path,
+    seq: u64,
+    new_ops: &[(String, Option<String>, Vec<u8>)],
+) {
+    let db = home.join("fiscal.sqlite");
+    let conn = Connection::open(&db).unwrap();
+    let (header, prev): (Vec<u8>, Vec<u8>) = conn
+        .query_row(
+            "SELECT header, prev_hash FROM changeset WHERE seq = ?1",
+            [seq as i64],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    conn.execute_batch(
+        "DROP TRIGGER changeset_no_update;
+         DROP TRIGGER changeset_op_no_delete;
+         DROP TRIGGER changeset_op_no_update;",
+    )
+    .unwrap();
+    conn.execute("DELETE FROM changeset_op WHERE cs = ?1", [seq as i64])
+        .unwrap();
+    let mut digests = Vec::new();
+    for (idx, (kind, id, payload)) in new_ops.iter().enumerate() {
+        conn.execute(
+            "INSERT INTO changeset_op(cs, idx, kind, id, payload) VALUES(?1,?2,?3,?4,?5)",
+            rusqlite::params![seq as i64, idx as i64, kind, id, payload],
+        )
+        .unwrap();
+        let present = if id.is_some() {
+            b"1".as_slice()
+        } else {
+            b"0".as_slice()
+        };
+        digests.push(test_frame_hash(
+            "aggountant-journal-op-v1",
+            &[
+                kind.as_bytes(),
+                present,
+                id.as_deref().unwrap_or("").as_bytes(),
+                payload,
+            ],
+        ));
+    }
+    let seq_bytes = seq.to_be_bytes();
+    let count = (digests.len() as u64).to_be_bytes();
+    let mut parts: Vec<&[u8]> = vec![&prev, &seq_bytes, &header, &count];
+    for d in &digests {
+        parts.push(d);
+    }
+    let new_hash = test_frame_hash("aggountant-journal-changeset-v1", &parts);
+    conn.execute(
+        "UPDATE changeset SET hash = ?1 WHERE seq = ?2",
+        rusqlite::params![new_hash, seq as i64],
+    )
+    .unwrap();
+    drop(conn);
+    let cp_path = home.join("fiscal.sqlite.journal-checkpoint");
+    let mut cp: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&cp_path).unwrap()).unwrap();
+    cp["changeset_seq"] = serde_json::json!(seq);
+    cp["changeset_head"] = serde_json::json!(hex::encode(new_hash));
+    std::fs::write(&cp_path, serde_json::to_vec(&cp).unwrap()).unwrap();
+}
+
+#[test]
+fn verifier_requires_reserve_release_completeness_and_immutable_locked_tenure() {
+    // Omitted reservation: a live slot left unnumbered in a self-consistent log.
+    let base = tempfile::tempdir().unwrap();
+    let ledger = init_journal(base.path());
+    let a = create(&ledger, "r1", "a", "10.00");
+    drop(ledger);
+    for label in ["omitted_reserve", "omitted_release", "locked_tenure_tamper"] {
+        let dir = tempfile::tempdir().unwrap();
+        copy_home_dir(base.path(), dir.path());
+        let db = dir.path().join("fiscal.sqlite");
+        let conn = Connection::open(&db).unwrap();
+        let seq: u64 = conn
+            .query_row("SELECT MAX(seq) FROM changeset", [], |r| r.get::<_, i64>(0))
+            .unwrap() as u64;
+        let ops: Vec<(String, Option<String>, Vec<u8>)> = conn
+            .prepare("SELECT kind, id, payload FROM changeset_op WHERE cs = ?1 ORDER BY idx")
+            .unwrap()
+            .query_map([seq as i64], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        if label == "omitted_reserve" {
+            let kept = vec![ops[0].clone()];
+            rewrite_last_changeset(dir.path(), seq, &kept);
+            conn.execute(
+                "UPDATE voucher_slot SET number = NULL, tenure_cs = NULL, tenure_idx = NULL WHERE slot_id = ?1",
+                [a.as_str()],
+            )
+            .unwrap();
+        } else if label == "omitted_release" {
+            let void = ledger_void(dir.path(), &a);
+            let _ = void;
+            let conn = Connection::open(&db).unwrap();
+            let seq: u64 = conn
+                .query_row("SELECT MAX(seq) FROM changeset", [], |r| r.get::<_, i64>(0))
+                .unwrap() as u64;
+            let ops: Vec<(String, Option<String>, Vec<u8>)> = conn
+                .prepare("SELECT kind, id, payload FROM changeset_op WHERE cs = ?1 ORDER BY idx")
+                .unwrap()
+                .query_map([seq as i64], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+                .unwrap()
+                .collect::<Result<Vec<_>, _>>()
+                .unwrap();
+            let release_idx = ops
+                .iter()
+                .position(|(kind, _, _)| kind == "number.release")
+                .unwrap();
+            let release_payload: serde_json::Value =
+                serde_json::from_slice(&ops[release_idx].2).unwrap();
+            let number = release_payload["number"].as_u64().unwrap();
+            let tenure_cs = release_payload["tenure_cs"].as_u64().unwrap();
+            let tenure_idx = release_payload["tenure_idx"].as_u64().unwrap();
+            let mut kept = ops.clone();
+            kept.remove(release_idx);
+            rewrite_last_changeset(dir.path(), seq, &kept);
+            conn.execute_batch("DROP TRIGGER IF EXISTS voucher_slot_immutable;")
+                .unwrap();
+            conn.execute(
+                "UPDATE voucher_slot SET number = ?1, tenure_cs = ?2, tenure_idx = ?3, locked = 0 WHERE slot_id = ?4",
+                rusqlite::params![number as i64, tenure_cs as i64, tenure_idx as i64, a.as_str()],
+            )
+            .unwrap();
+        } else {
+            // Build a locked home from scratch for this case instead of reusing base.
+            drop(conn);
+            let locked_home = tempfile::tempdir().unwrap();
+            let ledger = init_journal(locked_home.path());
+            let l = create(&ledger, "r1", "a", "10.00");
+            let v = ledger.journal_voucher(&l).unwrap().unwrap();
+            ledger
+                .lock_number(&LockNumberRequest {
+                    change: meta("lock", "lock for tamper"),
+                    slot_id: SlotId::parse(v.slot_id.as_deref().unwrap()).unwrap(),
+                    snapshot: snapshot(&ledger, &l),
+                    expected_number: v.number.unwrap(),
+                    expected_tenure: v.tenure.clone().unwrap(),
+                    reference: "tamper".into(),
+                })
+                .unwrap();
+            let void = ledger
+                .void_voucher(&VoidVoucherRequest {
+                    change: meta("void", "void locked"),
+                    snapshot: snapshot(&ledger, &l),
+                })
+                .unwrap();
+            drop(ledger);
+            let conn = Connection::open(locked_home.path().join("fiscal.sqlite")).unwrap();
+            let mut ops: Vec<(String, Option<String>, Vec<u8>)> = conn
+                .prepare("SELECT kind, id, payload FROM changeset_op WHERE cs = ?1 ORDER BY idx")
+                .unwrap()
+                .query_map([void.changeset_seq as i64], |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+                })
+                .unwrap()
+                .collect::<Result<Vec<_>, _>>()
+                .unwrap();
+            let retire_idx = ops
+                .iter()
+                .position(|(kind, id, _)| {
+                    kind == "voucher.retire" && id.as_deref() == Some(l.as_str())
+                })
+                .unwrap();
+            let mut payload: serde_json::Value =
+                serde_json::from_slice(&ops[retire_idx].2).unwrap();
+            let old_tenure = payload["slot_after"]["tenure_cs"].as_u64().unwrap();
+            let new_tenure = old_tenure + 1000;
+            payload["slot_after"]["tenure_cs"] = serde_json::json!(new_tenure);
+            let canonical = aggountant_wire::canonical_bytes(&payload).unwrap();
+            ops[retire_idx].2 = canonical;
+            rewrite_last_changeset(locked_home.path(), void.changeset_seq, &ops);
+            conn.execute_batch("DROP TRIGGER IF EXISTS voucher_slot_immutable;")
+                .unwrap();
+            conn.execute(
+                "UPDATE voucher_slot SET tenure_cs = ?1 WHERE slot_id = ?2",
+                rusqlite::params![new_tenure as i64, l.as_str()],
+            )
+            .unwrap();
+            drop(conn);
+            let opened =
+                Ledger::open_with_gate(locked_home.path(), EditableVouchersGate::Enabled).unwrap();
+            let err = opened.verify_journal().unwrap_err();
+            assert_eq!(err.error_code(), "HASH_CHAIN_BROKEN", "{label}: {err}");
+            continue;
+        }
+        drop(conn);
+        let opened = Ledger::open_with_gate(dir.path(), EditableVouchersGate::Enabled).unwrap();
+        let err = opened.verify_journal().unwrap_err();
+        assert_eq!(err.error_code(), "HASH_CHAIN_BROKEN", "{label}: {err}");
+    }
+    fn ledger_void(
+        home: &std::path::Path,
+        id: &VoucherId,
+    ) -> aggountant_ledger::JournalChangeResult {
+        let ledger = Ledger::open_with_gate(home, EditableVouchersGate::Enabled).unwrap();
+        ledger
+            .void_voucher(&VoidVoucherRequest {
+                change: meta("void", "void for completeness"),
+                snapshot: snapshot(&ledger, id),
+            })
+            .unwrap()
+    }
+}

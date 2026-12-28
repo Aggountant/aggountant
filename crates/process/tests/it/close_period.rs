@@ -1216,3 +1216,69 @@ fn legacy_approved_crash_still_refuses_reject_and_resume_seals() {
         PeriodState::Sealed
     );
 }
+
+#[test]
+fn journal_close_approval_survives_an_intervening_citation_lock() {
+    let home = tempfile::tempdir().unwrap();
+    let ledger = aggountant_ledger::Ledger::init_with_gate(
+        home.path(),
+        aggountant_ledger::EditableVouchersGate::Enabled,
+    )
+    .unwrap();
+    let jan = PeriodId::parse("2026-01").unwrap();
+    let jan_id = create_journal_voucher(&ledger, "c1", "journal:citation", "2026-01-15", "12.40");
+    let engine = ProcessEngine::open_with_gate(
+        home.path(),
+        aggountant_ledger::EditableVouchersGate::Enabled,
+    );
+    let started = engine
+        .start_close_period(&jan, &PolicySet::default())
+        .unwrap();
+    let before = engine
+        .close_period_view(engine.show(&started.run_id).unwrap())
+        .unwrap()
+        .open_gate
+        .unwrap()
+        .content;
+    assert!(!before.numbering.as_ref().unwrap().members[0].locked);
+    let id = aggountant_model::VoucherId::parse(&jan_id).unwrap();
+    let view = ledger.journal_voucher(&id).unwrap().unwrap();
+    ledger
+        .lock_number_for_artifact(&aggountant_ledger::LockNumberForArtifactRequest {
+            change: aggountant_ledger::VoucherChangeMeta {
+                request_id: "citation-during-close".into(),
+                actor: aggountant_ledger::VoucherChangeActor {
+                    kind: "agent".into(),
+                    id: "fictional-agent".into(),
+                },
+                principal: "Esimerkki Oy".into(),
+                reason: "artifact staged during approval".into(),
+            },
+            slot_id: aggountant_model::SlotId::parse(view.slot_id.as_deref().unwrap()).unwrap(),
+            snapshot: aggountant_model::VoucherSnapshot::new(
+                id,
+                view.version,
+                aggountant_model::Hash::parse_hex(&view.content_hash).unwrap(),
+            )
+            .unwrap(),
+            expected_number: view.number.unwrap(),
+            expected_tenure: view.tenure.clone().unwrap(),
+            artifact_digest: aggountant_model::Hash::from_bytes([3; 32]),
+            reference_id: "artifact-during-close".into(),
+            pending_delivery: "staged journal".into(),
+        })
+        .unwrap();
+    let after = engine
+        .close_period_view(engine.show(&started.run_id).unwrap())
+        .unwrap()
+        .open_gate
+        .unwrap()
+        .content;
+    assert!(after.numbering.as_ref().unwrap().members[0].locked);
+    assert_eq!(before.content_hash(), after.content_hash());
+    let done = engine
+        .answer(&started.run_id, "ApproveClose", "approve")
+        .unwrap();
+    assert_eq!(done.status, RunStatus::Completed);
+    assert!(ledger.verify_journal().unwrap().ok);
+}
