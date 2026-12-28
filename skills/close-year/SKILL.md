@@ -73,8 +73,9 @@ tarkistaa, että rivit summautuvat, tase täsmää avaaviin saldoihin ja tulos o
 pääomaan, ja kieltäytyy nimeämällä rivin. Yrityksen ensimmäisellä tilikaudella
 kerro nimenomaisesti `{"kind": "first_fiscal_year"}`; puuttuvaa
 `comparison`-tietoa ei tulkita ensimmäiseksi tilikaudeksi. Jos edellinen vuosi
-oli eri pituinen, vertailussa näkyvät sen päivämäärät. Vertailu kuuluu
-hyväksyttäviin ja sinetöitäviin laskelmiin: sen muutos vaatii uuden hyväksynnän.
+oli eri pituinen, vertailussa näkyvät sen päivämäärät. Rivi, jota toinen vuosi
+ei näytä, on siltä vuodelta nolla. Vertailu kuuluu hyväksyttäviin ja
+sinetöitäviin laskelmiin: sen muutos vaatii uuden hyväksynnän.
 
 **Poistot.** Ohjelma laskee poiston itse hyödykeluokan enimmäisprosentilla ja
 pyöristää sen alaspäin senttiin, eikä määrää voi antaa. Tasapoiston viimeinen

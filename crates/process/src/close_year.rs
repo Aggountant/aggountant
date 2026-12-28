@@ -3228,6 +3228,16 @@ fn resolve_comparison(
                     ));
                 }
             };
+            if next_day(prior_fiscal_year.end())? != fiscal_year.start() {
+                return Err(statement_error(format!(
+                    "comparison dates {}..{} must end the day before the closing fiscal year \
+                     {} starts {}; the comparison must be the immediately preceding fiscal year",
+                    prior_fiscal_year.start(),
+                    prior_fiscal_year.end(),
+                    fiscal_year.year(),
+                    fiscal_year.start()
+                )));
+            }
             let period = (!prior_fiscal_year.is_calendar_year()).then(|| StatementPeriod {
                 start: prior_fiscal_year.start(),
                 end: prior_fiscal_year.end(),

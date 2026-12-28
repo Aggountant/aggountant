@@ -417,13 +417,6 @@ impl Statements {
         h.update(self.canonical_bytes());
         hex::encode(h.finalize())
     }
-
-    /// Attach the previous year's comparison (or its explicit absence) before the
-    /// statement set is bound to an approval and sealed.
-    pub fn with_comparison(mut self, comparison: StatementComparison) -> Self {
-        self.comparison = Some(comparison);
-        self
-    }
 }
 
 fn eur() -> Currency {

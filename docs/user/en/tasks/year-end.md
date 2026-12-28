@@ -80,8 +80,9 @@ with an accounting firm or a bookkeeper, or by yourself.
    explicitly that a company's very first fiscal year has no comparison
    (`first_fiscal_year`); missing `comparison` input is never taken as a first
    year. A previous year of another length keeps its dates in the comparison.
-   The comparison is part of the statements you approve and that are sealed,
-   so a changed comparison needs a new approval.
+   A row that either year does not show is zero for that year. The comparison
+   is part of the statements you approve and that are sealed, so a changed
+   comparison needs a new approval.
 
 5. **Check the preview before the run.**
 

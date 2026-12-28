@@ -4792,6 +4792,48 @@ fn entered_comparison_refuses_by_row_when_it_disagrees() {
     assert_eq!(err.error_code(), "STATEMENTS", "{err}");
     assert!(err.to_string().contains("BS-LAV"), "{err}");
 
+    // Dates that do not end where the closing fiscal year starts are refused,
+    // even when the year label matches.
+    let wrong_dates = CloseYearInput {
+        year: 2026,
+        comparison: Some(ComparisonInput::Entered {
+            fiscal_year: 2025,
+            start: Some(Date::parse("2025-01-01").unwrap()),
+            end: Some(Date::parse("2025-06-30").unwrap()),
+            rows: entered_2025_rows(),
+        }),
+        assets: vec![],
+        removed_assets: vec![],
+        accruals: vec![],
+        corrections: vec![],
+    };
+    let err = engine
+        .start_close_year(&wrong_dates, &PolicySet::default())
+        .unwrap_err();
+    assert_eq!(err.error_code(), "STATEMENTS", "{err}");
+    assert!(err.to_string().contains("immediately preceding"), "{err}");
+
+    // The right dates for the same calendar previous year are accepted.
+    let right_dates = CloseYearInput {
+        year: 2026,
+        comparison: Some(ComparisonInput::Entered {
+            fiscal_year: 2025,
+            start: Some(Date::parse("2025-01-01").unwrap()),
+            end: Some(Date::parse("2025-12-31").unwrap()),
+            rows: entered_2025_rows(),
+        }),
+        assets: vec![],
+        removed_assets: vec![],
+        accruals: vec![],
+        corrections: vec![],
+    };
+    assert!(
+        engine
+            .preview_close_year(&right_dates, &PolicySet::default())
+            .unwrap()
+            .would_start
+    );
+
     // The home was not changed by any refused input.
     assert!(Ledger::open(home.path())
         .unwrap()

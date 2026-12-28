@@ -75,8 +75,9 @@ tilitoimiston tai kirjanpitäjän kanssa tai itse.
    Yrityksen ensimmäisellä tilikaudella kerro nimenomaisesti, että vertailua ei
    ole (`first_fiscal_year`); puuttuvaa `comparison`-tietoa ei tulkita
    ensimmäiseksi tilikaudeksi. Jos edellinen tilikausi oli eri pituinen, sen
-   päivämäärät näkyvät vertailussa. Vertailu on osa hyväksyttäviä ja
-   sinetöitäviä laskelmia, joten muuttunut vertailu vaatii uuden hyväksynnän.
+   päivämäärät näkyvät vertailussa. Rivi, jota toinen vuosi ei näytä, on siltä
+   vuodelta nolla. Vertailu on osa hyväksyttäviä ja sinetöitäviä laskelmia, joten
+   muuttunut vertailu vaatii uuden hyväksynnän.
 
 5. **Tarkista esikatselu ennen ajoa.**
 

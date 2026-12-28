@@ -627,3 +627,14 @@ fn proposed_additions_map_to_the_checked_rows_and_maturity_terms() {
     assert!(!p.refused.contains_key("7791"));
     assert!(!p.refused.contains_key("8020"));
 }
+
+#[test]
+fn statements_sealed_before_comparisons_keep_their_exact_bytes() {
+    let statements = compute(&[("1910", 2500, 0), ("2000", 0, 2500)]).unwrap();
+    let bytes = statements.canonical_bytes();
+    assert!(!String::from_utf8_lossy(&bytes).contains("comparison"));
+    let decoded: Statements = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(decoded.comparison, None);
+    assert_eq!(decoded.canonical_bytes(), bytes);
+    assert_eq!(decoded.statements_hash(), statements.statements_hash());
+}

@@ -376,9 +376,12 @@ pub(crate) const CLOSE_YEAR_START: &str = r#"INPUT (JSON on stdin)
                figures are recomputed from the ledger and, if it was sealed
                with an earlier statement layout, reclassified account by
                account in the current layout with a notice; its sealed
-               statements are unchanged. When the previous year is open with
-               real activity, the existing `previous-year-not-sealed` blocker
-               applies instead. Otherwise one of:
+               statements are unchanged. The comparison carries the previous
+               year's statement rows; a row that only one of the two years
+               shows is zero for the other year. When the previous year is
+               open with real activity, the existing
+               `previous-year-not-sealed` blocker applies instead. Otherwise
+               one of:
                  {"kind": "first_fiscal_year"}
                    the company's very first fiscal year, stated explicitly; it
                    has no comparison and says so. This is refused when a
