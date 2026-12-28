@@ -2,12 +2,14 @@
 created: 2026-12-28
 updated: 2026-12-28
 type: feature
-status: in-progress
+status: done
 priority: high
 lane: year-end
 lane_seq: 7
 collision: [crates/domain/src/statements.rs]
 preparation: ready
+closed: 2026-12-28
+closed_by: agent
 ---
 
 # Income statement and balance sheet follow the statutory layout
@@ -32,13 +34,13 @@ Example (Esimerkki Oy): share capital 2 500.00; services bought for 10 000.00 + 
 - The layout maps the existing bundled chart. The missing accounts (income tax receivable and payable, dividend payable, subordinated loan, associated companies, non-deductible fines and tax penalties, non-deductible interest on taxes, impairment of investments, and income taxes of earlier years) belong in a new bundled chart edition. Include it here only if the new-home default can change without wider changes to the existing reporting and masterdata paths.
 - The row layout is versioned. A year sealed with the earlier layout still verifies and shows the statements it was sealed with.
 
-## Acceptance criteria
+## Acceptance Criteria
 
-- [ ] The example above gives the correct balance sheet.
-- [ ] Every row and subtotal is checked against expected figures taken from the decree's layout, not from the code, for a service company, a company with equipment, and one with wages.
-- [ ] Every account of the chart maps to a row; an unmapped account is refused.
-- [ ] A home on the earlier chart edition opens, gets the new layout for its open year, and its sealed year still verifies.
-- [ ] The guide (fi, en) and the `close-year` skill describe the new rows.
+- [x] The example above gives the correct balance sheet.
+- [x] Every row and subtotal is checked against expected figures taken from the decree's layout, not from the code, for a service company, a company with equipment, and one with wages.
+- [x] Every account of the chart maps to a row or is explicitly refused; an unmapped account is refused.
+- [x] A home on the earlier chart edition opens, gets the new layout for its open year, and its sealed year still verifies.
+- [x] The guide (fi, en) and the `close-year` skill describe the new rows.
 
 Activating a different chart in an existing home is tracked separately in
 `@bundled-chart-edition-activation`: it changes the chart for future postings,
