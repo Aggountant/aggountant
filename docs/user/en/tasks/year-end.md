@@ -63,7 +63,8 @@ with an accounting firm or a bookkeeper, or by yourself.
    tax amount. The dry run also shows blockers and warnings: negative equity
    and unfiled VAT periods are warned about but do not stop the seal. Nothing
    is recorded yet. The asset register must match the balances of the
-   fixed-asset accounts; if an asset sold or scrapped is missing from
+   depreciable fixed-asset accounts (land and advances are outside it); if an
+   asset sold or scrapped is missing from
    `removed_assets`, the run refuses and gives the account, ledger balance,
    register value and difference.
 
@@ -138,7 +139,8 @@ More detail: [What is ready and what is not](../reference/status.md#year-end-fin
 - If the fiscal year has not ended yet, the run is refused with the blocker
   `year-not-ended`, which names the first possible day.
 - `CLOSE_YEAR_BLOCKED` with blocker `asset-register-mismatch`: the asset
-  register does not match the fixed-asset account balances. The message gives
+  register does not match the depreciable fixed-asset account balances (land
+  and advances are outside the register). The message gives
   the accounts, ledger balance, register value and difference. Check that
   every asset in the books is in the register, every register item is in the
   books, and every sale or scrapping is recorded and named in
