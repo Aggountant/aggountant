@@ -621,6 +621,7 @@ fn a_binding_to_a_voucher_that_does_not_book_the_entry_is_refused() {
         "Office rent",
         &draft("2026-12-30", "20.00", "7690", manual),
     );
+    let missing_number = rent + 1000;
     let statement = ledger.attach_artifact(b"<statement/>").unwrap();
     let mismatch = |entries: &[BankEventEntry]| {
         let report = ledger
@@ -685,7 +686,7 @@ fn a_binding_to_a_voucher_that_does_not_book_the_entry_is_refused() {
                     "REF-B",
                     "fp-b",
                     facts("REF-B", "2026-12-30", "20.00"),
-                    9,
+                    missing_number,
                 )],
             )
         })

@@ -190,7 +190,7 @@ fn list_limit_is_bounded_and_truncation_is_truthful() {
 fn invalid_queries_and_missing_voucher_are_read_only() {
     let home = tempfile::tempdir().unwrap();
     let ledger = Ledger::init(home.path()).unwrap();
-    seal(&ledger, "fictional:one", "2026-05-01", "2026-05-02", None);
+    let sealed_number = seal(&ledger, "fictional:one", "2026-05-01", "2026-05-02", None);
     let before = ledger.verify().unwrap();
     let rejection_before = ledger.rejection_count().unwrap();
 
@@ -211,7 +211,7 @@ fn invalid_queries_and_missing_voucher_are_read_only() {
         Err(LedgerError::InvalidVoucherRead(_))
     ));
     assert!(matches!(
-        ledger.voucher(99),
+        ledger.voucher(sealed_number + 1000),
         Err(LedgerError::VoucherNotFound(_))
     ));
 
