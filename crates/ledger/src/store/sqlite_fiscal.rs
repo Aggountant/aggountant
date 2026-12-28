@@ -471,7 +471,10 @@ fn probe_fiscal_schema(path: &Path) -> Result<Option<crate::FiscalSchemaProbe>, 
         .map_err(probe_error)
 }
 
-fn refuse_unless_openable(probe: Option<crate::FiscalSchemaProbe>) -> Result<(), LedgerError> {
+fn refuse_unless_openable(
+    probe: Option<crate::FiscalSchemaProbe>,
+    allow_fresh: bool,
+) -> Result<(), LedgerError> {
     let Some(probe) = probe else {
         return Ok(());
     };
@@ -479,6 +482,9 @@ fn refuse_unless_openable(probe: Option<crate::FiscalSchemaProbe>) -> Result<(),
     migrations::check_version_range("fiscal", probe.version, latest)?;
     if probe.version == 0 && probe.table_count > 0 {
         return Err(migrations::pre_framework_error("fiscal"));
+    }
+    if probe.version == 0 && probe.table_count == 0 && allow_fresh {
+        return Ok(());
     }
     if probe.version < latest {
         return Err(migration_required_error(probe.version, latest));
@@ -488,7 +494,7 @@ fn refuse_unless_openable(probe: Option<crate::FiscalSchemaProbe>) -> Result<(),
 
 impl SqliteFiscalStore {
     pub(crate) fn open_read_only(path: &Path) -> Result<Self, LedgerError> {
-        refuse_unless_openable(probe_fiscal_schema(path)?)?;
+        refuse_unless_openable(probe_fiscal_schema(path)?, false)?;
         let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
         conn.busy_timeout(std::time::Duration::from_millis(5000))?;
         Ok(Self {
@@ -497,7 +503,7 @@ impl SqliteFiscalStore {
     }
 
     pub(crate) fn open(path: &Path) -> Result<Self, LedgerError> {
-        refuse_unless_openable(probe_fiscal_schema(path)?)?;
+        refuse_unless_openable(probe_fiscal_schema(path)?, true)?;
         let mut conn = Connection::open(path)?;
         // Install the busy handler FIRST, before any pragma that can contend for a
         // lock (WAL setup can), so a concurrent open waits instead of failing with
@@ -3007,6 +3013,23 @@ mod migration_tests {
             .query_row("PRAGMA foreign_keys", [], |r| r.get(0))
             .unwrap();
         assert!(fk_on, "foreign_keys must be ON for runtime writes");
+    }
+
+    /// A pre-created empty SQLite file (an interrupted initialization) is a
+    /// fresh store and initializes on open rather than demanding a migration.
+    #[test]
+    fn an_existing_empty_fiscal_file_initializes_as_fresh() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("fiscal.sqlite");
+        drop(Connection::open(&path).unwrap());
+        let store = SqliteFiscalStore::open(&path).unwrap();
+        assert_eq!(user_version(&store.conn.lock().unwrap()), 9);
+        assert!(store
+            .conn
+            .lock()
+            .unwrap()
+            .query_row("SELECT count(*) FROM vouchers", [], |r| r.get::<_, i64>(0))
+            .is_ok());
     }
 
     /// The v1 seed hardcodes the series name `'main'`; guard the coupling to the
