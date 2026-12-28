@@ -38,7 +38,11 @@ pub struct JournalPosting {
 /// One sealed voucher as a journal transaction.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct JournalTransaction {
+    /// Legacy confirmed number; 0 when `voucher_id` is set (journal R2 has no
+    /// confirmed numbers yet).
     pub voucher_number: u64,
+    /// Stable journal voucher ID for the gated R2 store; `None` for legacy homes.
+    pub voucher_id: Option<String>,
     pub voucher_hash: String,
     /// The date the statements put the voucher on.
     pub date: Date,
@@ -211,8 +215,10 @@ impl Ledger {
                     }
                 })
                 .collect();
+            let voucher_id = book.journal_voucher_id(projected.number());
             transactions.push(JournalTransaction {
-                voucher_number: view.number,
+                voucher_number: if voucher_id.is_some() { 0 } else { view.number },
+                voucher_id,
                 voucher_hash: view.voucher_hash.clone(),
                 date: projected.posting_date(),
                 document_date: original.document_date(),
@@ -460,9 +466,16 @@ pub fn render_hledger(export: &JournalExport) -> String {
     }
 
     for transaction in &export.transactions {
+        let (code, voucher_tag) = match &transaction.voucher_id {
+            Some(id) => (id.clone(), format!("voucher_id:{id}")),
+            None => (
+                transaction.voucher_number.to_string(),
+                format!("voucher:{}", transaction.voucher_number),
+            ),
+        };
         let mut tags = format!(
-            "voucher:{}, hash:{}, document_date:{}",
-            transaction.voucher_number, transaction.voucher_hash, transaction.document_date
+            "{voucher_tag}, hash:{}, document_date:{}",
+            transaction.voucher_hash, transaction.document_date
         );
         if let Some(date) = transaction.sealed_posting_date {
             tags.push_str(&format!(", sealed_posting_date:{date}"));
@@ -476,8 +489,8 @@ pub fn render_hledger(export: &JournalExport) -> String {
         let description = one_line(&transaction.description);
         let separator = if description.is_empty() { "" } else { " " };
         let mut block = format!(
-            "{} * ({}){separator}{description}  ; {tags}\n",
-            transaction.date, transaction.voucher_number
+            "{} * ({code}){separator}{description}  ; {tags}\n",
+            transaction.date
         );
         for posting in &transaction.postings {
             posting_line(&mut block, posting);
@@ -534,6 +547,7 @@ mod tests {
             opening: None,
             transactions: vec![JournalTransaction {
                 voucher_number: 9,
+                voucher_id: None,
                 voucher_hash: "cd".repeat(32),
                 date: date("2026-12-31"),
                 document_date: date("2027-01-15"),

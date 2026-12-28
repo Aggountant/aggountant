@@ -58,6 +58,8 @@ pub struct ReportProvenance {
 #[serde(deny_unknown_fields)]
 pub struct ReportVoucherSource {
     pub voucher_number: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voucher_id: Option<String>,
     pub voucher_hash: String,
     pub original_document_date: Date,
     pub original_posting_date: Date,
@@ -78,6 +80,8 @@ pub enum ReportSourceRef {
     },
     SealedVoucher {
         voucher_number: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        voucher_id: Option<String>,
         voucher_hash: String,
         original_document_date: Date,
         original_posting_date: Date,
@@ -213,6 +217,7 @@ fn month_end(period: &PeriodId) -> Result<Date, LedgerError> {
 fn source_ref(source: &ReportVoucherSource) -> ReportSourceRef {
     ReportSourceRef::SealedVoucher {
         voucher_number: source.voucher_number,
+        voucher_id: source.voucher_id.clone(),
         voucher_hash: source.voucher_hash.clone(),
         original_document_date: source.original_document_date,
         original_posting_date: source.original_posting_date,
@@ -461,10 +466,16 @@ impl Ledger {
         let mut source_map = BTreeMap::new();
         for projected in &ytd_vouchers {
             let original = book.voucher(projected.number())?;
+            let voucher_id = book.journal_voucher_id(projected.number());
             source_map.insert(
                 projected.number(),
                 ReportVoucherSource {
-                    voucher_number: original.number,
+                    voucher_number: if voucher_id.is_some() {
+                        0
+                    } else {
+                        original.number
+                    },
+                    voucher_id,
                     voucher_hash: original.voucher_hash,
                     original_document_date: original.body.document_date(),
                     original_posting_date: original.body.posting_date(),
@@ -579,6 +590,7 @@ fn source_html(source: &ReportSourceRef) -> String {
         ),
         ReportSourceRef::SealedVoucher {
             voucher_number,
+            voucher_id,
             voucher_hash,
             original_document_date,
             original_posting_date,
@@ -588,7 +600,17 @@ fn source_html(source: &ReportSourceRef) -> String {
             attachment_ref,
             source_fingerprint,
         } => {
-            let mut text = format!("<a href=\"#source-voucher-{voucher_number}\">Tosite #{voucher_number}</a>, asiakirjapäivä {original_document_date}, alkuperäinen kirjauspäivä {original_posting_date}, raporttipäivä {effective_posting_date}, hash <code>{}</code>, kartta <code>{}</code>, policy <code>{}</code>", escape_html(voucher_hash), escape_html(chart_version), escape_html(policy_set));
+            let (anchor, label) = match voucher_id {
+                Some(id) => (
+                    id.clone(),
+                    format!("Tosite <code>{}</code>", escape_html(id)),
+                ),
+                None => (
+                    voucher_number.to_string(),
+                    format!("Tosite #{voucher_number}"),
+                ),
+            };
+            let mut text = format!("<a href=\"#source-voucher-{anchor}\">{label}</a>, asiakirjapäivä {original_document_date}, alkuperäinen kirjauspäivä {original_posting_date}, raporttipäivä {effective_posting_date}, hash <code>{}</code>, kartta <code>{}</code>, policy <code>{}</code>", escape_html(voucher_hash), escape_html(chart_version), escape_html(policy_set));
             if let Some(reference) = attachment_ref {
                 text.push_str(&format!(", lähde <code>{}</code>", escape_html(reference)));
             }
@@ -679,10 +701,18 @@ pub fn render_monthly_report_html(report: &MonthlyStatementsReport) -> String {
             .as_ref()
             .map(|value| format!(", lähdesormenjälki <code>{}</code>", escape_html(value)))
             .unwrap_or_default();
+        let (anchor, label) = match &source.voucher_id {
+            Some(id) => (
+                id.clone(),
+                format!("Tosite <code>{}</code>", escape_html(id)),
+            ),
+            None => (
+                source.voucher_number.to_string(),
+                format!("Tosite #{}", source.voucher_number),
+            ),
+        };
         source_register.push_str(&format!(
-            "<li id=\"source-voucher-{}\"><strong>Tosite #{}</strong>: hash <code>{}</code>, asiakirjapäivä {}, alkuperäinen kirjauspäivä {}, raporttipäivä {}, kartta <code>{}</code>, policy <code>{}</code>{}{}</li>",
-            source.voucher_number,
-            source.voucher_number,
+            "<li id=\"source-voucher-{anchor}\"><strong>{label}</strong>: hash <code>{}</code>, asiakirjapäivä {}, alkuperäinen kirjauspäivä {}, raporttipäivä {}, kartta <code>{}</code>, policy <code>{}</code>{}{}</li>",
             escape_html(&source.voucher_hash),
             source.original_document_date,
             source.original_posting_date,

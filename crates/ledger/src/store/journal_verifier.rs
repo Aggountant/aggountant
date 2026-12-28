@@ -14,9 +14,14 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-use aggountant_model::{Hash, VoucherBodyV2, VoucherId};
+use aggountant_model::{
+    Date, FiscalCalendar, FiscalYear, Hash, PeriodId, VoucherBodyV2, VoucherId,
+};
 
 use crate::error::LedgerError;
+use crate::store::sqlite_fiscal::{
+    attribution_hash, fiscal_year_transition_hash, period_transition_hash,
+};
 
 const OP_TAG: &str = "aggountant-journal-op-v1";
 const CHANGESET_TAG: &str = "aggountant-journal-changeset-v1";
@@ -38,6 +43,9 @@ pub struct JournalVerifyReport {
     pub rejection_count: u64,
     pub rejection_head: String,
     pub rejection_seq: u64,
+    pub period_count: u64,
+    pub fiscal_year_count: u64,
+    pub attribution_count: u64,
     pub checkpoint_verified: bool,
 }
 
@@ -890,6 +898,124 @@ fn check_foreign_head(
     Ok(())
 }
 
+struct GateHistory {
+    period_events: Vec<(i64, String, String)>,
+    year_events: Vec<(i64, i32, String)>,
+    calendar: FiscalCalendar,
+}
+
+fn load_gate_history(conn: &Connection) -> Result<GateHistory, LedgerError> {
+    let period_events = {
+        let mut stmt = conn
+            .prepare("SELECT seq, period_id, to_state FROM period_transition ORDER BY seq ASC")?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                ))
+            })?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| verify_error(e.to_string()))?;
+        rows
+    };
+    let year_events = {
+        let mut stmt = conn
+            .prepare("SELECT seq, year, to_state FROM fiscal_year_transition ORDER BY seq ASC")?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, i32>(1)?,
+                    r.get::<_, String>(2)?,
+                ))
+            })?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| verify_error(e.to_string()))?;
+        rows
+    };
+    let mut defined = Vec::new();
+    {
+        let mut stmt = conn.prepare(
+            "SELECT start_date, end_date FROM fiscal_year_definition ORDER BY start_date",
+        )?;
+        let rows = stmt
+            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| verify_error(e.to_string()))?;
+        for (start, end) in rows {
+            let start = Date::parse(&start)
+                .map_err(|e| verify_error(format!("invalid fiscal year start {start:?}: {e}")))?;
+            let end = Date::parse(&end)
+                .map_err(|e| verify_error(format!("invalid fiscal year end {end:?}: {e}")))?;
+            let year = FiscalYear::new(start, end)
+                .map_err(|e| verify_error(format!("invalid fiscal year definition: {e}")))?;
+            defined.push(year);
+        }
+    }
+    let calendar = FiscalCalendar::new(defined).map_err(|e| {
+        verify_error(format!(
+            "fiscal year definitions do not form a calendar: {e}"
+        ))
+    })?;
+    Ok(GateHistory {
+        period_events,
+        year_events,
+        calendar,
+    })
+}
+
+fn check_historical_posting_gate(
+    id: &str,
+    cs: u64,
+    body: &VoucherBodyV2,
+    period_states: &BTreeMap<String, (String, bool)>,
+    year_states: &BTreeMap<i32, String>,
+    calendar: &FiscalCalendar,
+) -> Result<(), LedgerError> {
+    let posting = body.posting_date();
+    let year = calendar.year_of(posting).map_err(|e| {
+        verify_error(format!(
+            "changeset {cs} voucher {id} posting date {posting} has no fiscal year: {e}"
+        ))
+    })?;
+    for (sealed_year, state) in year_states {
+        if *sealed_year >= year.year() && state == "Sealed" {
+            return Err(verify_error(format!(
+                "changeset {cs} voucher {id} is dated in fiscal year {} at or before sealed \
+                 year {sealed_year}",
+                year.year()
+            )));
+        }
+    }
+    for period in [
+        PeriodId::month_containing(posting),
+        PeriodId::containing(posting),
+    ] {
+        if let Some((state, _)) = period_states.get(&period.to_string()) {
+            if state == "Closing" || state == "Sealed" {
+                return Err(verify_error(format!(
+                    "changeset {cs} voucher {id} posts into {state} period {period}"
+                )));
+            }
+        }
+    }
+    if let Some(corrected) = body.corrects_vat_period() {
+        let (state, filed) = period_states
+            .get(&corrected.to_string())
+            .cloned()
+            .unwrap_or_else(|| ("Open".into(), false));
+        if state != "Sealed" || !filed {
+            return Err(verify_error(format!(
+                "changeset {cs} voucher {id} corrects VAT period {corrected}, which is \
+                 {state} with vat_filed={filed}"
+            )));
+        }
+    }
+    Ok(())
+}
+
 type ReplayedState = (
     BTreeMap<String, Registry>,
     BTreeMap<String, (String, String)>,
@@ -901,6 +1027,7 @@ fn replay_all(
     changesets: &[Changeset],
     contents: &BTreeMap<u64, Content>,
     rejections: &[Rejection],
+    history: &GateHistory,
 ) -> Result<ReplayedState, LedgerError> {
     let mut replay = Replay {
         registry: BTreeMap::new(),
@@ -918,6 +1045,10 @@ fn replay_all(
     let mut next_content_seq = 1u64;
     let mut content_head = Hash::zero();
     let mut expected_cs_prev = Hash::zero();
+    let mut period_states: BTreeMap<String, (String, bool)> = BTreeMap::new();
+    let mut year_states: BTreeMap<i32, String> = BTreeMap::new();
+    let mut period_cursor = 0usize;
+    let mut year_cursor = 0usize;
 
     for (expected_cs_seq, cs) in (1u64..).zip(changesets.iter()) {
         if cs.seq != expected_cs_seq {
@@ -1040,6 +1171,41 @@ fn replay_all(
                 }
                 _ => {}
             }
+        }
+
+        // Advance the historical period and fiscal-year states to the
+        // header-bound verified prefixes before replaying this changeset's ops.
+        let period_prefix_seq = header_value
+            .get("period_head")
+            .and_then(|h| h.get("seq"))
+            .and_then(Value::as_u64)
+            .ok_or_else(|| verify_error("header lacks period_head.seq"))?
+            as i64;
+        while period_cursor < history.period_events.len()
+            && history.period_events[period_cursor].0 <= period_prefix_seq
+        {
+            let (_, period_id, to_state) = &history.period_events[period_cursor];
+            let entry = period_states
+                .entry(period_id.clone())
+                .or_insert_with(|| ("Open".into(), false));
+            if entry.0 == "Sealed" && to_state == "Sealed" {
+                entry.1 = true;
+            }
+            entry.0 = to_state.clone();
+            period_cursor += 1;
+        }
+        let year_prefix_seq = header_value
+            .get("year_head")
+            .and_then(|h| h.get("seq"))
+            .and_then(Value::as_u64)
+            .ok_or_else(|| verify_error("header lacks year_head.seq"))?
+            as i64;
+        while year_cursor < history.year_events.len()
+            && history.year_events[year_cursor].0 <= year_prefix_seq
+        {
+            let (_, year, to_state) = &history.year_events[year_cursor];
+            year_states.insert(*year, to_state.clone());
+            year_cursor += 1;
         }
 
         // Recompute op digests and changeset hash from the stored ops.
@@ -1192,6 +1358,14 @@ fn replay_all(
                         &content.hash,
                     )?;
                     check_content_fields(content, &payload, cs.seq, &id, &body)?;
+                    check_historical_posting_gate(
+                        &id,
+                        cs.seq,
+                        &body,
+                        &period_states,
+                        &year_states,
+                        &history.calendar,
+                    )?;
                     let before = payload.get("before").cloned().unwrap_or(Value::Null);
                     if !before.is_null() {
                         return Err(verify_error(format!(
@@ -1318,7 +1492,49 @@ fn replay_all(
                         &content.prev_hash,
                         &content.hash,
                     )?;
+                    if body.corrects_vat_period().is_some() {
+                        return Err(verify_error(format!(
+                            "changeset {} revises {id} as a VAT correction; the creation-only \
+                             correction exception forbids mutation",
+                            cs.seq
+                        )));
+                    }
+                    let old_content = contents.get(&current.content_seq).ok_or_else(|| {
+                        verify_error(format!(
+                            "revise {id} has missing previous content {}",
+                            current.content_seq
+                        ))
+                    })?;
+                    let old_body = aggountant_wire::verify_voucher_body_v2(
+                        &old_content.canonical,
+                        &VoucherId::parse(&old_content.id)?,
+                        &old_content.prev_hash,
+                        &old_content.hash,
+                    )?;
+                    if old_body.corrects_vat_period().is_some() {
+                        return Err(verify_error(format!(
+                            "changeset {} revises VAT correction {id}; the creation-only \
+                             correction exception forbids mutation",
+                            cs.seq
+                        )));
+                    }
                     check_content_fields(content, &payload, cs.seq, &id, &body)?;
+                    check_historical_posting_gate(
+                        &id,
+                        cs.seq,
+                        &old_body,
+                        &period_states,
+                        &year_states,
+                        &history.calendar,
+                    )?;
+                    check_historical_posting_gate(
+                        &id,
+                        cs.seq,
+                        &body,
+                        &period_states,
+                        &year_states,
+                        &history.calendar,
+                    )?;
                     let old_link = replay.links.get(&id).cloned();
                     let logged_before_link =
                         parse_link_value(payload.get("link_before").unwrap_or(&Value::Null))?;
@@ -1400,6 +1616,33 @@ fn replay_all(
                         payload.get("before").unwrap_or(&Value::Null),
                         &current.to_value(),
                         &format!("void {id} before state"),
+                    )?;
+                    let content = contents.get(&current.content_seq).ok_or_else(|| {
+                        verify_error(format!(
+                            "void {id} names missing content {}",
+                            current.content_seq
+                        ))
+                    })?;
+                    let void_body = aggountant_wire::verify_voucher_body_v2(
+                        &content.canonical,
+                        &VoucherId::parse(&content.id)?,
+                        &content.prev_hash,
+                        &content.hash,
+                    )?;
+                    if void_body.corrects_vat_period().is_some() {
+                        return Err(verify_error(format!(
+                            "changeset {} voids VAT correction {id}; the creation-only \
+                             correction exception forbids mutation",
+                            cs.seq
+                        )));
+                    }
+                    check_historical_posting_gate(
+                        &id,
+                        cs.seq,
+                        &void_body,
+                        &period_states,
+                        &year_states,
+                        &history.calendar,
                     )?;
                     let old_link = replay.links.get(&id).cloned();
                     if old_link
@@ -1493,6 +1736,21 @@ fn replay_all(
                         &content.prev_hash,
                         &content.hash,
                     )?;
+                    if body.corrects_vat_period().is_some() {
+                        return Err(verify_error(format!(
+                            "changeset {} restores VAT correction {id}; the creation-only \
+                             correction exception forbids mutation",
+                            cs.seq
+                        )));
+                    }
+                    check_historical_posting_gate(
+                        &id,
+                        cs.seq,
+                        &body,
+                        &period_states,
+                        &year_states,
+                        &history.calendar,
+                    )?;
                     let old_link = replay.links.get(&id).cloned();
                     if old_link
                         != parse_link_value(payload.get("link_before").unwrap_or(&Value::Null))?
@@ -1561,6 +1819,471 @@ fn replay_all(
         replay.idempotency,
         replay.links,
     ))
+}
+
+fn is_legal_period_edge(from: &str, to: &str) -> bool {
+    matches!(
+        (from, to),
+        ("Open", "Closing")
+            | ("Closing", "Sealed")
+            | ("Closing", "Open")
+            | ("Sealed", "Open")
+            | ("Sealed", "Closing")
+            | ("Sealed", "Sealed")
+    )
+}
+
+fn verify_period_chains(conn: &Connection) -> Result<u64, LedgerError> {
+    #[derive(Clone)]
+    struct Pt {
+        period_id: String,
+        period_seq: u64,
+        prev_hash: Hash,
+        from_state: String,
+        to_state: String,
+        owning_run_id: Option<String>,
+        sent_hash: Option<String>,
+        receipt_unique_identifier: Option<String>,
+        receipt_accepted_timestamp: Option<String>,
+        manual_channel: Option<String>,
+        manual_evidence_ref: Option<String>,
+        remote_status_evidence_ref: Option<String>,
+        actor: String,
+        ts: String,
+        hash: Hash,
+    }
+    let mut stmt = conn.prepare(
+        "SELECT period_id, period_seq, prev_hash, from_state, to_state, owning_run_id,
+                sent_hash, receipt_unique_identifier, receipt_accepted_timestamp,
+                manual_channel, manual_evidence_ref, remote_status_evidence_ref, actor,
+                ts, hash
+         FROM period_transition ORDER BY seq ASC",
+    )?;
+    let rows = stmt
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, i64>(1)? as u64,
+                r.get::<_, Vec<u8>>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, String>(4)?,
+                r.get::<_, Option<String>>(5)?,
+                r.get::<_, Option<String>>(6)?,
+                r.get::<_, Option<String>>(7)?,
+                r.get::<_, Option<String>>(8)?,
+                r.get::<_, Option<String>>(9)?,
+                r.get::<_, Option<String>>(10)?,
+                r.get::<_, Option<String>>(11)?,
+                r.get::<_, String>(12)?,
+                r.get::<_, String>(13)?,
+                r.get::<_, Vec<u8>>(14)?,
+            ))
+        })?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| verify_error(e.to_string()))?;
+    let mut by_period: BTreeMap<String, Vec<Pt>> = BTreeMap::new();
+    for row in rows {
+        let (
+            period_id,
+            period_seq,
+            prev,
+            from_state,
+            to_state,
+            owning_run_id,
+            sent_hash,
+            receipt_unique_identifier,
+            receipt_accepted_timestamp,
+            manual_channel,
+            manual_evidence_ref,
+            remote_status_evidence_ref,
+            actor,
+            ts,
+            hash,
+        ) = row;
+        by_period.entry(period_id.clone()).or_default().push(Pt {
+            period_id,
+            period_seq,
+            prev_hash: blob_hash(&prev, "period transition prev_hash")?,
+            from_state,
+            to_state,
+            owning_run_id,
+            sent_hash,
+            receipt_unique_identifier,
+            receipt_accepted_timestamp,
+            manual_channel,
+            manual_evidence_ref,
+            remote_status_evidence_ref,
+            actor,
+            ts,
+            hash: blob_hash(&hash, "period transition hash")?,
+        });
+    }
+    let mut period_rows: BTreeMap<String, (String, Option<String>, bool, u64, Hash)> =
+        BTreeMap::new();
+    {
+        let mut stmt = conn.prepare(
+            "SELECT period_id, state, owning_run_id, vat_filed, head_seq, head_hash
+             FROM period ORDER BY period_id",
+        )?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, Option<String>>(2)?,
+                    r.get::<_, i64>(3)? != 0,
+                    r.get::<_, i64>(4)? as u64,
+                    r.get::<_, Vec<u8>>(5)?,
+                ))
+            })?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| verify_error(e.to_string()))?;
+        for (period_id, state, owner, filed, seq, hash) in rows {
+            period_rows.insert(
+                period_id,
+                (
+                    state,
+                    owner,
+                    filed,
+                    seq,
+                    blob_hash(&hash, "period head_hash")?,
+                ),
+            );
+        }
+    }
+    for (pid, transitions) in &by_period {
+        let mut prev = Hash::zero();
+        let mut last_to = "Open";
+        let mut folded_filed = false;
+        for (i, t) in transitions.iter().enumerate() {
+            let expected_seq = (i as u64) + 1;
+            if t.period_id != *pid {
+                return Err(verify_error(format!(
+                    "period transition period_id mismatch for {pid}"
+                )));
+            }
+            if t.period_seq != expected_seq {
+                return Err(verify_error(format!(
+                    "period {pid} transition seq gap: expected {expected_seq}, got {}",
+                    t.period_seq
+                )));
+            }
+            if t.from_state != last_to {
+                return Err(verify_error(format!(
+                    "period {pid} transition {} from_state {:?} does not follow {:?}",
+                    t.period_seq, t.from_state, last_to
+                )));
+            }
+            if !is_legal_period_edge(&t.from_state, &t.to_state) {
+                return Err(verify_error(format!(
+                    "period {pid} transition {} is an illegal edge {}→{}",
+                    t.period_seq, t.from_state, t.to_state
+                )));
+            }
+            if folded_filed && !(t.from_state == "Sealed" && t.to_state == "Sealed") {
+                return Err(verify_error(format!(
+                    "period {pid} transition {} follows an irreversible VAT filing",
+                    t.period_seq
+                )));
+            }
+            if t.prev_hash != prev {
+                return Err(verify_error(format!(
+                    "period {pid} transition {} prev_hash does not chain",
+                    t.period_seq
+                )));
+            }
+            let recomputed = period_transition_hash(
+                &prev,
+                &t.period_id,
+                t.period_seq,
+                &t.from_state,
+                &t.to_state,
+                t.owning_run_id.as_deref(),
+                t.sent_hash.as_deref(),
+                t.receipt_unique_identifier.as_deref(),
+                t.receipt_accepted_timestamp.as_deref(),
+                t.manual_channel.as_deref(),
+                t.manual_evidence_ref.as_deref(),
+                t.remote_status_evidence_ref.as_deref(),
+                &t.actor,
+                &t.ts,
+            );
+            if recomputed != t.hash {
+                return Err(verify_error(format!(
+                    "period {pid} transition {} hash mismatch (log tampered)",
+                    t.period_seq
+                )));
+            }
+            if t.from_state == "Sealed" && t.to_state == "Sealed" {
+                folded_filed = true;
+            }
+            prev = t.hash;
+            last_to = &t.to_state;
+        }
+        let Some((state, owner, filed, seq, hash)) = period_rows.get(pid) else {
+            return Err(verify_error(format!(
+                "period {pid} has a transition log but no materialized state row"
+            )));
+        };
+        let folded_owner = transitions.last().and_then(|t| t.owning_run_id.clone());
+        if state != last_to
+            || *seq != transitions.len() as u64
+            || *hash != prev
+            || *owner != folded_owner
+            || *filed != folded_filed
+        {
+            return Err(verify_error(format!(
+                "period {pid} materialized row disagrees with fold(period_transition)"
+            )));
+        }
+    }
+    for pid in period_rows.keys() {
+        if !by_period.contains_key(pid) {
+            return Err(verify_error(format!(
+                "period {pid} has a materialized state row but no transition log"
+            )));
+        }
+    }
+    Ok(period_rows.len() as u64)
+}
+
+fn verify_fiscal_year_chains(conn: &Connection) -> Result<u64, LedgerError> {
+    #[derive(Clone)]
+    struct Yt {
+        year: i32,
+        year_seq: u64,
+        prev_hash: Hash,
+        from_state: String,
+        to_state: String,
+        statements_hash: Option<String>,
+        owning_run_id: Option<String>,
+        actor: String,
+        ts: String,
+        hash: Hash,
+    }
+    let mut stmt = conn.prepare(
+        "SELECT year, year_seq, prev_hash, from_state, to_state, statements_hash,
+                owning_run_id, actor, ts, hash
+         FROM fiscal_year_transition ORDER BY seq ASC",
+    )?;
+    let rows = stmt
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, i32>(0)?,
+                r.get::<_, i64>(1)? as u64,
+                r.get::<_, Vec<u8>>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, String>(4)?,
+                r.get::<_, Option<String>>(5)?,
+                r.get::<_, Option<String>>(6)?,
+                r.get::<_, String>(7)?,
+                r.get::<_, String>(8)?,
+                r.get::<_, Vec<u8>>(9)?,
+            ))
+        })?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| verify_error(e.to_string()))?;
+    let mut by_year: BTreeMap<i32, Vec<Yt>> = BTreeMap::new();
+    for row in rows {
+        let (year, year_seq, prev, from_state, to_state, sh, owner, actor, ts, hash) = row;
+        by_year.entry(year).or_default().push(Yt {
+            year,
+            year_seq,
+            prev_hash: blob_hash(&prev, "fiscal-year transition prev_hash")?,
+            from_state,
+            to_state,
+            statements_hash: sh,
+            owning_run_id: owner,
+            actor,
+            ts,
+            hash: blob_hash(&hash, "fiscal-year transition hash")?,
+        });
+    }
+    struct YearRow {
+        state: String,
+        statements_hash: Option<String>,
+        owning_run_id: Option<String>,
+        head_seq: u64,
+        head_hash: Hash,
+    }
+    let mut year_rows: BTreeMap<i32, YearRow> = BTreeMap::new();
+    {
+        let mut stmt = conn.prepare(
+            "SELECT year, state, statements_hash, owning_run_id, head_seq, head_hash
+             FROM fiscal_year ORDER BY year",
+        )?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, i32>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, Option<String>>(2)?,
+                    r.get::<_, Option<String>>(3)?,
+                    r.get::<_, i64>(4)? as u64,
+                    r.get::<_, Vec<u8>>(5)?,
+                ))
+            })?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| verify_error(e.to_string()))?;
+        for (year, state, sh, owner, seq, hash) in rows {
+            year_rows.insert(
+                year,
+                YearRow {
+                    state,
+                    statements_hash: sh,
+                    owning_run_id: owner,
+                    head_seq: seq,
+                    head_hash: blob_hash(&hash, "fiscal year head_hash")?,
+                },
+            );
+        }
+    }
+    for (year, transitions) in &by_year {
+        let mut prev = Hash::zero();
+        let mut last_to = "Open";
+        let mut folded_sh: Option<String> = None;
+        let mut folded_owner: Option<String> = None;
+        for (i, t) in transitions.iter().enumerate() {
+            let expected_seq = (i as u64) + 1;
+            if t.year != *year {
+                return Err(verify_error(format!(
+                    "fiscal-year transition year mismatch for {year}"
+                )));
+            }
+            if t.year_seq != expected_seq {
+                return Err(verify_error(format!(
+                    "fiscal year {year} transition seq gap: expected {expected_seq}, got {}",
+                    t.year_seq
+                )));
+            }
+            if t.from_state != last_to {
+                return Err(verify_error(format!(
+                    "fiscal year {year} transition {} from_state {:?} does not follow {:?}",
+                    t.year_seq, t.from_state, last_to
+                )));
+            }
+            if !matches!(
+                (t.from_state.as_str(), t.to_state.as_str()),
+                ("Open", "Sealed")
+            ) {
+                return Err(verify_error(format!(
+                    "fiscal year {year} transition {} is an illegal edge {}→{}",
+                    t.year_seq, t.from_state, t.to_state
+                )));
+            }
+            if t.prev_hash != prev {
+                return Err(verify_error(format!(
+                    "fiscal year {year} transition {} prev_hash does not chain",
+                    t.year_seq
+                )));
+            }
+            let recomputed = fiscal_year_transition_hash(
+                &prev,
+                t.year,
+                t.year_seq,
+                &t.from_state,
+                &t.to_state,
+                t.statements_hash.as_deref(),
+                t.owning_run_id.as_deref(),
+                &t.actor,
+                &t.ts,
+            );
+            if recomputed != t.hash {
+                return Err(verify_error(format!(
+                    "fiscal year {year} transition {} hash mismatch (log tampered)",
+                    t.year_seq
+                )));
+            }
+            folded_sh = t.statements_hash.clone();
+            folded_owner = t.owning_run_id.clone();
+            prev = t.hash;
+            last_to = &t.to_state;
+        }
+        let Some(row) = year_rows.get(year) else {
+            return Err(verify_error(format!(
+                "fiscal year {year} has a transition log but no materialized state row"
+            )));
+        };
+        if row.state != last_to
+            || row.head_seq != transitions.len() as u64
+            || row.head_hash != prev
+            || row.statements_hash != folded_sh
+            || row.owning_run_id != folded_owner
+        {
+            return Err(verify_error(format!(
+                "fiscal year {year} materialized row disagrees with fold(fiscal_year_transition)"
+            )));
+        }
+    }
+    for year in year_rows.keys() {
+        if !by_year.contains_key(year) {
+            return Err(verify_error(format!(
+                "fiscal year {year} has a materialized state row but no transition log"
+            )));
+        }
+    }
+    Ok(year_rows.len() as u64)
+}
+
+fn verify_attribution_chains(conn: &Connection) -> Result<u64, LedgerError> {
+    let mut stmt = conn.prepare(
+        "SELECT seq, voucher_number, effective_year, prev_hash, owning_run_id, actor, ts, hash
+         FROM adjustment_attribution ORDER BY seq ASC",
+    )?;
+    let rows = stmt
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, i64>(0)? as u64,
+                r.get::<_, i64>(1)? as u64,
+                r.get::<_, i32>(2)?,
+                r.get::<_, Vec<u8>>(3)?,
+                r.get::<_, String>(4)?,
+                r.get::<_, String>(5)?,
+                r.get::<_, String>(6)?,
+                r.get::<_, Vec<u8>>(7)?,
+            ))
+        })?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| verify_error(e.to_string()))?;
+    let mut prev = Hash::zero();
+    let mut seen = BTreeSet::new();
+    for (i, row) in rows.iter().enumerate() {
+        let (seq, voucher_number, effective_year, prev_blob, run_id, actor, ts, hash) = row.clone();
+        let expected_seq = (i as u64) + 1;
+        if seq != expected_seq {
+            return Err(verify_error(format!(
+                "attribution seq gap: expected {expected_seq}, got {seq}"
+            )));
+        }
+        let prev_hash = blob_hash(&prev_blob, "attribution prev_hash")?;
+        if prev_hash != prev {
+            return Err(verify_error(format!(
+                "attribution seq {seq} prev_hash does not chain"
+            )));
+        }
+        if !seen.insert(voucher_number) {
+            return Err(verify_error(format!(
+                "attribution seq {seq} re-attributes voucher {voucher_number}"
+            )));
+        }
+        let recomputed = attribution_hash(
+            &prev,
+            seq,
+            voucher_number,
+            effective_year,
+            &run_id,
+            &actor,
+            &ts,
+        );
+        let hash = blob_hash(&hash, "attribution hash")?;
+        if recomputed != hash {
+            return Err(verify_error(format!(
+                "attribution seq {seq} hash mismatch (log tampered)"
+            )));
+        }
+        prev = hash;
+    }
+    Ok(rows.len() as u64)
 }
 
 /// Verify a journal store independently. `store_path` is the fiscal SQLite path
@@ -1673,8 +2396,9 @@ pub(crate) fn verify_journal(
 
     // --- changeset chain and replay ---
     let changesets = read_changesets(conn)?;
+    let history = load_gate_history(conn)?;
     let (expected_registry, expected_idempotency, expected_links) =
-        replay_all(conn, &changesets, &content_by_seq, &rejections)?;
+        replay_all(conn, &changesets, &content_by_seq, &rejections, &history)?;
 
     // Every content row must be claimed by an operation (no orphan content row).
     if replay_all_claimed_count(&changesets, &content_by_seq)? != content_by_seq.len() {
@@ -1753,6 +2477,11 @@ pub(crate) fn verify_journal(
         ));
     }
 
+    // --- existing period, fiscal-year and attribution chains still hold ---
+    let period_count = verify_period_chains(conn)?;
+    let fiscal_year_count = verify_fiscal_year_chains(conn)?;
+    let attribution_count = verify_attribution_chains(conn)?;
+
     // --- checkpoint against heads ---
     let cs_head = match changesets.last() {
         Some(cs) => (cs.seq, cs.hash.to_hex()),
@@ -1789,6 +2518,9 @@ pub(crate) fn verify_journal(
         rejection_count: rejections.len() as u64,
         rejection_head: rej_head.1,
         rejection_seq: rej_head.0,
+        period_count,
+        fiscal_year_count,
+        attribution_count,
         checkpoint_verified: store_path.is_some(),
     })
 }

@@ -2830,9 +2830,9 @@ impl Ledger {
                 head_number: report.changeset_seq,
                 head_hash: report.changeset_head,
                 software_version_spans: Vec::new(),
-                period_count: 0,
-                fiscal_year_count: 0,
-                attribution_count: 0,
+                period_count: report.period_count,
+                fiscal_year_count: report.fiscal_year_count,
+                attribution_count: report.attribution_count,
             });
         }
         let snapshot = self.fiscal.verification_snapshot()?;

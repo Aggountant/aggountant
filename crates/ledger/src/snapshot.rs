@@ -219,6 +219,21 @@ impl BookSnapshot {
         Ok(Self::view(entry))
     }
 
+    /// The stable journal voucher ID when this snapshot was loaded from the
+    /// gated journal store (R2 report bridge). Legacy snapshots return `None`.
+    pub fn journal_voucher_id(&self, number: u64) -> Option<String> {
+        let index = *self.by_number.get(&number)?;
+        let entry = &self.vouchers[index];
+        let value: serde_json::Value = serde_json::from_slice(&entry.stored.canonical).ok()?;
+        if value.get("record_type").and_then(|v| v.as_str())
+            == Some(aggountant_model::RECORD_TYPE_VOUCHER_V2)
+        {
+            value.get("id").and_then(|v| v.as_str()).map(str::to_owned)
+        } else {
+            None
+        }
+    }
+
     /// The decoded body of one voucher in this snapshot.
     pub fn voucher_body(&self, number: u64) -> Option<&VoucherBody> {
         self.by_number

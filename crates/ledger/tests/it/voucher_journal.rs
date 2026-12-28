@@ -882,3 +882,85 @@ fn measure_posting_cost_on_1000_and_4000_vouchers() {
         );
     }
 }
+
+#[test]
+fn export_and_report_use_stable_journal_ids_not_shifted_ordinals() {
+    use aggountant_ledger::{JournalFormat, JournalRange};
+    let home = tempfile::tempdir().unwrap();
+    let ledger = init_journal(home.path());
+    let a = create(&ledger, "req-a", "synthetic:a", "100.00");
+    let b = create(&ledger, "req-b", "synthetic:b", "200.00");
+    let before = ledger
+        .export_journal(&JournalRange::FiscalYear(2026))
+        .unwrap();
+    assert_eq!(before.transactions.len(), 2);
+    assert!(before
+        .transactions
+        .iter()
+        .all(|t| t.voucher_number == 0 && t.voucher_id.is_some()));
+    let before_text = JournalFormat::Hledger.render(&before);
+    assert!(before_text.contains(&format!("({})", a.as_str())));
+    assert!(before_text.contains(&format!("({})", b.as_str())));
+    assert!(!before_text.contains("voucher:0"));
+    let period = PeriodId::parse("2026-01").unwrap();
+    let before_report = ledger
+        .monthly_statements_report(&period, "Esimerkki Oy", MonthlyReportOptions::default())
+        .unwrap();
+    let before_html = aggountant_ledger::render_monthly_report_html(&before_report);
+    assert!(before_html.contains(a.as_str()));
+    assert!(before_html.contains(b.as_str()));
+    assert!(!before_html.contains("Tosite #"));
+
+    ledger
+        .void_voucher(&VoidVoucherRequest {
+            change: meta("req-void-a", "void a"),
+            id: a.clone(),
+            base_version: 1,
+        })
+        .unwrap();
+    let after = ledger
+        .export_journal(&JournalRange::FiscalYear(2026))
+        .unwrap();
+    assert_eq!(after.transactions.len(), 1);
+    assert_eq!(
+        after.transactions[0].voucher_id.as_deref(),
+        Some(b.as_str())
+    );
+    assert_eq!(after.transactions[0].voucher_number, 0);
+    let after_text = JournalFormat::Hledger.render(&after);
+    assert!(after_text.contains(&format!("({})", b.as_str())));
+    assert!(!after_text.contains("voucher:1"));
+    let after_report = ledger
+        .monthly_statements_report(&period, "Esimerkki Oy", MonthlyReportOptions::default())
+        .unwrap();
+    let after_html = aggountant_ledger::render_monthly_report_html(&after_report);
+    assert!(after_html.contains(b.as_str()));
+    assert!(!after_html.contains("Tosite #"));
+    assert!(!after_html.contains(a.as_str()));
+}
+
+#[test]
+fn unmigrated_legacy_mutations_refuse_on_a_journal_home_without_poisoning_it() {
+    let home = tempfile::tempdir().unwrap();
+    let ledger = init_journal(home.path());
+    create(&ledger, "req-1", "synthetic:1", "100.00");
+    let period = PeriodId::parse("2026-01").unwrap();
+    let err = ledger
+        .begin_close(&period, "close-run", "test")
+        .unwrap_err();
+    assert_eq!(err.error_code(), "JOURNAL_NOT_ENABLED");
+    assert!(ledger.verify_journal().unwrap().ok);
+    let seal_err = ledger
+        .seal(
+            &draft("Legacy seal on journal", "100.00", "2026-01-15"),
+            &aggountant_ledger::SealRequest {
+                natural_key: "legacy:journal".into(),
+                actor: "test".into(),
+                policy_set: PolicySet::default(),
+            },
+        )
+        .unwrap_err();
+    assert_eq!(seal_err.error_code(), "JOURNAL_NOT_ENABLED");
+    assert_eq!(ledger.rejection_count().unwrap(), 0);
+    assert!(ledger.verify_journal().unwrap().ok);
+}

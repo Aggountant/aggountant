@@ -179,6 +179,7 @@ fn month_ytd_balance_opening_and_future_cutoff_share_one_native_result() {
                 source,
                 aggountant_ledger::ReportSourceRef::SealedVoucher {
                     voucher_number,
+                    voucher_id: None,
                     ..
                 } if *voucher_number == july_sale
             )

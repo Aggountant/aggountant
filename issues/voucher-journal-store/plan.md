@@ -167,9 +167,12 @@ One `BEGIN IMMEDIATE` transaction inside the store mutex:
 6. Before COMMIT write the new checkpoint (`changeset head/seq` and `rejection
    head/seq`) to `<fiscal.sqlite>.journal-checkpoint.pending` atomically
    (temp-file + fsync + rename + directory fsync). If that fails, roll back.
-7. COMMIT. Then atomically rename the pending file over
-   `<fiscal.sqlite>.journal-checkpoint` and fsync the directory. If the rename
-   fails, the pending file stays and recovery publishes it later.
+7. COMMIT. Then atomically write and fsync
+   `<fiscal.sqlite>.journal-checkpoint` from the durable pending file and only
+   afterwards remove the pending file. Directory fsync failures propagate; a
+   failed promotion leaves the pending file recoverable, and every writer
+   recovers any pending publication before opening a new transaction so it can
+   never overwrite an earlier acknowledged write's recovery record.
 
 Domain refusal path: roll back to the savepoint (nothing but the rejection log
 changes), append one hash-chained rejection record with the intent digest, reason
@@ -239,7 +242,11 @@ decode helpers and shares no replay function with it). It proves:
    row and every stored content row is claimed by an operation.
 5. **Rejection chain**: recompute every rejection hash and `prev_reject_hash`,
    check contiguous seq. The checkpoint anchors its head.
-6. **Checkpoint**: resolve pending publication as above, then report truncation
+6. **Existing period/year/attribution chains**: recompute and fold the
+   unchanged v9 period-transition, fiscal-year-transition and attribution logs
+   against their materialized rows, so the journal branch does not lose the
+   legacy `verify` checks; header-bound log heads must name verified rows.
+7. **Checkpoint**: resolve pending publication as above, then report truncation
    whenever the DB is behind or diverges from the trusted checkpoint.
 
 The verifier returns a `JournalVerifyReport` (counts and heads). `Ledger::verify`
@@ -279,7 +286,10 @@ verifier keep it).
 1. **Gate is a library opening parameter** (`EditableVouchersGate`), not an
    environment variable or Cargo feature: tests share a process, existing CLI
    paths stay gate-off without edits, and a gate-on home is explicitly a new
-   synthetic v10 store.
+   synthetic v10 store. The intent digest covers caller-supplied intent, actor,
+   reason, bases and ids, not the chart version resolved from current
+   masterdata, so an unchanged retry still replays after chart activation; the
+   accepted content still binds the chart version it was written under.
 2. **Schema v10 is a fresh-store format, not a v9 migration** in R2. R8 owns the
    explicit cutover from v9 to v10; gate-on open refuses v9 rather than converting.
 3. **Correction links are a derived `voucher_link` table** in R2; the epic names
@@ -288,9 +298,13 @@ verifier keep it).
    bank facts, process references, period/year transition changeset boundaries
    and consumer changes remain for their slices; the schema keeps `final_no` and
    the period/year/attribution tables ready for them.
-5. **Legacy report bridge uses a live ordinal** solely to keep existing report
-   code usable under the gate until R6 changes consumers. It is never stored or
-   surfaced as a voucher number by the journal API.
+5. **Gated report/export bridge carries the stable ID, not an ordinal.** Existing
+   report and export structs keep their legacy numeric field for gate-off homes,
+   but on a gate-on home the bridge sets `voucher_id` to the stable journal ID,
+   sets the numeric field to 0, and renders/prints the ID instead of a `#n`
+   number or hledger `voucher:n` code. This keeps existing figures readable
+   until R6 versions the consumer formats without exposing a changing ordinal as
+   a voucher number.
 6. **Refused requests are not changesets**; only accepted writes form the
    changeset chain. A refused request ID can be retried if state changes, while
    an accepted request ID replay always returns the recorded result.

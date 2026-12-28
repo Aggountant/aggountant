@@ -550,14 +550,22 @@ fn write_checkpoint_atomic(path: &Path, cp: &Checkpoint) -> Result<(), LedgerErr
         let _ = fs::remove_file(&tmp);
         LedgerError::Store(format!("cannot publish checkpoint: {error}"))
     })?;
-    sync_dir(parent);
-    Ok(())
+    sync_dir(parent)
 }
 
-fn sync_dir(dir: &Path) {
-    if let Ok(file) = File::open(dir) {
-        let _ = file.sync_all();
-    }
+fn sync_dir(dir: &Path) -> Result<(), LedgerError> {
+    let file = File::open(dir).map_err(|error| {
+        LedgerError::Store(format!(
+            "cannot open checkpoint directory {} for fsync: {error}",
+            dir.display()
+        ))
+    })?;
+    file.sync_all().map_err(|error| {
+        LedgerError::Store(format!(
+            "cannot fsync checkpoint directory {}: {error}",
+            dir.display()
+        ))
+    })
 }
 
 fn db_heads(conn: &Connection) -> Result<Checkpoint, LedgerError> {
@@ -670,13 +678,12 @@ fn publish_checkpoint(
 fn promote_checkpoint(store_path: &Path) -> Result<(), LedgerError> {
     let cp_path = checkpoint_path(store_path);
     let p = pending_path(store_path);
-    if read_secret_checkpoint(&p)?.is_some() {
-        // The pending file was already written and fsynced before the commit;
-        // renaming it over the trusted checkpoint publishes it atomically.
-        fs::rename(&p, &cp_path).map_err(|error| {
-            LedgerError::Store(format!("cannot promote journal checkpoint: {error}"))
-        })?;
-        sync_dir(cp_path.parent().unwrap_or_else(|| Path::new(".")));
+    if let Some(cp) = read_secret_checkpoint(&p)? {
+        // Keep the pending file until the new trusted checkpoint has been
+        // atomically written and its directory fsynced, so a crash or fsync
+        // failure leaves the durable pending publication recoverable.
+        write_checkpoint_atomic(&cp_path, &cp)?;
+        let _ = fs::remove_file(&p);
     }
     Ok(())
 }
@@ -812,7 +819,6 @@ impl JournalInternalChange<'_> {
                 producer,
                 policy_set,
                 source_fingerprint,
-                chart_version,
                 ..
             } => {
                 let mut value = base("voucher.create");
@@ -821,7 +827,6 @@ impl JournalInternalChange<'_> {
                 obj.insert("producer".into(), json!(producer));
                 obj.insert("policy_set".into(), json!(policy_set.id));
                 obj.insert("source_fingerprint".into(), json!(source_fingerprint));
-                obj.insert("chart_version".into(), json!(chart_version));
                 obj.insert(
                     "draft".into(),
                     serde_json::to_value(draft)
@@ -834,7 +839,6 @@ impl JournalInternalChange<'_> {
                 base_version,
                 draft,
                 policy_set,
-                chart_version,
                 ..
             } => {
                 let mut value = base("voucher.revise");
@@ -842,7 +846,6 @@ impl JournalInternalChange<'_> {
                 obj.insert("id".into(), json!(id.as_str()));
                 obj.insert("base_version".into(), json!(base_version));
                 obj.insert("policy_set".into(), json!(policy_set.id));
-                obj.insert("chart_version".into(), json!(chart_version));
                 obj.insert(
                     "draft".into(),
                     serde_json::to_value(draft)
@@ -879,11 +882,6 @@ fn validate_meta(change: &VoucherChangeMeta) -> Result<(), LedgerError> {
     if change.actor.kind.trim().is_empty() || change.actor.id.trim().is_empty() {
         return Err(LedgerError::InvalidChangeRequest(
             "actor kind and id must be non-blank".into(),
-        ));
-    }
-    if change.principal.trim().is_empty() {
-        return Err(LedgerError::InvalidChangeRequest(
-            "principal must be non-blank".into(),
         ));
     }
     if change.reason.trim().is_empty() {
@@ -1532,8 +1530,6 @@ pub(crate) fn apply_change(
     let meta = change.change();
     validate_meta(meta)?;
     let intent_digest = change.intent_digest()?;
-    let mut guard = store.conn.lock().unwrap();
-    let mut tx = guard.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let cp_path = store.checkpoint_path.as_ref().ok_or_else(|| {
         LedgerError::JournalNotEnabled("journal store has no checkpoint path".into())
     })?;
@@ -1542,6 +1538,13 @@ pub(crate) fn apply_change(
         PathBuf::from(cp_text.strip_suffix(".journal-checkpoint").ok_or_else(|| {
             LedgerError::JournalNotEnabled("invalid journal checkpoint path".into())
         })?);
+    let mut guard = store.conn.lock().unwrap();
+    // Never overwrite an unpublished checkpoint from an earlier acknowledged
+    // write: recover or reject it before this transaction can create a new
+    // pending file. If recovery fails, this write fails closed and changes
+    // nothing.
+    recover_checkpoint(&guard, &store_path)?;
+    let mut tx = guard.transaction_with_behavior(TransactionBehavior::Immediate)?;
 
     // Exact request-ID retry / reuse check.
     if let Some(existing) = read_changeset_by_request_id(&tx, &meta.request_id)? {
@@ -1566,7 +1569,7 @@ pub(crate) fn apply_change(
         crash_at(12)?;
         tx.commit()?;
         crash_at(13)?;
-        let _ = promote_checkpoint(&store_path);
+        promote_checkpoint(&store_path)?;
         crash_at(14)?;
         return Err(rejection.error);
     }
@@ -1746,7 +1749,7 @@ pub(crate) fn apply_change(
     crash_at(2)?;
     tx.commit()?;
     crash_at(3)?;
-    let _ = promote_checkpoint(&store_path);
+    promote_checkpoint(&store_path)?;
     crash_at(4)?;
 
     let view_id = payload_value
@@ -1778,7 +1781,7 @@ fn refuse_with_rejection(
     crash_at(12)?;
     tx.commit()?;
     crash_at(13)?;
-    let _ = promote_checkpoint(store_path);
+    promote_checkpoint(store_path)?;
     crash_at(14)?;
     Err(rejection.error)
 }
@@ -2145,6 +2148,30 @@ fn build_and_apply_op(
                     true,
                 )
             })?;
+            if let Some(period) = old_body.corrects_vat_period() {
+                return Err((
+                    Reject {
+                        error: LedgerError::VoucherStateConflict(format!(
+                            "voucher {id} is a VAT correction to filed period {period}; the \
+                             creation-only correction exception does not permit revising it"
+                        )),
+                        target: format!("fiscal:voucher:{id}"),
+                    },
+                    false,
+                ));
+            }
+            if let Some(period) = draft.corrects_vat_period() {
+                return Err((
+                    Reject {
+                        error: LedgerError::VoucherStateConflict(format!(
+                            "corrects_vat_period {period} is allowed only when the voucher is \
+                             created; revising {id} cannot add or change a VAT-period correction"
+                        )),
+                        target: format!("fiscal:voucher:{id}"),
+                    },
+                    false,
+                ));
+            }
             let old_gate = PeriodGate {
                 posting_date: old_body.posting_date(),
                 authority: None,
@@ -2483,6 +2510,18 @@ fn build_and_apply_op(
                     true,
                 )
             })?;
+            if let Some(period) = body.corrects_vat_period() {
+                return Err((
+                    Reject {
+                        error: LedgerError::VoucherStateConflict(format!(
+                            "voucher {id} is a VAT correction to filed period {period}; the \
+                             creation-only correction exception does not permit voiding it"
+                        )),
+                        target: format!("fiscal:voucher:{id}"),
+                    },
+                    false,
+                ));
+            }
             let gate = PeriodGate {
                 posting_date: body.posting_date(),
                 authority: None,
@@ -2667,6 +2706,18 @@ fn build_and_apply_op(
                     true,
                 )
             })?;
+            if let Some(period) = body.corrects_vat_period() {
+                return Err((
+                    Reject {
+                        error: LedgerError::VoucherStateConflict(format!(
+                            "voucher {id} is a VAT correction to filed period {period}; the \
+                             creation-only correction exception does not permit restoring it"
+                        )),
+                        target: format!("fiscal:voucher:{id}"),
+                    },
+                    false,
+                ));
+            }
             let gate = PeriodGate {
                 posting_date: body.posting_date(),
                 authority: None,
@@ -3010,6 +3061,24 @@ pub(crate) fn voucher_history(
         });
     }
     Ok(out)
+}
+
+/// Append a rejection through the journal store and keep the checkpoint in
+/// step, so a refusal from a shared Ledger path cannot poison verification.
+pub(crate) fn append_rejection_with_checkpoint(
+    store: &SqliteFiscalStore,
+    rej: &RejectionRecord,
+) -> Result<(), LedgerError> {
+    let store_path = store.require_journal_path()?;
+    let mut guard = store.conn.lock().unwrap();
+    recover_checkpoint(&guard, &store_path)?;
+    let tx = guard.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    insert_rejection(&tx, rej)?;
+    let pending = pending_checkpoint_from_conn(&tx)?;
+    publish_checkpoint(&tx, &store_path, &pending)?;
+    tx.commit()?;
+    promote_checkpoint(&store_path)?;
+    Ok(())
 }
 
 /// Load the live state in the legacy `FiscalSnapshot` shape for existing
@@ -3612,5 +3681,271 @@ mod journal_crash_tests {
         assert!(ledger.list_journal_live().unwrap().is_empty());
         // Avoid unused AccountKind warning if imported
         let _ = AccountKind::Expense;
+    }
+}
+
+#[cfg(test)]
+mod review_fix_tests {
+    use super::*;
+    use crate::store::sqlite_fiscal::period_transition_hash;
+    use crate::{
+        CreateVoucherRequest, EditableVouchersGate, Ledger, ReviseVoucherRequest,
+        VoidVoucherRequest,
+    };
+    use aggountant_domain::PolicySet;
+    use aggountant_model::{AccountId, Currency, Date, Money, PeriodId, Posting, Side};
+
+    fn posting(account: &str, amount: &str, side: Side) -> Posting {
+        Posting {
+            account: AccountId::new(account).unwrap(),
+            amount: Money::parse(amount, Currency::new("EUR").unwrap()).unwrap(),
+            side,
+            vat_code: None,
+        }
+    }
+
+    fn draft(amount: &str) -> VoucherDraft {
+        let date = Date::parse("2026-01-15").unwrap();
+        VoucherDraft::new(
+            date,
+            date,
+            "Synthetic review fix test".into(),
+            vec![
+                posting("7690", amount, Side::Debit),
+                posting("1910", amount, Side::Credit),
+            ],
+            None,
+        )
+        .unwrap()
+    }
+
+    fn meta(id: &str) -> VoucherChangeMeta {
+        VoucherChangeMeta {
+            request_id: id.into(),
+            actor: VoucherChangeActor {
+                kind: "agent".into(),
+                id: "test".into(),
+            },
+            principal: "Esimerkki Oy".into(),
+            reason: "review regression test".into(),
+        }
+    }
+
+    fn create_req(id: &str, key: &str, amount: &str) -> CreateVoucherRequest {
+        CreateVoucherRequest {
+            change: meta(id),
+            draft: draft(amount),
+            natural_keys: vec![key.into()],
+            producer: "voucher".into(),
+            policy_set: PolicySet::default(),
+            source_fingerprint: None,
+        }
+    }
+
+    #[test]
+    fn a_second_write_recovers_a_failed_checkpoint_publication_first() {
+        let home = tempfile::tempdir().unwrap();
+        let ledger = Ledger::init_with_gate(home.path(), EditableVouchersGate::Enabled).unwrap();
+        // First write commits but its promotion does not run (crash after commit).
+        set_crash_point(3);
+        let first = ledger.create_voucher(&create_req("req-1", "synthetic:1", "100.00"));
+        set_crash_point(0);
+        assert!(first.is_err());
+        // A second write on the same handle must recover/promote the first
+        // pending checkpoint before publishing its own, then roll back itself.
+        set_crash_point(2);
+        let second = ledger.create_voucher(&create_req("req-2", "synthetic:2", "200.00"));
+        set_crash_point(0);
+        assert!(second.is_err());
+        drop(ledger);
+        let ledger = Ledger::open_with_gate(home.path(), EditableVouchersGate::Enabled).unwrap();
+        let live = ledger.list_journal_live().unwrap();
+        assert_eq!(live.len(), 1, "the first acknowledged write must survive");
+        assert_eq!(live[0].body.description(), "Synthetic review fix test");
+        assert!(ledger.verify_journal().unwrap().ok);
+        // The first write retries as recorded; the second can now be created.
+        let first_retry = ledger
+            .create_voucher(&create_req("req-1", "synthetic:1", "100.00"))
+            .unwrap();
+        assert!(first_retry.replayed);
+        assert_eq!(ledger.list_journal_live().unwrap().len(), 1);
+        ledger
+            .create_voucher(&create_req("req-2", "synthetic:2", "200.00"))
+            .unwrap();
+        assert_eq!(ledger.list_journal_live().unwrap().len(), 2);
+        assert!(ledger.verify_journal().unwrap().ok);
+    }
+
+    #[test]
+    fn intent_digest_does_not_depend_on_resolved_chart_version() {
+        let draft = draft("100.00");
+        let keys = vec!["synthetic:1".to_string()];
+        let change = meta("req-1");
+        let policy = PolicySet::default();
+        let one = JournalInternalChange::Create {
+            change: &change,
+            draft: &draft,
+            natural_keys: &keys,
+            producer: "voucher",
+            policy_set: &policy,
+            source_fingerprint: None,
+            chart_version: "chart@v1",
+        };
+        let two = JournalInternalChange::Create {
+            change: &change,
+            draft: &draft,
+            natural_keys: &keys,
+            producer: "voucher",
+            policy_set: &policy,
+            source_fingerprint: None,
+            chart_version: "chart@v2",
+        };
+        assert_eq!(one.intent_digest().unwrap(), two.intent_digest().unwrap());
+    }
+
+    fn seed_filed_period(home: &Path) {
+        let conn = Connection::open(home.join("fiscal.sqlite")).unwrap();
+        let mut prev = Hash::zero();
+        let transitions = [
+            ("Open", "Closing", None::<&str>),
+            ("Closing", "Sealed", None),
+            ("Sealed", "Sealed", Some("sent-hash")),
+        ];
+        for (i, (from, to, sent)) in transitions.iter().enumerate() {
+            let seq = i as u64 + 1;
+            let hash = period_transition_hash(
+                &prev,
+                "2026-01",
+                seq,
+                from,
+                to,
+                Some("close-run"),
+                *sent,
+                None,
+                None,
+                None,
+                None,
+                None,
+                "test",
+                "2026-01-31T00:00:00Z",
+            );
+            conn.execute(
+                "INSERT INTO period_transition(period_id, period_seq, prev_hash, from_state,
+                    to_state, owning_run_id, sent_hash, receipt_unique_identifier,
+                    receipt_accepted_timestamp, manual_channel, manual_evidence_ref,
+                    remote_status_evidence_ref, actor, ts, hash)
+                 VALUES('2026-01', ?1, ?2, ?3, ?4, 'close-run', ?5, NULL, NULL, NULL, NULL,
+                    NULL, 'test', '2026-01-31T00:00:00Z', ?6)",
+                params![
+                    seq,
+                    prev.as_bytes().as_slice(),
+                    from,
+                    to,
+                    sent,
+                    hash.as_bytes().as_slice()
+                ],
+            )
+            .unwrap();
+            prev = hash;
+        }
+        conn.execute(
+            "INSERT INTO period(period_id, state, owning_run_id, vat_filed, head_seq, head_hash)
+             VALUES('2026-01', 'Sealed', 'close-run', 1, 3, ?1)",
+            params![prev.as_bytes().as_slice()],
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn vat_corrections_are_creation_only_and_period_state_is_verified() {
+        let home = tempfile::tempdir().unwrap();
+        let ledger = Ledger::init_with_gate(home.path(), EditableVouchersGate::Enabled).unwrap();
+        drop(ledger);
+        seed_filed_period(home.path());
+        let ledger = Ledger::open_with_gate(home.path(), EditableVouchersGate::Enabled).unwrap();
+        assert!(ledger.verify_journal().unwrap().ok);
+
+        let period = PeriodId::parse("2026-01").unwrap();
+        let date = Date::parse("2026-02-15").unwrap();
+        let correction_draft = VoucherDraft::new(
+            date,
+            date,
+            "Synthetic VAT correction".into(),
+            vec![
+                posting("7690", "10.00", Side::Debit),
+                posting("1910", "10.00", Side::Credit),
+            ],
+            None,
+        )
+        .unwrap()
+        .with_corrects_vat_period(period)
+        .unwrap();
+        let correction = ledger
+            .create_voucher(&CreateVoucherRequest {
+                change: meta("req-correction"),
+                draft: correction_draft.clone(),
+                natural_keys: vec!["synthetic:vat-correction".into()],
+                producer: "voucher".into(),
+                policy_set: PolicySet::default(),
+                source_fingerprint: None,
+            })
+            .unwrap();
+        let id = VoucherId::parse(&correction.vouchers[0].id).unwrap();
+
+        let revise = ledger
+            .revise_voucher(&ReviseVoucherRequest {
+                change: meta("req-revise-vat"),
+                id: id.clone(),
+                base_version: 1,
+                draft: draft("20.00"),
+                policy_set: PolicySet::default(),
+            })
+            .unwrap_err();
+        assert_eq!(revise.error_code(), "VOUCHER_STATE_CONFLICT");
+        let void = ledger
+            .void_voucher(&VoidVoucherRequest {
+                change: meta("req-void-vat"),
+                id: id.clone(),
+                base_version: 1,
+            })
+            .unwrap_err();
+        assert_eq!(void.error_code(), "VOUCHER_STATE_CONFLICT");
+        let ordinary_date = Date::parse("2026-03-15").unwrap();
+        let ordinary_draft = VoucherDraft::new(
+            ordinary_date,
+            ordinary_date,
+            "Synthetic ordinary voucher".into(),
+            vec![
+                posting("7690", "50.00", Side::Debit),
+                posting("1910", "50.00", Side::Credit),
+            ],
+            None,
+        )
+        .unwrap();
+        ledger
+            .create_voucher(&CreateVoucherRequest {
+                change: meta("req-ordinary"),
+                draft: ordinary_draft,
+                natural_keys: vec!["synthetic:ordinary".into()],
+                producer: "voucher".into(),
+                policy_set: PolicySet::default(),
+                source_fingerprint: None,
+            })
+            .unwrap();
+        assert!(ledger.verify_journal().unwrap().ok);
+
+        // Tampering a materialized period row without its transition log must
+        // fail journal verification, not pass as a valid open period.
+        drop(ledger);
+        let conn = Connection::open(home.path().join("fiscal.sqlite")).unwrap();
+        conn.execute(
+            "UPDATE period SET state = 'Open' WHERE period_id = '2026-01'",
+            [],
+        )
+        .unwrap();
+        drop(conn);
+        let ledger = Ledger::open_with_gate(home.path(), EditableVouchersGate::Enabled).unwrap();
+        let err = ledger.verify_journal().unwrap_err();
+        assert_eq!(err.error_code(), "HASH_CHAIN_BROKEN");
     }
 }

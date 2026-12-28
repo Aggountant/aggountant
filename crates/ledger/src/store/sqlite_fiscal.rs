@@ -534,6 +534,13 @@ fn refuse_unless_openable(
     Ok(())
 }
 
+fn journal_legacy_write_refusal(operation: &str) -> LedgerError {
+    LedgerError::JournalNotEnabled(format!(
+        "{operation} is not migrated to the editable-voucher journal writer yet; it was \
+         refused before writing anything so the journal checkpoint stays consistent"
+    ))
+}
+
 impl SqliteFiscalStore {
     pub(crate) fn open_read_only(path: &Path) -> Result<Self, LedgerError> {
         refuse_unless_openable(preflight_probe(path)?, false)?;
@@ -1285,6 +1292,11 @@ impl FiscalStore for SqliteFiscalStore {
         gate: &PeriodGate<'_>,
         build: &dyn Fn(u64, &Hash) -> Result<BuiltVoucher, LedgerError>,
     ) -> Result<CommitResult, LedgerError> {
+        if self.is_journal() {
+            return Err(journal_legacy_write_refusal(
+                "voucher seal via the legacy path",
+            ));
+        }
         let mut guard = self.conn.lock().unwrap();
         let tx = guard.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let result = match seal_in_tx(&tx, provenance, gate, build)? {
@@ -1299,6 +1311,9 @@ impl FiscalStore for SqliteFiscalStore {
     }
 
     fn record_rejection(&self, rej: &RejectionRecord) -> Result<(), LedgerError> {
+        if self.is_journal() {
+            return crate::store::voucher_journal::append_rejection_with_checkpoint(self, rej);
+        }
         let mut guard = self.conn.lock().unwrap();
         let tx = guard.transaction_with_behavior(TransactionBehavior::Immediate)?;
         insert_rejection(&tx, rej)?;
@@ -1312,6 +1327,9 @@ impl FiscalStore for SqliteFiscalStore {
     }
 
     fn transition_period(&self, req: &TransitionRequest) -> Result<PeriodRow, LedgerError> {
+        if self.is_journal() {
+            return Err(journal_legacy_write_refusal("period transition"));
+        }
         let mut guard = self.conn.lock().unwrap();
         // Same BEGIN IMMEDIATE writer lock as the seal — seals and transitions
         // serialize here (ADR-6 §2).
@@ -1648,6 +1666,9 @@ impl FiscalStore for SqliteFiscalStore {
         &self,
         req: &FiscalYearTransitionRequest,
     ) -> Result<FiscalYearRow, LedgerError> {
+        if self.is_journal() {
+            return Err(journal_legacy_write_refusal("fiscal-year transition"));
+        }
         let mut guard = self.conn.lock().unwrap();
         // Same BEGIN IMMEDIATE writer lock as the seal — the subperiod precondition
         // check and the year CAS share one transaction domain, so a concurrent
@@ -1822,6 +1843,9 @@ impl FiscalStore for SqliteFiscalStore {
         &self,
         req: &FiscalYearDefinitionRequest,
     ) -> Result<DefinitionResult, LedgerError> {
+        if self.is_journal() {
+            return Err(journal_legacy_write_refusal("fiscal-year definition"));
+        }
         let mut guard = self.conn.lock().unwrap();
         // The seal's writer lock: no voucher or year seal can land between the check
         // against recorded state and the append.
@@ -2010,6 +2034,9 @@ impl FiscalStore for SqliteFiscalStore {
         &self,
         req: &AttributionRequest,
     ) -> Result<AttributionResult, LedgerError> {
+        if self.is_journal() {
+            return Err(journal_legacy_write_refusal("adjustment attribution"));
+        }
         let mut guard = self.conn.lock().unwrap();
         // Same BEGIN IMMEDIATE writer lock as SealYear, so the "target year not yet
         // Sealed" guard and the append share one transaction domain: a concurrent
@@ -2102,6 +2129,9 @@ impl FiscalStore for SqliteFiscalStore {
         batch: &BankBatchRequest<'_>,
         build: &dyn Fn(usize, u64, &Hash) -> Result<BuiltVoucher, LedgerError>,
     ) -> Result<BankBatchResult, LedgerError> {
+        if self.is_journal() {
+            return Err(journal_legacy_write_refusal("bank batch import"));
+        }
         let mut guard = self.conn.lock().unwrap();
         // Dropping `tx` without `commit` rolls everything back.
         let tx = guard.transaction_with_behavior(TransactionBehavior::Immediate)?;
