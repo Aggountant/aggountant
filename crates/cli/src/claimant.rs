@@ -8,7 +8,6 @@ use clap::Subcommand;
 use serde_json::{json, Value};
 
 use aggountant_domain::workplace::{CorrectionInput, FactInput, NewPlace, SnapshotRequest};
-use aggountant_ledger::Ledger;
 use aggountant_model::Instant;
 
 use crate::{parse_cli_date, read_stdin_json, CliError};
@@ -62,7 +61,7 @@ pub(crate) enum PlaceCmd {
 }
 
 pub(crate) fn run(cmd: &ClaimantCmd, home: &Path) -> Result<Value, CliError> {
-    let ledger = Ledger::open(home)?;
+    let ledger = crate::open_ledger_at(home)?;
     let now = Instant::now();
     match cmd {
         ClaimantCmd::Place { cmd: PlaceCmd::Add } => {

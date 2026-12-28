@@ -359,7 +359,7 @@ impl ProcessEngine {
         period: &PeriodId,
         policy_set: &PolicySet,
     ) -> Result<OfflineVatPreview, ProcessError> {
-        let ledger = Ledger::open(&self.home)?;
+        let ledger = self.open_ledger()?;
         // Figures and attention items come from this one verified snapshot, so the
         // cells and the vouchers named beside them describe the same books.
         let book = ledger.verified_snapshot()?;
@@ -526,7 +526,7 @@ impl ProcessEngine {
                 "OUTCOME_UNKNOWN: manual filing is refused until remote status resolution evidence is supplied".into(),
             ));
         }
-        let ledger = Ledger::open(&self.home)?;
+        let ledger = self.open_ledger()?;
         const MANUAL_ACTOR: &str = "process:file-vat-manual";
         let period_view = if replacement {
             let replaces = ledger.vat_filings(period)?.len();
@@ -595,10 +595,7 @@ impl ProcessEngine {
         }
         // A filed period is refused before a Run exists and before its figures are
         // compared: whatever the input says, the answer is a replacement return.
-        if Ledger::open(&self.home)?
-            .period_view(&input.period)?
-            .vat_filed
-        {
+        if self.open_ledger()?.period_view(&input.period)?.vat_filed {
             return Err(ProcessError::Ledger(
                 aggountant_ledger::LedgerError::PeriodTransitionConflict(format!(
                     "period {} is already filed — filing is irreversible; a filed return is \
@@ -633,7 +630,7 @@ impl ProcessEngine {
         };
         // Refused before a Run exists: a period without a filed return has nothing
         // to replace, and a replacement Run for it could never be approved.
-        let replaces_filings = Ledger::open(&self.home)?.vat_filings(&input.period)?.len();
+        let replaces_filings = self.open_ledger()?.vat_filings(&input.period)?.len();
         if replaces_filings == 0 {
             return Err(ProcessError::Ledger(
                 aggountant_ledger::LedgerError::VatPeriodNotFiled(format!(
@@ -701,7 +698,7 @@ impl ProcessEngine {
         // it `running` with no command that moves it.
         let acknowledgement = input.vat_reconciliation_acknowledgement.as_ref();
         let prepared = (|| -> Result<PreparedFiling, ReconcileFailure> {
-            let ledger = Ledger::open(&self.home)?;
+            let ledger = self.open_ledger()?;
             // Accounting-integrity cross-check (issue `vat-figures-from-sealed-ledger`):
             // derive the period's VAT aggregates from the sealed vouchers and require
             // the CLI-supplied figures to match them exactly. The `sent_hash`/Preview
@@ -1190,7 +1187,7 @@ impl ProcessEngine {
         let state = self.read_file_vat_state(run_id)?;
         let period = PeriodId::parse(&state.period)
             .map_err(|e| ProcessError::JournalCorrupt(format!("bad period: {e}")))?;
-        let ledger = Ledger::open(&self.home)?;
+        let ledger = self.open_ledger()?;
         let landed = filing_landed(&ledger, &period, &state)?;
 
         // --- Reconcile the filing ---
@@ -1294,7 +1291,7 @@ impl ProcessEngine {
         {
             // A first dispatch needs a period that is still unfiled: a manual filing
             // or another Run may have filed it since this Run started.
-            let ledger = Ledger::open(&self.home)?;
+            let ledger = self.open_ledger()?;
             match &state.replacement {
                 None => drop(ledger.acquire_filing_authority(period, run_id)?),
                 // A replacement needs the period exactly as it was previewed: the
@@ -1409,7 +1406,7 @@ impl ProcessEngine {
         state: &FileVatState,
         receipt: Option<&FileVatReceipt>,
     ) -> Result<(), ProcessError> {
-        let ledger = Ledger::open(&self.home)?;
+        let ledger = self.open_ledger()?;
         if filing_landed(&ledger, period, state)? {
             return Ok(());
         }
@@ -1462,7 +1459,7 @@ impl ProcessEngine {
             &state.filing_sent_hash,
         )?;
 
-        let ledger = Ledger::open(&self.home)?;
+        let ledger = self.open_ledger()?;
         let policy_set = PolicySet {
             id: state.policy_set.clone(),
         };

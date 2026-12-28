@@ -109,6 +109,15 @@ pub enum LedgerError {
     /// The editable-voucher journal store is not enabled for this home.
     #[error("JOURNAL_NOT_ENABLED: {0}")]
     JournalNotEnabled(String),
+    /// A trial-only command was run on a home that was not created as a trial.
+    #[error("TRIAL_HOME_REQUIRED: {0}")]
+    TrialHomeRequired(String),
+    /// A home's trial marker is missing, malformed or disagrees with its store.
+    #[error("TRIAL_HOME_INVALID: {0}")]
+    TrialHomeInvalid(String),
+    /// A command is deliberately not available on a trial home.
+    #[error("TRIAL_UNSUPPORTED: {0}")]
+    TrialUnsupported(String),
     /// A journal change request was malformed (missing request id, actor or reason).
     #[error("INVALID_CHANGE_REQUEST: {0}")]
     InvalidChangeRequest(String),
@@ -200,6 +209,9 @@ impl LedgerError {
             LedgerError::Claimant(e) => e.error_code(),
             LedgerError::Statements(e) => e.error_code(),
             LedgerError::JournalNotEnabled(_) => "JOURNAL_NOT_ENABLED",
+            LedgerError::TrialHomeRequired(_) => "TRIAL_HOME_REQUIRED",
+            LedgerError::TrialHomeInvalid(_) => "TRIAL_HOME_INVALID",
+            LedgerError::TrialUnsupported(_) => "TRIAL_UNSUPPORTED",
             LedgerError::InvalidChangeRequest(_) => "INVALID_CHANGE_REQUEST",
             LedgerError::StaleBaseVersion(_) => "STALE_BASE_VERSION",
             LedgerError::VoucherStateConflict(_) => "VOUCHER_STATE_CONFLICT",

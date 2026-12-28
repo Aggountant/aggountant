@@ -38,7 +38,7 @@ use aggountant_import::{
 };
 use aggountant_ledger::{
     BankBatch, BankBatchReport, BankEntryFacts, BankEventBooking, BankEventEntry, BankEventOutcome,
-    LegacyBankIdentity, UnbookedBankEvent,
+    LegacyBankIdentity, UnbookedBankEvent, VoucherChangeActor, VoucherChangeMeta,
 };
 use aggountant_model::Hash;
 use aggountant_process::{read_tax_payments, TaxPaymentDetails, TaxReferenceKind};
@@ -361,6 +361,22 @@ pub(crate) fn seal_camt(
             status: u.status.clone(),
         })
         .collect();
+    let change_meta = ledger.journal_enabled().then(|| VoucherChangeMeta {
+        request_id: format!(
+            "bank-import-{}",
+            prepared
+                .preparation_hash
+                .chars()
+                .take(32)
+                .collect::<String>()
+        ),
+        actor: VoucherChangeActor {
+            kind: "cli".into(),
+            id: input.actor.clone(),
+        },
+        principal: input.actor.clone(),
+        reason: "import bank statement".into(),
+    });
     let batch = BankBatch {
         artifact: prepared.attachment,
         entries: &prepared.entries,
@@ -369,7 +385,7 @@ pub(crate) fn seal_camt(
         actor: &input.actor,
         policy_set: &prepared.policy_set,
         event_key_prefix: EVENT_KEY_PREFIX,
-        change: None,
+        change: change_meta.as_ref(),
     };
 
     let preview = ledger.preview_bank_batch(&batch)?;

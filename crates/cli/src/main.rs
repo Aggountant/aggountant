@@ -31,7 +31,9 @@ use aggountant_domain::{build_draft, DraftInput, PayrollIntent, PolicySet};
 use aggountant_import::{
     parse_camt, project_voucher_with_role_table, Assignment, ExistingVoucher, ImportError,
 };
-use aggountant_ledger::{EmployeeState, Ledger, SealRequest, VoucherListQuery};
+use aggountant_ledger::{
+    EditableVouchersGate, EmployeeState, Ledger, SealRequest, VoucherListQuery,
+};
 use aggountant_model::{
     BusinessId, Date, FilingContactName, FilingContactPhone, Hash, Money, PeriodId, VoucherDraft,
 };
@@ -66,6 +68,7 @@ mod tax_payments;
 mod tulorekisteri;
 mod vero_fi;
 mod version;
+mod voucher_change;
 mod wage;
 
 use export::ExportCmd;
@@ -148,7 +151,14 @@ enum Command {
     /// Bootstrap a company home: write the git-native reference masterdata
     /// (chart of accounts + account kinds + content-hashed chart_version) as
     /// diffable plaintext. Safe to re-run — refuses to clobber an existing home.
-    Init,
+    /// `--trial` creates a trial home using the editable voucher journal; the
+    /// choice is explicit, written into the home, and never converts an existing
+    /// home. Nothing is sent to an authority from a trial home.
+    Init {
+        /// Create a trial home using the editable voucher journal (not for real books).
+        #[arg(long)]
+        trial: bool,
+    },
     /// Maintain an existing company home: `home migrate` and `home upgrade` after updating aggountant.
     Home {
         #[command(subcommand)]
@@ -948,11 +958,13 @@ enum VoucherCmd {
     /// Commit: atomic gapless numbering, hash-chain advance, provenance, idempotency.
     #[command(after_help = input_help::VOUCHER_SEAL)]
     Seal,
-    /// Show one sealed voucher by its positive voucher number (read-only).
+    /// Show one sealed voucher by its positive number, full voucher ID or unique
+    /// v- prefix (read-only). On a trial home shows the slot, document, reversal
+    /// navigation and current entries; without one this is the legacy number read.
     #[command(after_help = VOUCHER_SHOW_HELP)]
     Show {
-        /// Positive sealed voucher number.
-        number: u64,
+        /// Positive voucher number, full voucher ID or unique v- prefix.
+        selector: String,
     },
     /// List possible sealed-voucher source matches using bounded exact filters.
     #[command(after_help = VOUCHER_LIST_HELP)]
@@ -979,6 +991,40 @@ enum VoucherCmd {
         /// The voucher's document_date (YYYY-MM-DD); it selects the dated rate.
         #[arg(long)]
         document_date: String,
+    },
+    /// Trial homes: the history of a voucher (who, when, why, what before) by
+    /// number, full ID or unique v- prefix. Read-only.
+    #[command(after_help = voucher_change::HISTORY_HELP)]
+    History {
+        /// Positive voucher number, full voucher ID or unique v- prefix.
+        selector: String,
+    },
+    /// Trial homes: list changesets, or show one changeset's operations and
+    /// before/after states when SEQ is given. Read-only.
+    #[command(after_help = voucher_change::CHANGES_HELP)]
+    Changes {
+        /// Changeset sequence to show in full; omit to list changes.
+        seq: Option<u64>,
+        /// Maximum changesets listed when SEQ is omitted (1..=100).
+        #[arg(long, default_value_t = 50)]
+        limit: usize,
+    },
+    /// Trial homes: list the number register, including why each retired number
+    /// was retired and what replaced it. Read-only.
+    Numbers,
+    /// Trial homes: change a voucher (edit, split, merge, void, undo, rebook or
+    /// attach evidence) from stdin JSON. Use --dry-run first; apply with the
+    /// returned --approved-change-hash.
+    #[command(after_help = voucher_change::CHANGE_HELP)]
+    Change {
+        /// Validate and show before/after, VAT and month-result effect and open
+        /// dependencies without writing anything.
+        #[arg(long, conflicts_with = "approved_change_hash")]
+        dry_run: bool,
+        /// The change_hash from the approved --dry-run. The apply repeats the
+        /// same check and refuses if the target snapshot moved.
+        #[arg(long)]
+        approved_change_hash: Option<String>,
     },
 }
 
@@ -1126,6 +1172,9 @@ fn classify_ledger_error(error: &aggountant_ledger::LedgerError) -> ErrorClass {
         | InvalidHash(_)
         | StoreMigrationRequired(_)
         | JournalNotEnabled(_)
+        | TrialHomeRequired(_)
+        | TrialHomeInvalid(_)
+        | TrialUnsupported(_)
         | InvalidChangeRequest(_)
         | StaleBaseVersion(_)
         | VoucherStateConflict(_)
@@ -1628,9 +1677,77 @@ fn existing_home_with_store_check(cli: &Cli, check_store: bool) -> Result<PathBu
     })))
 }
 
+/// Open the ledger of the resolved, already initialized home, choosing the
+/// trial journal gate only when the home was created with `init --trial`.
+pub(crate) fn open_ledger_at(home: &Path) -> Result<Ledger, CliError> {
+    let trial = aggountant_ledger::trial_marker_state(home)?;
+    let ledger = if trial {
+        Ledger::open_with_gate(home, EditableVouchersGate::Enabled)?
+    } else {
+        Ledger::open(home)?
+    };
+    Ok(ledger)
+}
+
+/// Open the process engine of a home, using the trial journal gate when the
+/// home carries the trial marker.
+pub(crate) fn open_process_engine_at(home: &Path) -> ProcessEngine {
+    let gate = match aggountant_ledger::trial_marker_state(home) {
+        Ok(true) => EditableVouchersGate::Enabled,
+        _ => EditableVouchersGate::Disabled,
+    };
+    ProcessEngine::open_with_gate(home, gate)
+}
+
 /// Open the ledger of the resolved, already initialized home.
 fn open_existing_ledger(cli: &Cli) -> Result<Ledger, CliError> {
-    Ledger::open(&existing_home(cli)?).map_err(Into::into)
+    open_ledger_at(&existing_home(cli)?)
+}
+
+pub(crate) fn trial_unsupported(command: &str, detail: &str) -> CliError {
+    CliError::user(
+        "TRIAL_UNSUPPORTED",
+        format!("TRIAL_UNSUPPORTED: {command} is not available in a trial home: {detail}"),
+    )
+}
+
+pub(crate) fn require_not_trial(home: &Path, command: &str, detail: &str) -> Result<(), CliError> {
+    if aggountant_ledger::trial_marker_state(home)? {
+        return Err(trial_unsupported(command, detail));
+    }
+    Ok(())
+}
+
+/// Refuse a home that mixes a trial marker with the normal store, or a journal
+/// store without the trial marker, before any command touches it.
+pub(crate) fn trial_store_guard(home: &Path, probe: Option<(i32, i64)>) -> Result<bool, CliError> {
+    let trial = aggountant_ledger::trial_marker_state(home)?;
+    let Some((version, _table_count)) = probe else {
+        return Ok(trial);
+    };
+    let is_journal = version == aggountant_ledger::EDITABLE_VOUCHERS_SCHEMA_VERSION;
+    match (trial, is_journal) {
+        (true, true) | (false, false) => Ok(trial),
+        (true, false) => Err(CliError::user(
+            "TRIAL_HOME_INVALID",
+            format!(
+                "TRIAL_HOME_INVALID: this home carries the trial marker but its fiscal store is \
+                 schema v{} instead of the editable voucher journal v{}; it was not created as a \
+                 trial and cannot be opened as one",
+                version,
+                aggountant_ledger::EDITABLE_VOUCHERS_SCHEMA_VERSION
+            ),
+        )),
+        (false, true) => Err(CliError::user(
+            "TRIAL_HOME_REQUIRED",
+            format!(
+                "TRIAL_HOME_REQUIRED: this home has an editable voucher journal store (schema \
+                 v{}) but was not created as a trial; only `aggountant init --trial` creates a \
+                 trial home, and an existing home is never converted",
+                version
+            ),
+        )),
+    }
 }
 
 /// Refuse a command on an old fiscal store with one named error that names
@@ -1639,9 +1756,13 @@ fn open_existing_ledger(cli: &Cli) -> Result<Ledger, CliError> {
 /// unchanged. `doctor` and `home migrate` do their own inspection or migration.
 fn check_initialized_store(home: &Path) -> Result<(), CliError> {
     let probe = crate::doctor::probe_fiscal_schema(home).map_err(|problem| problem.cli_error())?;
+    let trial = trial_store_guard(home, probe.as_ref().map(|p| (p.version, p.table_count)))?;
     let Some(probe) = probe else {
         return Ok(());
     };
+    if trial {
+        return Ok(());
+    }
     Ledger::ensure_fiscal_store_current(probe.version, probe.table_count > 0)?;
     Ok(())
 }
@@ -1706,10 +1827,27 @@ fn draft_to_json(draft: &VoucherDraft) -> Value {
     serde_json::to_value(draft).expect("VoucherDraft serializes")
 }
 
+fn ordinary_description(view: &aggountant_ledger::JournalVoucherView) -> Option<String> {
+    match &view.body {
+        aggountant_ledger::VoucherEntryBodyView::Ordinary(body) => {
+            Some(body.description().to_string())
+        }
+        _ => None,
+    }
+}
+
 fn run(cli: &Cli) -> Result<Value, CliError> {
     match &cli.command {
         Command::Doctor { skill_target } => doctor::run(cli, skill_target.as_deref()),
-        Command::FileWage { cmd } => wage::execute(cmd, &existing_home(cli)?),
+        Command::FileWage { cmd } => {
+            let home = existing_home(cli)?;
+            require_not_trial(
+                &home,
+                "file-wage",
+                "nothing is sent to an authority from a trial home; file wages from a normal home",
+            )?;
+            wage::execute(cmd, &home)
+        }
         Command::Claim { cmd } => claim::run(cmd, &existing_home(cli)?),
         Command::Payroll { cmd } => payroll::run(cmd, &existing_home(cli)?),
         Command::Tulorekisteri { cmd } => tulorekisteri::execute(cmd, &existing_home(cli)?),
@@ -1747,6 +1885,13 @@ fn run(cli: &Cli) -> Result<Value, CliError> {
         },
         Command::VeroFi { cmd } => {
             let home = existing_home(cli)?;
+            if matches!(cmd, VeroFiCmd::Verify { .. } | VeroFiCmd::VerifyPortal) {
+                require_not_trial(
+                    &home,
+                    "vero-fi verify",
+                    "nothing is sent to an authority from a trial home; test verification contacts Vero and is available only on a normal home",
+                )?;
+            }
             let platform_path = config_path()?;
             let mut platform_config = read_config(&platform_path)?;
             match cmd {
@@ -1916,18 +2061,30 @@ fn run(cli: &Cli) -> Result<Value, CliError> {
             }
             SkillCmd::Print { name, file } => skill::printable(name, file.as_deref()),
         },
-        Command::Init => {
+        Command::Init { trial } => {
             let home = home_path(cli)?;
-            // `Ledger::init` is the single refuse-to-clobber gate (it returns
-            // ALREADY_INITIALIZED); no pre-check, so there is no TOCTOU window.
-            let ledger = Ledger::init(&home)?;
+            // `Ledger::init` / `init_with_gate` is the single refuse-to-clobber
+            // gate (it returns ALREADY_INITIALIZED); no pre-check, so there is
+            // no TOCTOU window.
+            let ledger = if *trial {
+                let ledger = Ledger::init_with_gate(&home, EditableVouchersGate::Enabled)?;
+                aggountant_ledger::write_trial_marker(&home)?;
+                ledger
+            } else {
+                Ledger::init(&home)?
+            };
             let accounts = ledger.chart_list(None)?;
-            Ok(json!({
+            let mut value = json!({
                 "home": home.display().to_string(),
                 "masterdata_path": home.join("masterdata").join("reference").display().to_string(),
                 "chart_version": ledger.chart_version()?,
                 "account_count": accounts.len(),
-            }))
+            });
+            if *trial {
+                value["trial"] = json!(true);
+                value["journal"] = json!("editable-vouchers");
+            }
+            Ok(value)
         }
         Command::Chart { cmd } => match cmd {
             ChartCmd::List { at } => {
@@ -1990,16 +2147,55 @@ fn run(cli: &Cli) -> Result<Value, CliError> {
                 )?;
                 Ok(serde_json::to_value(sealed).expect("sealed voucher serializes"))
             }
-            VoucherCmd::Show { number } => {
-                if *number == 0 {
+            VoucherCmd::Show { selector } => {
+                let ledger = open_existing_ledger(cli)?;
+                if ledger.journal_enabled() {
+                    let detail = ledger.journal_voucher_detail(selector)?;
+                    let draft = detail.entry.as_ref().and_then(|entry| match &entry.body {
+                        aggountant_ledger::VoucherEntryBodyView::Ordinary(body) => {
+                            Some(serde_json::to_value(body.draft()).expect("draft serializes"))
+                        }
+                        _ => None,
+                    });
+                    let mut value =
+                        serde_json::to_value(detail).expect("journal voucher detail serializes");
+                    value["schema_version"] = json!(1);
+                    let views: Vec<Value> = [
+                        value.get("entry").cloned().unwrap_or(Value::Null),
+                        value.get("last_entry").cloned().unwrap_or(Value::Null),
+                        value.get("reversal_of").cloned().unwrap_or(Value::Null),
+                        value.get("reversed_by").cloned().unwrap_or(Value::Null),
+                    ]
+                    .to_vec();
+                    value["account_names"] =
+                        voucher_change::account_names_for_views(&ledger, &views)?;
+                    if let Some(draft) = draft {
+                        value["draft"] = draft;
+                    }
+                    return Ok(value);
+                }
+                if selector.starts_with("v-") || selector.starts_with("legacy-") {
+                    return Err(CliError::user(
+                        "TRIAL_HOME_REQUIRED",
+                        "TRIAL_HOME_REQUIRED: voucher IDs are readable only on a trial home; \
+                         on a normal home `voucher show` takes the positive voucher number",
+                    ));
+                }
+                let number: u64 = selector.parse().map_err(|_| {
+                    CliError::user(
+                        "INVALID_VOUCHER_READ",
+                        format!("voucher number must be a positive integer, got {selector:?}"),
+                    )
+                })?;
+                if number == 0 {
                     return Err(CliError::user(
                         "INVALID_VOUCHER_READ",
                         "voucher number must be a positive integer, got 0",
                     ));
                 }
                 let ledger = open_existing_ledger(cli)?;
-                let mut value = serde_json::to_value(ledger.voucher(*number)?)
-                    .expect("voucher view serializes");
+                let mut value =
+                    serde_json::to_value(ledger.voucher(number)?).expect("voucher view serializes");
                 value["schema_version"] = json!(1);
                 Ok(value)
             }
@@ -2040,6 +2236,122 @@ fn run(cli: &Cli) -> Result<Value, CliError> {
                 let report = ledger.verify()?;
                 Ok(serde_json::to_value(report).expect("verify report serializes"))
             }
+            VoucherCmd::History { selector } => {
+                let ledger = open_existing_ledger(cli)?;
+                if !ledger.journal_enabled() {
+                    return Err(CliError::user(
+                        "TRIAL_HOME_REQUIRED",
+                        "TRIAL_HOME_REQUIRED: voucher history exists only on a trial home",
+                    ));
+                }
+                let history = ledger.journal_voucher_history_detail(selector)?;
+                let mut value = serde_json::to_value(history).expect("voucher history serializes");
+                value["schema_version"] = json!(1);
+                Ok(value)
+            }
+            VoucherCmd::Changes { seq, limit } => {
+                let ledger = open_existing_ledger(cli)?;
+                if !ledger.journal_enabled() {
+                    return Err(CliError::user(
+                        "TRIAL_HOME_REQUIRED",
+                        "TRIAL_HOME_REQUIRED: the change list exists only on a trial home",
+                    ));
+                }
+                match seq {
+                    Some(seq) => {
+                        let change = ledger.journal_changeset(*seq)?;
+                        let mut value =
+                            serde_json::to_value(change).expect("changeset view serializes");
+                        value["schema_version"] = json!(1);
+                        Ok(value)
+                    }
+                    None => {
+                        if *limit == 0 || *limit > 100 {
+                            return Err(CliError::user(
+                                "INVALID_INPUT",
+                                format!("--limit must be in 1..=100, got {limit}"),
+                            ));
+                        }
+                        let changes = ledger.journal_changesets(Some(*limit))?;
+                        Ok(json!({
+                            "schema_version": 1,
+                            "count": changes.len(),
+                            "changes": changes,
+                        }))
+                    }
+                }
+            }
+            VoucherCmd::Numbers => {
+                let ledger = open_existing_ledger(cli)?;
+                if !ledger.journal_enabled() {
+                    return Err(CliError::user(
+                        "TRIAL_HOME_REQUIRED",
+                        "TRIAL_HOME_REQUIRED: the number register exists only on a trial home",
+                    ));
+                }
+                let series = ledger.journal_number_series()?;
+                let mut numbers = Vec::new();
+                for entry in series {
+                    let voucher = match &entry.current_entry_id {
+                        Some(id) => {
+                            let view = ledger.journal_voucher(
+                                &aggountant_model::VoucherId::parse(id)
+                                    .map_err(|e| CliError::user(e.error_code(), e.to_string()))?,
+                            )?;
+                            view.map(|v| {
+                                json!({
+                                    "number": v.number,
+                                    "entry_id": v.id,
+                                    "state": v.state,
+                                    "version": v.version,
+                                    "content_hash": v.content_hash,
+                                    "document_id": v.document_id,
+                                    "description": ordinary_description(&v),
+                                })
+                            })
+                        }
+                        None => None,
+                    };
+                    let history: Vec<Value> = entry
+                        .history
+                        .iter()
+                        .map(|event| {
+                            let replaced_by_numbers: Vec<u64> = event
+                                .replaced_by
+                                .iter()
+                                .filter_map(|id| aggountant_model::VoucherId::parse(id).ok())
+                                .filter_map(|id| {
+                                    ledger
+                                        .journal_voucher(&id)
+                                        .ok()
+                                        .flatten()
+                                        .and_then(|v| v.number)
+                                })
+                                .collect();
+                            let mut value =
+                                serde_json::to_value(event).expect("number event serializes");
+                            value["replaced_by_numbers"] = json!(replaced_by_numbers);
+                            value
+                        })
+                        .collect();
+                    numbers.push(json!({
+                        "number": entry.number,
+                        "live": entry.live,
+                        "holder_slot_id": entry.holder_slot_id,
+                        "current_entry_id": entry.current_entry_id,
+                        "voucher": voucher,
+                        "history": history,
+                    }));
+                }
+                Ok(json!({
+                    "schema_version": 1,
+                    "numbers": numbers,
+                }))
+            }
+            VoucherCmd::Change {
+                dry_run,
+                approved_change_hash,
+            } => voucher_change::run_change(cli, *dry_run, approved_change_hash.as_deref()),
         },
         Command::Artifact { cmd } => match cmd {
             ArtifactCmd::Attach { file } => {
@@ -2064,7 +2376,7 @@ fn run(cli: &Cli) -> Result<Value, CliError> {
             }
         },
         Command::Run { cmd } => {
-            let engine = ProcessEngine::open(&existing_home(cli)?);
+            let engine = open_process_engine_at(&existing_home(cli)?);
             match cmd {
                 RunCmd::Start { workflow, period } => {
                     require_close_period(workflow)?;
@@ -2107,7 +2419,17 @@ fn run(cli: &Cli) -> Result<Value, CliError> {
         }
         Command::FileVat { cmd } => {
             let home = existing_home(cli)?;
-            let engine = ProcessEngine::open(&home);
+            if aggountant_ledger::trial_marker_state(&home)? {
+                if let FileVatCmd::Preview { .. } = cmd {
+                    // Preview is the one read-only VAT command a trial home runs.
+                } else {
+                    return Err(trial_unsupported(
+                        "file-vat (only preview is available)",
+                        "nothing is sent to an authority from a trial home; `file-vat preview` shows the figures",
+                    ));
+                }
+            }
+            let engine = open_process_engine_at(&home);
             // Select the deterministic scripted seam or the readiness-gated live path
             // once for this command. Live operations retain the exact profile which
             // passed readiness instead of reading vero-filing.json again downstream.
@@ -2251,7 +2573,12 @@ fn run(cli: &Cli) -> Result<Value, CliError> {
         }
         Command::RunPayroll { cmd } => {
             let home = existing_home(cli)?;
-            let engine = ProcessEngine::open(&home);
+            require_not_trial(
+                &home,
+                "run-payroll",
+                "the legacy payroll run is retired; use `payroll compute` and seal its vouchers with `voucher seal`",
+            )?;
+            let engine = open_process_engine_at(&home);
             match cmd {
                 RunPayrollCmd::Start => {
                     let intent: PayrollIntent = read_stdin_json()?;
@@ -2285,7 +2612,7 @@ fn run(cli: &Cli) -> Result<Value, CliError> {
                     approved_preparation_hash,
                 } => {
                     let input: StructuredReceiptInput = read_stdin_json()?;
-                    let ledger = Ledger::open(&home)?;
+                    let ledger = open_ledger_at(&home)?;
                     if *dry_run {
                         let mut value =
                             serde_json::to_value(prepare_structured_receipt(&ledger, &input)?)
@@ -2309,7 +2636,7 @@ fn run(cli: &Cli) -> Result<Value, CliError> {
                 }
                 CaptureReceiptCmd::Start => {
                     let input: CaptureReceiptInput = read_stdin_json()?;
-                    let engine = ProcessEngine::open(&home);
+                    let engine = open_process_engine_at(&home);
                     let view = engine.start_capture_receipt(&input, &PolicySet::default())?;
                     Ok(serde_json::to_value(view).expect("run view serializes"))
                 }
@@ -2318,7 +2645,7 @@ fn run(cli: &Cli) -> Result<Value, CliError> {
                     gate,
                     answer,
                 } => {
-                    let engine = ProcessEngine::open(&home);
+                    let engine = open_process_engine_at(&home);
                     let broker = build_broker(&home)?;
                     let view = engine.answer_capture_receipt(
                         run_id,
@@ -2330,7 +2657,7 @@ fn run(cli: &Cli) -> Result<Value, CliError> {
                     Ok(serde_json::to_value(view).expect("run view serializes"))
                 }
                 CaptureReceiptCmd::Resume { run_id } => {
-                    let engine = ProcessEngine::open(&home);
+                    let engine = open_process_engine_at(&home);
                     let broker = build_broker(&home)?;
                     let view = engine.resume_capture_receipt(run_id, &broker, &SystemClock)?;
                     Ok(serde_json::to_value(view).expect("run view serializes"))
@@ -2339,7 +2666,7 @@ fn run(cli: &Cli) -> Result<Value, CliError> {
         }
         Command::HuntReceipts { cmd } => {
             let home = existing_home(cli)?;
-            let engine = ProcessEngine::open(&home);
+            let engine = open_process_engine_at(&home);
             match cmd {
                 HuntReceiptsCmd::Start => {
                     let input: HuntReceiptsInput = read_stdin_json()?;
@@ -2368,7 +2695,7 @@ fn run(cli: &Cli) -> Result<Value, CliError> {
             }
         }
         Command::Obligation { cmd } => {
-            let engine = ProcessEngine::open(&existing_home(cli)?);
+            let engine = open_process_engine_at(&existing_home(cli)?);
             match cmd {
                 ObligationCmd::List => {
                     let obligations = engine.obligations().list()?;
@@ -2389,6 +2716,13 @@ fn run(cli: &Cli) -> Result<Value, CliError> {
                 HomeCmd::Migrate { .. } => existing_home_for_migration(cli)?,
                 _ => existing_home(cli)?,
             };
+            if matches!(cmd, HomeCmd::Migrate { .. }) {
+                require_not_trial(
+                    &home,
+                    "home migrate",
+                    "this trial home already uses the editable voucher journal; no conversion or migration is available",
+                )?;
+            }
             home::run(cmd, &home)
         }
         Command::Intake { cmd } => {
@@ -2403,7 +2737,19 @@ fn run(cli: &Cli) -> Result<Value, CliError> {
             }
         }
         Command::CloseYear { cmd } => {
-            let engine = ProcessEngine::open(&existing_home(cli)?);
+            let home = existing_home(cli)?;
+            if aggountant_ledger::trial_marker_state(&home)? {
+                match cmd {
+                    CloseYearCmd::Start { dry_run: true } | CloseYearCmd::Show { .. } => {}
+                    _ => {
+                        return Err(trial_unsupported(
+                            "close-year (only the dry run and show are available)",
+                            "sealing a fiscal year is not enabled in a trial home yet; `close-year start --dry-run` works",
+                        ));
+                    }
+                }
+            }
+            let engine = open_process_engine_at(&home);
             if let CloseYearCmd::Start { dry_run: true } = cmd {
                 let input: CloseYearInput = read_stdin_json()?;
                 let preview = engine.preview_close_year(&input, &PolicySet::default())?;
@@ -3193,6 +3539,75 @@ open obligation {}: {}",
     out
 }
 
+/// Whether a command can write to the company home (so a trial home's output
+/// must say that it is a trial). Read-only commands and output-file writers
+/// that never touch the home are excluded.
+fn command_writes_home(command: &Command) -> bool {
+    match command {
+        Command::Doctor { .. }
+        | Command::Config { .. }
+        | Command::Explain { .. }
+        | Command::Version
+        | Command::Skill { .. }
+        | Command::Chart { .. }
+        | Command::Payroll { .. } => false,
+        Command::Voucher { cmd } => !matches!(
+            cmd,
+            VoucherCmd::Draft
+                | VoucherCmd::Validate
+                | VoucherCmd::Show { .. }
+                | VoucherCmd::List { .. }
+                | VoucherCmd::Verify
+                | VoucherCmd::VatCodes { .. }
+                | VoucherCmd::History { .. }
+                | VoucherCmd::Changes { .. }
+                | VoucherCmd::Numbers
+                | VoucherCmd::Change { dry_run: true, .. }
+        ),
+        Command::Period { .. } => false,
+        Command::Run { cmd } => !matches!(
+            cmd,
+            RunCmd::Preview { .. } | RunCmd::Show { .. } | RunCmd::List { .. }
+        ),
+        Command::FileVat { cmd } => {
+            !matches!(cmd, FileVatCmd::Preview { .. } | FileVatCmd::Status { .. })
+        }
+        Command::Employee { cmd } => !matches!(cmd, EmployeeCmd::Show { .. } | EmployeeCmd::List),
+        Command::RunPayroll { .. } => true,
+        Command::CaptureReceipt { cmd } => {
+            !matches!(cmd, CaptureReceiptCmd::Record { dry_run: true, .. })
+        }
+        Command::HuntReceipts { .. } => true,
+        Command::Obligation { cmd } => !matches!(cmd, ObligationCmd::List),
+        Command::Knowledge { .. } => true,
+        Command::TaxPayments { .. } => true,
+        Command::Claim { .. } => true,
+        Command::Claimant { cmd } => !matches!(
+            cmd,
+            claimant::ClaimantCmd::Show { .. } | claimant::ClaimantCmd::History { .. }
+        ),
+        Command::Home { cmd } => !matches!(
+            cmd,
+            HomeCmd::Upgrade { dry_run: true, .. } | HomeCmd::Migrate { dry_run: true, .. }
+        ),
+        Command::Intake { .. } => false,
+        Command::CloseYear { cmd } => !matches!(
+            cmd,
+            CloseYearCmd::Start { dry_run: true } | CloseYearCmd::Show { .. }
+        ),
+        Command::Report { .. } | Command::Export { .. } => false,
+        Command::FiscalYear { cmd } => matches!(cmd, FiscalYearCmd::Define { .. }),
+        Command::Import { cmd } => match cmd {
+            ImportCmd::Camt { cmd } => matches!(cmd, CamtCmd::Seal { dry_run: false, .. }),
+        },
+        Command::FileWage { .. } => true,
+        Command::Tulorekisteri { .. } => true,
+        Command::VeroFi { .. } => true,
+        Command::Artifact { .. } => true,
+        Command::Init { .. } => true,
+    }
+}
+
 /// A short human line for non-`--json` mode (best-effort; JSON is the contract).
 fn human_line(command: &Command, value: &Value) -> String {
     match command {
@@ -3279,12 +3694,23 @@ fn human_line(command: &Command, value: &Value) -> String {
             // bytes stay identical to the bundled and installed file.
             SkillCmd::Print { .. } => value["content"].as_str().unwrap_or("").to_string(),
         },
-        Command::Init => format!(
-            "initialized {} — chart_version {}, {} accounts",
-            value["home"].as_str().unwrap_or("?"),
-            value["chart_version"].as_str().unwrap_or("?"),
-            value["account_count"]
-        ),
+        Command::Init { .. } => {
+            if value["trial"].as_bool() == Some(true) {
+                format!(
+                    "initialized {} as a trial home (editable voucher journal; not for real books) — chart_version {}, {} accounts",
+                    value["home"].as_str().unwrap_or("?"),
+                    value["chart_version"].as_str().unwrap_or("?"),
+                    value["account_count"]
+                )
+            } else {
+                format!(
+                    "initialized {} — chart_version {}, {} accounts",
+                    value["home"].as_str().unwrap_or("?"),
+                    value["chart_version"].as_str().unwrap_or("?"),
+                    value["account_count"]
+                )
+            }
+        }
         Command::Chart { .. } => {
             let accounts = value["accounts"]
                 .as_array()
@@ -3310,10 +3736,26 @@ fn human_line(command: &Command, value: &Value) -> String {
                 "sealed voucher #{} hash {} (replayed={})",
                 value["number"], value["hash"], value["replayed"]
             ),
-            VoucherCmd::Show { .. } => format!(
-                "voucher #{} hash {}",
-                value["number"], value["voucher_hash"]
-            ),
+            VoucherCmd::Show { .. } => {
+                if value.get("selector").is_some() {
+                    voucher_change::show_human(value)
+                } else {
+                    format!(
+                        "voucher #{} hash {}",
+                        value["number"], value["voucher_hash"]
+                    )
+                }
+            }
+            VoucherCmd::History { .. } => voucher_change::history_human(value),
+            VoucherCmd::Changes { seq, .. } => {
+                if seq.is_some() {
+                    voucher_change::changeset_human(value)
+                } else {
+                    voucher_change::changes_list_human(value)
+                }
+            }
+            VoucherCmd::Numbers => voucher_change::numbers_human(value),
+            VoucherCmd::Change { .. } => voucher_change::change_human(value),
             VoucherCmd::List { .. } => format!(
                 "{} returned possible source match(es), number ASC (truncated={})",
                 value["count"], value["truncated"]
@@ -3748,6 +4190,17 @@ fn main() -> ExitCode {
                     let _ = write_stderr_line(&format!("warning: {TEST_SEAM_MESSAGE}"));
                 }
             }
+            let trial = resolve_home(&cli)
+                .ok()
+                .map(|resolved| {
+                    aggountant_ledger::trial_marker_state(&resolved.value).unwrap_or(false)
+                })
+                .unwrap_or(false);
+            if trial {
+                if let Some(object) = value.as_object_mut() {
+                    object.entry("trial").or_insert(json!(true));
+                }
+            }
             let raw_skill = !cli.json
                 && matches!(
                     &cli.command,
@@ -3768,7 +4221,13 @@ fn main() -> ExitCode {
                 let output = if cli.json {
                     serde_json::to_string(&value).expect("output value serializes")
                 } else {
-                    human_line(&cli.command, &value)
+                    let mut line = human_line(&cli.command, &value);
+                    if trial && command_writes_home(&cli.command) {
+                        line.push_str(
+                            "\ntrial home: this change is recorded only in the trial voucher journal.",
+                        );
+                    }
+                    line
                 };
                 write_stdout_line(&output)
             };

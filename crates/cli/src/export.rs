@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use clap::{ArgGroup, Subcommand, ValueEnum};
 use serde_json::{json, Value};
 
-use aggountant_ledger::{JournalFormat, JournalRange, Ledger, LedgerError};
+use aggountant_ledger::{JournalFormat, JournalRange, LedgerError};
 use aggountant_model::PeriodId;
 
 use crate::reports::{opening_not_sealed, write_new};
@@ -89,7 +89,7 @@ pub(crate) fn run(cmd: &ExportCmd, home: &Path) -> Result<Value, CliError> {
                 _ => unreachable!("clap requires exactly one of --period and --fiscal-year"),
             };
             let output = output.as_deref().filter(|path| *path != Path::new("-"));
-            let ledger = Ledger::open(home)?;
+            let ledger = crate::open_ledger_at(home)?;
             let export = ledger.export_journal(&range).map_err(|error| match error {
                 LedgerError::PeriodNotSealed(reason) => {
                     let what = match &range {

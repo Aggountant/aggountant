@@ -4,7 +4,6 @@ use clap::{ArgGroup, Subcommand};
 use serde_json::{json, Value};
 
 use aggountant_ledger::{Ledger, LedgerError, UpgradeState};
-use aggountant_process::ProcessEngine;
 
 use crate::{doctor, CliError};
 
@@ -307,7 +306,7 @@ fn migration_error(error: LedgerError, stage: &str, backup_path: Option<&Path>) 
 }
 
 fn unfinished_runs(home: &Path) -> Result<Vec<Value>, CliError> {
-    let engine = ProcessEngine::open(home);
+    let engine = crate::open_process_engine_at(home);
     let entries = engine.list_entries()?;
     Ok(entries
         .into_iter()
@@ -317,7 +316,7 @@ fn unfinished_runs(home: &Path) -> Result<Vec<Value>, CliError> {
 }
 
 fn unresolved_submissions(home: &Path) -> Result<Vec<Value>, CliError> {
-    let engine = ProcessEngine::open(home);
+    let engine = crate::open_process_engine_at(home);
     let mut out = Vec::new();
     for row in engine.unresolved_submissions()? {
         out.push(json!({

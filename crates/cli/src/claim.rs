@@ -10,7 +10,6 @@ use clap::Subcommand;
 use serde_json::{json, Value};
 
 use aggountant_domain::travel::fi::{compute_claim, ClaimInput};
-use aggountant_ledger::Ledger;
 use aggountant_model::Instant;
 
 use crate::{claim_draft, parse_stdin_json, read_stdin_text, CliError};
@@ -68,7 +67,7 @@ pub(crate) fn run(cmd: &ClaimCmd, home: &Path) -> Result<Value, CliError> {
 /// The preview of the claim in `input`, classified by the register in `home`.
 pub(crate) fn compute(input: &str, home: &Path) -> Result<Value, CliError> {
     let input: ClaimInput = parse_stdin_json(input)?;
-    let register = Ledger::open(home)?.claimant_history(&input.employee_id)?;
+    let register = crate::open_ledger_at(home)?.claimant_history(&input.employee_id)?;
     let computed = compute_claim(&input, &register.places, &register.facts, Instant::now())?;
     let mut value = json!({ "schema_version": 1 });
     let object = value.as_object_mut().expect("object");

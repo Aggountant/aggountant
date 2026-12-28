@@ -5,8 +5,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use aggountant_process::{
-    AddCompanyKnowledge, CompanyKnowledgeSource, ProcessEngine, RetireCompanyKnowledge,
-    UpdateCompanyKnowledge,
+    AddCompanyKnowledge, CompanyKnowledgeSource, RetireCompanyKnowledge, UpdateCompanyKnowledge,
 };
 
 use crate::{read_stdin_json, CliError};
@@ -122,7 +121,7 @@ fn resolve_id(arg: &FactIdArg, json_id: Option<String>) -> Result<String, CliErr
 }
 
 pub(crate) fn run(cmd: &KnowledgeCmd, home: &Path) -> Result<Value, CliError> {
-    let engine = ProcessEngine::open(home);
+    let engine = crate::open_process_engine_at(home);
     match cmd {
         KnowledgeCmd::List => Ok(json!({ "knowledge": engine.knowledge().list()? })),
         KnowledgeCmd::Show { slug } => {

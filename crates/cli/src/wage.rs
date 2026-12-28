@@ -418,7 +418,7 @@ impl EmployerReportArgs {
 }
 
 fn employer_report(cmd: &EmployerReportCmd, home: &Path) -> Result<Value, CliError> {
-    let engine = ProcessEngine::open(home);
+    let engine = crate::open_process_engine_at(home);
     let value = match cmd {
         EmployerReportCmd::Preview { args } => {
             serde_json::to_value(engine.preview_employer_report(args.input(), args.timestamp)?)
@@ -550,7 +550,7 @@ fn employer_report(cmd: &EmployerReportCmd, home: &Path) -> Result<Value, CliErr
     value.map_err(|e| CliError::system("INTERNAL_ERROR", e.to_string()))
 }
 fn correction(cmd: &CorrectionCmd, home: &Path) -> Result<Value, CliError> {
-    let engine = ProcessEngine::open(home);
+    let engine = crate::open_process_engine_at(home);
     let value = match cmd {
         CorrectionCmd::Preview { args } => serde_json::to_value(engine.preview_wage_correction(
             &args.run_id,
@@ -628,7 +628,7 @@ pub fn execute(cmd: &WageCmd, home: &Path) -> Result<Value, CliError> {
             v
         });
     }
-    let engine = ProcessEngine::open(home);
+    let engine = crate::open_process_engine_at(home);
     let value = match cmd {
         WageCmd::EmployerReport(_) | WageCmd::Correction(_) => unreachable!("handled above"),
         WageCmd::Preview { timestamp } => serde_json::to_value(

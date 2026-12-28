@@ -24,7 +24,7 @@ mod snapshot;
 mod store;
 mod voucher_read;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::OnceLock;
 
@@ -78,8 +78,10 @@ pub use store::voucher_journal::voucher_journal_bank::{
 };
 pub use store::voucher_journal::{
     AttachEvidenceRequest, CreateVoucherRequest, EditVoucherRequest, EditableVouchersGate,
-    JournalChangeResult, JournalCorrectionTarget, JournalDocumentView, JournalEvidenceView,
-    JournalReversalInfo, JournalSlotView, JournalVoucherEvent, JournalVoucherView,
+    JournalChangeResult, JournalChangesetChange, JournalChangesetOpView, JournalChangesetSummary,
+    JournalChangesetView, JournalCorrectionTarget, JournalDocumentView, JournalEntryState,
+    JournalEvidenceView, JournalHistoryEvent, JournalReversalInfo, JournalSlotView,
+    JournalVoucherDetail, JournalVoucherEvent, JournalVoucherHistoryView, JournalVoucherView,
     MergeVoucherRequest, RebookVoucherRequest, SplitVoucherRequest, UndoChangesetRequest,
     VoidVoucherRequest, VoucherChangeActor, VoucherChangeMeta, VoucherEntryBodyView,
 };
@@ -114,6 +116,39 @@ use store::{
 
 fn eur() -> Currency {
     Currency::new("EUR").expect("EUR is a valid currency code")
+}
+
+/// Before/after VAT return figures for one affected period in a change preview.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct JournalVatFigures {
+    pub sales_vat: String,
+    pub purchase_vat: String,
+    pub net_vat: String,
+    pub return_fields: Vec<aggountant_domain::VatReturnFieldRow>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct JournalVatImpact {
+    pub period: String,
+    pub before: JournalVatFigures,
+    pub after: JournalVatFigures,
+    pub changed: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct JournalMonthImpact {
+    pub period: String,
+    pub before_result: String,
+    pub after_result: String,
+    pub changed: bool,
+}
+
+/// The figures a voucher change would move, computed from the current live
+/// entries and the preview's fresh output entries.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct JournalChangeImpact {
+    pub vat: Vec<JournalVatImpact>,
+    pub months: Vec<JournalMonthImpact>,
 }
 
 const STATEMENT_ACCOUNT_ROLES_JSON: &str = include_str!("../data/statement-account-roles.json");
@@ -714,6 +749,86 @@ impl FiscalInspection {
 /// The path of the fiscal database within a company home (no I/O).
 pub fn fiscal_path(home: &Path) -> std::path::PathBuf {
     home.join("fiscal.sqlite")
+}
+
+/// Name of the explicit trial-home marker file written by `aggountant init
+/// --trial`. Its absence is the normal (non-trial) home; its presence is the
+/// only way a CLI command opens the editable-voucher journal for a person.
+pub const TRIAL_MARKER_FILE: &str = "trial.json";
+
+pub fn trial_marker_path(home: &Path) -> std::path::PathBuf {
+    home.join(TRIAL_MARKER_FILE)
+}
+
+/// Whether `home` carries a valid trial marker. A missing marker is `false`; a
+/// malformed marker is refused rather than treated as either kind of home.
+pub fn trial_marker_state(home: &Path) -> Result<bool, LedgerError> {
+    let path = trial_marker_path(home);
+    let bytes = match std::fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => {
+            return Err(LedgerError::TrialHomeInvalid(format!(
+                "trial marker {} could not be read: {error}",
+                path.display()
+            )))
+        }
+    };
+    let value: serde_json::Value = serde_json::from_slice(&bytes).map_err(|error| {
+        LedgerError::TrialHomeInvalid(format!(
+            "trial marker {} is not valid JSON: {error}",
+            path.display()
+        ))
+    })?;
+    if value
+        .get("schema_version")
+        .and_then(serde_json::Value::as_u64)
+        != Some(1)
+        || value.get("trial").and_then(serde_json::Value::as_str) != Some("editable-vouchers")
+    {
+        return Err(LedgerError::TrialHomeInvalid(format!(
+            "trial marker {} must declare schema_version 1 and trial \"editable-vouchers\"",
+            path.display()
+        )));
+    }
+    Ok(true)
+}
+
+/// Write the trial marker into a freshly initialized trial home. Refuses an
+/// existing marker so a normal home can never be turned into a trial one.
+pub fn write_trial_marker(home: &Path) -> Result<(), LedgerError> {
+    let path = trial_marker_path(home);
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)
+        .map_err(|error| {
+            LedgerError::TrialHomeInvalid(format!(
+                "cannot write trial marker {}: {error}",
+                path.display()
+            ))
+        })?;
+    use std::io::Write as _;
+    file.write_all(b"{\n  \"schema_version\": 1,\n  \"trial\": \"editable-vouchers\"\n}\n")
+        .map_err(|error| {
+            LedgerError::TrialHomeInvalid(format!(
+                "cannot write trial marker {}: {error}",
+                path.display()
+            ))
+        })?;
+    file.sync_all().map_err(|error| {
+        LedgerError::TrialHomeInvalid(format!(
+            "cannot sync trial marker {}: {error}",
+            path.display()
+        ))
+    })?;
+    Ok(())
+}
+
+/// Canonical digest of a caller-supplied change document (the dry-run approval
+/// hash). Uses the same canonical JSON encoding as the journal writer.
+pub fn journal_request_digest(value: &serde_json::Value) -> Result<String, LedgerError> {
+    Ok(sha256_hex(&store::voucher_journal::canonical_json(value)?))
 }
 
 /// The fiscal store schema version and application table count, read through
@@ -1414,6 +1529,335 @@ impl Ledger {
         store::voucher_journal::apply_change(&self.fiscal, change, &validate)
     }
 
+    /// Dry-run an edit: validate and build the changeset inside a rolled-back
+    /// savepoint; writes no changeset, rejection or checkpoint.
+    pub fn preview_edit_voucher(
+        &self,
+        req: &EditVoucherRequest,
+        dependencies: &DependencyDisposition,
+    ) -> Result<JournalChangeResult, LedgerError> {
+        self.require_journal()?;
+        let chart_version = self.masterdata.chart_version()?;
+        let validate =
+            |draft: &VoucherDraft, policy: &str, chart: &str| -> Result<(), LedgerError> {
+                if self.masterdata.chart_version()? != chart {
+                    return Err(LedgerError::ChartVersionChanged(format!(
+                    "active chart version changed from {chart:?} while preparing the journal write"
+                )));
+                }
+                self.check_seal_content(draft, policy, chart, None)
+            };
+        let change = store::voucher_journal::JournalInternalChange::Edit {
+            change: &req.change,
+            snapshot: &req.snapshot,
+            draft: &req.draft,
+            policy_set: &req.policy_set,
+            chart_version: &chart_version,
+            closing_authority: None,
+            dependencies,
+        };
+        store::voucher_journal::preview_change(&self.fiscal, change, &validate)
+    }
+
+    pub fn preview_split_voucher(
+        &self,
+        req: &SplitVoucherRequest,
+        dependencies: &DependencyDisposition,
+    ) -> Result<JournalChangeResult, LedgerError> {
+        self.require_journal()?;
+        let chart_version = self.masterdata.chart_version()?;
+        let validate =
+            |draft: &VoucherDraft, policy: &str, chart: &str| -> Result<(), LedgerError> {
+                if self.masterdata.chart_version()? != chart {
+                    return Err(LedgerError::ChartVersionChanged(format!(
+                    "active chart version changed from {chart:?} while preparing the journal write"
+                )));
+                }
+                self.check_seal_content(draft, policy, chart, None)
+            };
+        let change = store::voucher_journal::JournalInternalChange::Split {
+            change: &req.change,
+            snapshot: &req.snapshot,
+            drafts: &req.drafts,
+            continuing_index: req.continuing_index,
+            policy_set: &req.policy_set,
+            chart_version: &chart_version,
+            closing_authority: None,
+            dependencies,
+        };
+        store::voucher_journal::preview_change(&self.fiscal, change, &validate)
+    }
+
+    pub fn preview_merge_vouchers(
+        &self,
+        req: &MergeVoucherRequest,
+        dependencies: &DependencyDisposition,
+    ) -> Result<JournalChangeResult, LedgerError> {
+        self.require_journal()?;
+        let chart_version = self.masterdata.chart_version()?;
+        let validate =
+            |draft: &VoucherDraft, policy: &str, chart: &str| -> Result<(), LedgerError> {
+                if self.masterdata.chart_version()? != chart {
+                    return Err(LedgerError::ChartVersionChanged(format!(
+                    "active chart version changed from {chart:?} while preparing the journal write"
+                )));
+                }
+                self.check_seal_content(draft, policy, chart, None)
+            };
+        let change = store::voucher_journal::JournalInternalChange::Merge {
+            change: &req.change,
+            snapshots: &req.snapshots,
+            survivor_entry_id: &req.survivor_entry_id,
+            draft: &req.draft,
+            policy_set: &req.policy_set,
+            chart_version: &chart_version,
+            closing_authority: None,
+            dependencies,
+        };
+        store::voucher_journal::preview_change(&self.fiscal, change, &validate)
+    }
+
+    pub fn preview_void_voucher(
+        &self,
+        req: &VoidVoucherRequest,
+        dependencies: &DependencyDisposition,
+    ) -> Result<JournalChangeResult, LedgerError> {
+        self.require_journal()?;
+        let validate = |_draft: &VoucherDraft, _policy: &str, _chart: &str| Ok(());
+        let change = store::voucher_journal::JournalInternalChange::Void {
+            change: &req.change,
+            snapshot: &req.snapshot,
+            dependencies,
+        };
+        store::voucher_journal::preview_change(&self.fiscal, change, &validate)
+    }
+
+    pub fn preview_undo_changeset(
+        &self,
+        req: &UndoChangesetRequest,
+    ) -> Result<JournalChangeResult, LedgerError> {
+        self.require_journal()?;
+        let validate = |_draft: &VoucherDraft, _policy: &str, _chart: &str| Ok(());
+        let change = store::voucher_journal::JournalInternalChange::Undo {
+            change: &req.change,
+            target_changeset_seq: req.target_changeset_seq,
+            target_changeset_hash: &req.target_changeset_hash,
+        };
+        store::voucher_journal::preview_change(&self.fiscal, change, &validate)
+    }
+
+    pub fn preview_rebook_voucher(
+        &self,
+        req: &RebookVoucherRequest,
+    ) -> Result<JournalChangeResult, LedgerError> {
+        self.require_journal()?;
+        let chart_version = self.masterdata.chart_version()?;
+        let validate =
+            |draft: &VoucherDraft, policy: &str, chart: &str| -> Result<(), LedgerError> {
+                if self.masterdata.chart_version()? != chart {
+                    return Err(LedgerError::ChartVersionChanged(format!(
+                    "active chart version changed from {chart:?} while preparing the journal write"
+                )));
+                }
+                self.check_seal_content(draft, policy, chart, None)
+            };
+        let change = store::voucher_journal::JournalInternalChange::Rebook {
+            change: &req.change,
+            retired: &req.retired,
+            siblings: &req.siblings,
+            draft: &req.draft,
+            missing_amount: &req.missing_amount,
+            policy_set: &req.policy_set,
+            chart_version: &chart_version,
+        };
+        store::voucher_journal::preview_change(&self.fiscal, change, &validate)
+    }
+
+    pub fn preview_attach_evidence(
+        &self,
+        req: &AttachEvidenceRequest,
+    ) -> Result<JournalChangeResult, LedgerError> {
+        self.require_journal()?;
+        let validate = |_draft: &VoucherDraft, _policy: &str, _chart: &str| Ok(());
+        let change = store::voucher_journal::JournalInternalChange::AttachEvidence {
+            change: &req.change,
+            document_id: &req.document_id,
+            entry: &req.entry,
+            evidence_hash: &req.evidence_hash,
+            reference: &req.reference,
+        };
+        store::voucher_journal::preview_change(&self.fiscal, change, &validate)
+    }
+
+    /// Compute the VAT and month-result impact of a previewed change from the
+    /// current live entries and the preview's output entries.
+    pub fn journal_change_impact(
+        &self,
+        preview: &JournalChangeResult,
+    ) -> Result<JournalChangeImpact, LedgerError> {
+        self.require_journal()?;
+        let before_views = self.list_journal_live()?;
+        let mut touched_slots: BTreeSet<String> = BTreeSet::new();
+        for view in preview.retired.iter().chain(preview.created.iter()) {
+            if let Some(slot_id) = &view.slot_id {
+                touched_slots.insert(slot_id.clone());
+            }
+        }
+        let mut after_views: Vec<JournalVoucherView> = before_views
+            .iter()
+            .filter(|view| {
+                view.slot_id
+                    .as_ref()
+                    .is_none_or(|slot| !touched_slots.contains(slot))
+            })
+            .cloned()
+            .collect();
+        for view in &preview.created {
+            after_views.push(view.clone());
+        }
+        let mut affected_vat: BTreeSet<PeriodId> = BTreeSet::new();
+        let mut affected_months: BTreeSet<PeriodId> = BTreeSet::new();
+        for view in preview.retired.iter().chain(preview.created.iter()) {
+            let VoucherEntryBodyView::Ordinary(body) = &view.body else {
+                continue;
+            };
+            affected_vat.insert(
+                body.corrects_vat_period()
+                    .cloned()
+                    .unwrap_or_else(|| PeriodId::month_containing(body.posting_date())),
+            );
+            affected_months.insert(PeriodId::month_containing(body.posting_date()));
+        }
+        let chart = self.chart_list(None)?;
+        let chart_version = self.chart_version()?;
+        let policy_set = aggountant_domain::PolicySet::default().id;
+        let provenance = StatementProvenance {
+            chart_version: chart_version.clone(),
+            policy_set: policy_set.clone(),
+            kpa_policy_version: aggountant_domain::kpa_policy_version().to_string(),
+        };
+        let to_bodies = |views: &[JournalVoucherView]| -> Result<Vec<VoucherBody>, LedgerError> {
+            let mut ordered: Vec<&JournalVoucherView> = views.iter().collect();
+            ordered.sort_by_key(|view| view.number.unwrap_or(u64::MAX));
+            let mut out = Vec::with_capacity(ordered.len());
+            for view in ordered {
+                let VoucherEntryBodyView::Ordinary(body) = &view.body else {
+                    continue;
+                };
+                let draft = validation_draft_without_corrects(&body.draft())?;
+                let number = view.number.unwrap_or(1);
+                out.push(VoucherBody::from_draft(
+                    &draft,
+                    number,
+                    body.chart_version().to_string(),
+                )?);
+            }
+            Ok(out)
+        };
+        let before_bodies = to_bodies(&before_views)?;
+        let after_bodies = to_bodies(&after_views)?;
+        let mut vat = Vec::new();
+        for period in affected_vat {
+            let before = self.vat_figures_for(&period, &before_bodies)?;
+            let after = self.vat_figures_for(&period, &after_bodies)?;
+            let changed = before != after;
+            vat.push(JournalVatImpact {
+                period: period.to_string(),
+                before,
+                after,
+                changed,
+            });
+        }
+        let calendar = self.fiscal_calendar()?;
+        let mut months = Vec::new();
+        for period in affected_months {
+            let (first_month, _) = period.month_bounds();
+            let first = Date::from_ymd(period.year(), first_month.into(), 1)?;
+            let fiscal_year = calendar.year_of(first)?;
+            let month_bodies = |bodies: &[VoucherBody]| -> Vec<VoucherBody> {
+                bodies
+                    .iter()
+                    .filter(|body| period.contains(body.posting_date()))
+                    .cloned()
+                    .collect()
+            };
+            let before_month = month_bodies(&before_bodies);
+            let after_month = month_bodies(&after_bodies);
+            let before_stmt = compute_statements(
+                &fiscal_year,
+                None,
+                &before_month,
+                &chart,
+                kpa_policy(),
+                provenance.clone(),
+            )?;
+            let after_stmt = compute_statements(
+                &fiscal_year,
+                None,
+                &after_month,
+                &chart,
+                kpa_policy(),
+                provenance.clone(),
+            )?;
+            let changed = before_stmt.result != after_stmt.result;
+            months.push(JournalMonthImpact {
+                period: period.to_string(),
+                before_result: before_stmt.result,
+                after_result: after_stmt.result,
+                changed,
+            });
+        }
+        Ok(JournalChangeImpact { vat, months })
+    }
+
+    fn vat_figures_for(
+        &self,
+        period: &PeriodId,
+        bodies: &[VoucherBody],
+    ) -> Result<JournalVatFigures, LedgerError> {
+        let figures = self.derive_vat_filing_figures(period, bodies)?;
+        let filing = aggountant_domain::compute_derived_vat_filing(&figures)?;
+        Ok(JournalVatFigures {
+            sales_vat: filing.sales_vat.amount_str(),
+            purchase_vat: filing.purchase_vat.amount_str(),
+            net_vat: filing.net_vat.amount_str(),
+            return_fields: filing.fields.rows(),
+        })
+    }
+
+    /// Read every changeset (optionally the latest `limit`) as summaries.
+    pub fn journal_changesets(
+        &self,
+        limit: Option<usize>,
+    ) -> Result<Vec<JournalChangesetSummary>, LedgerError> {
+        self.require_journal()?;
+        store::voucher_journal::journal_changesets(&self.fiscal, limit)
+    }
+
+    /// Read one changeset with its operations.
+    pub fn journal_changeset(&self, seq: u64) -> Result<JournalChangesetView, LedgerError> {
+        self.require_journal()?;
+        store::voucher_journal::journal_changeset(&self.fiscal, seq)
+    }
+
+    /// Resolve a voucher number, full ID or unique v- prefix to its slot,
+    /// document, reversal and history navigation.
+    pub fn journal_voucher_detail(
+        &self,
+        selector: &str,
+    ) -> Result<JournalVoucherDetail, LedgerError> {
+        self.require_journal()?;
+        store::voucher_journal::read_voucher_detail(&self.fiscal, selector)
+    }
+
+    pub fn journal_voucher_history_detail(
+        &self,
+        selector: &str,
+    ) -> Result<JournalVoucherHistoryView, LedgerError> {
+        self.require_journal()?;
+        store::voucher_journal::read_voucher_history_detail(&self.fiscal, selector)
+    }
+
     /// Read one entry (live, void or reversal) by full ID.
     pub fn journal_voucher(
         &self,
@@ -1837,6 +2281,19 @@ impl Ledger {
         natural_key: &str,
         source_fingerprint: &str,
     ) -> Result<bool, LedgerError> {
+        if self.fiscal.is_journal() {
+            let state = {
+                let guard = self.fiscal.conn.lock().unwrap();
+                store::voucher_process::proposal_key_state(&guard, natural_key)?
+            };
+            let Some(state) = state else {
+                return Ok(false);
+            };
+            let incoming = self.draft_request_hash(draft)?;
+            let original = voucher_request_hash(&state.original_draft)?;
+            return Ok(incoming == original
+                && state.source_fingerprint.as_deref() == Some(source_fingerprint));
+        }
         let Some(existing) = self.fiscal.read_voucher_by_natural_key(natural_key)? else {
             return Ok(false);
         };
@@ -1860,7 +2317,56 @@ impl Ledger {
         natural_key: &str,
     ) -> Result<ValidationReport, LedgerError> {
         let mut report = self.validate(draft)?;
-        let Some(number) = seal_replay_or_check_period(&self.fiscal, draft, natural_key)? else {
+        let existing_number = if self.fiscal.is_journal() {
+            let state = {
+                let guard = self.fiscal.conn.lock().unwrap();
+                store::voucher_process::proposal_key_state(&guard, natural_key)?
+            };
+            match state {
+                None => {
+                    let gate = PeriodGate {
+                        posting_date: draft.posting_date(),
+                        authority: None,
+                        corrects_vat_period: draft.corrects_vat_period(),
+                    };
+                    if let Some(refusal) = self.fiscal.posting_gate_refusal(&gate)? {
+                        return Err(refusal);
+                    }
+                    None
+                }
+                Some(state) => {
+                    let request_hash = voucher_request_hash(draft)?;
+                    let existing_request = voucher_request_hash(&state.original_draft)?;
+                    let current = state
+                        .current_entries
+                        .first()
+                        .map(|e| format!("{} ({})", e.id, e.number))
+                        .unwrap_or_else(|| "none".to_string());
+                    if existing_request != request_hash {
+                        return Err(LedgerError::IdempotencyKeyReuse(format!(
+                            "natural_key {natural_key:?} already sealed document {} (current live                              entries: {current}) with different content; use a fresh natural_key                              for a new voucher",
+                            state.document_id
+                        )));
+                    }
+                    if let Some(fingerprint) = &state.source_fingerprint {
+                        return Err(LedgerError::IdempotencyKeyReuse(format!(
+                            "natural_key {natural_key:?} already sealed document {} from a source                              event (source fingerprint {fingerprint:?}; current live entries:                              {current}); do not seal it again under a new natural_key",
+                            state.document_id
+                        )));
+                    }
+                    if state.current_entries.is_empty() {
+                        return Err(LedgerError::IdempotencyKeyReuse(format!(
+                            "natural_key {natural_key:?} already sealed document {}, whose current                              live entries are none (retired); do not post it again",
+                            state.document_id
+                        )));
+                    }
+                    state.current_entries.first().map(|e| e.number)
+                }
+            }
+        } else {
+            seal_replay_or_check_period(&self.fiscal, draft, natural_key)?
+        };
+        let Some(number) = existing_number else {
             return Ok(report);
         };
         report.warnings.push(ValidationWarning {
@@ -2013,6 +2519,15 @@ impl Ledger {
         source_fingerprint: Option<&str>,
         expected_chart_version: Option<&str>,
     ) -> Result<SealedVoucher, LedgerError> {
+        if self.fiscal.is_journal() {
+            return self.seal_journal(
+                draft,
+                req,
+                authority,
+                source_fingerprint,
+                expected_chart_version,
+            );
+        }
         let chart_version = self.masterdata.chart_version()?;
         let request_hash = self.draft_request_hash(draft)?;
         if expected_chart_version.is_some_and(|expected| expected != chart_version) {
@@ -2090,6 +2605,72 @@ impl Ledger {
                 Err(self.refuse(err, &request_hash, req))
             }
         }
+    }
+
+    fn seal_journal(
+        &self,
+        draft: &VoucherDraft,
+        req: &SealRequest,
+        authority: Option<&ClosingAuthority>,
+        source_fingerprint: Option<&str>,
+        expected_chart_version: Option<&str>,
+    ) -> Result<SealedVoucher, LedgerError> {
+        let chart_version = self.masterdata.chart_version()?;
+        let request_hash = self.draft_request_hash(draft)?;
+        if let Some(expected) = expected_chart_version {
+            if expected != chart_version {
+                let err = LedgerError::ChartVersionChanged(format!(
+                    "approved chart_version {:?}, active chart_version {:?}",
+                    expected, chart_version
+                ));
+                return Err(self.refuse_as(err, &request_hash, &req.actor));
+            }
+        }
+        if let Err(err) = self.check_seal_content(draft, &req.policy_set.id, &chart_version, None) {
+            return Err(self.refuse_as(err, &request_hash, &req.actor));
+        }
+        let key_material = format!(
+            "seal\u{1f}{}\u{1f}{}\u{1f}{}\u{1f}{}\u{1f}{}",
+            req.natural_key,
+            request_hash,
+            source_fingerprint.unwrap_or(""),
+            expected_chart_version.unwrap_or(""),
+            req.actor
+        );
+        let digest = sha256_hex(key_material.as_bytes());
+        let meta = VoucherChangeMeta {
+            request_id: format!("seal-{}", &digest[..32]),
+            actor: VoucherChangeActor {
+                kind: "cli".into(),
+                id: req.actor.clone(),
+            },
+            principal: req.actor.clone(),
+            reason: format!("seal voucher under {}", req.natural_key),
+        };
+        let create = CreateVoucherRequest {
+            change: meta,
+            draft: draft.clone(),
+            natural_keys: vec![req.natural_key.clone()],
+            producer: "voucher".into(),
+            policy_set: req.policy_set.clone(),
+            source_fingerprint: source_fingerprint.map(str::to_owned),
+        };
+        let result = self.create_voucher_inner(&create, authority)?;
+        let target = result
+            .created
+            .first()
+            .or_else(|| result.entries.first())
+            .or_else(|| result.retired.first())
+            .ok_or_else(|| LedgerError::Store("journal seal returned no voucher entry".into()))?;
+        let mut sealed = store::voucher_journal::read_sealed_voucher(&self.fiscal, &target.id)?
+            .ok_or_else(|| {
+                LedgerError::Store(format!(
+                    "journal seal entry {} vanished from the store",
+                    target.id
+                ))
+            })?;
+        sealed.replayed = result.replayed;
+        Ok(sealed)
     }
 
     /// The content checks a seal makes before its transaction: every account is
@@ -2264,6 +2845,9 @@ impl Ledger {
                 "voucher number must be a positive integer, got 0".into(),
             ));
         }
+        if self.fiscal.is_journal() {
+            return self.snapshot()?.voucher(number);
+        }
         let stored = self.fiscal.read_voucher(number)?.ok_or_else(|| {
             LedgerError::VoucherNotFound(format!("no sealed voucher exists with number {number}"))
         })?;
@@ -2276,6 +2860,45 @@ impl Ledger {
     /// before a result is returned, so corruption cannot become partial success.
     pub fn list_vouchers(&self, query: &VoucherListQuery) -> Result<VoucherListView, LedgerError> {
         voucher_read::validate_query(query)?;
+        if self.fiscal.is_journal() {
+            let mut entries = self.list_journal_live()?;
+            entries.sort_by_key(|view| view.number.unwrap_or(u64::MAX));
+            let mut matches = Vec::with_capacity(query.limit.saturating_add(1));
+            for view in &entries {
+                let VoucherEntryBodyView::Ordinary(body) = &view.body else {
+                    continue;
+                };
+                let attachment_matches = query
+                    .attachment_ref
+                    .is_none_or(|wanted| body.attachment_ref() == Some(wanted));
+                let date_matches = match (query.posting_from, query.posting_to) {
+                    (Some(from), Some(to)) => {
+                        let date = body.posting_date();
+                        from <= date && date <= to
+                    }
+                    (None, None) => true,
+                    _ => unreachable!("query validation requires paired date bounds"),
+                };
+                if attachment_matches && date_matches && matches.len() <= query.limit {
+                    matches.push(VoucherSummary {
+                        number: view.number.unwrap_or(0),
+                        voucher_hash: view.content_hash.clone(),
+                        document_date: body.document_date(),
+                        posting_date: body.posting_date(),
+                        attachment_ref: body.attachment_ref(),
+                        match_status: "possible_source_match",
+                    });
+                }
+            }
+            let truncated = matches.len() > query.limit;
+            matches.truncate(query.limit);
+            return Ok(VoucherListView {
+                count: matches.len(),
+                truncated,
+                order: "number_asc",
+                vouchers: matches,
+            });
+        }
         let snapshot = self.fiscal.verification_snapshot()?;
         // `verification_snapshot` returns voucher rows in number ASC order.
         let mut matches = Vec::with_capacity(query.limit.saturating_add(1));

@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use clap::{Subcommand, ValueEnum};
 use serde_json::{json, Value};
 
-use aggountant_ledger::{render_monthly_report_html, Ledger, LedgerError, MonthlyReportOptions};
+use aggountant_ledger::{render_monthly_report_html, LedgerError, MonthlyReportOptions};
 use aggountant_model::{Date, PeriodId};
 
 use crate::CliError;
@@ -179,7 +179,7 @@ pub(crate) fn run(cmd: &ReportCmd, home: &Path, json: bool) -> Result<Value, Cli
                     ))
                 }
             };
-            let ledger = Ledger::open(home)?;
+            let ledger = crate::open_ledger_at(home)?;
             let report = ledger
                 .monthly_statements_report(
                     &period,
