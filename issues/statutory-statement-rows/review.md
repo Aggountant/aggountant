@@ -1,6 +1,6 @@
 # Focused review: statutory statement rows
 
-GPT-6 Astra (`gpt-6-astra`) reviewed the initial implementation in `48dabc3..b87bcc0`, equivalent to the layout change in `f0df0a4..2074793` after rebasing. Finder call `bb3072cc6f6c4b179fb0fbc18d286b5b`; continuation with the exact diff `b66bbf6f1c4b4a43a70f723fa487c7c5`. This is one reviewer and one thread. The risk was a silently wrong statement or changed approved bytes. The first selector spelling was rejected before a model call; the configured Astra selector returned the review.
+GPT-6 Astra (`gpt-6-astra`) reviewed the initial implementation in `48dabc3..b87bcc0`, equivalent to the layout change in `f0df0a4..2074793` after rebasing. Finder call `bb3072cc6f6c4b179fb0fbc18d286b5b`; continuation with the exact diff `b66bbf6f1c4b4a43a70f723fa487c7c5`. This is one reviewer and one thread. The risk was a silently wrong statement or changed approved bytes. The first selector spelling was rejected before a model call; the configured Astra selector returned the review. Both actual call IDs were verified as logged under receipt `2026-12-28-llm-review-statutory-statement-rows`.
 
 ## F1 — Generic impairment understated operating profit (P1, high)
 
