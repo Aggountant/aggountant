@@ -1216,10 +1216,123 @@ fn gate_off_keeps_v9_and_gate_on_refuses_v9_without_converting() {
     assert_eq!(version, 9);
 }
 
+const RANDOMIZED_JOURNAL_SEEDS: &[u64] = &[0x5eed_c0de, 0x4dc6_afd7_005e_2448];
+
+fn randomized_journal_seed_result(seed: u64) -> Result<u64, String> {
+    let trace = std::cell::RefCell::new(Vec::new());
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        randomized_source_document_sequence(seed, &trace)
+    }));
+    match outcome {
+        Ok(refusals) => Ok(refusals),
+        Err(payload) => {
+            let message = payload
+                .downcast_ref::<&str>()
+                .map(|s| (*s).to_string())
+                .or_else(|| payload.downcast_ref::<String>().cloned())
+                .unwrap_or_else(|| "non-string panic payload".to_string());
+            let steps = trace.borrow();
+            Err(format!(
+                "randomized journal sequence failed for seed {seed:#018x}\n\
+                 steps ({}):\n{}\n\
+                 original failure: {message}",
+                steps.len(),
+                steps.join("\n")
+            ))
+        }
+    }
+}
+
 #[test]
 fn randomized_source_document_sequence_checks_net_numbers_and_lineage() {
+    let failures = std::sync::Mutex::new(Vec::new());
+    let refusals = std::sync::atomic::AtomicU64::new(0);
+    std::thread::scope(|scope| {
+        for &seed in RANDOMIZED_JOURNAL_SEEDS {
+            let failures = &failures;
+            let refusals = &refusals;
+            scope.spawn(move || match randomized_journal_seed_result(seed) {
+                Ok(count) => {
+                    refusals.fetch_add(count, std::sync::atomic::Ordering::Relaxed);
+                }
+                Err(message) => failures.lock().unwrap().push(message),
+            });
+        }
+    });
+    let failures = failures.into_inner().unwrap();
+    if !failures.is_empty() {
+        panic!("{}", failures.join("\n\n"));
+    }
+    assert!(
+        refusals.load(std::sync::atomic::Ordering::Relaxed) > 0,
+        "the fixed seeds must exercise the expected bank same-amount refusal"
+    );
+}
+
+#[test]
+#[ignore = "manual sweep: runs several hundred seeds, not part of the normal gate"]
+fn randomized_source_document_sequence_sweeps_many_seeds() {
+    let mut seeds: Vec<u64> = RANDOMIZED_JOURNAL_SEEDS.to_vec();
+    let mut state = 0x5eed_c0de_u64;
+    while seeds.len() < 300 {
+        state = state
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        seeds.push(state);
+    }
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let failures = std::sync::Mutex::new(Vec::new());
+    let refusals = std::sync::atomic::AtomicU64::new(0);
+    let workers = std::thread::available_parallelism()
+        .map(|n| n.get().min(8))
+        .unwrap_or(4);
+    std::thread::scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(|| loop {
+                let index = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                if index >= seeds.len() {
+                    break;
+                }
+                let seed = seeds[index];
+                match randomized_journal_seed_result(seed) {
+                    Ok(count) => {
+                        refusals.fetch_add(count, std::sync::atomic::Ordering::Relaxed);
+                    }
+                    Err(message) => {
+                        eprintln!("{message}");
+                        failures.lock().unwrap().push(message);
+                    }
+                }
+            });
+        }
+    });
+    let failures = failures.into_inner().unwrap();
+    assert!(
+        failures.is_empty(),
+        "{} of {} seeds failed:\n\n{}",
+        failures.len(),
+        seeds.len(),
+        failures.join("\n\n")
+    );
+    let refusals = refusals.into_inner();
+    assert!(
+        refusals > 0,
+        "the seed sweep must exercise the expected bank same-amount refusal"
+    );
+    eprintln!(
+        "{refusals} expected bank same-amount refusals in {} seeds",
+        seeds.len()
+    );
+}
+
+fn randomized_source_document_sequence(
+    seed_value: u64,
+    trace: &std::cell::RefCell<Vec<String>>,
+) -> u64 {
+    let note = |line: String| trace.borrow_mut().push(line);
     #[derive(Clone)]
     struct ModelEntry {
+        ord: u64,
         slot_id: String,
         document_id: String,
         cents: i64,
@@ -1262,7 +1375,8 @@ fn randomized_source_document_sequence_checks_net_numbers_and_lineage() {
     }
     let home = tempfile::tempdir().unwrap();
     let ledger = init_journal(home.path());
-    let mut seed = 0x5eed_c0de_u64;
+    let mut seed = seed_value;
+    let mut next_entry_ord = 0u64;
     let mut entries: std::collections::BTreeMap<String, ModelEntry> =
         std::collections::BTreeMap::new();
     let mut slots: std::collections::BTreeMap<String, ModelSlot> =
@@ -1417,6 +1531,7 @@ fn randomized_source_document_sequence_checks_net_numbers_and_lineage() {
 
     for step in 0..50u64 {
         if sealed {
+            note(format!("source step {step}: reopen period 2026-01"));
             ledger
                 .reopen_period(
                     &jan,
@@ -1430,11 +1545,15 @@ fn randomized_source_document_sequence_checks_net_numbers_and_lineage() {
             check(&ledger, &entries, &slots, next_number, step);
             continue;
         }
-        let live_ids: Vec<String> = entries
+        // Order model choices by the model's own creation ordinals, never by
+        // the random voucher IDs, so one seed always takes the same path.
+        let mut ordered_live: Vec<(u64, String)> = entries
             .iter()
             .filter(|(_, e)| e.live)
-            .map(|(id, _)| id.clone())
+            .map(|(id, e)| (e.ord, id.clone()))
             .collect();
+        ordered_live.sort_unstable_by_key(|(ord, _)| *ord);
+        let live_ids: Vec<String> = ordered_live.into_iter().map(|(_, id)| id).collect();
         let docs: std::collections::BTreeSet<String> = entries
             .values()
             .filter(|e| e.live)
@@ -1453,6 +1572,9 @@ fn randomized_source_document_sequence_checks_net_numbers_and_lineage() {
                 "2026-02-15"
             };
             let cents = 1000 + (next(&mut seed) % 20000) as i64;
+            note(format!(
+                "source step {step}: create cents={cents} date={date} rid={rid}"
+            ));
             let result = ledger
                 .create_voucher(&CreateVoucherRequest {
                     change: meta(&rid, "random create"),
@@ -1476,9 +1598,12 @@ fn randomized_source_document_sequence_checks_net_numbers_and_lineage() {
                     number: Some(number),
                 },
             );
+            let ord = next_entry_ord;
+            next_entry_ord += 1;
             entries.insert(
                 id.clone(),
                 ModelEntry {
+                    ord,
                     slot_id: id.clone(),
                     document_id: doc,
                     cents,
@@ -1508,6 +1633,10 @@ fn randomized_source_document_sequence_checks_net_numbers_and_lineage() {
             } else {
                 "2026-02-15"
             };
+            note(format!(
+                "source step {step}: edit ord={} number={} -> cents={cents} date={date} rid={rid}",
+                old.ord, old.number
+            ));
             let result = ledger
                 .edit_voucher(&EditVoucherRequest {
                     change: meta(&rid, "random edit"),
@@ -1519,9 +1648,12 @@ fn randomized_source_document_sequence_checks_net_numbers_and_lineage() {
             let new_id = result.created[0].id.clone();
             assert_eq!(result.created[0].number, Some(old.number), "step {step}");
             entries.get_mut(&id).unwrap().live = false;
+            let ord = next_entry_ord;
+            next_entry_ord += 1;
             entries.insert(
                 new_id.clone(),
                 ModelEntry {
+                    ord,
                     slot_id: old.slot_id.clone(),
                     document_id: old.document_id.clone(),
                     cents,
@@ -1550,11 +1682,19 @@ fn randomized_source_document_sequence_checks_net_numbers_and_lineage() {
             let id = live_ids[pick].clone();
             let old = entries[&id].clone();
             if old.cents <= 100 {
+                note(format!(
+                    "source step {step}: split skipped small ord={} rid={rid}",
+                    old.ord
+                ));
                 continue;
             }
             let first = 100 + (next(&mut seed) % (old.cents as u64 - 100)) as i64;
             let second = old.cents - first;
             let continuing = (next(&mut seed) % 2) as usize;
+            note(format!(
+                "source step {step}: split ord={} number={} into {first}+{second} continuing={continuing} rid={rid}",
+                old.ord, old.number
+            ));
             let result = ledger
                 .split_voucher(&SplitVoucherRequest {
                     change: meta(&rid, "random split"),
@@ -1605,9 +1745,12 @@ fn randomized_source_document_sequence_checks_net_numbers_and_lineage() {
                 } else {
                     slots.get_mut(&slot_id).unwrap().current = Some(out_id.clone());
                 }
+                let ord = next_entry_ord;
+                next_entry_ord += 1;
                 entries.insert(
                     out_id.clone(),
                     ModelEntry {
+                        ord,
                         slot_id,
                         document_id: old.document_id.clone(),
                         cents: *cents,
@@ -1639,6 +1782,9 @@ fn randomized_source_document_sequence_checks_net_numbers_and_lineage() {
                 }
             }
             let Some((a, b)) = picked else {
+                note(format!(
+                    "source step {step}: merge skipped no sibling pair rid={rid}"
+                ));
                 continue;
             };
             let (ea, eb) = (entries[&a].clone(), entries[&b].clone());
@@ -1653,6 +1799,10 @@ fn randomized_source_document_sequence_checks_net_numbers_and_lineage() {
                 (eb.clone(), ea.clone())
             };
             let cents = ea.cents + eb.cents;
+            note(format!(
+                "source step {step}: merge ords={},{} survivor_ord={} cents={cents} rid={rid}",
+                ea.ord, eb.ord, surv.ord
+            ));
             let result = ledger
                 .merge_vouchers(&MergeVoucherRequest {
                     change: meta(&rid, "random merge"),
@@ -1669,9 +1819,12 @@ fn randomized_source_document_sequence_checks_net_numbers_and_lineage() {
             assert_eq!(result.created[0].number, Some(surv.number), "step {step}");
             entries.get_mut(&a).unwrap().live = false;
             entries.get_mut(&b).unwrap().live = false;
+            let ord = next_entry_ord;
+            next_entry_ord += 1;
             entries.insert(
                 out_id.clone(),
                 ModelEntry {
+                    ord,
                     slot_id: surv.slot_id.clone(),
                     document_id: surv.document_id.clone(),
                     cents,
@@ -1709,6 +1862,10 @@ fn randomized_source_document_sequence_checks_net_numbers_and_lineage() {
             let pick = next(&mut seed) as usize % live_ids.len();
             let id = live_ids[pick].clone();
             let old = entries[&id].clone();
+            note(format!(
+                "source step {step}: void ord={} number={} rid={rid}",
+                old.ord, old.number
+            ));
             let result = ledger
                 .void_voucher(&VoidVoucherRequest {
                     change: meta(&rid, "random void"),
@@ -1733,6 +1890,9 @@ fn randomized_source_document_sequence_checks_net_numbers_and_lineage() {
             });
         } else if op < 93 {
             if sealed {
+                note(format!(
+                    "source step {step}: reopen period 2026-01 rid={rid}"
+                ));
                 ledger
                     .reopen_period(
                         &jan,
@@ -1744,6 +1904,9 @@ fn randomized_source_document_sequence_checks_net_numbers_and_lineage() {
                 sealed = false;
                 auth = None;
             } else {
+                note(format!(
+                    "source step {step}: close period 2026-01 rid={rid}"
+                ));
                 let a = ledger
                     .begin_close(&jan, &format!("run-{request_counter}"), "rand")
                     .unwrap();
@@ -1778,9 +1941,17 @@ fn randomized_source_document_sequence_checks_net_numbers_and_lineage() {
                 .find(|(_, r)| !r.is_undo && !r.undone && r.prior_inputs.len() <= 2)
                 .map(|(i, _)| i)
             else {
+                note(format!(
+                    "source step {step}: undo skipped no target rid={rid}"
+                ));
                 continue;
             };
             let target = records[target_index].clone();
+            note(format!(
+                "source step {step}: undo target seq={} priors={} rid={rid}",
+                target.seq,
+                target.prior_inputs.len()
+            ));
             match ledger.undo_changeset(&UndoChangesetRequest {
                 change: meta(&rid, "random undo"),
                 target_changeset_seq: target.seq,
@@ -1811,9 +1982,12 @@ fn randomized_source_document_sequence_checks_net_numbers_and_lineage() {
                             "step {step}: undo slot"
                         );
                         slots.get_mut(&prior.slot_id).unwrap().current = Some(out_id.clone());
+                        let ord = next_entry_ord;
+                        next_entry_ord += 1;
                         entries.insert(
                             out_id,
                             ModelEntry {
+                                ord,
                                 slot_id: prior.slot_id.clone(),
                                 document_id: prior.document_id.clone(),
                                 cents: prior.cents,
@@ -1882,9 +2056,10 @@ fn randomized_source_document_sequence_checks_net_numbers_and_lineage() {
     let bank_prefix = "bank-import:rand:";
     let mut bank_model: Vec<BankModel> = Vec::new();
     let mut bank_counter = 0u64;
+    let mut bank_possible_booking_refusals = 0u64;
     let bank_check = |ledger: &Ledger, model: &[BankModel], step: u64| {
-        assert!(ledger.verify_journal().unwrap().ok, "bank step {step}");
         let verify = ledger.verify_journal().unwrap();
+        assert!(verify.ok, "bank step {step}");
         assert_eq!(
             verify.bank_event_count as usize,
             model.len(),
@@ -1942,6 +2117,7 @@ fn randomized_source_document_sequence_checks_net_numbers_and_lineage() {
             assert_eq!(raw_net, live_net, "bank step {step}: raw net");
         }
     };
+    let bank_booking_date = Date::parse("2026-02-15").unwrap();
     for bank_step in 0..25u64 {
         request_counter += 1;
         let rid = format!("bank-rand-req-{request_counter}");
@@ -1968,7 +2144,51 @@ fn randomized_source_document_sequence_checks_net_numbers_and_lineage() {
             0 => {
                 bank_counter += 1;
                 let bank_ref = format!("RAND-BANK-{bank_counter}");
-                let cents = 1000 + (next(&mut seed) % 5000) as i64;
+                // Half the time choose an amount from a live source voucher
+                // near the bank date, so the expected same-amount refusal is
+                // exercised often instead of relying on a rare coincidence.
+                let mut near_live: Vec<(u64, i64)> = entries
+                    .iter()
+                    .filter(|(_, e)| {
+                        e.live
+                            && Date::parse(&e.date)
+                                .unwrap()
+                                .inner()
+                                .since(bank_booking_date.inner())
+                                .is_ok_and(|span| {
+                                    span.get_days().abs() <= aggountant_ledger::DATE_TOLERANCE_DAYS
+                                })
+                    })
+                    .map(|(_, e)| (e.ord, e.cents))
+                    .collect();
+                near_live.sort_unstable_by_key(|(ord, _)| *ord);
+                let cents = if !near_live.is_empty() && next(&mut seed) % 2 == 0 {
+                    near_live[(next(&mut seed) as usize) % near_live.len()].1
+                } else {
+                    1000 + (next(&mut seed) % 5000) as i64
+                };
+                // The source-document oracle's live vouchers all post the
+                // same credit leg on 1910, so a live one with this amount and
+                // a date within tolerance is an expected refusal candidate.
+                let expected_candidates: Vec<String> = entries
+                    .iter()
+                    .filter(|(_, e)| {
+                        e.live
+                            && e.cents == cents
+                            && Date::parse(&e.date)
+                                .unwrap()
+                                .inner()
+                                .since(bank_booking_date.inner())
+                                .is_ok_and(|span| {
+                                    span.get_days().abs() <= aggountant_ledger::DATE_TOLERANCE_DAYS
+                                })
+                    })
+                    .map(|(id, _)| id.clone())
+                    .collect();
+                note(format!(
+                    "bank step {bank_step}: create bank_ref={bank_ref} cents={cents} expected_candidates={} rid={rid}",
+                    expected_candidates.len()
+                ));
                 let statement = ledger
                     .attach_artifact(format!("<rand statement {bank_counter}/>").as_bytes())
                     .unwrap();
@@ -2015,31 +2235,77 @@ fn randomized_source_document_sequence_checks_net_numbers_and_lineage() {
                         change: Some(&change),
                     })
                     .unwrap();
-                assert!(
-                    report.written,
-                    "bank step {bank_step}: {:?}",
-                    report.conflicts
-                );
-                let owner = report.results[0]
-                    .voucher
-                    .as_ref()
-                    .unwrap()
-                    .voucher_id
-                    .clone()
-                    .unwrap();
-                bank_model.push(BankModel {
-                    bank_ref,
-                    statement,
-                    description: format!("Bank rand {bank_counter}"),
-                    cents,
-                    live: true,
-                    owner,
-                    version: 1,
-                });
+                if expected_candidates.is_empty() {
+                    assert!(
+                        report.written,
+                        "bank step {bank_step}: unexpected conflict {:?}",
+                        report.conflicts
+                    );
+                    let owner = report.results[0]
+                        .voucher
+                        .as_ref()
+                        .unwrap()
+                        .voucher_id
+                        .clone()
+                        .unwrap();
+                    bank_model.push(BankModel {
+                        bank_ref,
+                        statement,
+                        description: format!("Bank rand {bank_counter}"),
+                        cents,
+                        live: true,
+                        owner,
+                        version: 1,
+                    });
+                } else {
+                    // The ledger must refuse a new entry that matches an
+                    // existing live voucher's amount, side, account and date.
+                    bank_possible_booking_refusals += 1;
+                    assert!(
+                        !report.written,
+                        "bank step {bank_step}: expected refusal, conflicts={:?}",
+                        report.conflicts
+                    );
+                    assert!(
+                        report.results.is_empty(),
+                        "bank step {bank_step}: refused batch has results"
+                    );
+                    assert_eq!(
+                        report.conflicts.len(),
+                        expected_candidates.len(),
+                        "bank step {bank_step}: candidates {:?}",
+                        report.conflicts
+                    );
+                    let expected: std::collections::BTreeSet<&str> =
+                        expected_candidates.iter().map(String::as_str).collect();
+                    let actual: std::collections::BTreeSet<&str> = report
+                        .conflicts
+                        .iter()
+                        .map(|c| {
+                            assert_eq!(
+                                c.code,
+                                aggountant_ledger::BankEventConflictCode::BankEntryPossiblyBooked,
+                                "bank step {bank_step}: {}",
+                                c.message
+                            );
+                            assert_eq!(
+                                c.event_key,
+                                format!("{bank_prefix}holvi:FI2112345600000785:{bank_ref}"),
+                                "bank step {bank_step}"
+                            );
+                            c.voucher_id.as_deref().expect("journal candidate id")
+                        })
+                        .collect();
+                    assert_eq!(actual, expected, "bank step {bank_step}: candidate ids");
+                }
             }
             1 => {
                 let pick = (next(&mut seed) as usize) % active.len();
                 let index = active[pick];
+                note(format!(
+                    "bank step {bank_step}: dismiss index={index} bank_ref={} rid={rid}",
+                    bank_model[index].bank_ref
+                ));
                 let snapshot = snapshot(
                     &ledger,
                     &VoucherId::parse(&bank_model[index].owner).unwrap(),
@@ -2062,6 +2328,10 @@ fn randomized_source_document_sequence_checks_net_numbers_and_lineage() {
             2 => {
                 let pick = (next(&mut seed) as usize) % dismissed.len();
                 let index = dismissed[pick];
+                note(format!(
+                    "bank step {bank_step}: reinstate index={index} bank_ref={} rid={rid}",
+                    bank_model[index].bank_ref
+                ));
                 let snapshot = snapshot(
                     &ledger,
                     &VoucherId::parse(&bank_model[index].owner).unwrap(),
@@ -2084,6 +2354,10 @@ fn randomized_source_document_sequence_checks_net_numbers_and_lineage() {
                 // Reimport an existing event: reports current owner or dismissal.
                 let pick = (next(&mut seed) as usize) % bank_model.len();
                 let item = bank_model[pick].clone();
+                note(format!(
+                    "bank step {bank_step}: reimport index={pick} bank_ref={} live={} rid={rid}",
+                    item.bank_ref, item.live
+                ));
                 let cents = item.cents;
                 let d = VoucherDraft::new(
                     Date::parse("2026-02-15").unwrap(),
@@ -2251,7 +2525,11 @@ fn randomized_source_document_sequence_checks_net_numbers_and_lineage() {
                 "proc step {step}: retired current entries"
             );
         }
-        for (entry_id, year) in attrs {
+        for item in model {
+            let Some(year) = attrs.get(&item.entry_id) else {
+                continue;
+            };
+            let entry_id = &item.entry_id;
             let view = ledger
                 .journal_voucher(&VoucherId::parse(entry_id).unwrap())
                 .unwrap()
@@ -2282,6 +2560,7 @@ fn randomized_source_document_sequence_checks_net_numbers_and_lineage() {
         if proc_model.is_empty() && op != 0 {
             op = 0;
         }
+        note(format!("proc step {proc_step}: op={op} rid={rid}"));
         match op {
             0 => {
                 let cents = 1000 + (next(&mut seed) % 5000) as i64;
@@ -2298,6 +2577,10 @@ fn randomized_source_document_sequence_checks_net_numbers_and_lineage() {
                 } else {
                     None
                 };
+                note(format!(
+                    "proc step {proc_step}: create key={key} cents={cents} date={date} dep={:?}",
+                    dep_id
+                ));
                 let deps = dep_id
                     .as_ref()
                     .map(|id| {
@@ -2354,6 +2637,10 @@ fn randomized_source_document_sequence_checks_net_numbers_and_lineage() {
                 }
                 let index = pending[(next(&mut seed) as usize) % pending.len()];
                 let item = proc_model[index].clone();
+                note(format!(
+                    "proc step {proc_step}: complete index={index} key={}",
+                    item.key
+                ));
                 proc_ledger
                     .complete_process_effect(
                         &meta(&rid, "complete process effect"),
@@ -2376,6 +2663,9 @@ fn randomized_source_document_sequence_checks_net_numbers_and_lineage() {
                 }
                 let index = open[(next(&mut seed) as usize) % open.len()];
                 let dep_id = proc_model[index].dep.as_ref().unwrap().0.clone();
+                note(format!(
+                    "proc step {proc_step}: release index={index} dep={dep_id}"
+                ));
                 proc_ledger
                     .release_process_dependency(&meta(&rid, "release obligation"), &dep_id)
                     .unwrap();
@@ -2391,6 +2681,13 @@ fn randomized_source_document_sequence_checks_net_numbers_and_lineage() {
                     continue;
                 }
                 let entry_id = candidates[(next(&mut seed) as usize) % candidates.len()].clone();
+                note(format!(
+                    "proc step {proc_step}: attribute index={}",
+                    proc_model
+                        .iter()
+                        .position(|p| p.entry_id == entry_id)
+                        .unwrap()
+                ));
                 let view = proc_ledger
                     .journal_voucher(&VoucherId::parse(&entry_id).unwrap())
                     .unwrap()
@@ -2413,7 +2710,9 @@ fn randomized_source_document_sequence_checks_net_numbers_and_lineage() {
                 attr_model.insert(entry_id, 2026);
             }
             4 => {
-                // Repeating an existing live key with the same content is a replay.
+                // Repeating the original request of an existing live key is a
+                // replay, even after the document was edited: the key stays
+                // bound to its original content and reports the current entry.
                 let live: Vec<usize> = proc_model
                     .iter()
                     .enumerate()
@@ -2425,8 +2724,12 @@ fn randomized_source_document_sequence_checks_net_numbers_and_lineage() {
                 }
                 let index = live[(next(&mut seed) as usize) % live.len()];
                 let item = proc_model[index].clone();
+                note(format!(
+                    "proc step {proc_step}: replay index={index} key={}",
+                    item.key
+                ));
                 let existing = proc_ledger.journal_lookup_key(&item.key).unwrap().unwrap();
-                let view = existing.current_entries[0].clone();
+                let view = existing.original.clone();
                 let body = match &view.body {
                     VoucherEntryBodyView::Ordinary(body) => body,
                     _ => panic!("ordinary expected"),
@@ -2463,6 +2766,10 @@ fn randomized_source_document_sequence_checks_net_numbers_and_lineage() {
                 }
                 let index = candidates[(next(&mut seed) as usize) % candidates.len()];
                 let item = proc_model[index].clone();
+                note(format!(
+                    "proc step {proc_step}: edit index={index} key={}",
+                    item.key
+                ));
                 let mut cents = 1000 + (next(&mut seed) % 5000) as i64;
                 if cents == item.cents {
                     cents += 1;
@@ -2520,6 +2827,10 @@ fn randomized_source_document_sequence_checks_net_numbers_and_lineage() {
                 }
                 let index = candidates[(next(&mut seed) as usize) % candidates.len()];
                 let item = proc_model[index].clone();
+                note(format!(
+                    "proc step {proc_step}: void index={index} key={}",
+                    item.key
+                ));
                 let dep_open = item.dep.as_ref().is_some_and(|(_, released)| !released);
                 let disposition = if dep_open {
                     aggountant_ledger::DependencyDisposition {
@@ -2549,6 +2860,7 @@ fn randomized_source_document_sequence_checks_net_numbers_and_lineage() {
                 }
             }
         }
+        note(format!("proc step {proc_step}: check"));
         proc_check(
             &proc_ledger,
             &proc_model,
@@ -2559,6 +2871,7 @@ fn randomized_source_document_sequence_checks_net_numbers_and_lineage() {
     }
     // Seal all four quarters of 2026 and the fiscal year on the journal home.
     for q in 1..=4 {
+        note(format!("proc step final: seal quarter 2026-Q{q}"));
         let p = PeriodId::new(2026, q).unwrap();
         let auth = proc_ledger
             .begin_close(&p, &format!("rand-close-{q}"), "rand")
@@ -2573,6 +2886,7 @@ fn randomized_source_document_sequence_checks_net_numbers_and_lineage() {
             )
             .unwrap();
     }
+    note("proc step final: seal fiscal year 2026".to_string());
     proc_ledger
         .seal_year(
             2026,
@@ -2583,6 +2897,7 @@ fn randomized_source_document_sequence_checks_net_numbers_and_lineage() {
         )
         .unwrap();
     assert!(proc_ledger.verify_journal().unwrap().ok);
+    bank_possible_booking_refusals
 }
 
 fn assert_reversal_cancels(ledger: &Ledger, name: &str, draft: VoucherDraft) {
