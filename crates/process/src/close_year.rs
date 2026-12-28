@@ -35,10 +35,10 @@ use aggountant_domain::{
     accrual_voucher, check_entered_comparison_against_opening, compute_depreciation,
     compute_statements, compute_statements_with_comparison, depreciation_policy_version,
     depreciation_rate_table, depreciation_voucher, entered_statement_comparison, kpa_policy,
-    kpa_policy_version, legacy_depreciation_lines, plan_asset_year, statutory_policy_version,
-    tase_erittelyt, AccrualInput, AssetInput, AssetRegister, AssetSource, ComparisonFigures,
-    DepreciationLine, Liitetiedot, PolicySet, StatementComparison, StatementPeriod,
-    StatementProvenance, Statements, TaseErittelyt,
+    kpa_policy_version, kpa_policy_version_for_chart, legacy_depreciation_lines, plan_asset_year,
+    statutory_policy_version, tase_erittelyt, AccrualInput, AssetInput, AssetRegister,
+    AssetSource, ComparisonFigures, DepreciationLine, Liitetiedot, PolicySet, StatementComparison,
+    StatementPeriod, StatementProvenance, Statements, TaseErittelyt,
 };
 use aggountant_ledger::{FiscalYearState, Ledger, PeriodState, VoucherView};
 use aggountant_model::{AccountId, AccountKind, Date, Money, PeriodId, VoucherDraft};
@@ -3070,6 +3070,10 @@ fn resolve_comparison(
                 // archived or run-state provenance stamped with the earlier layout also
                 // settles it.
                 let legacy_version = kpa_policy_version().to_string();
+                let earlier_kpa = |chart: &str, kpa: &str| {
+                    kpa != statutory_policy_version()
+                        && (kpa == legacy_version || kpa == kpa_policy_version_for_chart(chart))
+                };
                 let mut provenances: Vec<(String, String, String)> = Vec::new();
                 if let Some(p) = prior_archive_provenance(home, prior.year()) {
                     provenances.push(p);
@@ -3079,8 +3083,8 @@ fn resolve_comparison(
                         provenances.push(p);
                     }
                 }
-                for (_, _, kpa) in &provenances {
-                    if kpa == &legacy_version && kpa != statutory_policy_version() {
+                for (chart, _, kpa) in &provenances {
+                    if earlier_kpa(chart, kpa) {
                         reclassified = true;
                     }
                 }
@@ -3092,23 +3096,31 @@ fn resolve_comparison(
                 candidates.push((chart_version.clone(), PolicySet::default().id));
                 if !reclassified {
                     for (candidate_chart, candidate_policy) in candidates {
-                        let legacy_provenance = StatementProvenance {
-                            chart_version: candidate_chart,
-                            policy_set: candidate_policy,
-                            kpa_policy_version: legacy_version.clone(),
-                        };
-                        if let Ok(legacy) = compute_statements(
-                            &prior_data.fiscal_year,
-                            prior_data.opening_balance.as_ref(),
-                            &prior_data.vouchers,
-                            &chart,
-                            kpa_policy(),
-                            legacy_provenance,
-                        ) {
-                            if legacy.statements_hash() == *sealed_hash {
-                                reclassified = true;
-                                break;
+                        for version in [
+                            kpa_policy_version_for_chart(&candidate_chart).to_string(),
+                            legacy_version.clone(),
+                        ] {
+                            let legacy_provenance = StatementProvenance {
+                                chart_version: candidate_chart.clone(),
+                                policy_set: candidate_policy.clone(),
+                                kpa_policy_version: version,
+                            };
+                            if let Ok(legacy) = compute_statements(
+                                &prior_data.fiscal_year,
+                                prior_data.opening_balance.as_ref(),
+                                &prior_data.vouchers,
+                                &chart,
+                                kpa_policy(),
+                                legacy_provenance,
+                            ) {
+                                if legacy.statements_hash() == *sealed_hash {
+                                    reclassified = true;
+                                    break;
+                                }
                             }
+                        }
+                        if reclassified {
+                            break;
                         }
                     }
                 }
