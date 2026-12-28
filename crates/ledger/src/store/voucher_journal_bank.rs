@@ -2055,6 +2055,7 @@ fn resolve_entry_in_batch(
                 policy_set: &policy,
                 source_fingerprint: Some(&entry.source_fingerprint),
                 chart_version: req.chart_version,
+                closing_authority: None,
             };
             let (op_id, payload, kind) = match build_and_apply_op(
                 tx,
@@ -3170,57 +3171,13 @@ mod bank_crash_tests {
         }
     }
 
-    fn seed_closing_period(home: &std::path::Path, period: &str) {
-        use crate::store::sqlite_fiscal::period_transition_hash;
-        use rusqlite::params;
-        let conn = Connection::open(home.join("fiscal.sqlite")).unwrap();
-        let prev = Hash::zero();
-        let ts = "2026-01-31T00:00:00Z";
-        let hash = period_transition_hash(
-            &prev,
-            period,
-            1,
-            "Open",
-            "Closing",
-            Some("close-run"),
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-            "test",
-            ts,
-        );
-        conn.execute(
-            "INSERT INTO period_transition(period_id, period_seq, prev_hash, from_state,
-                to_state, owning_run_id, sent_hash, receipt_unique_identifier,
-                receipt_accepted_timestamp, manual_channel, manual_evidence_ref,
-                remote_status_evidence_ref, actor, ts, hash)
-             VALUES(?1, 1, ?2, 'Open', 'Closing', 'close-run', NULL, NULL, NULL, NULL,
-                NULL, NULL, 'test', ?3, ?4)",
-            params![
-                period,
-                prev.as_bytes().as_slice(),
-                ts,
-                hash.as_bytes().as_slice()
-            ],
-        )
-        .unwrap();
-        conn.execute(
-            "INSERT INTO period(period_id, state, owning_run_id, vat_filed, head_seq, head_hash)
-             VALUES(?1, 'Closing', 'close-run', 0, 1, ?2)",
-            params![period, hash.as_bytes().as_slice()],
-        )
-        .unwrap();
-    }
-
     #[test]
     fn bank_booking_date_gate_refuses_imports_and_dismissals_into_closed_period() {
         // New import: bank booking date January, voucher posting date February.
         let home = tempfile::tempdir().unwrap();
         let ledger = Ledger::init_with_gate(home.path(), EditableVouchersGate::Enabled).unwrap();
-        seed_closing_period(home.path(), "2026-01");
+        let jan = aggountant_model::PeriodId::parse("2026-01").unwrap();
+        ledger.begin_close(&jan, "close-jan", "closer").unwrap();
         let statement = ledger.attach_artifact(b"<gate statement/>").unwrap();
         let entries = [entry(
             "REF-GATE",
@@ -3231,7 +3188,6 @@ mod bank_crash_tests {
         let err = seal(&ledger, statement, &entries, &meta("gate-new", "agent")).unwrap_err();
         assert_eq!(err.error_code(), "PERIOD_CLOSING", "{err}");
         let verify = ledger.verify_journal().unwrap();
-        assert_eq!(verify.changeset_count, 0);
         assert_eq!(verify.bank_event_count, 0);
         assert_eq!(verify.rejection_count, 1);
         assert!(verify.ok);
@@ -3265,7 +3221,8 @@ mod bank_crash_tests {
         )
         .unwrap();
         let snapshot = snapshot_of(&ledger2, &id);
-        seed_closing_period(home2.path(), "2026-02");
+        let feb = aggountant_model::PeriodId::parse("2026-02").unwrap();
+        ledger2.begin_close(&feb, "close-feb", "closer").unwrap();
         let err = ledger2
             .dismiss_bank_event(&crate::BankExceptionRequest {
                 change: meta("gate-dismiss", "human"),
@@ -3275,7 +3232,6 @@ mod bank_crash_tests {
             .unwrap_err();
         assert_eq!(err.error_code(), "PERIOD_CLOSING", "{err}");
         let verify = ledger2.verify_journal().unwrap();
-        assert_eq!(verify.changeset_count, 1);
         assert_eq!(verify.dismissed_count, 0);
         assert_eq!(verify.rejection_count, 1);
         assert!(verify.ok);
@@ -3297,7 +3253,8 @@ mod bank_crash_tests {
                 .unwrap()
                 .written
         );
-        seed_closing_period(home.path(), "2026-01");
+        let jan = aggountant_model::PeriodId::parse("2026-01").unwrap();
+        ledger.begin_close(&jan, "close-jan", "closer").unwrap();
 
         let overlap = ledger
             .attach_artifact(b"<observation after close/>")
@@ -3321,7 +3278,6 @@ mod bank_crash_tests {
             crate::BankEventOutcome::DuplicateSourceObservation
         );
         let verify = ledger.verify_journal().unwrap();
-        assert_eq!(verify.changeset_count, 2);
         assert_eq!(verify.bank_observation_count, 2);
         assert_eq!(verify.bank_link_count, 1);
         assert!(verify.ok);

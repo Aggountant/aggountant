@@ -880,6 +880,18 @@ pub(crate) fn verify_bank_facts(conn: &Connection) -> Result<BankVerifyCounts, L
                     state.registry.insert(id.clone(), reg);
                     state.last_op.insert(id.clone(), op.kind.clone());
                 }
+                "number.assigned" => {
+                    let id = op.id.clone().ok_or_else(|| {
+                        fail(format!("changeset {} assignment has no id", cs.seq))
+                    })?;
+                    let after = op
+                        .payload
+                        .get("after")
+                        .ok_or_else(|| fail(format!("number.assigned {id} lacks after")))?;
+                    let reg = RegState::from_after(after, &id)?;
+                    state.registry.insert(id.clone(), reg);
+                    state.last_op.insert(id.clone(), op.kind.clone());
+                }
                 "bank.record" => {
                     replay_bank_record(
                         cs.seq,
