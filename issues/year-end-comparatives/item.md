@@ -2,12 +2,14 @@
 created: 2026-12-28
 updated: 2026-12-28
 type: feature
-status: in-progress
+status: done
 priority: high
 lane: year-end
 lane_seq: 9
 collision: [crates/domain/src/statements.rs]
 preparation: ready
+closed: 2026-12-28
+closed_by: agent
 ---
 
 # Year-end statements carry the previous year's figures
@@ -34,8 +36,14 @@ Correcting an error of an earlier year through equity, importing history, notes,
 
 ## Acceptance criteria
 
-- [ ] Two consecutive years in the program: the second year's comparison equals the first year's statements row by row.
-- [ ] First year with entered figures: accepted when they agree, refused naming the row when a balance sheet item, a subtotal or the result differs from the opening balances.
-- [ ] A previous year sealed with the earlier layout gives a reclassified comparison, and its sealed statements still verify.
-- [ ] Years sealed before this change still verify and render as before.
-- [ ] The guide (fi, en) and the `close-year` skill tell how to give the figures in the first year.
+- [x] Two consecutive years in the program: the second year's comparison equals the first year's statements row by row.
+- [x] First year with entered figures: accepted when they agree, refused naming the row when a balance sheet item, a subtotal or the result differs from the opening balances.
+- [x] A previous year sealed with the earlier layout gives a reclassified comparison, and its sealed statements still verify.
+- [x] Years sealed before this change still verify and render as before.
+- [x] The guide (fi, en) and the `close-year` skill tell how to give the figures in the first year.
+
+## Resolution
+
+### 2026-12-28T12:28:38Z · @agent
+
+Implemented and verified; see result.md, review.md and assessment.md. Final GPT-6.3 Astra review call 827258a054ff47bca4a51a9fed73309a returned no findings; all six review calls logged under receipt 2026-12-28-llm-review-year-end-comparatives. scripts/ci-local.sh passed.

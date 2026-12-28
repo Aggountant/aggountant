@@ -1,0 +1,182 @@
+{
+  "schema_version": 1,
+  "source_review": "issues/year-end-comparatives/review.md",
+  "head_sha": "f507dea",
+  "generated_at": "2026-12-28T12:28:31Z",
+  "findings": [
+    {
+      "id": "F1",
+      "cluster_key": "sha1:024f992bdb474ca006c478d7cbc2efce5fd437d2",
+      "title": "Entered comparison dates need not immediately precede the closing year",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/year-end-comparatives/review.md",
+          "line": 7,
+          "section": null,
+          "model": "gpt-6-astra"
+        }
+      ],
+      "target_file": "crates/process/src/close_year.rs",
+      "target_symbol": "resolve_comparison",
+      "claim": "Entered comparison dates were checked for fiscal-year shape and year label but not against the closing year start, so a period ending six months earlier could carry December opening balances.",
+      "suggested_fix": "Require the previous year to end the day before the closing fiscal year starts.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "OCCASIONAL",
+      "readability": "IMPROVES",
+      "architecture": "NONE",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "manual",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "The entered-comparison test now refuses dates ending early and accepts matching adjacent dates; the final implementation also compares dates with the defined fiscal calendar."
+    },
+    {
+      "id": "F2",
+      "cluster_key": "sha1:8fbcbca94d80d0abe2cea0a072a213519beb9172",
+      "title": "Rows appearing in only one year had no explicit counterpart",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/year-end-comparatives/review.md",
+          "line": 11,
+          "section": null,
+          "model": "gpt-6-astra"
+        }
+      ],
+      "target_file": "crates/domain/src/statements.rs",
+      "target_symbol": "align_comparison_rows",
+      "claim": "The comparison copied the prior year sparse rows and never aligned the two sides, leaving a row present in only one year without an explicit zero counterpart for the other year.",
+      "suggested_fix": "Align both row sets by row id with zero counterparts in pinned layout order, clearing maturity splits on zero rows.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "REGULAR",
+      "readability": "IMPROVES",
+      "architecture": "MODERATE",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "manual",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "A two-year regression covers both row directions, long-term splits on zero and shared rows, and a third close retaining approved zero rows."
+    },
+    {
+      "id": "F3",
+      "cluster_key": "sha1:725f71aa4c85b0a6d93f6f62264a26bcb0072452",
+      "title": "A memo row cleared its parent subtotal marker",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/year-end-comparatives/review.md",
+          "line": 15,
+          "section": null,
+          "model": "gpt-6-astra"
+        }
+      ],
+      "target_file": "crates/domain/src/statements/pma.rs",
+      "target_symbol": "fold",
+      "claim": "Skipping a memo child in the fold also skipped marking its parent as a subtotal, changing serialized presentation and historical statement hashes.",
+      "suggested_fix": "Keep marking the parent subtotal while excluding the memo amount from the parent total.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "OCCASIONAL",
+      "readability": "IMPROVES",
+      "architecture": "NONE",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "manual",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "A unit test with interest income pins the subtotal marker, and the no-comparison serialization test pins unchanged bytes."
+    },
+    {
+      "id": "F4",
+      "cluster_key": "sha1:2f7b1235abe2b4cfa0b5f31ed4c97fb846f3f049",
+      "title": "Entered dates could contradict a defined shorter previous year",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/year-end-comparatives/review.md",
+          "line": 19,
+          "section": null,
+          "model": "gpt-6-astra"
+        }
+      ],
+      "target_file": "crates/process/src/close_year.rs",
+      "target_symbol": "resolve_comparison",
+      "claim": "Explicit comparison dates were not compared with the fiscal calendar previous year, so calendar-shaped dates could replace a defined shorter year and drop its actual period.",
+      "suggested_fix": "Refuse dates disagreeing with the calendar previous year while allowing external dates when no prior year is defined.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "OCCASIONAL",
+      "readability": "IMPROVES",
+      "architecture": "NONE",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "manual",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "A regression with a defined six-month previous year refuses the conflicting calendar dates and accepts the actual dates with their period."
+    },
+    {
+      "id": "F5",
+      "cluster_key": "sha1:5782b5d5c797854718cf5f026d661ea64bc2bfef",
+      "title": "Valid adopted memo disclosures were rejected against opening balances",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/year-end-comparatives/review.md",
+          "line": 23,
+          "section": null,
+          "model": "gpt-6-astra"
+        }
+      ],
+      "target_file": "crates/domain/src/statements.rs",
+      "target_symbol": "check_entered_comparison_against_opening",
+      "claim": "The opening-balance equality check compared non-additive memo disclosure rows that cannot be reconstructed from ledger accounts, rejecting correct adopted statements.",
+      "suggested_fix": "Exclude memo disclosure rows from opening-balance equality while still checking additive parents, totals and retained earnings.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "OCCASIONAL",
+      "readability": "IMPROVES",
+      "architecture": "NONE",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "manual",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "An entered-comparison regression with a land and lease memo row previews cleanly."
+    },
+    {
+      "id": "F6",
+      "cluster_key": "sha1:753101f5f69f338dddfe51fc54237d3df80a83fb",
+      "title": "Approved zero rows disappeared from the next comparison",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/year-end-comparatives/review.md",
+          "line": 27,
+          "section": null,
+          "model": "gpt-6-astra"
+        }
+      ],
+      "target_file": "crates/process/src/close_year.rs",
+      "target_symbol": "resolve_comparison",
+      "claim": "Recomputing a sealed previous year from the ledger dropped zero counterpart rows from its approved statements, so a row shown in the previous year could disappear from the next comparison.",
+      "suggested_fix": "Restore approved zero rows from hash-verified archived or persisted statements before aligning with the current year.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "REGULAR",
+      "readability": "IMPROVES",
+      "architecture": "MODERATE",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "manual",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "The entered-comparison test closes a third year and asserts every archived previous-year row, including zero rows, remains in the comparison."
+    }
+  ]
+}
