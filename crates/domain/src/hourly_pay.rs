@@ -491,14 +491,15 @@ fn time_rate_pay(basis: PayBasis, amount: Money) -> PayLine {
 }
 
 fn week_caps(earnings_start: Date, earnings_end: Date) -> (usize, usize) {
-    // A whole week needs more than a single day. Counting the days between the
-    // endpoints, not month width, bounds whole weeks the period can contain;
-    // the wider slot budget lets a period touch weeks on both boundaries.
+    // A period may start on the last day of a workweek and end on the first day
+    // of another. Bound the weeks by the earnings period without choosing its
+    // start day: a completed workweek can have all its agreed hours in the
+    // period without all seven calendar days. A single day is too short to
+    // claim a whole week, though it may hold one partial week.
     let span_days = (earnings_end.inner() - earnings_start.inner()).get_days();
-    let span_days = usize::try_from(span_days).unwrap_or(0);
-    let whole_weeks = span_days.div_ceil(7);
-    let period_days = span_days.saturating_add(1);
+    let period_days = usize::try_from(span_days).unwrap_or(0).saturating_add(1);
     let week_slots = period_days.saturating_add(6).div_ceil(7);
+    let whole_weeks = if period_days == 1 { 0 } else { week_slots };
     (whole_weeks, week_slots)
 }
 
@@ -1271,7 +1272,12 @@ mod tests {
         let err = pay_lines(&[weekly("6", "500.00", &[])], short_start, short_end).unwrap_err();
         assert_eq!(err.error_code(), "INVALID_HOURLY_PAY");
         assert!(err.to_string().contains("lines[0].weeks"), "{err}");
-        assert!(pay_lines(&[weekly("1", "500.00", &[])], short_start, short_end).is_ok());
+        assert!(pay_lines(&[weekly("2", "500.00", &[])], short_start, short_end).is_ok());
+
+        // Two completed weeks on both sides of a period shorter than seven days.
+        let (boundary_start, boundary_end) = period("2026-12-03", "2026-12-08");
+        let lines = pay_lines(&[weekly("2", "500.00", &[])], boundary_start, boundary_end).unwrap();
+        assert_eq!(lines[0].amount.amount().to_string(), "1000.00");
 
         let (one_day, one_day_end) = period("2026-12-31", "2026-12-31");
         let err = pay_lines(&[weekly("1", "500.00", &[])], one_day, one_day_end).unwrap_err();

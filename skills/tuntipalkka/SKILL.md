@@ -21,10 +21,12 @@ käyttäjältä tai sopimuksesta; ohjelma ei päätä sitä. Anna `hours`-kentt�
 kaikki tunnit, joista viikkopalkka maksetaan, myös palkallinen poissaolo
 (keskellä viikkoa oleva juhlapäivä, palkallinen sairausloma, vuosiloma); pelkät
 todella tehdyt tunnit alimaksavat ilman varoitusta. Viikko on täysi, jos kaikki
-sen sovitut tunnit on tehty samassa ansaintakuussa, vaikka vapaapäivä osuisi
-toiseen kuukauteen. Jos viikon tunnit tehdään kahdessa kuussa, merkitse viikko
-vajaaksi viikoksi kumpaankin kuukauteen sen kuukauden tunneilla, ei täydeksi
-viikoksi kumpaankaan. Älä johda viikkopalkasta tuntihintaa: pyöristys voi
+sen sovitut tunnit, myös palkallinen poissaolo, kohdistuvat samaan
+ansaintakuukauteen, vaikka vapaapäivä osuisi toiseen kuukauteen. Jos viikon
+sovitut tunnit, myös palkallinen poissaolo, kohdistuvat kahteen kuukauteen,
+merkitse viikko vajaaksi viikoksi kumpaankin kuukauteen sen kuukauden tunneilla
+(poissaolotunnit poissaolopäivien kuukauden mukaan), ei täydeksi viikoksi
+kumpaankaan. Älä johda viikkopalkasta tuntihintaa: pyöristys voi
 muuttaa maksettavaa summaa. Selvitä viikkopalkan mahdolliset sunnuntai- ja
 pyhätyökorotukset sekä ylityö erikseen sovitulla perusteella.
 

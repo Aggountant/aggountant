@@ -42,10 +42,12 @@ varoitusta. Esimerkiksi Esimerkki Oy voi korvata komennon ohjeen esimerkin
 
 Aseta `earnings_start` ja `earnings_end` kattamaan työ, josta palkka maksetaan.
 Ilmoita vain yhden ansaintakuukauden viikot. Viikko on täysi, jos kaikki sen
-sovitut tunnit on tehty kuukauden aikana, vaikka vapaapäivä osuisi toiseen
-kuukauteen. Jos viikon sovitut tunnit tehdään kahdessa kuussa, viikko
-merkitään vajaaksi viikoksi kumpaankin kuukauteen sen kuukauden tunneilla; se
-ei ole täysi viikko kummassakaan kuussa. Jos täysiä viikkoja ei ole, anna
+sovitut tunnit, myös palkallinen poissaolo, kohdistuvat kuukauteen, vaikka
+vapaapäivä osuisi toiseen kuukauteen. Jos viikon sovitut tunnit, myös
+palkallinen poissaolo, kohdistuvat kahteen kuukauteen, viikko merkitään
+vajaaksi viikoksi kumpaankin kuukauteen sen kuukauden tunneilla
+(poissaolotunnit sen kuukauden mukaan, johon poissaolopäivät osuvat); se ei ole
+täysi viikko kummassakaan kuussa. Jos täysiä viikkoja ei ole, anna
 `"weeks":"0"`. Jos vajaita viikkoja ei ole, jätä `partial_weeks` pois. Jos
 maksat saman viikon kahdessa kuussa, vertaa osien summaa sovittuun
 viikkopalkkaan ennen maksua. Eri kuukausina pyöristettyjen osien summa voi

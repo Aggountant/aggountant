@@ -41,10 +41,12 @@ Oy can replace `lines` in the help example with:
 
 Set `earnings_start` and `earnings_end` to cover the work being paid. Include
 only weeks earned in that one earnings month. Count a week as whole if all its
-agreed hours were worked in the month, even if a day off fell in another
-month. If the week's agreed hours are worked across two months, enter the week
-as a partial week in each month with that month's hours; it is not a whole week
-in either month. Use `"weeks":"0"` if there are no whole weeks, and omit
+agreed hours, including paid absence, fall in the month, even if a day off
+falls in another month. If the week's agreed hours, including paid absence,
+fall across two months, enter the week as a partial week in each month with the
+hours belonging to that month (absence hours belong to the month containing the
+absence dates); it is not a whole week in either month. Use `"weeks":"0"` if
+there are no whole weeks, and omit
 `partial_weeks` if there are no partial weeks. If you pay a week in two months,
 compare the two shares with the agreed weekly wage before paying: rounding each
 share can leave a one-cent difference. A short earnings period accepts only as

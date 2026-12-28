@@ -467,11 +467,11 @@ fn invalid_weekly_lines_refuse_without_figures_and_name_the_remedy() {
             "{message}"
         );
     }
-    input["lines"] = json!([{"weeks":"3","weekly_eur":"500"}, {"weeks":"2","weekly_eur":"501"}]);
-    // Five whole weeks fit a 31-day December but not a 28-day February. The
-    // whole-week ceiling is shared across lines, not applied to each alone.
+    input["lines"] = json!([{"weeks":"3","weekly_eur":"500"}, {"weeks":"3","weekly_eur":"501"}]);
+    // Six slots can fit a long month but not a 28-day February. The limit
+    // is shared between rates/lines rather than applied to each in isolation.
     let out = ok(run(home, &["payroll", "compute"], &input.to_string(), true));
-    assert_eq!(out["calculation"]["gross"]["amount"], "2502.00");
+    assert_eq!(out["calculation"]["gross"]["amount"], "3003.00");
     input["earnings_start"] = json!("2027-02-01");
     input["earnings_end"] = json!("2027-02-28");
     input["payment_date"] = json!("2027-03-08");
@@ -501,11 +501,18 @@ fn weekly_week_cap_follows_the_earnings_period() {
         .unwrap()
         .contains("lines[0].weeks"));
 
-    input["lines"] = json!([{"weeks":"1","weekly_eur":"500.00"}]);
+    input["lines"] = json!([{"weeks":"2","weekly_eur":"500.00"}]);
     let out = ok(run(home, &["payroll", "compute"], &input.to_string(), true));
-    assert_eq!(out["calculation"]["gross"]["amount"], "500.00");
+    assert_eq!(out["calculation"]["gross"]["amount"], "1000.00");
+
+    input["earnings_start"] = json!("2026-12-03");
+    input["earnings_end"] = json!("2026-12-08");
+    input["lines"] = json!([{"weeks":"2","weekly_eur":"500.00"}]);
+    let out = ok(run(home, &["payroll", "compute"], &input.to_string(), true));
+    assert_eq!(out["calculation"]["gross"]["amount"], "1000.00");
 
     input["earnings_start"] = json!("2026-12-31");
+    input["earnings_end"] = json!("2026-12-31");
     input["lines"] = json!([{"weeks":"1","weekly_eur":"500.00"}]);
     let error = refuse(run(home, &["payroll", "compute"], &input.to_string(), true));
     assert_eq!(error["error_code"], "INVALID_HOURLY_PAY");
