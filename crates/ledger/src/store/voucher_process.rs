@@ -1204,27 +1204,29 @@ fn parse_kind(kind: &str) -> Result<ProcessDependencyKind, LedgerError> {
     }
 }
 
+type DependencySqlRow = (
+    String,
+    String,
+    String,
+    String,
+    u64,
+    Vec<u8>,
+    String,
+    String,
+    String,
+    u64,
+    u64,
+    Option<i64>,
+    Option<String>,
+    Option<String>,
+);
+
 /// Current dependency row by id (any state).
 pub(crate) fn read_dependency_row(
     conn: &Connection,
     dep_id: &str,
 ) -> Result<Option<DependencyRow>, LedgerError> {
-    let raw: Option<(
-        String,
-        String,
-        String,
-        String,
-        u64,
-        Vec<u8>,
-        String,
-        String,
-        String,
-        u64,
-        u64,
-        Option<i64>,
-        Option<String>,
-        Option<String>,
-    )> = conn
+    let raw: Option<DependencySqlRow> = conn
         .query_row(
             "SELECT dep_id, entry_id, document_id, slot_id, snapshot_version, snapshot_hash,
                     kind, reference, state, origin_cs, last_cs, released_cs, release_action,
@@ -1296,7 +1298,7 @@ pub(crate) fn list_dependency_rows(conn: &Connection) -> Result<Vec<DependencyRo
                 release_reason
          FROM voucher_dependency ORDER BY dep_id",
     )?;
-    let rows = stmt
+    let rows: Vec<DependencySqlRow> = stmt
         .query_map([], |r| {
             Ok((
                 r.get::<_, String>(0)?,
@@ -2474,7 +2476,7 @@ mod tests {
         // Edit transfer.
         for point in [1u8, 2, 3, 4] {
             let home = tempfile::tempdir().unwrap();
-            let ledger = init(&home.path());
+            let ledger = init(home.path());
             let outcome = ledger
                 .create_process_voucher(&request("p-edit-crash"))
                 .unwrap();
@@ -2539,7 +2541,7 @@ mod tests {
         // Void release with both dispositions.
         for point in [1u8, 2, 3, 4] {
             let home = tempfile::tempdir().unwrap();
-            let ledger = init(&home.path());
+            let ledger = init(home.path());
             let mut req0 = request("p-void-crash");
             req0.binding.dependencies.push(ProcessDependencySpec {
                 id: "matched-receipt:intake-1".into(),
@@ -2619,7 +2621,7 @@ mod tests {
         // Refusal boundaries leave only the rejection record.
         for point in [11u8, 12, 13, 14] {
             let home = tempfile::tempdir().unwrap();
-            let ledger = init(&home.path());
+            let ledger = init(home.path());
             let outcome = ledger
                 .create_process_voucher(&request("p-refuse-crash"))
                 .unwrap();

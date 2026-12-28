@@ -1,0 +1,124 @@
+{
+  "schema_version": 1,
+  "source_review": "issues/voucher-edit-process-output/review-opus.md",
+  "head_sha": "d68ca14",
+  "generated_at": "2026-12-28T20:45:00Z",
+  "findings": [
+    {
+      "id": "V1",
+      "cluster_key": "sha1:54d5e6bad021f4aea1a8436866967d825b5bb91c",
+      "title": "A receipt returned with Unmatch can never leave pending and blocks the year close",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/voucher-edit-process-output/review-opus.md",
+          "line": null,
+          "section": "A receipt returned with Unmatch can never leave pending and blocks the year close",
+          "model": "claude-opus-5-6"
+        }
+      ],
+      "target_file": "crates/process/src/journal_refs.rs",
+      "target_symbol": "journal_refs.rs:410",
+      "claim": "A receipt returned with Unmatch can never leave pending and blocks the year close",
+      "suggested_fix": "Confirmed: release reapplied every read, discard reverted, rehunt approval dead-ended and pending blocked close-year; fixed in 0e0123e with one-time release marker, upsert preservation, approve precheck, and tests.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "REGULAR",
+      "readability": "IMPROVES",
+      "architecture": "MODERATE",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "manual",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "Confirmed: release reapplied every read, discard reverted, rehunt approval dead-ended and pending blocked close-year; fixed in 0e0123e with one-time release marker, upsert preservation, approve precheck, and tests."
+    },
+    {
+      "id": "V2",
+      "cluster_key": "sha1:26781ae4c7bb657ff8145922f05adba438ad5d69",
+      "title": "Correcting reverse charge to domestic VAT changes the debt without a statement",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/voucher-edit-process-output/review-opus.md",
+          "line": null,
+          "section": "Correcting reverse charge to domestic VAT changes the debt without a statement",
+          "model": "claude-opus-5-6"
+        }
+      ],
+      "target_file": "crates/ledger/src/store/voucher_process.rs",
+      "target_symbol": "voucher_process.rs:1366",
+      "claim": "Correcting reverse charge to domestic VAT changes the debt without a statement",
+      "suggested_fix": "Confirmed total debit treats reverse charge and domestic gross as equal; fixed in 0e0123e to compare VAT-expansion source amounts/payable, with regression test.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "OCCASIONAL",
+      "readability": "IMPROVES",
+      "architecture": "MINOR",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "manual",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "Confirmed total debit treats reverse charge and domestic gross as equal; fixed in 0e0123e to compare VAT-expansion source amounts/payable, with regression test."
+    },
+    {
+      "id": "V3",
+      "cluster_key": "sha1:77381be4ba1d55b9ca680c01e7608fc3f306b727",
+      "title": "A matched receipt with a bank link cannot be removed and the refusals point at each other",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/voucher-edit-process-output/review-opus.md",
+          "line": null,
+          "section": "A matched receipt with a bank link cannot be removed and the refusals point at each other",
+          "model": "claude-opus-5-6"
+        }
+      ],
+      "target_file": "crates/ledger/src/store/voucher_journal_bank.rs",
+      "target_symbol": "voucher_journal_bank.rs:2680",
+      "claim": "A matched receipt with a bank link cannot be removed and the refusals point at each other",
+      "suggested_fix": "Confirmed void/dismissal dead end; fixed in 0e0123e via dismiss_bank_event_with_dependencies and release in the dismissal changeset, covered by E2E test.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "OCCASIONAL",
+      "readability": "IMPROVES",
+      "architecture": "MODERATE",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "manual",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "Confirmed void/dismissal dead end; fixed in 0e0123e via dismiss_bank_event_with_dependencies and release in the dismissal changeset, covered by E2E test."
+    },
+    {
+      "id": "V4",
+      "cluster_key": "sha1:8867bf09cb887decc47d86f67ebb35fb66aec901",
+      "title": "Gate-off process-file reads began probing the fiscal store",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/voucher-edit-process-output/review-opus.md",
+          "line": null,
+          "section": "Gate-off process-file reads began probing the fiscal store",
+          "model": "claude-opus-5-6"
+        }
+      ],
+      "target_file": "crates/process/src/journal_refs.rs",
+      "target_symbol": "journal_refs.rs:266",
+      "claim": "Gate-off process-file reads began probing the fiscal store",
+      "suggested_fix": "Confirmed unreadable fiscal store would fail gate-off process reads; fixed in 0e0123e so reconciliation is a no-op unless a readable journal home exists.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "RARE",
+      "readability": "IMPROVES",
+      "architecture": "MINOR",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "manual",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "Confirmed unreadable fiscal store would fail gate-off process reads; fixed in 0e0123e so reconciliation is a no-op unless a readable journal home exists."
+    }
+  ]
+}
