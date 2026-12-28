@@ -20,7 +20,7 @@
     },
     {
       "tax_year_from": 2027,
-      "tax_year_to": null,
+      "tax_year_to": 2027,
       "percent": "18",
       "status": "confirmed",
       "source": "https://www.finlex.fi/fi/lainsaadanto/saadoskokoelma/2026/1099",
@@ -32,7 +32,7 @@
   "entertainment": [
     {
       "tax_year_from": 2026,
-      "tax_year_to": null,
+      "tax_year_to": 2027,
       "nondeductible_percent": "50",
       "status": "confirmed",
       "source": "https://www.finlex.fi/fi/lainsaadanto/1968/360",
@@ -52,7 +52,7 @@
     },
     {
       "loss_year_from": 2026,
-      "loss_year_to": null,
+      "loss_year_to": 2027,
       "years": 25,
       "status": "confirmed",
       "source": "https://www.finlex.fi/fi/lainsaadanto/saadoskokoelma/2026/1099",

@@ -400,13 +400,14 @@ pub(crate) const CLOSE_YEAR_START: &str = r#"INPUT (JSON on stdin)
                depreciation differences; a positive depreciation difference adds
                to taxable income and a negative one deducts. A reason is required
                for every difference, and an account may be answered once.
-                 "losses": [{"year": 2024, "amount": MONEY}]
+                 "losses": [{"year": 2024, "amount": MONEY,
+                             "ownership_change": "none"}]
                gives confirmed earlier losses, oldest first, with their year and
-               amount. When losses are given, `ownership_change` is required:
-               `none` (no change over half), `forfeited` (a change forfeited the
-               losses, not deducted) or `permission_granted` (the Tax
-               Administration granted permission, deducted); the program asks and
-               does not decide whether a change forfeits them. A loss for the
+               amount. Each loss entry requires `ownership_change`: `none` (no
+               change over half), `forfeited` (a change forfeited that loss, not
+               deducted) or `permission_granted` (the Tax Administration granted
+               permission, deducted); the program asks for each loss year and
+               does not decide whether a change forfeits it. A loss for the
                year gives no tax and shows the loss and the last year it can be
                deducted. Prepayments are the balance booked on the tax expense
                account; the proposed entry books the difference against the

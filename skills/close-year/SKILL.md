@@ -110,8 +110,8 @@ ohjelma kysyy tilin nimellä kerran: anna summa ja perustelu
 `income_tax.differences`-kohdassa tilin numerolla. Anna samassa kohdassa myös
 kirjanpidon ulkopuoliset verovapaat tuotot, yleisen tilin vähennyskelvottomat
 erät ja verotuksen poistoero perusteluineen. Aiempien vuosien vahvistetut
-tappiot annetaan vuosineen ja summineen (`income_tax.losses`); kun tappioita
-on, `ownership_change`-vastaus vaaditaan (`none`, `forfeited` tai
+tappiot annetaan vuosineen ja summineen (`income_tax.losses`); jokaiselta
+tappiovuodelta vaaditaan `ownership_change`-vastaus (`none`, `forfeited` tai
 `permission_granted`), eikä ohjelma päätä tappioiden menettämistä. Tappiovuodelta
 vero on nolla ja siirrettävä tappio näytetään. Pyöristys senttiin puolikkaat
 ylöspäin on nimetty oletus, koska lakia ei ole. Ennakot luetaan tililtä `8900`

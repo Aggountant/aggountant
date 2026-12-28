@@ -842,6 +842,7 @@ impl ProcessEngine {
         subperiods: &[PeriodId],
         plan: &YearPlanInput<'_>,
         asset_register: Option<&AssetRegister>,
+        income_tax: Option<&StatementIncomeTax>,
     ) -> Result<Vec<CloseYearWarning>, ProcessError> {
         let mut warnings = Vec::new();
         if matches!(
@@ -980,7 +981,7 @@ impl ProcessEngine {
                 }
             }
         }
-        if let Some(signed) = self.projected_signed_balances(
+        if let Some(mut signed) = self.projected_signed_balances(
             ledger,
             plan.fiscal_year.year(),
             plan.input,
@@ -988,6 +989,14 @@ impl ProcessEngine {
             plan.doc_date,
             plan.posting_date,
         )? {
+            if let Some(entry) = income_tax_entry(income_tax) {
+                let year = plan.fiscal_year.year();
+                let attributed = self.attributed_natural_keys(year)?;
+                if !attributed.contains(&tax_natural_key(year)) {
+                    let draft = tax_voucher(entry, plan.doc_date, plan.posting_date)?;
+                    add_posting_sum(&mut signed, draft.postings());
+                }
+            }
             let (_, chart) = ledger.chart_for_year(plan.fiscal_year.year())?;
             let kinds: BTreeMap<&str, AccountKind> =
                 chart.iter().map(|a| (a.id.as_str(), a.kind)).collect();
@@ -1087,7 +1096,13 @@ impl ProcessEngine {
             doc_date,
             posting_date,
         };
-        self.close_year_warnings_for(&ledger, &subperiods, &plan, state.asset_register.as_ref())
+        self.close_year_warnings_for(
+            &ledger,
+            &subperiods,
+            &plan,
+            state.asset_register.as_ref(),
+            state.income_tax.as_ref(),
+        )
     }
 
     /// Refuse a close whose fixed-asset register does not match the fixed-asset
@@ -1243,6 +1258,7 @@ impl ProcessEngine {
     /// account or ownership question the input has not answered; `Deferred` means
     /// the previous year is still open, so the opening position cannot be built
     /// yet (its own blocker stops the close).
+    #[allow(clippy::too_many_arguments)]
     fn plan_income_tax(
         &self,
         ledger: &Ledger,
@@ -1574,6 +1590,7 @@ impl ProcessEngine {
             &subperiods,
             &warning_plan,
             Some(&assets.register),
+            state.income_tax.as_ref(),
         )?;
         let AssetPlan {
             opening_register_year,
@@ -1820,8 +1837,13 @@ impl ProcessEngine {
             }
             Err(error) => return Err(error),
         };
-        let warnings =
-            self.close_year_warnings_for(&ledger, &subperiods, &plan, Some(&assets.register))?;
+        let warnings = self.close_year_warnings_for(
+            &ledger,
+            &subperiods,
+            &plan,
+            Some(&assets.register),
+            state.income_tax.as_ref(),
+        )?;
         let would_start = blockers.is_empty();
         let message = if would_start {
             format!(
@@ -2485,7 +2507,9 @@ impl ProcessEngine {
             }
             planned.push((natural_key, draft));
         }
-        let existing_tax = if income_tax_entry(state.income_tax.as_ref()).is_none() {
+        let existing_tax = if income_tax_entry(state.income_tax.as_ref()).is_none()
+            && matches!(state.income_tax, Some(StatementIncomeTax::Computed(_)))
+        {
             existing.get(&tax_natural_key(state.year))
         } else {
             None
@@ -2801,13 +2825,15 @@ impl ProcessEngine {
             "close-year for {year} is blocked: {} — start a close-year run whose input \
              includes the same asset, accrual or correction with the same figures (the key \
              names its kind and id; the voucher is then reused and attributed to {year}, \
-             while different figures are refused when the adjustments are sealed); if the \
-             entry itself was wrong, include it all the same and reverse it with a \
-             correction in that run, and for a depreciation also give the asset's \
-             book_value_end (its book value at the end of the year after your corrections); \
-             if the sealed depreciation came from a lower mistyped book_value_start, give \
-             that old asset book_value_end 0.00 and reverse it, and give the real asset \
-             under a new asset_id",
+             while different figures are refused when the adjustments are sealed); a tax \
+             voucher sealed by an earlier run stays in the books, so rerun the close in \
+             computed mode (which compares it) and correct any difference with a correction \
+             rather than choosing not_computed; if the entry itself was wrong, include it \
+             all the same and reverse it with a correction in that run, and for a \
+             depreciation also give the asset's book_value_end (its book value at the end \
+             of the year after your corrections); if the sealed depreciation came from a \
+             lower mistyped book_value_start, give that old asset book_value_end 0.00 and \
+             reverse it, and give the real asset under a new asset_id",
             reasons.join("; ")
         )))
     }
@@ -2838,12 +2864,15 @@ impl ProcessEngine {
             )
             .collect();
         let tax_key = tax_natural_key(year);
+        let computed_mode = matches!(state.income_tax, Some(StatementIncomeTax::Computed(_)));
         let existing_tax_voucher = if income_tax_entry(state.income_tax.as_ref()).is_some() {
             true
-        } else {
+        } else if computed_mode {
             let ledger = Ledger::open(&self.home)?;
             self.existing_close_year_vouchers(&ledger, year)?
                 .contains_key(&tax_key)
+        } else {
+            false
         };
         if existing_tax_voucher {
             keys.insert(tax_key);
@@ -3290,6 +3319,18 @@ fn inspect_manual_tax_postings(
     rules: &ChartIncomeTaxRules,
     manual_tax: &mut Option<Decimal>,
 ) {
+    // A voucher that pays through a payment account is a prepayment or a
+    // settlement of several taxes, even when it also touches an accrual account
+    // (for example a bank payment covering last year's residual tax and this
+    // year's prepayment in one voucher).
+    if postings.iter().any(|posting| {
+        rules
+            .prepayment_counterpart_accounts
+            .iter()
+            .any(|candidate| candidate == posting.account.as_str())
+    }) {
+        return;
+    }
     let mut tax_expense = Decimal::ZERO;
     let mut touches_tax = false;
     let mut manual_counterpart = false;
@@ -3299,10 +3340,15 @@ fn inspect_manual_tax_postings(
             touches_tax = true;
             tax_expense += posting.signed_amount();
         } else {
-            manual_counterpart |= rules
-                .manual_tax_counterpart_accounts
-                .iter()
-                .any(|candidate| candidate == account);
+            // A credit to the refund receivable together with a tax expense debit
+            // is a set-off against a prepayment, not a hand-kept tax entry.
+            let set_off = rules.tax_receivable_account.as_deref() == Some(account)
+                && posting.signed_amount() < Decimal::ZERO;
+            manual_counterpart |= !set_off
+                && rules
+                    .manual_tax_counterpart_accounts
+                    .iter()
+                    .any(|candidate| candidate == account);
         }
     }
     if touches_tax && manual_counterpart && !tax_expense.is_zero() {

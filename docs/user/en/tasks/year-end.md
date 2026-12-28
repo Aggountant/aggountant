@@ -118,8 +118,8 @@ with an accounting firm or a bookkeeper, or by yourself.
    general account, tax-free income, and a depreciation difference between
    accounting and taxation. Confirmed losses of earlier years are given with
    their year and amount (`income_tax.losses`); when losses are given the run
-   asks whether ownership changed by more than half and does not decide whether
-   the losses are forfeited. A loss for the year gives no tax and shows the loss
+   asks for each loss year whether ownership changed by more than half
+   (`ownership_change`) and does not decide whether the losses are forfeited. A loss for the year gives no tax and shows the loss
    to carry forward. The tax is rounded to the cent half up as one named
    assumption, because the law does not state a rounding rule. Prepayments are
    the balance booked on `8900`; the proposed entry books the tax and, against
@@ -348,8 +348,8 @@ More detail: [What is ready and what is not](../reference/status.md#year-end-fin
   file again by continuing the run. The books are correct either way.
 - `INCOME_TAX_INPUT_REQUIRED` with the blocker `income-tax-input-required`: a
   general account has a balance whose tax treatment has not been given, or
-  losses were given without an answer about a change in ownership. Give the
-  amount and reason in `income_tax.differences` or answer `ownership_change`;
+  a loss entry has no answer about a change in ownership. Give the amount and
+  reason in `income_tax.differences` or give each loss `ownership_change`;
   you can also give the tax as a correction with `{"mode":"not_computed"}`.
 - `INCOME_TAX_RATE_UNCONFIRMED`, `INCOME_TAX_RULE_UNCONFIRMED`,
   `INCOME_TAX_INVALID` and `INCOME_TAX_UNAVAILABLE`: the tax year or loss year

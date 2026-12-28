@@ -114,8 +114,9 @@ tilitoimiston tai kirjanpitäjän kanssa tai itse.
    näkymättömät erot annetaan samassa kohdassa perusteluineen:
    vähennyskelvottomat erät yleisellä tilillä, verovapaat tuotot ja verotuksen
    poistoero. Aiempien vuosien vahvistetut tappiot annetaan vuosineen ja
-   summineen (`income_tax.losses`); kun tappioita on, ohjelma kysyy erikseen,
-   muuttuiko omistus yli puolella, eikä itse päätä tappioiden menettämistä.
+   summineen (`income_tax.losses`); jokaiselta tappiovuodelta ohjelma kysyy
+   erikseen `ownership_change`-vastauksen siihen, muuttuiko omistus yli
+   puolella, eikä itse päätä tappioiden menettämistä.
    Tappiovuodelta vero on nolla ja laskelma näyttää siirrettävän tappion. Veron
    määrä pyöristetään senttiin puolikkaat ylöspäin yhtenä nimettynä oletuksena,
    koska laki ei sano pyöristyksestä. Ennakot luetaan verotililtä `8900`;

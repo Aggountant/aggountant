@@ -7244,8 +7244,8 @@ fn a_loss_year_gives_no_tax_and_the_next_year_uses_the_loss_and_lower_rate() {
         losses: vec![IncomeTaxLossInput {
             year: 2026,
             amount: money("3800.00"),
+            ownership_change: Some(OwnershipChange::None),
         }],
-        ownership_change: Some(OwnershipChange::None),
         ..IncomeTaxInput::default()
     });
     let preview = engine
@@ -7697,10 +7697,10 @@ fn a_mixed_prepayment_voucher_is_not_mistaken_for_a_hand_tax_entry() {
         let draft = VoucherDraft::new(
             date,
             date,
-            "Mixed prepayment voucher with VAT debit".into(),
+            "Mixed prepayment voucher with last year's residual tax".into(),
             vec![
+                posting("2761", "500.00", Side::Debit),
                 posting("8900", "1000.00", Side::Debit),
-                posting("2939", "500.00", Side::Debit),
                 posting("1910", "1500.00", Side::Credit),
             ],
             None,
@@ -7735,4 +7735,87 @@ fn a_mixed_prepayment_voucher_is_not_mistaken_for_a_hand_tax_entry() {
     let entry = computation.proposed_entry.clone().unwrap();
     assert_eq!(entry.amount, "1000.00");
     assert_eq!(entry.credit_account, "2761");
+}
+
+#[test]
+fn negative_equity_warning_includes_the_proposed_income_tax() {
+    let home = init_home();
+    {
+        let ledger = Ledger::open(home.path()).unwrap();
+        // Equity before tax is 500 (capital 1 000 and retained deficit 5 500 plus
+        // the year's 5 000 result); the proposed 1 000 tax turns it to -500.
+        seal_voucher(&ledger, "2026-01-02", "1910", "2000", "1000.00", "cap");
+        seal_voucher(&ledger, "2026-01-02", "2250", "1910", "5500.00", "deficit");
+        seal_voucher(&ledger, "2026-03-31", "1910", "3020", "10000.00", "sale");
+        seal_voucher(&ledger, "2026-04-30", "7000", "1910", "5000.00", "expense");
+        seal_quarters(&ledger, 2026);
+    }
+    let engine = open_engine(home.path());
+    let mut input = no_assets_input(2026);
+    input.comparison = Some(ComparisonInput::FirstFiscalYear);
+    input.income_tax = None;
+    let preview = engine
+        .preview_close_year(&input, &PolicySet::default())
+        .unwrap();
+    assert!(preview.would_start, "{:?}", preview.blockers);
+    let Some(StatementIncomeTax::Computed(computation)) = &preview.income_tax else {
+        panic!("expected computed tax");
+    };
+    assert_eq!(computation.tax, "1000.00");
+    let warning = preview
+        .warnings
+        .iter()
+        .find(|warning| warning.code == WARNING_NEGATIVE_EQUITY)
+        .unwrap_or_else(|| panic!("no negative-equity warning: {:?}", preview.warnings));
+    assert!(warning.message.contains("-500.00"), "{}", warning.message);
+}
+
+#[test]
+fn not_computed_after_a_rejected_run_does_not_accept_the_earlier_tax_voucher() {
+    let home = init_home();
+    {
+        let ledger = Ledger::open(home.path()).unwrap();
+        seal_voucher(&ledger, "2026-01-02", "1910", "2000", "100000.00", "cap");
+        seal_voucher(&ledger, "2026-03-31", "1910", "3020", "10000.00", "sale");
+        seal_quarters(&ledger, 2026);
+    }
+    let engine = open_engine(home.path());
+    let mut input = no_assets_input(2026);
+    input.comparison = Some(ComparisonInput::FirstFiscalYear);
+    input.income_tax = None;
+    let first = engine
+        .start_close_year(&input, &PolicySet::default())
+        .unwrap();
+    let first_id = first.run.run_id.clone();
+    approve(&engine, &first_id, "ApproveAdjustments");
+    engine
+        .answer_close_year(&first_id, "ApproveTaseErittelyt", "reject")
+        .unwrap();
+
+    let mut manual = input.clone();
+    manual.income_tax = Some(IncomeTaxInput::not_computed());
+    manual.corrections = vec![CorrectionInput {
+        correction_id: "manual-tax".into(),
+        description: "Manual tax given as a correction".into(),
+        debit_account: acct("8900"),
+        credit_account: acct("2761"),
+        amount: money("1800.00"),
+    }];
+    let preview = engine
+        .preview_close_year(&manual, &PolicySet::default())
+        .unwrap();
+    assert!(!preview.would_start);
+    assert!(
+        preview
+            .blockers
+            .iter()
+            .any(|blocker| blocker.contains("closeyear:2026:tax")),
+        "{:?}",
+        preview.blockers
+    );
+    let err = engine
+        .start_close_year(&manual, &PolicySet::default())
+        .unwrap_err();
+    assert_eq!(err.error_code(), "CLOSE_YEAR_BLOCKED", "{err}");
+    assert!(err.to_string().contains("computed mode"), "{err}");
 }

@@ -39,7 +39,7 @@ While the version is 0.x, a minor version bump may contain breaking changes.
   non-deductible, half-deductible and tax-free accounts and the general
   accounts that are asked about by name once. A loss year gives no tax and
   shows the loss and its last deductible year; an ownership change that may
-  forfeit losses is asked, not decided. The proposed entry books the tax against
+  forfeit losses is asked for each loss year, not decided. The proposed entry books the tax against
   prepayments on `8900` to the second edition's accrual liability `2761` or
   receivable `1751`, and is approved with the other adjustments; rounding to
   the cent half up is a named assumption. A tax entry already booked by hand is

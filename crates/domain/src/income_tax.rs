@@ -65,6 +65,11 @@ pub enum IncomeTaxDifferenceKind {
 pub struct IncomeTaxLossInput {
     pub year: i32,
     pub amount: Money,
+    /// Whether ownership changed by more than half for this loss year or a later
+    /// year before this tax year (TVL 122 §). Asked because the program does not
+    /// decide whether the loss is forfeited.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ownership_change: Option<OwnershipChange>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -76,8 +81,6 @@ pub struct IncomeTaxInput {
     pub differences: Vec<IncomeTaxDifferenceInput>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub losses: Vec<IncomeTaxLossInput>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub ownership_change: Option<OwnershipChange>,
 }
 
 impl Default for IncomeTaxInput {
@@ -86,7 +89,6 @@ impl Default for IncomeTaxInput {
             mode: IncomeTaxMode::Computed,
             differences: Vec::new(),
             losses: Vec::new(),
-            ownership_change: None,
         }
     }
 }
@@ -882,11 +884,17 @@ pub fn compute_income_tax(
             )));
         }
     }
-    if !input.losses.is_empty() && input.ownership_change.is_none() {
-        return Err(DomainError::IncomeTaxInputRequired(
-            "income_tax.losses gives earlier-year losses, but the input does not say whether ownership changed by more than half (TVL 122 §); set income_tax.ownership_change to none, forfeited or permission_granted"
-                .to_string(),
-        ));
+    let missing_ownership: Vec<String> = input
+        .losses
+        .iter()
+        .filter(|loss| loss.ownership_change.is_none())
+        .map(|loss| loss.year.to_string())
+        .collect();
+    if !missing_ownership.is_empty() {
+        return Err(DomainError::IncomeTaxInputRequired(format!(
+            "income_tax.losses gives earlier-year losses, but the input does not say for loss year(s) [{}] whether ownership changed by more than half (TVL 122 §); set ownership_change to none, forfeited or permission_granted on each loss entry",
+            missing_ownership.join(", ")
+        )));
     }
     if !unanswered.is_empty() {
         return Err(DomainError::IncomeTaxInputRequired(format!(
@@ -1092,76 +1100,78 @@ pub fn compute_income_tax(
     let taxable_income_before_losses = taxable;
     let mut losses_used = Decimal::ZERO;
 
-    match input.ownership_change {
-        Some(OwnershipChange::Forfeited) if !input.losses.is_empty() => {
-            let total: Decimal = input.losses.iter().map(|loss| loss.amount.amount()).sum();
-            lines.push(IncomeTaxLine {
-                kind: IncomeTaxLineKind::LossNotDeducted,
-                effect: IncomeTaxEffect::Info,
-                description: "Earlier-year losses not deducted: ownership changed by more than half"
-                    .into(),
-                accounts: Vec::new(),
-                input: Some("income_tax.ownership_change".into()),
-                amount: amount_str(total),
-                rule: "TVL 122 §: a change of ownership of more than half may forfeit losses; the input states they were forfeited".into(),
-                source: Some("https://www.finlex.fi/fi/lainsaadanto/1992/1535".into()),
-            });
-        }
-        _ => {
-            let mut losses: Vec<&IncomeTaxLossInput> = input.losses.iter().collect();
-            losses.sort_by_key(|loss| loss.year);
-            for (index, loss) in losses.iter().enumerate() {
-                let amount = loss.amount.amount();
-                let rule = loss_carryforward_rule(loss.year)?;
-                let last_year = loss.year + i32::try_from(rule.years).unwrap_or(i32::MAX);
-                if tax_year > last_year {
-                    return Err(DomainError::IncomeTaxInvalid(format!(
-                        "loss from tax year {} has expired: it could be deducted in the following {} tax years, through tax year {} (TVL 119 § 1 mom)",
-                        loss.year, rule.years, last_year
-                    )));
-                }
-                let use_amount = if taxable > Decimal::ZERO {
-                    amount.min(taxable - losses_used)
-                } else {
-                    Decimal::ZERO
-                };
-                if use_amount <= Decimal::ZERO {
-                    continue;
-                }
-                let position = input
-                    .losses
-                    .iter()
-                    .position(|candidate| candidate.year == loss.year)
-                    .unwrap_or(index);
-                let permission = input.ownership_change == Some(OwnershipChange::PermissionGranted);
+    let mut losses: Vec<&IncomeTaxLossInput> = input.losses.iter().collect();
+    losses.sort_by_key(|loss| loss.year);
+    for (index, loss) in losses.iter().enumerate() {
+        let position = input
+            .losses
+            .iter()
+            .position(|candidate| candidate.year == loss.year)
+            .unwrap_or(index);
+        match loss.ownership_change {
+            Some(OwnershipChange::Forfeited) => {
                 lines.push(IncomeTaxLine {
-                    kind: IncomeTaxLineKind::LossDeducted,
-                    effect: IncomeTaxEffect::Deduct,
+                    kind: IncomeTaxLineKind::LossNotDeducted,
+                    effect: IncomeTaxEffect::Info,
                     description: format!(
-                        "Confirmed loss from tax year {} deducted (oldest first)",
+                        "Earlier-year loss from tax year {} not deducted: ownership changed by more than half",
                         loss.year
                     ),
                     accounts: Vec::new(),
-                    input: Some(format!("income_tax.losses[{position}]")),
-                    amount: amount_str(use_amount),
-                    rule: if permission {
-                        format!(
-                            "TVL 117 § 2 mom (oldest first); TVL 119 § 1 mom ({} years, through {}); TVL 122 § permission stated in input",
-                            rule.years, last_year
-                        )
-                    } else {
-                        format!(
-                            "TVL 117 § 2 mom (oldest first); TVL 119 § 1 mom ({} years, through {})",
-                            rule.years, last_year
-                        )
-                    },
-                    source: Some(rule.source.clone()),
+                    input: Some(format!("income_tax.losses[{position}].ownership_change")),
+                    amount: amount_str(loss.amount.amount()),
+                    rule: "TVL 122 §: a change of ownership of more than half may forfeit losses; the input states this loss was forfeited".into(),
+                    source: Some("https://www.finlex.fi/fi/lainsaadanto/1992/1535".into()),
                 });
-                losses_used += use_amount;
+                continue;
             }
-            taxable -= losses_used;
+            Some(OwnershipChange::None) | Some(OwnershipChange::PermissionGranted) => {}
+            None => unreachable!("losses ownership was validated above"),
         }
+        let amount = loss.amount.amount();
+        let rule = loss_carryforward_rule(loss.year)?;
+        let last_year = loss.year + i32::try_from(rule.years).unwrap_or(i32::MAX);
+        if tax_year > last_year {
+            return Err(DomainError::IncomeTaxInvalid(format!(
+                "loss from tax year {} has expired: it could be deducted in the following {} tax years, through tax year {} (TVL 119 § 1 mom)",
+                loss.year, rule.years, last_year
+            )));
+        }
+        let use_amount = if taxable > Decimal::ZERO {
+            amount.min(taxable - losses_used)
+        } else {
+            Decimal::ZERO
+        };
+        if use_amount <= Decimal::ZERO {
+            continue;
+        }
+        let permission = loss.ownership_change == Some(OwnershipChange::PermissionGranted);
+        lines.push(IncomeTaxLine {
+            kind: IncomeTaxLineKind::LossDeducted,
+            effect: IncomeTaxEffect::Deduct,
+            description: format!(
+                "Confirmed loss from tax year {} deducted (oldest first)",
+                loss.year
+            ),
+            accounts: Vec::new(),
+            input: Some(format!("income_tax.losses[{position}]")),
+            amount: amount_str(use_amount),
+            rule: if permission {
+                format!(
+                    "TVL 117 § 2 mom (oldest first); TVL 119 § 1 mom ({} years, through {}); TVL 122 § permission stated in input",
+                    rule.years, last_year
+                )
+            } else {
+                format!(
+                    "TVL 117 § 2 mom (oldest first); TVL 119 § 1 mom ({} years, through {})",
+                    rule.years, last_year
+                )
+            },
+            source: Some(rule.source.clone()),
+        });
+        losses_used += use_amount;
     }
+    taxable -= losses_used;
 
     let taxable_income = taxable;
     let (tax, new_loss, expiry) = if taxable_income > Decimal::ZERO {
@@ -1567,8 +1577,8 @@ mod tests {
             losses: vec![IncomeTaxLossInput {
                 year: 2026,
                 amount: money("4040.00"),
+                ownership_change: Some(OwnershipChange::None),
             }],
-            ownership_change: Some(OwnershipChange::None),
             ..IncomeTaxInput::default()
         };
         let tax = compute_income_tax(
@@ -1648,6 +1658,16 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(error.error_code(), "INCOME_TAX_RATE_UNCONFIRMED");
+        let later = compute_income_tax(
+            2028,
+            CHART_B,
+            &chart,
+            &signed(&[("3020", "-1000.00"), ("8900", "0.00")]),
+            &IncomeTaxInput::default(),
+            None,
+        )
+        .unwrap_err();
+        assert_eq!(later.error_code(), "INCOME_TAX_RATE_UNCONFIRMED");
     }
 
     #[test]
@@ -1705,6 +1725,7 @@ mod tests {
             losses: vec![IncomeTaxLossInput {
                 year: 2026,
                 amount: money("4040.00"),
+                ownership_change: None,
             }],
             ..IncomeTaxInput::default()
         };
@@ -1712,7 +1733,7 @@ mod tests {
         assert_eq!(error.error_code(), "INCOME_TAX_INPUT_REQUIRED");
         assert!(error.to_string().contains("ownership"), "{error}");
 
-        input.ownership_change = Some(OwnershipChange::Forfeited);
+        input.losses[0].ownership_change = Some(OwnershipChange::Forfeited);
         let forfeited = compute_income_tax(2027, CHART_B, &chart, &base, &input, None).unwrap();
         assert_eq!(forfeited.losses_used, "0.00");
         assert_eq!(forfeited.taxable_income, "60000.00");
@@ -1721,10 +1742,37 @@ mod tests {
             .iter()
             .any(|line| line.kind == IncomeTaxLineKind::LossNotDeducted));
 
-        input.ownership_change = Some(OwnershipChange::PermissionGranted);
+        input.losses[0].ownership_change = Some(OwnershipChange::PermissionGranted);
         let permitted = compute_income_tax(2027, CHART_B, &chart, &base, &input, None).unwrap();
         assert_eq!(permitted.losses_used, "4040.00");
         assert_eq!(permitted.taxable_income, "55960.00");
+
+        // Each loss year is answered separately: one forfeited, one deducted.
+        let mixed = compute_income_tax(
+            2027,
+            CHART_B,
+            &chart,
+            &base,
+            &IncomeTaxInput {
+                losses: vec![
+                    IncomeTaxLossInput {
+                        year: 2024,
+                        amount: money("1000.00"),
+                        ownership_change: Some(OwnershipChange::Forfeited),
+                    },
+                    IncomeTaxLossInput {
+                        year: 2026,
+                        amount: money("2000.00"),
+                        ownership_change: Some(OwnershipChange::None),
+                    },
+                ],
+                ..IncomeTaxInput::default()
+            },
+            None,
+        )
+        .unwrap();
+        assert_eq!(mixed.losses_used, "2000.00");
+        assert_eq!(mixed.taxable_income, "58000.00");
     }
 
     #[test]
@@ -1739,8 +1787,8 @@ mod tests {
                 losses: vec![IncomeTaxLossInput {
                     year: 2016,
                     amount: money("100.00"),
+                    ownership_change: Some(OwnershipChange::None),
                 }],
-                ownership_change: Some(OwnershipChange::None),
                 ..IncomeTaxInput::default()
             },
             None,

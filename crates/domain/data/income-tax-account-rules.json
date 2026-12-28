@@ -186,6 +186,36 @@
           "account": "8041",
           "treatment": "tax_free_income",
           "reason": "Group-company portion of other investment income may be tax-free or taxable; the program does not decide participation exemption"
+        },
+        {
+          "account": "6100",
+          "treatment": "non_deductible",
+          "reason": "Arvonalentumiset: the generic impairment account does not identify the impaired item; the program does not decide its deductibility"
+        },
+        {
+          "account": "6110",
+          "treatment": "non_deductible",
+          "reason": "Arvonalentumiset pysyvien vastaavien hyödykkeistä: an extra write-down in taxation requires the statutory conditions; the program does not decide them"
+        },
+        {
+          "account": "6120",
+          "treatment": "non_deductible",
+          "reason": "Vaihtuvien vastaavien poikkeukselliset arvonalentumiset: the exceptional impairment's tax treatment is not decided by the account"
+        },
+        {
+          "account": "8650",
+          "treatment": "non_deductible",
+          "reason": "Satunnaiset kulut: the account does not identify the nature of the expense; the program does not decide its deductibility"
+        },
+        {
+          "account": "8800",
+          "treatment": "non_deductible",
+          "reason": "Poistoeron muutos: the effect of the depreciation difference in taxation must be stated by the preparer"
+        },
+        {
+          "account": "8820",
+          "treatment": "non_deductible",
+          "reason": "Vapaaehtoisten varausten muutos: the deductibility and effect of the voluntary provision must be stated by the preparer"
         }
       ],
       "manual_tax_counterpart_accounts": [
