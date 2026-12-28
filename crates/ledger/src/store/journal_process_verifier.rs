@@ -169,6 +169,20 @@ fn read_legacy_attributions(conn: &Connection) -> Result<Vec<LegacyAttribution>,
     Ok(rows)
 }
 
+fn legacy_attribution_head(conn: &Connection) -> Result<(u64, Hash), LedgerError> {
+    let (count, hash): (i64, Option<Vec<u8>>) = conn.query_row(
+        "SELECT COUNT(*), (SELECT hash FROM adjustment_attribution ORDER BY seq DESC LIMIT 1)
+         FROM adjustment_attribution",
+        [],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    let hash = match hash {
+        Some(bytes) => blob_hash(&bytes, "legacy attribution head")?,
+        None => Hash::zero(),
+    };
+    Ok((count as u64, hash))
+}
+
 #[derive(Clone)]
 struct PeriodTransition {
     seq: u64,
@@ -711,6 +725,47 @@ pub(crate) fn verify_process_and_years(
     let changesets = read_changesets(conn)?;
     let contents = read_contents(conn)?;
     let legacy = read_legacy_attributions(conn)?;
+    // Legacy numeric attributions are a frozen prefix. Fresh journal homes
+    // start empty; a migrated home's first changeset binds that exact head, and
+    // every later changeset keeps it because the journal writer never extends
+    // the legacy table. Any extension beyond that prefix is refused.
+    let actual_legacy_head = legacy_attribution_head(conn)?;
+    if changesets.is_empty() {
+        if actual_legacy_head != (0, Hash::zero()) {
+            return Err(verify_error(format!(
+                "frozen legacy attribution prefix disagrees with the empty changeset log \
+                 (legacy rows {})",
+                actual_legacy_head.0
+            )));
+        }
+    } else {
+        let mut bound: Option<(u64, Hash)> = None;
+        for cs in &changesets {
+            let head = cs.header.get("attribution_head").ok_or_else(|| {
+                verify_error(format!("changeset {} lacks attribution_head", cs.seq))
+            })?;
+            let seq = expect_u64(head, "seq")?;
+            let hash = parse_hash(expect_str(head, "hash")?, "attribution_head hash")?;
+            if let Some(prev) = bound {
+                if prev != (seq, hash) {
+                    return Err(verify_error(format!(
+                        "changeset {} moves the frozen legacy attribution prefix from {:?} to ({seq}, {hash})",
+                        cs.seq, prev
+                    )));
+                }
+            } else {
+                bound = Some((seq, hash));
+            }
+        }
+        if bound != Some(actual_legacy_head) {
+            return Err(verify_error(format!(
+                "frozen legacy attribution prefix in the changeset headers {:?} disagrees with \
+                 the legacy attribution table ({}, {}) — the table was extended or changed \
+                 outside the frozen prefix",
+                bound, actual_legacy_head.0, actual_legacy_head.1
+            )));
+        }
+    }
     let legacy_by_number: BTreeMap<u64, LegacyAttribution> = legacy
         .iter()
         .cloned()
@@ -1146,6 +1201,12 @@ pub(crate) fn verify_process_and_years(
                     let current = replay.dependencies.get_mut(&dep.dep_id).ok_or_else(|| {
                         verify_error(format!("process.release names unknown {}", dep.dep_id))
                     })?;
+                    if current.kind != "Obligation" {
+                        return Err(verify_error(format!(
+                            "process.release releases permanent {} dependency {}",
+                            current.kind, dep.dep_id
+                        )));
+                    }
                     if current.state != "open"
                         || current.entry_id != dep.entry_id
                         || current.document_id != dep.document_id

@@ -9,6 +9,8 @@
 //! and correction markers) protect a voucher from generic change and name the
 //! run or obligation in the refusal.
 
+use std::collections::BTreeSet;
+
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -569,6 +571,15 @@ pub(crate) fn build_release_dependency(
             target,
         ));
     }
+    if kind != "Obligation" {
+        return Err(builder.reject(
+            LedgerError::InvalidChangeRequest(format!(
+                "dependency {dep_id:?} is {kind} and is permanent; only an obligation \
+                 dependency can be released"
+            )),
+            target,
+        ));
+    }
     builder
         .tx
         .execute(
@@ -748,6 +759,22 @@ pub(crate) fn check_entry_change_allowed(
         "{operation} of voucher {id} is refused: {}",
         blockers.join("; ")
     )))
+}
+
+pub(crate) fn dependency_covers_entry(
+    conn: &Connection,
+    dep_id: &str,
+    kind: &str,
+    current_ids: &BTreeSet<String>,
+) -> Result<bool, LedgerError> {
+    let row: Option<(String, String)> = conn
+        .query_row(
+            "SELECT entry_id, state FROM voucher_dependency WHERE dep_id = ?1 AND kind = ?2",
+            params![dep_id, kind],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    Ok(row.is_some_and(|(entry_id, state)| state == "open" && current_ids.contains(&entry_id)))
 }
 
 /// Resolve a natural key to the original entry and the document's current live

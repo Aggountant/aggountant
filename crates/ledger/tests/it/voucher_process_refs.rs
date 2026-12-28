@@ -784,3 +784,113 @@ fn journal_fiscal_year_definition_replays_and_verifies() {
     assert_eq!(bad.error_code(), "INVALID_FISCAL_YEAR");
     assert!(ledger.verify_journal().unwrap().ok);
 }
+
+#[test]
+fn permanent_dependencies_cannot_be_released() {
+    let home = tempfile::tempdir().unwrap();
+    let ledger = init_journal(home.path());
+    let key = "hourly-pay:ref-release:accrual";
+    let result = ledger
+        .create_voucher(&CreateVoucherRequest {
+            change: meta("rel-1", "payroll accrual"),
+            draft: draft("100.00", "2026-01-15"),
+            natural_keys: vec![key.into()],
+            producer: "voucher".into(),
+            policy_set: PolicySet::default(),
+            source_fingerprint: None,
+        })
+        .unwrap();
+    let id = result.created[0].id.clone();
+    let before = ledger.verify_journal().unwrap().changeset_seq;
+    let err = ledger
+        .release_process_dependency(
+            &meta("rel-2", "try release payroll"),
+            &format!("payroll:{id}:0"),
+        )
+        .unwrap_err();
+    assert_eq!(err.error_code(), "INVALID_CHANGE_REQUEST");
+    assert_eq!(ledger.verify_journal().unwrap().changeset_seq, before);
+    let err = ledger
+        .edit_voucher(&EditVoucherRequest {
+            change: meta("rel-3", "still protected"),
+            snapshot: snapshot(&ledger, &VoucherId::parse(&id).unwrap()),
+            draft: draft("110.00", "2026-01-15"),
+            policy_set: PolicySet::default(),
+        })
+        .unwrap_err();
+    assert_eq!(err.error_code(), "DEPENDENCY_PROTECTED");
+
+    let v = create_generic(&ledger, "rel-4", "plain:release", "80.00", "2026-01-15");
+    ledger
+        .attribute_journal_voucher(&JournalAttributionRequest {
+            change: meta("rel-5", "attribute"),
+            entry: snapshot(&ledger, &v),
+            effective_year: 2026,
+            run_id: "cy".into(),
+            actor: "test".into(),
+        })
+        .unwrap();
+    let err = ledger
+        .release_process_dependency(
+            &meta("rel-6", "try release attribution"),
+            &format!("attribution:{v}"),
+        )
+        .unwrap_err();
+    assert_eq!(err.error_code(), "INVALID_CHANGE_REQUEST");
+    let err = ledger
+        .edit_voucher(&EditVoucherRequest {
+            change: meta("rel-7", "still attributed"),
+            snapshot: snapshot(&ledger, &v),
+            draft: draft("90.00", "2026-01-15"),
+            policy_set: PolicySet::default(),
+        })
+        .unwrap_err();
+    assert_eq!(err.error_code(), "DEPENDENCY_PROTECTED");
+    assert!(ledger.verify_journal().unwrap().ok);
+}
+
+#[test]
+fn process_reuse_with_a_new_dependency_is_refused_and_leaves_no_protection() {
+    let home = tempfile::tempdir().unwrap();
+    let ledger = init_journal(home.path());
+    let original = create_generic(
+        &ledger,
+        "reuse-c1",
+        "voucher-match:bank:reuse",
+        "100.00",
+        "2026-01-15",
+    );
+    ledger
+        .edit_voucher(&EditVoucherRequest {
+            change: meta("reuse-e1", "edit generic"),
+            snapshot: snapshot(&ledger, &original),
+            draft: draft("120.00", "2026-01-15"),
+            policy_set: PolicySet::default(),
+        })
+        .unwrap();
+    let before = ledger.verify_journal().unwrap().changeset_seq;
+    let err = ledger
+        .create_process_voucher(&CreateProcessVoucherRequest {
+            change: meta("reuse-p1", "hunt reuse"),
+            draft: draft("100.00", "2026-01-15"),
+            natural_keys: vec!["voucher-match:bank:reuse".into()],
+            producer: "process:hunt-receipts".into(),
+            policy_set: PolicySet::default(),
+            source_fingerprint: None,
+            binding: ProcessBinding {
+                run_id: "hunt-run".into(),
+                effect_key: "seal:bank:reuse".into(),
+                resume_key: "voucher-match:bank:reuse".into(),
+                kind: "hunt-receipts".into(),
+                dependencies: vec![ProcessDependencySpec {
+                    id: "matched-receipt:voucher-match:bank:reuse".into(),
+                    kind: ProcessDependencyKind::MatchedReceipt,
+                    reference: "intake candidate voucher-match:bank:reuse of run hunt-run".into(),
+                }],
+            },
+        })
+        .unwrap_err();
+    assert_eq!(err.error_code(), "VOUCHER_STATE_CONFLICT");
+    assert_eq!(ledger.verify_journal().unwrap().changeset_seq, before);
+    assert!(ledger.verify_journal().unwrap().ok);
+}

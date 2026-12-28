@@ -430,20 +430,43 @@ fn existing_attribution(
             target: format!("fiscal:attribution:{entry_id}"),
         });
     }
-    let legacy: Option<(i32, String)> = tx
+    let legacy: Option<(i32, String, String, String)> = tx
         .query_row(
-            "SELECT effective_year, owning_run_id FROM adjustment_attribution
+            "SELECT effective_year, owning_run_id, actor, ts FROM adjustment_attribution
              WHERE voucher_number = ?1",
             params![number as i64],
-            |r| Ok((r.get(0)?, r.get(1)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
         )
         .optional()
         .map_err(Reject::from)?;
-    if let Some((year, legacy_run)) = legacy {
+    if let Some((year, legacy_run, legacy_actor, legacy_ts)) = legacy {
         if year == effective_year {
-            let mut out = replayed_journal_attribution(tx, entry_id, number)?;
-            out.run_id = legacy_run;
-            return Ok(Some(out));
+            let (document_id, slot_id) = tx
+                .query_row(
+                    "SELECT r.document_id, r.slot_id FROM voucher_registry r
+                     JOIN voucher_slot s ON s.slot_id = r.slot_id
+                     WHERE s.number = ?1 AND r.state = 'live'
+                     ORDER BY r.id LIMIT 1",
+                    params![number as i64],
+                    |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+                )
+                .optional()
+                .map_err(Reject::from)?
+                .unwrap_or_default();
+            return Ok(Some(JournalAttributionOutcome {
+                changeset_seq: 0,
+                changeset_hash: Hash::zero().to_hex(),
+                request_id: String::new(),
+                replayed: true,
+                entry_id: entry_id.to_string(),
+                document_id,
+                slot_id,
+                number,
+                effective_year: year,
+                run_id: legacy_run,
+                actor: legacy_actor,
+                ts: legacy_ts,
+            }));
         }
         return Err(Reject {
             error: LedgerError::IdempotencyKeyReuse(format!(
@@ -1541,6 +1564,58 @@ fn read_attribution_outcome(
     entry_id: &str,
 ) -> Result<JournalAttributionOutcome, LedgerError> {
     let guard = store.conn.lock().unwrap();
+    let exists: Option<i64> = guard
+        .query_row(
+            "SELECT 1 FROM journal_attribution WHERE entry_id = ?1",
+            params![entry_id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if exists.is_none() {
+        // Replay of a frozen legacy numeric attribution for this entry.
+        let (number, year, run_id, actor, ts, document, slot): (
+            i64,
+            i32,
+            String,
+            String,
+            String,
+            String,
+            String,
+        ) = guard.query_row(
+            "SELECT s.number, a.effective_year, a.owning_run_id, a.actor, a.ts,
+                    r.document_id, r.slot_id
+             FROM voucher_registry r
+             JOIN voucher_slot s ON s.slot_id = r.slot_id
+             JOIN adjustment_attribution a ON a.voucher_number = s.number
+             WHERE r.id = ?1 AND r.state = 'live'",
+            params![entry_id],
+            |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                    r.get(6)?,
+                ))
+            },
+        )?;
+        return Ok(JournalAttributionOutcome {
+            changeset_seq: 0,
+            changeset_hash: Hash::zero().to_hex(),
+            request_id: String::new(),
+            replayed: true,
+            entry_id: entry_id.to_string(),
+            document_id: document,
+            slot_id: slot,
+            number: number as u64,
+            effective_year: year,
+            run_id,
+            actor,
+            ts,
+        });
+    }
     let (seq, year, run_id, actor, ts, entry, document, slot, number, version, hash, origin): (
         i64,
         i32,
@@ -1729,11 +1804,11 @@ mod tests {
     }
 
     #[test]
-    fn duplicate_across_legacy_numeric_and_journal_attributions_is_refused() {
+    fn legacy_attribution_extension_after_changesets_is_refused() {
         let home = tempfile::tempdir().unwrap();
         let ledger = init(home.path());
         let id = create(&ledger);
-        let out = ledger
+        ledger
             .attribute_journal_voucher(&JournalAttributionRequest {
                 change: meta("attr-1"),
                 entry: snapshot(&ledger, &id),
@@ -1742,10 +1817,9 @@ mod tests {
                 actor: "test".into(),
             })
             .unwrap();
-        assert_eq!(out.number, 1);
         assert_eq!(ledger.verify_journal().unwrap().attribution_count, 1);
         drop(ledger);
-        // Insert a valid frozen legacy numeric row for the same voucher number.
+        // Insert a valid frozen legacy numeric row after the changesets.
         let conn = Connection::open(home.path().join("fiscal.sqlite")).unwrap();
         let prev = Hash::zero();
         let ts = Instant::now().to_string();
@@ -1762,9 +1836,109 @@ mod tests {
         let err = opened.verify_journal().unwrap_err();
         assert_eq!(err.error_code(), "HASH_CHAIN_BROKEN");
         assert!(
-            err.to_string().contains("legacy numeric log")
-                || err.to_string().contains("already attributes"),
+            err.to_string().contains("frozen legacy attribution prefix"),
             "{err}"
+        );
+    }
+
+    #[test]
+    fn legacy_prefix_bound_before_changesets_folds_and_replays_with_journal_attributions() {
+        let home = tempfile::tempdir().unwrap();
+        let _ = init(home.path());
+        // A migrated home's frozen legacy row exists before the first journal
+        // changeset, which binds its exact head in the header.
+        let conn = Connection::open(home.path().join("fiscal.sqlite")).unwrap();
+        let prev = Hash::zero();
+        let ts = Instant::now().to_string();
+        let hash = attribution_hash(&prev, 1, 1, 2026, "legacy-run", "test", &ts);
+        conn.execute(
+            "INSERT INTO adjustment_attribution(seq, voucher_number, effective_year, prev_hash,
+                owning_run_id, actor, ts, hash)
+             VALUES(1, 1, 2026, ?1, 'legacy-run', 'test', ?2, ?3)",
+            rusqlite::params![prev.as_bytes().as_slice(), ts, hash.as_bytes().as_slice()],
+        )
+        .unwrap();
+        drop(conn);
+        let ledger = Ledger::open_with_gate(home.path(), EditableVouchersGate::Enabled).unwrap();
+        let first = create(&ledger);
+        // Repeating the legacy attribution to the same year replays from the
+        // legacy table, including through the snapshot API.
+        let replay = ledger
+            .attribute_journal_voucher(&JournalAttributionRequest {
+                change: meta("attr-replay-legacy"),
+                entry: snapshot(&ledger, &first),
+                effective_year: 2026,
+                run_id: "legacy-run".into(),
+                actor: "test".into(),
+            })
+            .unwrap();
+        assert!(replay.replayed);
+        assert_eq!(replay.run_id, "legacy-run");
+        // A different year is refused for the same legacy-attributed voucher.
+        let err = ledger
+            .attribute_journal_voucher(&JournalAttributionRequest {
+                change: meta("attr-replay-other-year"),
+                entry: snapshot(&ledger, &first),
+                effective_year: 2025,
+                run_id: "other".into(),
+                actor: "test".into(),
+            })
+            .unwrap_err();
+        assert_eq!(err.error_code(), "IDEMPOTENCY_KEY_REUSE");
+
+        // A new journal attribution on another voucher folds with the legacy one.
+        let d = Date::parse("2027-01-10").unwrap();
+        let eur = Currency::new("EUR").unwrap();
+        let second = ledger
+            .create_voucher(&CreateVoucherRequest {
+                change: meta("c2"),
+                draft: VoucherDraft::new(
+                    d,
+                    d,
+                    "next year".into(),
+                    vec![
+                        Posting {
+                            account: AccountId::new("7690").unwrap(),
+                            amount: Money::new(rust_decimal::Decimal::new(50000, 2), eur.clone()),
+                            side: Side::Debit,
+                            vat_code: None,
+                        },
+                        Posting {
+                            account: AccountId::new("1910").unwrap(),
+                            amount: Money::new(rust_decimal::Decimal::new(50000, 2), eur),
+                            side: Side::Credit,
+                            vat_code: None,
+                        },
+                    ],
+                    None,
+                )
+                .unwrap(),
+                natural_keys: vec!["synthetic:2".into()],
+                producer: "voucher".into(),
+                policy_set: PolicySet::default(),
+                source_fingerprint: None,
+            })
+            .unwrap();
+        let second_id = VoucherId::parse(&second.created[0].id).unwrap();
+        ledger
+            .attribute_journal_voucher(&JournalAttributionRequest {
+                change: meta("attr-journal"),
+                entry: snapshot(&ledger, &second_id),
+                effective_year: 2026,
+                run_id: "cy-2".into(),
+                actor: "test".into(),
+            })
+            .unwrap();
+        let report = ledger.verify_journal().unwrap();
+        assert!(report.ok);
+        assert_eq!(report.attribution_count, 2);
+        assert_eq!(
+            ledger
+                .adjustment_attribution(1)
+                .unwrap()
+                .unwrap()
+                .effective_year,
+            2026
         );
     }
 

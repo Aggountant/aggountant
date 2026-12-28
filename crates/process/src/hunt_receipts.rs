@@ -567,6 +567,19 @@ impl ProcessEngine {
             dependencies,
         ) {
             Ok(sealed) => {
+                if sealed.journal && sealed.current_entries.is_empty() {
+                    let error = ProcessError::Ledger(
+                        aggountant_ledger::LedgerError::VoucherStateConflict(format!(
+                            "the voucher matched at {natural_key} has no current live entry; \
+                             the match cannot be marked matched"
+                        )),
+                    );
+                    journal.append(EventPayload::EffectRejected {
+                        effect_key: k_seal(key),
+                        error_code: error.error_code().to_string(),
+                    })?;
+                    return Err(error);
+                }
                 if let Some(id) = intake_id {
                     if sealed.journal {
                         let document_id = sealed

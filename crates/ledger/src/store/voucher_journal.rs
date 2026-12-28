@@ -4726,7 +4726,7 @@ pub(crate) fn apply_change(
             }
         }
         if let Some((id, original_hash)) = existing_binding {
-            let mut process_reuse: Option<String> = None;
+            let mut process_reuse: Option<crate::store::voucher_process::ProcessBinding> = None;
             if let JournalInternalChange::Create {
                 draft,
                 producer,
@@ -4760,7 +4760,61 @@ pub(crate) fn apply_change(
                         },
                     );
                 }
-                process_reuse = Some(binding.resume_key.clone());
+                if !binding.dependencies.is_empty() {
+                    let current_ids: BTreeSet<String> = {
+                        let mut stmt = tx.prepare(
+                            "SELECT id FROM voucher_registry
+                             WHERE document_id = (SELECT document_id FROM voucher_registry WHERE id = ?1)
+                               AND state = 'live'",
+                        )?;
+                        let rows = stmt
+                            .query_map(params![&id], |r| r.get::<_, String>(0))?
+                            .collect::<Result<Vec<_>, _>>()?;
+                        rows.into_iter().collect()
+                    };
+                    if current_ids.is_empty() {
+                        return refuse_with_rejection(
+                            tx,
+                            &store_path,
+                            meta,
+                            &intent_digest,
+                            Reject {
+                                error: LedgerError::VoucherStateConflict(format!(
+                                    "natural key already binds voucher {id}, which has no current \
+                                     live entry; a process dependency cannot be recorded on a \
+                                     retired voucher"
+                                )),
+                                target: format!("fiscal:voucher:{id}"),
+                            },
+                        );
+                    }
+                    for spec in &binding.dependencies {
+                        let covered = crate::store::voucher_process::dependency_covers_entry(
+                            &tx,
+                            &spec.id,
+                            spec.kind.as_str(),
+                            &current_ids,
+                        )?;
+                        if !covered {
+                            return refuse_with_rejection(
+                                tx,
+                                &store_path,
+                                meta,
+                                &intent_digest,
+                                Reject {
+                                    error: LedgerError::VoucherStateConflict(format!(
+                                        "natural key already binds voucher {id} (current entries                                          {:?}) without an open {} dependency {:?}; the process \
+                                         cannot adopt an existing voucher for a new dependency.                                          Post a correcting voucher or resolve the existing \
+                                         booking instead",
+                                        current_ids, spec.kind.as_str(), spec.id
+                                    )),
+                                    target: format!("fiscal:voucher:{id}"),
+                                },
+                            );
+                        }
+                    }
+                }
+                process_reuse = Some((*binding).clone());
             }
             if process_reuse.is_none() && original_hash != intent_digest {
                 return refuse_with_rejection(
@@ -4777,13 +4831,14 @@ pub(crate) fn apply_change(
                     },
                 );
             }
-            if let Some(resume_key) = process_reuse {
-                let lookup = crate::store::voucher_process::lookup_key(&tx, &resume_key)?
+            if let Some(binding) = process_reuse {
+                let lookup = crate::store::voucher_process::lookup_key(&tx, &binding.resume_key)?
                     .ok_or_else(|| {
-                        LedgerError::Store(format!(
-                            "process reuse key {resume_key:?} vanished after binding {id}"
-                        ))
-                    })?;
+                    LedgerError::Store(format!(
+                        "process reuse key {:?} vanished after binding {id}",
+                        binding.resume_key
+                    ))
+                })?;
                 let (cs_seq, cs_hash): (u64, String) = tx
                     .query_row(
                         "SELECT created_cs FROM voucher_registry WHERE id = ?1",

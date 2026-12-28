@@ -342,6 +342,36 @@ fn hunt_crash_between_posting_and_matched_marker_converges_and_protects_receipt(
     let matched = candidate.matched_voucher.unwrap();
     assert_eq!(matched.current_entries.len(), 1);
     assert_eq!(matched.current_entries[0].number, 1);
+    // A repeated hunt of the same transaction reuses the key and the existing
+    // matched-receipt dependency without posting again.
+    let broker2 = hunt_broker(
+        home.path(),
+        vec![ok(
+            200,
+            json!({
+                "email_body": "SECRET-BODY must not persist",
+                "document": {"receipt": "WK-999", "amount": "124.00"}
+            }),
+        )],
+    );
+    let view2 = engine
+        .start_hunt_receipts(&input, &broker2, &PolicySet::default(), &SystemClock)
+        .unwrap();
+    engine.answer_hunt(&view2.run_id, gate, "approve").unwrap();
+    assert_eq!(
+        engine.show(&view2.run_id).unwrap().status,
+        RunStatus::Completed
+    );
+    assert_eq!(ledger.verify_journal().unwrap().live_count, 1);
+    let again = aggountant_process::Intake::open(home.path())
+        .get(&intake_id)
+        .unwrap();
+    assert_eq!(again.status, MatchStatus::Matched);
+    assert_eq!(
+        again.matched_voucher.unwrap().current_entries[0].id,
+        matched.current_entries[0].id
+    );
+    assert!(ledger.verify_journal().unwrap().ok);
     // Matched receipt cannot be removed.
     let id = VoucherId::parse(&matched.current_entries[0].id).unwrap();
     let err = ledger
