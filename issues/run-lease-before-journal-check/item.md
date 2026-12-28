@@ -2,7 +2,7 @@
 created: 2026-12-06
 updated: 2026-12-28
 type: bug
-status: in-progress
+status: fixed
 priority: normal
 related: ['@intake-feature-aggountant-1630db2e4a06', '@run-state-without-journal-blocks-vat']
 commits:
@@ -12,6 +12,8 @@ lane: process-runs
 lane_seq: 10
 collision: [crates/process]
 preparation: ready
+closed: 2026-12-28
+closed_by: agent
 ---
 
 # Workflow commands still create a run directory for a mistyped run id
@@ -25,3 +27,9 @@ _Source: review of pull request 16, 2026-12-06_
 Found by reading the code; not reproduced. No books are affected: the stray entry is noise in `run list`.
 
 One fix covers every caller: `acquire_lease` refuses a run whose journal does not exist instead of creating the directory, and only the commands that start a new run create it.
+
+## Resolution
+
+### 2026-12-28T17:08:14Z · @agent
+
+acquire_lease now requires the existing journal and never creates the directory; explicit create_run_lease is used only by commands that start a Run, covering every workflow command.
