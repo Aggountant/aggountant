@@ -11,9 +11,7 @@ originating_run: 01may1dmpbncqwn7mayctz60gv
 originating_run_kind: spinoff
 ---
 
-# Encrypt the employee PII store before enabling cash wage filing
-
-## Description
+# Encrypt the employee PII store at rest
 
 ## Problem
 
@@ -23,9 +21,9 @@ identity details, including the Finnish personal identity code, in a
 plaintext SQLite blob. Keeping the database out of Git does not encrypt it.
 The private employee-entry form does not change this storage behavior.
 
-Cash wage reporting requires the employee identity code to come only from an
-encrypted store. The previous help fix, `@employee-store-plaintext-help`,
-corrected the description, not the underlying storage.
+Travel and cash wage reporting use the same employee lookup. The previous
+help fix, `@employee-store-plaintext-help`, corrected the description, not the
+underlying storage.
 
 ## Expected
 
@@ -34,6 +32,5 @@ corrected the description, not the underlying storage.
 - Define how existing plaintext databases are recognized, migrated and
   verified, including old SQLite sidecar files and copies. Do not silently
   fall back to plaintext on missing keys or failed decryption.
-- Give the earnings-report path an explicit way to require an encrypted
-  identity lookup. Verify persistence, reopening, migration and refusal on
-  unavailable keys with synthetic examples only.
+- Verify persistence, reopening, migration and refusal on unavailable keys
+  with synthetic examples only.
