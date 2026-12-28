@@ -4947,6 +4947,37 @@ fn first_year_with_entered_adopted_statements_is_accepted_and_archived() {
     .unwrap();
     assert_eq!(archive["statements"]["comparison"]["kind"], "entered");
     assert_eq!(archive["statements"]["comparison"]["result"], "3000.00");
+
+    // The next year's comparison keeps every row the approved 2026 archive
+    // showed, including the zero counterparts added from the entered 2025 rows.
+    let ledger = Ledger::open(home.path()).unwrap();
+    seal_quarters(&ledger, 2027);
+    let preview_2027 = engine
+        .preview_close_year(&no_assets_input(2027), &PolicySet::default())
+        .unwrap();
+    assert!(preview_2027.would_start, "{:?}", preview_2027.blockers);
+    let next = serde_json::to_value(preview_2027.statements.as_ref().unwrap()).unwrap();
+    let comparison_2027 = &next["comparison"];
+    assert_eq!(comparison_2027["kind"], "sealed");
+    for statement in ["income", "balance"] {
+        let archived_rows = archive["statements"][statement].as_array().unwrap();
+        let compared_rows = comparison_2027[statement].as_array().unwrap();
+        for row in archived_rows {
+            let id = row["row_id"].as_str().unwrap();
+            let matched = compared_rows
+                .iter()
+                .find(|candidate| candidate["row_id"] == id)
+                .unwrap_or_else(|| panic!("{statement} row {id} missing from 2027 comparison"));
+            assert_eq!(matched, row, "{statement} row {id}");
+        }
+    }
+    let zero_is8 = comparison_2027["income"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["row_id"] == "IS-8")
+        .unwrap();
+    assert_eq!(zero_is8["amount"], "0.00");
 }
 
 #[test]

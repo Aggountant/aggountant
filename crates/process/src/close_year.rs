@@ -36,9 +36,9 @@ use aggountant_domain::{
     compute_statements, compute_statements_with_comparison, depreciation_policy_version,
     depreciation_rate_table, depreciation_voucher, entered_statement_comparison, kpa_policy,
     kpa_policy_version, kpa_policy_version_for_chart, legacy_depreciation_lines, plan_asset_year,
-    statutory_policy_version, tase_erittelyt, AccrualInput, AssetInput, AssetRegister,
-    AssetSource, ComparisonFigures, DepreciationLine, Liitetiedot, PolicySet, StatementComparison,
-    StatementPeriod, StatementProvenance, Statements, TaseErittelyt,
+    retain_approved_zero_rows, statutory_policy_version, tase_erittelyt, AccrualInput, AssetInput,
+    AssetRegister, AssetSource, ComparisonFigures, DepreciationLine, Liitetiedot, PolicySet,
+    StatementComparison, StatementPeriod, StatementProvenance, Statements, TaseErittelyt,
 };
 use aggountant_ledger::{FiscalYearState, Ledger, PeriodState, VoucherView};
 use aggountant_model::{AccountId, AccountKind, Date, Money, PeriodId, VoucherDraft};
@@ -3050,7 +3050,7 @@ fn resolve_comparison(
             policy_set: policy_set.to_string(),
             kpa_policy_version: statutory_policy_version().to_string(),
         };
-        let prior_statements = compute_statements(
+        let mut prior_statements = compute_statements(
             &prior_data.fiscal_year,
             prior_data.opening_balance.as_ref(),
             &prior_data.vouchers,
@@ -3061,6 +3061,14 @@ fn resolve_comparison(
         .map_err(aggountant_ledger::LedgerError::from)?;
         let prior_view = ledger.fiscal_year_view(prior.year())?;
         let sealed_hash = prior_view.statements_hash;
+        let approved = sealed_hash.as_deref().and_then(|hash| {
+            prior_approved_statements(
+                home,
+                prior.year(),
+                prior_view.sealed_by_run_id.as_deref(),
+                hash,
+            )
+        });
         let mut reclassified = false;
         if let Some(sealed_hash) = &sealed_hash {
             if prior_statements.statements_hash() != *sealed_hash {
@@ -3125,6 +3133,9 @@ fn resolve_comparison(
                     }
                 }
             }
+        }
+        if let Some(approved) = &approved {
+            retain_approved_zero_rows(&mut prior_statements, approved);
         }
         let mut figures = ComparisonFigures::from_statements(&prior_statements, None);
         if reclassified {
@@ -3332,6 +3343,50 @@ fn prior_run_provenance(home: &std::path::Path, run_id: &str) -> Option<(String,
     let bytes = fs::read(path).ok()?;
     let value: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
     provenance_tuple(value.get("statements")?)
+}
+
+/// The previous year's approved statements, when the archive or run state still
+/// holds bytes that hash to the sealed statements hash. Only the row shape is
+/// used later, to keep approved zero counterpart rows in the next comparison.
+fn prior_approved_statements(
+    home: &std::path::Path,
+    year: i32,
+    run_id: Option<&str>,
+    sealed_hash: &str,
+) -> Option<Statements> {
+    let mut candidates = Vec::new();
+    let archive = home
+        .join("archive")
+        .join(year.to_string())
+        .join("tilinpaatos.json");
+    if let Ok(bytes) = fs::read(archive) {
+        if let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes) {
+            if let Some(statements) = value.get("statements") {
+                candidates.push(statements.clone());
+            }
+        }
+    }
+    if let Some(run_id) = run_id {
+        let path = home
+            .join("process/runs")
+            .join(run_id)
+            .join("close_year_state.json");
+        if let Ok(bytes) = fs::read(path) {
+            if let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes) {
+                if let Some(statements) = value.get("statements") {
+                    candidates.push(statements.clone());
+                }
+            }
+        }
+    }
+    for value in candidates {
+        if let Ok(statements) = serde_json::from_value::<Statements>(value) {
+            if statements.statements_hash() == sealed_hash {
+                return Some(statements);
+            }
+        }
+    }
+    None
 }
 
 fn provenance_tuple(statements: &serde_json::Value) -> Option<(String, String, String)> {

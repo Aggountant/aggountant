@@ -917,6 +917,10 @@ pub fn compute_statements_with_comparison(
 /// a row present only in the previous year shows zero for the current year. The
 /// row order follows the pinned layout; no figure or total changes.
 fn align_comparison_rows(statements: &mut Statements) {
+    if statements.comparison.is_none() {
+        return;
+    }
+    let order = layout_order(statements);
     let Some(comparison) = statements.comparison.as_mut() else {
         return;
     };
@@ -926,19 +930,58 @@ fn align_comparison_rows(statements: &mut Statements) {
         | StatementComparison::Entered(figures) => (&mut figures.income, &mut figures.balance),
         StatementComparison::FirstFiscalYear { .. } => return,
     };
-    let order: Vec<String> =
-        if statements.provenance.kpa_policy_version == statutory_policy_version() {
-            pma::row_ids_in_order()
-                .into_iter()
-                .map(str::to_string)
-                .collect()
-        } else {
-            let mut rows: Vec<&KpaRow> = kpa_policy().rows.iter().collect();
-            rows.sort_by_key(|row| (row.order, row.row_id.clone()));
-            rows.into_iter().map(|row| row.row_id.clone()).collect()
-        };
     align_rows(&mut statements.income, income_comparison, &order);
     align_rows(&mut statements.balance, balance_comparison, &order);
+}
+
+fn layout_order(statements: &Statements) -> Vec<String> {
+    if statements.provenance.kpa_policy_version == statutory_policy_version() {
+        pma::row_ids_in_order()
+            .into_iter()
+            .map(str::to_string)
+            .collect()
+    } else {
+        let mut rows: Vec<&KpaRow> = kpa_policy().rows.iter().collect();
+        rows.sort_by_key(|row| (row.order, row.row_id.clone()));
+        rows.into_iter().map(|row| row.row_id.clone()).collect()
+    }
+}
+
+/// Put back approved zero counterpart rows from a sealed previous year of the
+/// same layout into the recomputed statements, before the next comparison is
+/// built. Amounts of recomputed rows stay those from the ledger.
+pub fn retain_approved_zero_rows(recomputed: &mut Statements, approved: &Statements) {
+    if approved.fiscal_year != recomputed.fiscal_year
+        || approved.provenance.kpa_policy_version != recomputed.provenance.kpa_policy_version
+    {
+        return;
+    }
+    let order = layout_order(recomputed);
+    restore_rows(&mut recomputed.income, &approved.income, &order);
+    restore_rows(&mut recomputed.balance, &approved.balance, &order);
+}
+
+fn restore_rows(current: &mut Vec<StatementRow>, approved: &[StatementRow], order: &[String]) {
+    let mut by_id: BTreeMap<String, StatementRow> = current
+        .drain(..)
+        .map(|row| (row.row_id.clone(), row))
+        .collect();
+    for row in approved {
+        if row.amount == "0.00" && !by_id.contains_key(&row.row_id) {
+            by_id.insert(row.row_id.clone(), row.clone());
+        }
+    }
+    let known: std::collections::BTreeSet<String> = order.iter().cloned().collect();
+    let extra: Vec<String> = by_id
+        .keys()
+        .filter(|id| !known.contains(*id))
+        .cloned()
+        .collect();
+    for id in order.iter().cloned().chain(extra) {
+        if let Some(row) = by_id.remove(&id) {
+            current.push(row);
+        }
+    }
 }
 
 fn zero_counterpart(row: &StatementRow) -> StatementRow {
