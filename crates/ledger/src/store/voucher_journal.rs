@@ -670,10 +670,12 @@ fn publish_checkpoint(
 fn promote_checkpoint(store_path: &Path) -> Result<(), LedgerError> {
     let cp_path = checkpoint_path(store_path);
     let p = pending_path(store_path);
-    let pending = read_secret_checkpoint(&p)?;
-    if let Some(cp) = pending {
-        write_checkpoint_atomic(&cp_path, &cp)?;
-        let _ = fs::remove_file(&p);
+    if read_secret_checkpoint(&p)?.is_some() {
+        // The pending file was already written and fsynced before the commit;
+        // renaming it over the trusted checkpoint publishes it atomically.
+        fs::rename(&p, &cp_path).map_err(|error| {
+            LedgerError::Store(format!("cannot promote journal checkpoint: {error}"))
+        })?;
         sync_dir(cp_path.parent().unwrap_or_else(|| Path::new(".")));
     }
     Ok(())
@@ -1641,7 +1643,20 @@ pub(crate) fn apply_change(
                 .map(|v| v as u64);
             if let Some(seq) = seq {
                 let cs = read_changeset(&tx, seq)?;
-                let result = replay_result_from_changeset(&tx, &cs, true)?;
+                let mut result = replay_result_from_changeset(&tx, &cs, true)?;
+                let registry = read_registry_opt(&tx, &id)?.ok_or_else(|| {
+                    LedgerError::Store(format!("idempotency binding to {id} vanished"))
+                })?;
+                let content = read_content_opt(&tx, registry.content_seq)?.ok_or_else(|| {
+                    LedgerError::Store(format!(
+                        "registry {id} points at missing content {}",
+                        registry.content_seq
+                    ))
+                })?;
+                let body = read_v2_body(&content)?;
+                // Natural-key replay reports the voucher's current state (void
+                // stays visible as void), while keeping the original changeset.
+                result.vouchers = vec![view_from_rows(&registry, &content, body)?];
                 tx.commit()?;
                 return Ok(result);
             }
@@ -2939,7 +2954,21 @@ pub(crate) fn voucher_history(
             .get("content_seq")
             .and_then(Value::as_u64)
             .or_else(|| after.get("content_seq").and_then(Value::as_u64));
-        let is_content_op = kind == "voucher.create" || kind == "voucher.revise";
+        let content_hash = match content_hash {
+            Some(hash) => Some(hash),
+            None => match content_seq {
+                Some(seq) => guard
+                    .query_row(
+                        "SELECT hash FROM voucher_content WHERE seq = ?1",
+                        params![seq as i64],
+                        |r| r.get::<_, Vec<u8>>(0),
+                    )
+                    .optional()?
+                    .map(|blob| hash_from_blob(&blob).map(|h| h.to_hex()))
+                    .transpose()?,
+                None => None,
+            },
+        };
         out.push(JournalVoucherEvent {
             changeset_seq: cs,
             changeset_hash: hash_from_blob(&cs_hash)?.to_hex(),
@@ -2951,7 +2980,7 @@ pub(crate) fn voucher_history(
                 .and_then(Value::as_str)
                 .unwrap_or("")
                 .to_string(),
-            content_seq: content_seq.filter(|_| is_content_op),
+            content_seq,
             content_hash,
             actor_kind: head
                 .get("actor_kind")
@@ -3393,7 +3422,7 @@ pub(crate) fn verified_mapped_snapshot(
     let mut guard = store.conn.lock().unwrap();
     recover_checkpoint(&guard, &path)?;
     let tx = guard.transaction_with_behavior(TransactionBehavior::Deferred)?;
-    let report = crate::store::journal_verifier::verify_journal(&tx, &path)?;
+    let report = crate::store::journal_verifier::verify_journal(&tx, Some(&path))?;
     let snapshot = load_mapped_snapshot(&tx)?;
     Ok((snapshot, report))
 }
@@ -3406,7 +3435,7 @@ pub(crate) fn verify_journal_store(
     let mut guard = store.conn.lock().unwrap();
     recover_checkpoint(&guard, &path)?;
     let tx = guard.transaction_with_behavior(TransactionBehavior::Deferred)?;
-    crate::store::journal_verifier::verify_journal(&tx, &path)
+    crate::store::journal_verifier::verify_journal(&tx, Some(&path))
 }
 
 #[cfg(test)]

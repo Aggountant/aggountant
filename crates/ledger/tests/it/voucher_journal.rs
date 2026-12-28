@@ -231,9 +231,19 @@ fn exact_retry_returns_recorded_result_and_reused_keys_or_stale_bases_refuse() {
             base_version: 1,
         })
         .unwrap();
-    let replay = ledger.create_voucher(&req).unwrap();
+    // The same request ID is still the exact recorded result.
+    let exact_retry = ledger.create_voucher(&req).unwrap();
+    assert!(exact_retry.replayed);
+    assert_eq!(exact_retry.vouchers[0].state, "live");
+    assert_eq!(ledger.list_journal_live().unwrap().len(), 0);
+    // A retry through the natural key with a fresh request ID keeps the alias
+    // bound, does not resurrect the voucher, and reports its current void state.
+    let mut natural_retry = req.clone();
+    natural_retry.change.request_id = "req-retry-natural".into();
+    let replay = ledger.create_voucher(&natural_retry).unwrap();
     assert!(replay.replayed);
-    assert_eq!(replay.vouchers[0].state, "live");
+    assert_eq!(replay.vouchers[0].state, "void");
+    assert_eq!(replay.changeset_seq, first.changeset_seq);
     assert_eq!(ledger.list_journal_live().unwrap().len(), 0);
 
     // Stale base version refuses.
@@ -817,4 +827,58 @@ fn randomized_long_sequence_matches_a_source_document_model() {
         .export_journal(&JournalRange::FiscalYear(2026))
         .unwrap();
     assert_eq!(export.transactions.len(), expected_live);
+}
+
+/// Measurement used for the R2 cost record; run explicitly with `--ignored`.
+#[test]
+#[ignore]
+fn measure_posting_cost_on_1000_and_4000_vouchers() {
+    use std::time::Instant;
+    for count in [1000u64, 4000] {
+        let sample = draft("Synthetic measurement", "10.00", "2026-01-15");
+        let legacy_home = tempfile::tempdir().unwrap();
+        let legacy = Ledger::init(legacy_home.path()).unwrap();
+        let policy = PolicySet::default();
+        let started = Instant::now();
+        for number in 1..=count {
+            legacy
+                .seal(
+                    &sample,
+                    &aggountant_ledger::SealRequest {
+                        natural_key: format!("measure:{number}"),
+                        actor: "test".into(),
+                        policy_set: policy.clone(),
+                    },
+                )
+                .unwrap();
+        }
+        let legacy_ms = started.elapsed().as_millis();
+        let legacy_verify_started = Instant::now();
+        assert!(legacy.verify().unwrap().ok);
+        let legacy_verify_ms = legacy_verify_started.elapsed().as_millis();
+
+        let journal_home = tempfile::tempdir().unwrap();
+        let journal = init_journal(journal_home.path());
+        let started = Instant::now();
+        for number in 1..=count {
+            journal
+                .create_voucher(&CreateVoucherRequest {
+                    change: meta(&format!("measure-{number}"), "measure posting"),
+                    draft: sample.clone(),
+                    natural_keys: vec![format!("measure:{number}")],
+                    producer: "voucher".into(),
+                    policy_set: policy.clone(),
+                    source_fingerprint: None,
+                })
+                .unwrap();
+        }
+        let journal_ms = started.elapsed().as_millis();
+        let journal_verify_started = Instant::now();
+        assert!(journal.verify_journal().unwrap().ok);
+        let journal_verify_ms = journal_verify_started.elapsed().as_millis();
+        println!(
+            "MEASURE vouchers={count} legacy_seal_total_ms={legacy_ms} legacy_verify_ms={legacy_verify_ms} \
+             journal_create_total_ms={journal_ms} journal_verify_ms={journal_verify_ms}"
+        );
+    }
 }

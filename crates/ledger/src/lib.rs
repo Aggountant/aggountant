@@ -548,20 +548,18 @@ impl FiscalInspection {
                     .strip_suffix(".journal-checkpoint")
                     .map(std::path::PathBuf::from)
             });
-            if let Some(path) = path {
-                let guard = self.0.conn.lock().unwrap();
-                let report = store::journal_verifier::verify_journal(&guard, &path)?;
-                return Ok(VerifyReport {
-                    ok: true,
-                    voucher_count: report.voucher_count,
-                    head_number: report.changeset_seq,
-                    head_hash: report.changeset_head,
-                    software_version_spans: Vec::new(),
-                    period_count: 0,
-                    fiscal_year_count: 0,
-                    attribution_count: 0,
-                });
-            }
+            let guard = self.0.conn.lock().unwrap();
+            let report = store::journal_verifier::verify_journal(&guard, path.as_deref())?;
+            return Ok(VerifyReport {
+                ok: true,
+                voucher_count: report.voucher_count,
+                head_number: report.changeset_seq,
+                head_hash: report.changeset_head,
+                software_version_spans: Vec::new(),
+                period_count: 0,
+                fiscal_year_count: 0,
+                attribution_count: 0,
+            });
         }
         let snapshot = self.0.verification_snapshot()?;
         Ledger::verify_snapshot(&snapshot)

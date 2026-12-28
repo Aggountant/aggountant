@@ -1567,7 +1567,7 @@ fn replay_all(
 /// (the checkpoint files sit beside it).
 pub(crate) fn verify_journal(
     conn: &Connection,
-    store_path: &Path,
+    store_path: Option<&Path>,
 ) -> Result<JournalVerifyReport, LedgerError> {
     // --- content chain ---
     let contents = read_contents(conn)?;
@@ -1762,7 +1762,9 @@ pub(crate) fn verify_journal(
         Some(r) => (r.seq, r.hash.to_hex()),
         None => (0, Hash::zero().to_hex()),
     };
-    verify_checkpoint(store_path, cs_head.0, &cs_head.1, rej_head.0, &rej_head.1)?;
+    if let Some(store_path) = store_path {
+        verify_checkpoint(store_path, cs_head.0, &cs_head.1, rej_head.0, &rej_head.1)?;
+    }
 
     let live_count = actual_registry
         .values()
@@ -1787,7 +1789,7 @@ pub(crate) fn verify_journal(
         rejection_count: rejections.len() as u64,
         rejection_head: rej_head.1,
         rejection_seq: rej_head.0,
-        checkpoint_verified: true,
+        checkpoint_verified: store_path.is_some(),
     })
 }
 
