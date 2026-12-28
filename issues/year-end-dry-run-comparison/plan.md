@@ -39,8 +39,10 @@ All 32 commits were cherry-picked in order onto the reviewed year-close branch, 
 | `8f58ca7` | docs(chart-activate): record result and close the issue | `cb80b08` | Clean replay; no semantic change. |
 | `1f86540` | issues: file chart-edition-missing-accounts | `b828208` | Clean replay; no semantic change. |
 
-The integration commit after the replay carries the conflict follow-ups and the
-Part 2 implementation; it also adds one test for each interaction found:
+The integration and Part 2 commits after the replay are `81556b7` (conflict
+follow-ups, interactions and the dry-run comparison implementation),
+`1782526` (first-review fixes) and `184199f` (independent-review fixes). They
+also add one test for each interaction found:
 
 - subtotal rule, memo rows and explicit zero rows: non-subtotal rows sum to the
   balance-sheet totals in both the current and comparison columns;
@@ -74,4 +76,16 @@ Design:
   (the chart's retained-earnings account, 2250, or the result account 2251, from
   an opening balance or a current-year opening voucher), dry run and gates emit
   the non-blocking warning `CLOSE_YEAR_FIRST_YEAR_PRIOR_RESULT` naming the
-  account and balance.
+  account and balance. The warning uses the aggregated opening balance amount
+  when one exists, otherwise the summed postings within the first voucher that
+  touches the account, so later distributions and split postings do not hide or
+  misstate the opening evidence.
+- An `entered` comparison whose ledger has no earlier-year activity (for example
+  a mid-year change whose opening voucher is dated inside the closing year)
+  skips only the opening-balance cross-check; its own row sums, balance and
+  result-row check still run, and `ComparisonFigures.message` records the
+  skipped cross-check so approval binds it. If a sealed previous year cannot be
+  projected in the current PMA layout (for example a legacy KPA sealed year with
+  `8010`), an `entered` comparison for that year is accepted and checked
+  against the opening balances; without it start refuses naming the account and
+  the dry run lists `comparison-required` with that remedy.

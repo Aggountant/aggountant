@@ -1,0 +1,66 @@
+{
+  "schema_version": 1,
+  "source_review": "issues/year-end-dry-run-comparison/review.md",
+  "head_sha": "81556b7695ffe20882b48746dbfdb5d534bacd8f",
+  "generated_at": "2026-12-28T15:06:33Z",
+  "findings": [
+    {
+      "id": "F1",
+      "cluster_key": "sha1:e4d3f688b7637c83cd6f8ac55783c74019009cf6",
+      "title": "Opening retained earnings can be cancelled out of the first-year warning",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/year-end-dry-run-comparison/review.md",
+          "line": null,
+          "section": "F1 — Opening retained earnings can be cancelled out of the first-year warning",
+          "model": "gpt-6-astra"
+        }
+      ],
+      "target_file": "crates/process/src/close_year.rs",
+      "target_symbol": "ProcessEngine::close_year_warnings_for",
+      "claim": "Nonzero earlier results in the opening balances must trigger CLOSE_YEAR_FIRST_YEAR_PRIOR_RESULT when first_fiscal_year is declared, regardless of subsequent transactions.",
+      "suggested_fix": "Detect nonzero opening evidence independently of later movements, and test a distribution from retained earnings.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "OCCASIONAL",
+      "readability": "IMPROVES",
+      "architecture": "NONE",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "clean",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "Confirmed locally: warning summed opening and current-year postings and filtered zero net, so a distribution debiting 2250 silenced it. Fixed in 1782526 with first-evidence detection and distribution test."
+    },
+    {
+      "id": "F2",
+      "cluster_key": "sha1:c0155ef1b2092d16e20576519a809383f7563c71",
+      "title": "Offline payroll still selects the bootstrap chart after activation",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/year-end-dry-run-comparison/review.md",
+          "line": null,
+          "section": "F2 — Offline payroll still selects the bootstrap chart after activation",
+          "model": "gpt-6-astra"
+        }
+      ],
+      "target_file": "crates/ledger/src/lib.rs",
+      "target_symbol": "Ledger::voucher_proposal_context",
+      "claim": "Dated accounting proposals must use the chart selected for their fiscal year, not the bootstrap edition.",
+      "suggested_fix": "Resolve the proposal context by payment date and validate each new proposal against the chart for its posting date.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "OCCASIONAL",
+      "readability": "IMPROVES",
+      "architecture": "MINOR",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "clean",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "Confirmed locally: voucher_proposal_context used chart_base_version; fixed in 1782526 with payment-date selection and per-draft posting-date validation, covered by A-base/B-2027 payroll test."
+    }
+  ]
+}
