@@ -382,7 +382,10 @@ def legacy_ids(home):
     intent = {"payment_date": "2026-02-27", "employees": [
         {"employee_id": id, "gross": {"amount": "3000.00", "currency": "EUR"}, "tulolaji": "201"}
         for id in visible + hidden]}
-    assert call(home, "run-payroll", "start", "--json", data=intent)["status"] == "awaiting_gate"
+    # The retired run computes no wages; its refusal must not repeat an id either.
+    refused = call(home, "run-payroll", "start", "--json", data=intent, expected=1)
+    assert refused["error_code"] == "PAYROLL_RATES", refused
+    assert not any(id in json.dumps(refused) for id in hidden), refused
 
 
 def closed_terminal(home):
