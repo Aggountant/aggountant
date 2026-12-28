@@ -479,7 +479,9 @@ pub(crate) fn backup_destination(
                 home.display()
             )));
         }
-        if !candidate.exists() && !partial_path(&candidate).exists() {
+        if fs::symlink_metadata(&candidate).is_err()
+            && fs::symlink_metadata(partial_path(&candidate)).is_err()
+        {
             return Ok(candidate);
         }
     }

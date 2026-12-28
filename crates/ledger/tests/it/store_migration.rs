@@ -311,17 +311,91 @@ fn a_stale_partial_backup_is_skipped_and_a_backup_inside_home_is_refused() {
     assert_eq!(err.error_code(), "BACKUP_FAILED");
 }
 
+fn snapshot_stamped(root: &Path) -> BTreeMap<PathBuf, (u64, std::time::SystemTime, Vec<u8>)> {
+    fn walk(
+        root: &Path,
+        dir: &Path,
+        out: &mut BTreeMap<PathBuf, (u64, std::time::SystemTime, Vec<u8>)>,
+    ) {
+        for entry in fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            let meta = fs::symlink_metadata(&path).unwrap();
+            if meta.is_dir() {
+                walk(root, &path, out);
+            } else if meta.is_file() {
+                out.insert(
+                    path.strip_prefix(root).unwrap().to_path_buf(),
+                    (
+                        meta.len(),
+                        meta.modified().unwrap(),
+                        fs::read(&path).unwrap(),
+                    ),
+                );
+            }
+        }
+    }
+    let mut out = BTreeMap::new();
+    walk(root, root, &mut out);
+    out
+}
+
 #[test]
-fn read_only_and_proposal_paths_refuse_an_old_store_with_the_named_error() {
+fn read_only_and_proposal_paths_refuse_an_old_store_without_changing_it() {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().join("company");
     let ledger = Ledger::init(&home).unwrap();
+    seal(&ledger, "receipt-1", "100.00");
     drop(ledger);
     downgrade_to_v8(&home);
+
+    // Leave a committed WAL frame behind with no live SQLite connection: a
+    // live connection would checkpoint it, but the refusal must not even open
+    // the live store.
+    let reader =
+        Connection::open_with_flags(home.join("fiscal.sqlite"), OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .unwrap();
+    reader
+        .execute_batch("BEGIN; SELECT * FROM sqlite_schema;")
+        .unwrap();
+    {
+        let writer = Connection::open(home.join("fiscal.sqlite")).unwrap();
+        writer
+            .execute_batch("UPDATE vouchers SET sent_hash = 'wal-frame' WHERE number = 1;")
+            .unwrap();
+    }
+    drop(reader);
+    let wal = home.join("fiscal.sqlite-wal");
+    assert!(
+        fs::metadata(&wal).unwrap().len() > 0,
+        "WAL must hold committed frames before the refusal"
+    );
+    let before = snapshot_stamped(&home);
+
+    let err = match Ledger::open(&home) {
+        Ok(_) => panic!("an old store must be refused"),
+        Err(e) => e,
+    };
+    assert_eq!(err.error_code(), "STORE_MIGRATION_REQUIRED");
+    assert!(err.to_string().contains("home migrate --apply"));
+    assert_eq!(
+        snapshot_stamped(&home),
+        before,
+        "Ledger::open must not checkpoint or remove WAL side files"
+    );
+
     let err = match Ledger::voucher_proposal_context(&home) {
         Ok(_) => panic!("an old store must be refused"),
         Err(e) => e,
     };
     assert_eq!(err.error_code(), "STORE_MIGRATION_REQUIRED");
     assert!(err.to_string().contains("home migrate --apply"));
+    assert_eq!(
+        snapshot_stamped(&home),
+        before,
+        "voucher_proposal_context must not create or remove SQLite side files"
+    );
+
+    let applied = Ledger::migrate_fiscal_store(&home).unwrap();
+    assert_eq!(applied.to_version, 9);
+    assert!(Ledger::open(&home).unwrap().verify().unwrap().ok);
 }

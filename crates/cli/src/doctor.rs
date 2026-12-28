@@ -2,18 +2,18 @@
 
 use std::fmt::Write as _;
 use std::fs;
-use std::io::{self, ErrorKind, Read, Seek, SeekFrom};
-use std::path::{Path, PathBuf};
+use std::io::ErrorKind;
+use std::path::Path;
 
 use aggountant_broker::outbox::{Outbox, OUTBOX_SCHEMA_VERSION};
 use aggountant_broker::{tulorekisteri as ir, vero_filing as vero};
 use aggountant_ledger::{
-    fiscal_path, pii_path, FiscalInspection, Ledger, FISCAL_STORE_SCHEMA_VERSION,
-    PII_STORE_SCHEMA_VERSION,
+    fiscal_path, inspect_store_read_only, pii_path, FiscalInspection, Ledger, StoreInspection,
+    StoreInspectionError, FISCAL_STORE_SCHEMA_VERSION, PII_STORE_SCHEMA_VERSION,
 };
 use aggountant_model::Instant;
 use aggountant_process::{ProcessEngine, RunDiagnostics};
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::Connection;
 use serde::Serialize;
 use serde_json::{json, Value};
 
@@ -75,7 +75,7 @@ impl Check {
 
 struct Context<'a> {
     home: Option<&'a Path>,
-    fiscal: Option<Inspection<FiscalInspection>>,
+    fiscal: Option<StoreInspection<FiscalInspection>>,
     runs: Option<RunDiagnostics>,
 }
 
@@ -550,6 +550,18 @@ pub(crate) enum DatabaseProblem {
     },
 }
 
+impl From<StoreInspectionError> for DatabaseProblem {
+    fn from(error: StoreInspectionError) -> Self {
+        match error {
+            StoreInspectionError::Unreadable => Self::Unreadable,
+            StoreInspectionError::SnapshotUnavailable => Self::SnapshotUnavailable,
+            StoreInspectionError::Changed => Self::Changed,
+            StoreInspectionError::UnsupportedJournal => Self::UnsupportedJournal,
+            StoreInspectionError::InvalidWalHeader => Self::InvalidWalHeader,
+        }
+    }
+}
+
 impl DatabaseProblem {
     fn message_fix(&self) -> (String, &'static str) {
         match *self {
@@ -595,43 +607,13 @@ impl DatabaseProblem {
     }
 }
 
-#[derive(PartialEq, Eq)]
-struct FileStamp {
-    len: u64,
-    modified: std::time::SystemTime,
-    #[cfg(unix)]
-    unix: (u64, u64, i64, i64),
-}
-
-fn file_stamp(path: &Path) -> Result<Option<FileStamp>, DatabaseProblem> {
-    let meta = match fs::symlink_metadata(path) {
-        Ok(meta) if meta.is_file() => meta,
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
-        _ => return Err(DatabaseProblem::Unreadable),
-    };
-    #[cfg(unix)]
-    use std::os::unix::fs::MetadataExt as _;
-    Ok(Some(FileStamp {
-        len: meta.len(),
-        modified: meta.modified().map_err(|_| DatabaseProblem::Unreadable)?,
-        #[cfg(unix)]
-        unix: (meta.dev(), meta.ino(), meta.ctime(), meta.ctime_nsec()),
-    }))
-}
-
-fn side_path(path: &Path, suffix: &str) -> PathBuf {
-    let mut side = path.as_os_str().to_os_string();
-    side.push(suffix);
-    side.into()
-}
-
 fn database<T, E>(
     home: &Path,
     path: &Path,
     expected: i32,
     migration_aware: bool,
     inspect: impl FnOnce(Connection) -> Result<T, E>,
-) -> Result<Option<Inspection<T>>, DatabaseProblem> {
+) -> Result<Option<StoreInspection<T>>, DatabaseProblem> {
     inspect_database(
         home,
         path,
@@ -644,20 +626,14 @@ fn database<T, E>(
 }
 
 /// Inspect a store without requiring a schema version; used by the explicit
-/// migration command to read the old store and the outbox through doctor's
+/// migration command to read the old store and the outbox through the shared
 /// private-copy path.
 pub(crate) fn inspect_without_schema<T, E>(
     home: &Path,
     path: &Path,
     inspect: impl FnOnce(Connection) -> Result<T, E>,
-) -> Result<Option<Inspection<T>>, DatabaseProblem> {
+) -> Result<Option<StoreInspection<T>>, DatabaseProblem> {
     inspect_database(home, path, None, inspect)
-}
-
-pub(crate) struct Inspection<T> {
-    // Drop the reader before removing the private copy it may still be using.
-    pub(crate) value: T,
-    _copy: Option<tempfile::TempDir>,
 }
 
 struct SchemaExpectation {
@@ -670,221 +646,37 @@ fn inspect_database<T, E>(
     path: &Path,
     expected: Option<SchemaExpectation>,
     inspect: impl FnOnce(Connection) -> Result<T, E>,
-) -> Result<Option<Inspection<T>>, DatabaseProblem> {
-    let wal = side_path(path, "-wal");
-    let journal = side_path(path, "-journal");
-    // SHM is only an index. SQLite can rebuild it from the copied WAL.
-    let stamps = || Ok([file_stamp(path)?, file_stamp(&wal)?, file_stamp(&journal)?]);
-    let before = stamps()?;
-    let has_wal = before[1].as_ref().is_some_and(|wal| wal.len != 0);
-    let has_journal = before[2].is_some();
-    if before[0].is_none() {
-        return if has_wal || has_journal {
-            Err(DatabaseProblem::Unreadable)
-        } else {
-            Ok(None)
-        };
-    }
-    // The operator must keep the home idle. This detects incidental changes,
-    // not a transactionally consistent backup in the presence of writers.
-    let unchanged = || match stamps() {
-        Ok(after) if after == before => Ok(()),
-        _ => Err(DatabaseProblem::Changed),
-    };
-    let copy = if has_wal || has_journal {
-        if has_wal && has_journal {
-            return Err(DatabaseProblem::UnsupportedJournal);
-        }
-        let copy = private_copy_dir(home)?;
-        let db = copy.path().join("snapshot.sqlite");
-        copy_file(path, &db)?;
-        if has_wal {
-            let wal_copy = side_path(&db, "-wal");
-            copy_file(&wal, &wal_copy)?;
-            check_wal_header(&wal_copy)?;
-        }
-        if has_journal {
-            let journal_copy = side_path(&db, "-journal");
-            copy_file(&journal, &journal_copy)?;
-            if references_super_journal(&journal_copy)
-                .map_err(|_| DatabaseProblem::SnapshotUnavailable)?
-            {
-                return Err(DatabaseProblem::UnsupportedJournal);
+) -> Result<Option<StoreInspection<T>>, DatabaseProblem> {
+    inspect_store_read_only(home, path, true, |conn| {
+        if let Some(expected) = expected {
+            let actual: i32 = conn
+                .pragma_query_value(None, "user_version", |row| row.get(0))
+                .map_err(|_| DatabaseProblem::Unreadable)?;
+            if actual != expected.version {
+                return Err(DatabaseProblem::Schema {
+                    actual,
+                    expected: expected.version,
+                    migration_aware: expected.migration_aware,
+                });
             }
         }
-        unchanged()?;
-        Some(copy)
-    } else {
-        None
-    };
-    let conn = match &copy {
-        Some(copy) => open_copy(&copy.path().join("snapshot.sqlite"), has_journal)?,
-        // READ_ONLY alone can touch side files. No pages are missing from the
-        // main DB when there is no rollback journal or nonempty WAL.
-        None => immutable_connection(path)?,
-    };
-    let result = check_schema(&conn, expected, has_wal)
-        .and_then(|()| inspect(conn).map_err(|_| DatabaseProblem::Unreadable));
-    unchanged()?;
-    Ok(Some(Inspection {
-        value: result?,
-        _copy: copy,
-    }))
-}
-
-fn open_copy(path: &Path, recover_rollback: bool) -> Result<Connection, DatabaseProblem> {
-    if recover_rollback {
-        let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)
-            .map_err(|_| DatabaseProblem::Unreadable)?;
-        // Reading the header takes SQLite's read lock, which triggers any hot
-        // rollback recovery. Inspection itself still requires a read-only handle.
-        conn.pragma_query_value(None, "schema_version", |row| row.get::<_, i32>(0))
-            .map_err(|_| DatabaseProblem::Unreadable)?;
-        conn.close().map_err(|_| DatabaseProblem::Unreadable)?;
-    }
-    Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
-        .map_err(|_| DatabaseProblem::Unreadable)
-}
-
-fn private_copy_dir(home: &Path) -> Result<tempfile::TempDir, DatabaseProblem> {
-    let home = fs::canonicalize(home).map_err(|_| DatabaseProblem::SnapshotUnavailable)?;
-    let parent =
-        fs::canonicalize(std::env::temp_dir()).map_err(|_| DatabaseProblem::SnapshotUnavailable)?;
-    if parent.starts_with(home) {
-        return Err(DatabaseProblem::SnapshotUnavailable);
-    }
-    let mut builder = tempfile::Builder::new();
-    builder.prefix("aggountant-doctor-");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        builder.permissions(fs::Permissions::from_mode(0o700));
-    }
-    builder
-        .tempdir_in(parent)
-        .map_err(|_| DatabaseProblem::SnapshotUnavailable)
-}
-
-fn copy_file(source: &Path, dest: &Path) -> Result<(), DatabaseProblem> {
-    // Do not preserve source permissions: even a read-only home can be copied
-    // and recovered, and access to the copy is confined to the private dir.
-    (|| {
-        io::copy(
-            &mut fs::File::open(source)?,
-            &mut fs::File::create_new(dest)?,
-        )
-    })()
-    .map(|_| ())
-    .map_err(|_| DatabaseProblem::SnapshotUnavailable)
-}
-
-fn check_wal_header(path: &Path) -> Result<(), DatabaseProblem> {
-    // SQLite can silently ignore an unrecognizable WAL header and read the
-    // older main file. Check just the header (SQLite fileformat §4.1–4.2);
-    // let SQLite decide which frames belong to complete transactions.
-    let mut header = [0; 32];
-    fs::File::open(path)
-        .and_then(|mut file| file.read_exact(&mut header))
-        .map_err(|error| match error.kind() {
-            ErrorKind::UnexpectedEof => DatabaseProblem::InvalidWalHeader,
-            _ => DatabaseProblem::SnapshotUnavailable,
-        })?;
-    let be_word = |offset| u32::from_be_bytes(header[offset..offset + 4].try_into().unwrap());
-    let word = match be_word(0) {
-        0x377f_0682 => u32::from_le_bytes,
-        0x377f_0683 => u32::from_be_bytes,
-        _ => return Err(DatabaseProblem::InvalidWalHeader),
-    };
-    let size = be_word(8);
-    if !(512..=65_536).contains(&size) || !size.is_power_of_two() {
-        return Err(DatabaseProblem::InvalidWalHeader);
-    }
-    let (mut s0, mut s1) = (0_u32, 0_u32);
-    for &[a, b, c, d, e, f, g, h] in header[..24].as_chunks::<8>().0 {
-        s0 = s0.wrapping_add(word([a, b, c, d])).wrapping_add(s1);
-        s1 = s1.wrapping_add(word([e, f, g, h])).wrapping_add(s0);
-    }
-    if (s0, s1) != (be_word(24), be_word(28)) {
-        return Err(DatabaseProblem::InvalidWalHeader);
-    }
-    Ok(())
-}
-
-fn references_super_journal(path: &Path) -> io::Result<bool> {
-    // SQLite's rollback format ends with this magic when the journal has a
-    // super-journal pathname. Recovery must not follow it out of the copy.
-    // aggountant's stores never transact across ATTACHed databases.
-    const MAGIC: [u8; 8] = [0xd9, 0xd5, 0x05, 0xf9, 0x20, 0xa1, 0x63, 0xd7];
-    let mut file = fs::File::open(path)?;
-    if file.metadata()?.len() < MAGIC.len() as u64 {
-        return Ok(false);
-    }
-    file.seek(SeekFrom::End(-8))?;
-    let mut footer = [0; 8];
-    file.read_exact(&mut footer)?;
-    Ok(footer == MAGIC)
-}
-
-fn immutable_connection(path: &Path) -> Result<Connection, DatabaseProblem> {
-    let path = fs::canonicalize(path).map_err(|_| DatabaseProblem::Unreadable)?;
-    let mut uri = "file:".to_string();
-    for &byte in path.as_os_str().as_encoded_bytes() {
-        match byte {
-            b'/' | b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'.' | b'_' | b'-' => {
-                uri.push(char::from(byte))
-            }
-            _ => write!(uri, "%{byte:02X}").expect("writing to String"),
-        }
-    }
-    uri.push_str("?immutable=1");
-    Connection::open_with_flags(
-        uri,
-        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI,
-    )
-    .map_err(|_| DatabaseProblem::Unreadable)
-}
-
-fn check_schema(
-    conn: &Connection,
-    expected: Option<SchemaExpectation>,
-    has_wal: bool,
-) -> Result<(), DatabaseProblem> {
-    // A diagnostic query may sort; keep SQLite's temporary state off disk too.
-    conn.pragma_update(None, "temp_store", "MEMORY")
-        .map_err(|_| DatabaseProblem::Unreadable)?;
-    if has_wal {
-        let mode: String = conn
-            .pragma_query_value(None, "journal_mode", |row| row.get(0))
-            .map_err(|_| DatabaseProblem::Unreadable)?;
-        if mode != "wal" {
-            return Err(DatabaseProblem::UnsupportedJournal);
-        }
-    }
-    if let Some(expected) = expected {
-        let actual: i32 = conn
-            .pragma_query_value(None, "user_version", |row| row.get(0))
-            .map_err(|_| DatabaseProblem::Unreadable)?;
-        if actual != expected.version {
-            return Err(DatabaseProblem::Schema {
-                actual,
-                expected: expected.version,
-                migration_aware: expected.migration_aware,
-            });
-        }
-    }
-    let integrity: String = conn
-        .pragma_query_value(None, "quick_check", |row| row.get(0))
-        .map_err(|_| DatabaseProblem::Unreadable)?;
-    if integrity != "ok" {
-        return Err(DatabaseProblem::Unreadable);
-    }
-    Ok(())
+        inspect(conn).map_err(|_| DatabaseProblem::Unreadable)
+    })
 }
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct FiscalSchemaProbe {
     pub(crate) version: i32,
     pub(crate) table_count: i64,
+}
+
+impl From<aggountant_ledger::FiscalSchemaProbe> for FiscalSchemaProbe {
+    fn from(probe: aggountant_ledger::FiscalSchemaProbe) -> Self {
+        Self {
+            version: probe.version,
+            table_count: probe.table_count,
+        }
+    }
 }
 
 pub(crate) struct UnresolvedOutboxSubmission {
@@ -900,21 +692,9 @@ pub(crate) struct UnresolvedOutboxSubmission {
 pub(crate) fn probe_fiscal_schema(
     home: &Path,
 ) -> Result<Option<FiscalSchemaProbe>, DatabaseProblem> {
-    let path = fiscal_path(home);
-    let inspection = inspect_without_schema(home, &path, |conn| -> Result<_, rusqlite::Error> {
-        let version: i32 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
-        let table_count: i64 = conn.query_row(
-            "SELECT count(*) FROM sqlite_master \
-             WHERE type = 'table' AND name NOT LIKE 'sqlite_%'",
-            [],
-            |r| r.get(0),
-        )?;
-        Ok(FiscalSchemaProbe {
-            version,
-            table_count,
-        })
-    })?;
-    Ok(inspection.map(|i| i.value))
+    aggountant_ledger::inspect_fiscal_schema(home)
+        .map(|probe| probe.map(FiscalSchemaProbe::from))
+        .map_err(DatabaseProblem::from)
 }
 
 /// Name the outbox submissions whose latest attempt has no definite outcome

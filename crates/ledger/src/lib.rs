@@ -71,6 +71,7 @@ pub use snapshot::BookSnapshot;
 pub use snapshot::{read_operation_counts, reset_read_operation_counts, ReadOperationCounts};
 pub use store::git_masterdata::{MasterdataUpgrade, UpgradeItem, UpgradeResource, UpgradeState};
 pub use store::migrations::{StoreMigrationApplied, StoreMigrationPlan, StoreMigrationStep};
+pub use store::read_only::{inspect_store_read_only, StoreInspection, StoreInspectionError};
 pub use voucher_read::{
     VoucherListQuery, VoucherListView, VoucherProvenanceView, VoucherSummary, VoucherView,
 };
@@ -531,6 +532,49 @@ impl FiscalInspection {
 /// The path of the fiscal database within a company home (no I/O).
 pub fn fiscal_path(home: &Path) -> std::path::PathBuf {
     home.join("fiscal.sqlite")
+}
+
+/// The fiscal store schema version and application table count, read through
+/// the non-mutating inspection shared by doctor and the library opening paths.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FiscalSchemaProbe {
+    pub version: i32,
+    pub table_count: i64,
+}
+
+/// Read the fiscal schema version without writing to the home. `Ok(None)` means
+/// the fiscal database is absent.
+pub fn inspect_fiscal_schema(
+    home: &Path,
+) -> Result<Option<FiscalSchemaProbe>, StoreInspectionError> {
+    let path = fiscal_path(home);
+    inspect_store_read_only(
+        home,
+        &path,
+        true,
+        |conn| -> Result<_, StoreInspectionError> { schema_probe(&conn) },
+    )
+    .map(|inspection| inspection.map(|i| i.value))
+}
+
+pub(crate) fn schema_probe(
+    conn: &rusqlite::Connection,
+) -> Result<FiscalSchemaProbe, StoreInspectionError> {
+    let version: i32 = conn
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .map_err(|_| StoreInspectionError::Unreadable)?;
+    let table_count: i64 = conn
+        .query_row(
+            "SELECT count(*) FROM sqlite_master \
+             WHERE type = 'table' AND name NOT LIKE 'sqlite_%'",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(|_| StoreInspectionError::Unreadable)?;
+    Ok(FiscalSchemaProbe {
+        version,
+        table_count,
+    })
 }
 
 /// The path of the encrypted PII store within a company home (no I/O).

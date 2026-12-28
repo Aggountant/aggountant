@@ -444,25 +444,60 @@ pub(crate) fn migrate_store(path: &Path) -> Result<migrations::StoreMigrationApp
     })
 }
 
+fn probe_error(error: crate::StoreInspectionError) -> LedgerError {
+    use crate::StoreInspectionError::*;
+    let message = match error {
+        Unreadable => "fiscal database is unreadable or failed its integrity check",
+        SnapshotUnavailable => "could not make a private SQLite snapshot outside the company home",
+        Changed => "SQLite files changed during inspection; the store was not opened",
+        UnsupportedJournal => {
+            "SQLite side files could not be safely interpreted as a journal for a single store"
+        }
+        InvalidWalHeader => "SQLite WAL has an incomplete or invalid header",
+    };
+    LedgerError::Store(format!("{message}; nothing was changed"))
+}
+
+/// Read the fiscal schema version without opening the live store for writing.
+/// A nonempty WAL or rollback journal is inspected from a private copy outside
+/// the home, so a refusal leaves the home byte for byte unchanged.
+fn probe_fiscal_schema(path: &Path) -> Result<Option<crate::FiscalSchemaProbe>, LedgerError> {
+    let home = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    crate::inspect_store_read_only(home, path, false, |conn| crate::schema_probe(&conn))
+        .map(|inspection| inspection.map(|i| i.value))
+        .map_err(probe_error)
+}
+
+fn refuse_unless_openable(probe: Option<crate::FiscalSchemaProbe>) -> Result<(), LedgerError> {
+    let Some(probe) = probe else {
+        return Ok(());
+    };
+    let latest = SCHEMA_VERSION;
+    migrations::check_version_range("fiscal", probe.version, latest)?;
+    if probe.version == 0 && probe.table_count > 0 {
+        return Err(migrations::pre_framework_error("fiscal"));
+    }
+    if probe.version < latest {
+        return Err(migration_required_error(probe.version, latest));
+    }
+    Ok(())
+}
+
 impl SqliteFiscalStore {
     pub(crate) fn open_read_only(path: &Path) -> Result<Self, LedgerError> {
+        refuse_unless_openable(probe_fiscal_schema(path)?)?;
         let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
         conn.busy_timeout(std::time::Duration::from_millis(5000))?;
-        let current: i32 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        let latest = SCHEMA_VERSION;
-        migrations::check_version_range("fiscal", current, latest)?;
-        if current == 0 && application_table_count(&conn)? > 0 {
-            return Err(migrations::pre_framework_error("fiscal"));
-        }
-        if current < latest {
-            return Err(migration_required_error(current, latest));
-        }
         Ok(Self {
             conn: Mutex::new(conn),
         })
     }
 
     pub(crate) fn open(path: &Path) -> Result<Self, LedgerError> {
+        refuse_unless_openable(probe_fiscal_schema(path)?)?;
         let mut conn = Connection::open(path)?;
         // Install the busy handler FIRST, before any pragma that can contend for a
         // lock (WAL setup can), so a concurrent open waits instead of failing with
