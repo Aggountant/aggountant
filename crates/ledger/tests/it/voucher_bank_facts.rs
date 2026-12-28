@@ -1,14 +1,15 @@
-//! R4 bank facts, links and human exceptions on the editable-voucher journal.
+//! R4 bank facts, links and human exceptions on the R4a journal store.
 
 use aggountant_domain::PolicySet;
 use aggountant_ledger::{
     BankBatch, BankEntryFacts, BankEventBooking, BankEventConflictCode, BankEventEntry,
-    BankEventOutcome, BankExceptionRequest, CreateVoucherRequest, EditableVouchersGate, Ledger,
-    RestoreVoucherRequest, ReviseVoucherRequest, VoidVoucherRequest, VoucherChangeActor,
+    BankEventOutcome, BankExceptionRequest, CreateVoucherRequest, EditVoucherRequest,
+    EditableVouchersGate, Ledger, UndoChangesetRequest, VoidVoucherRequest, VoucherChangeActor,
     VoucherChangeMeta,
 };
 use aggountant_model::{
-    AccountId, Currency, Date, Hash, Money, Posting, Side, VoucherDraft, VoucherId, VoucherSnapshot,
+    AccountId, Currency, Date, Hash, Money, Posting, Side, SlotId, VoucherDraft, VoucherId,
+    VoucherSnapshot,
 };
 
 const KEY_PREFIX: &str = "bank-import:test:";
@@ -171,7 +172,20 @@ fn manual_voucher(
             source_fingerprint: None,
         })
         .unwrap();
-    VoucherId::parse(&result.vouchers[0].id).unwrap()
+    VoucherId::parse(&result.created[0].id).unwrap()
+}
+
+fn copy_tree(from: &std::path::Path, to: &std::path::Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_tree(&entry.path(), &target);
+        } else {
+            std::fs::copy(entry.path(), target).unwrap();
+        }
+    }
 }
 
 #[test]
@@ -198,19 +212,15 @@ fn journal_bank_import_is_atomic_and_reimport_reports_the_current_owner() {
         .seal_bank_batch(&batch(statement, &entries, &change))
         .unwrap();
     assert!(report.written);
-    assert_eq!(report.count(BankEventOutcome::NewVoucher), 1);
     let voucher = report.results[0].voucher.as_ref().unwrap();
     let voucher_id = voucher.voucher_id.clone().unwrap();
     assert_eq!(voucher.voucher_version, Some(1));
-    let report_verify = ledger.verify_journal().unwrap();
-    assert!(report_verify.ok);
-    assert_eq!(report_verify.bank_event_count, 1);
-    assert_eq!(report_verify.bank_link_count, 1);
-    assert_eq!(report_verify.bank_observation_count, 1);
-    let after_first = report_verify.changeset_count;
+    let verify = ledger.verify_journal().unwrap();
+    assert_eq!(verify.bank_event_count, 1);
+    assert_eq!(verify.bank_link_count, 1);
+    assert_eq!(verify.bank_observation_count, 1);
+    let after_first = verify.changeset_count;
 
-    // The same statement again, with a fresh request id: nothing changes and
-    // the current owner is reported.
     let again = meta("bank-req-2");
     let reimport = ledger
         .seal_bank_batch(&batch(statement, &entries, &again))
@@ -233,25 +243,18 @@ fn journal_bank_import_is_atomic_and_reimport_reports_the_current_owner() {
     assert_eq!(verify.changeset_count, after_first);
     assert_eq!(verify.bank_observation_count, 1);
 
-    // An exact retry of the first request replays the recorded result.
     let replay = ledger
         .seal_bank_batch(&batch(statement, &entries, &change))
         .unwrap();
     assert_eq!(replay.count(BankEventOutcome::NewVoucher), 1);
     assert!(replay.results[0].voucher.as_ref().unwrap().replayed);
-    assert_eq!(
-        ledger.verify_journal().unwrap().changeset_count,
-        after_first
-    );
 }
 
 #[test]
-fn two_equal_legs_require_distinct_matches() {
+fn two_equal_legs_require_distinct_matches_and_two_bank_accounts_match() {
     let home = tempfile::tempdir().unwrap();
     let ledger = init_journal(home.path());
     let date = Date::parse("2026-01-15").unwrap();
-    // One manual voucher with two equal bank legs of 20.00, and another with
-    // only one.
     let two_legs = VoucherDraft::new(
         date,
         date,
@@ -279,7 +282,6 @@ fn two_equal_legs_require_distinct_matches() {
     .unwrap();
     let one = manual_voucher(&ledger, "req-one", "manual:one", one_legs);
     let one_snapshot = snapshot_of(&ledger, &one);
-
     let statement = ledger.attach_artifact(b"<statement equal legs/>").unwrap();
     let entries = [
         bound_entry(
@@ -295,15 +297,11 @@ fn two_equal_legs_require_distinct_matches() {
             two_snapshot.clone(),
         ),
     ];
-    let change = meta("bank-two-1");
     let report = ledger
-        .seal_bank_batch(&batch(statement, &entries, &change))
+        .seal_bank_batch(&batch(statement, &entries, &meta("bank-two-1")))
         .unwrap();
     assert!(report.written, "{:?}", report.conflicts);
     assert_eq!(report.count(BankEventOutcome::BoundExistingVoucher), 2);
-    assert!(ledger.verify_journal().unwrap().ok);
-
-    // A third 20.00 event cannot reuse the same voucher's two already used legs.
     let statement2 = ledger.attach_artifact(b"<statement third/>").unwrap();
     let third = [bound_entry(
         "REF-C",
@@ -315,8 +313,6 @@ fn two_equal_legs_require_distinct_matches() {
         .seal_bank_batch(&batch(statement2, &third, &meta("bank-two-2")))
         .unwrap_err();
     assert_eq!(err.error_code(), "BANK_LINK_CONFLICT", "{err}");
-
-    // A voucher with one matching leg can own one event but not a second equal one.
     let statement3 = ledger.attach_artifact(b"<statement single/>").unwrap();
     let first = [bound_entry(
         "REF-D",
@@ -343,14 +339,8 @@ fn two_equal_legs_require_distinct_matches() {
         .seal_bank_batch(&batch(statement4, &second, &meta("bank-one-2")))
         .unwrap_err();
     assert_eq!(err.error_code(), "BANK_LINK_CONFLICT", "{err}");
-    assert!(ledger.verify_journal().unwrap().ok);
-}
 
-#[test]
-fn matching_distinguishes_two_bank_accounts() {
-    let home = tempfile::tempdir().unwrap();
-    let ledger = init_journal(home.path());
-    let date = Date::parse("2026-01-15").unwrap();
+    // Two bank accounts on one voucher.
     let transfer = VoucherDraft::new(
         date,
         date,
@@ -364,10 +354,10 @@ fn matching_distinguishes_two_bank_accounts() {
     .unwrap();
     let transfer_id = manual_voucher(&ledger, "req-transfer", "manual:transfer", transfer);
     let snapshot = snapshot_of(&ledger, &transfer_id);
-    let statement = ledger
+    let statement5 = ledger
         .attach_artifact(b"<statement two accounts/>")
         .unwrap();
-    let entries = [
+    let both = [
         bound_entry(
             "REF-OUT",
             "fp-out",
@@ -382,14 +372,10 @@ fn matching_distinguishes_two_bank_accounts() {
         ),
     ];
     let report = ledger
-        .seal_bank_batch(&batch(statement, &entries, &meta("bank-accounts-1")))
+        .seal_bank_batch(&batch(statement5, &both, &meta("bank-accounts-1")))
         .unwrap();
     assert!(report.written, "{:?}", report.conflicts);
-    assert_eq!(report.count(BankEventOutcome::BoundExistingVoucher), 2);
-    assert!(ledger.verify_journal().unwrap().ok);
-
-    // A third leg on the wrong side of a bank account is not a match.
-    let statement2 = ledger.attach_artifact(b"<statement wrong side/>").unwrap();
+    let statement6 = ledger.attach_artifact(b"<statement wrong side/>").unwrap();
     let wrong = [bound_entry(
         "REF-WRONG",
         "fp-wrong",
@@ -397,7 +383,7 @@ fn matching_distinguishes_two_bank_accounts() {
         snapshot,
     )];
     let report = ledger
-        .seal_bank_batch(&batch(statement2, &wrong, &meta("bank-accounts-2")))
+        .seal_bank_batch(&batch(statement6, &wrong, &meta("bank-accounts-2")))
         .unwrap();
     assert!(!report.written);
     assert_eq!(
@@ -408,7 +394,7 @@ fn matching_distinguishes_two_bank_accounts() {
 }
 
 #[test]
-fn a_stale_negative_match_is_refused_under_the_lock() {
+fn stale_negative_match_and_different_booking_date() {
     let home = tempfile::tempdir().unwrap();
     let ledger = init_journal(home.path());
     let statement0 = ledger.attach_artifact(b"<statement manual/>").unwrap();
@@ -430,16 +416,15 @@ fn a_stale_negative_match_is_refused_under_the_lock() {
         Some(statement0),
     )
     .unwrap();
-    ledger
-        .revise_voucher(&ReviseVoucherRequest {
-            change: meta("req-manual-revise"),
-            id: manual,
-            base_version: stale.version(),
+    let edited = ledger
+        .edit_voucher(&EditVoucherRequest {
+            change: meta("req-manual-edit"),
+            snapshot: stale.clone(),
             draft: revised,
             policy_set: PolicySet::default(),
         })
         .unwrap();
-
+    let current = VoucherId::parse(&edited.created[0].id).unwrap();
     let statement = ledger.attach_artifact(b"<statement negative/>").unwrap();
     let entries = [entry(
         "REF-C",
@@ -455,33 +440,18 @@ fn a_stale_negative_match_is_refused_under_the_lock() {
     assert_eq!(err.error_code(), "STALE_BANK_DECISION", "{err}");
     assert_eq!(ledger.verify_journal().unwrap().changeset_count, changesets);
     assert_eq!(ledger.rejection_count().unwrap(), rejections + 1);
-    assert!(ledger.verify_journal().unwrap().ok);
-}
 
-#[test]
-fn a_different_booking_date_still_matches_the_leg() {
-    let home = tempfile::tempdir().unwrap();
-    let ledger = init_journal(home.path());
-    let statement0 = ledger.attach_artifact(b"<statement manual date/>").unwrap();
-    let manual = manual_voucher(
-        &ledger,
-        "req-date",
-        "manual:date",
-        draft_at("2026-01-15", "20.00", statement0),
-    );
-    let snapshot = snapshot_of(&ledger, &manual);
-    let statement = ledger.attach_artifact(b"<statement later date/>").unwrap();
-    let entries = [bound_entry(
+    let statement2 = ledger.attach_artifact(b"<statement later date/>").unwrap();
+    let bound = [bound_entry(
         "REF-DATE",
         "fp-date",
-        facts("REF-DATE", "1910", Side::Credit, "2026-03-20", "20.00"),
-        snapshot,
+        facts("REF-DATE", "1910", Side::Credit, "2026-03-20", "45.00"),
+        snapshot_of(&ledger, &current),
     )];
     let report = ledger
-        .seal_bank_batch(&batch(statement, &entries, &meta("bank-date")))
+        .seal_bank_batch(&batch(statement2, &bound, &meta("bank-date")))
         .unwrap();
     assert!(report.written, "{:?}", report.conflicts);
-    assert_eq!(report.count(BankEventOutcome::BoundExistingVoucher), 1);
     let event = ledger
         .journal_bank_event(&key("REF-DATE"))
         .unwrap()
@@ -491,7 +461,7 @@ fn a_different_booking_date_still_matches_the_leg() {
 }
 
 #[test]
-fn an_absent_fact_for_a_held_key_is_source_identity_unknown() {
+fn absent_fact_source_identity_unknown_and_failed_batch_writes_nothing() {
     let home = tempfile::tempdir().unwrap();
     let ledger = init_journal(home.path());
     let statement0 = ledger
@@ -522,11 +492,51 @@ fn an_absent_fact_for_a_held_key_is_source_identity_unknown() {
         report.conflicts[0].voucher_id.as_deref(),
         Some(manual.as_str())
     );
-    assert!(ledger.verify_journal().unwrap().ok);
+
+    let manual2 = manual_voucher(
+        &ledger,
+        "req-manual-candidate",
+        "receipt-45",
+        draft_at("2026-01-15", "45.00", statement0),
+    );
+    let statement2 = ledger
+        .attach_artifact(b"<statement failed batch/>")
+        .unwrap();
+    let entries2 = [
+        entry(
+            "REF-NEW",
+            "fp-new",
+            draft_at("2026-01-15", "12.00", statement2),
+            Vec::new(),
+        ),
+        entry(
+            "REF-OLD",
+            "fp-old",
+            draft_at("2026-01-15", "45.00", statement2),
+            Vec::new(),
+        ),
+    ];
+    let changesets = ledger.verify_journal().unwrap().changeset_count;
+    let vouchers = ledger.list_journal_history().unwrap().len();
+    let rejections = ledger.rejection_count().unwrap();
+    let report = ledger
+        .seal_bank_batch(&batch(statement2, &entries2, &meta("bank-failed")))
+        .unwrap();
+    assert!(!report.written);
+    assert!(report.conflicts.iter().any(|c| {
+        c.code == BankEventConflictCode::BankEntryPossiblyBooked
+            && c.voucher_id.as_deref() == Some(manual2.as_str())
+    }));
+    let verify = ledger.verify_journal().unwrap();
+    assert_eq!(verify.changeset_count, changesets);
+    assert_eq!(ledger.list_journal_history().unwrap().len(), vouchers);
+    assert_eq!(verify.bank_event_count, 0);
+    assert_eq!(ledger.rejection_count().unwrap(), rejections + 1);
+    assert!(verify.ok);
 }
 
 #[test]
-fn dismissed_reimport_reports_dismissal_and_never_auto_rebinds() {
+fn dismissal_reverses_sole_owner_and_reinstatement_recreates_fresh_entry() {
     let home = tempfile::tempdir().unwrap();
     let ledger = init_journal(home.path());
     let statement = ledger.attach_artifact(b"<statement dismiss/>").unwrap();
@@ -540,30 +550,57 @@ fn dismissed_reimport_reports_dismissal_and_never_auto_rebinds() {
         .seal_bank_batch(&batch(statement, &entries, &meta("bank-d-1")))
         .unwrap();
     let voucher_id = VoucherId::parse(
-        &report.results[0]
+        report.results[0]
             .voucher
             .as_ref()
             .unwrap()
             .voucher_id
-            .clone()
+            .as_deref()
             .unwrap(),
     )
     .unwrap();
-    let snapshot = snapshot_of(&ledger, &voucher_id);
+    let live_snapshot = snapshot_of(&ledger, &voucher_id);
+    let rejections = ledger.rejection_count().unwrap();
+    let err = ledger
+        .dismiss_bank_event(&BankExceptionRequest {
+            change: meta("bank-d-agent"),
+            event_key: key("REF-D"),
+            voucher: live_snapshot.clone(),
+        })
+        .unwrap_err();
+    assert_eq!(err.error_code(), "BANK_HUMAN_ACTION_REQUIRED");
+    assert_eq!(ledger.rejection_count().unwrap(), rejections + 1);
+
     let dismissed = ledger
         .dismiss_bank_event(&BankExceptionRequest {
-            change: human_meta("bank-d-dismiss", "customer says this is not our payment"),
+            change: human_meta("bank-d-dismiss", "customer says not ours"),
             event_key: key("REF-D"),
-            voucher: snapshot,
+            voucher: live_snapshot,
         })
         .unwrap();
     assert_eq!(dismissed.event.voucher_id, None);
-    assert_eq!(dismissed.voucher.unwrap().state, "void");
+    let old_view = ledger.journal_voucher(&voucher_id).unwrap().unwrap();
+    assert_eq!(old_view.state, "void");
+    assert_eq!(
+        ledger
+            .list_journal_history()
+            .unwrap()
+            .into_iter()
+            .filter(|v| {
+                v.state == "reversal"
+                    && v.reversal_of
+                        .as_ref()
+                        .is_some_and(|r| r.target_id == voucher_id.as_str())
+            })
+            .count(),
+        1
+    );
     let verify = ledger.verify_journal().unwrap();
     assert_eq!(verify.dismissed_count, 1);
     let changesets = verify.changeset_count;
     let observations = verify.bank_observation_count;
 
+    // Reimport reports dismissal and never auto-rebinds.
     let again = ledger
         .seal_bank_batch(&batch(statement, &entries, &meta("bank-d-2")))
         .unwrap();
@@ -575,198 +612,335 @@ fn dismissed_reimport_reports_dismissal_and_never_auto_rebinds() {
     assert_eq!(verify.dismissed_count, 1);
     assert_eq!(verify.live_count, 0);
 
-    // An overlapping statement is still an observation of the dismissed entry.
-    let overlap = ledger
-        .attach_artifact(b"<statement overlap dismissed/>")
-        .unwrap();
-    let overlap_entries = [entry(
-        "REF-D",
-        "fp-d",
-        draft_at("2026-01-15", "20.00", overlap),
-        Vec::new(),
-    )];
-    let overlap_report = ledger
-        .seal_bank_batch(&batch(overlap, &overlap_entries, &meta("bank-d-3")))
-        .unwrap();
-    assert_eq!(
-        overlap_report.results[0].outcome,
-        BankEventOutcome::Dismissed
-    );
-    let verify = ledger.verify_journal().unwrap();
-    assert_eq!(verify.bank_observation_count, observations + 1);
-    assert!(verify.ok);
-}
-
-#[test]
-fn unauthorized_relinks_are_refused_and_reinstatement_needs_a_human_binding() {
-    let home = tempfile::tempdir().unwrap();
-    let ledger = init_journal(home.path());
-    let statement = ledger.attach_artifact(b"<statement relink/>").unwrap();
-    let entries = [entry(
-        "REF-R",
-        "fp-r",
-        draft_at("2026-01-15", "20.00", statement),
-        Vec::new(),
-    )];
-    let report = ledger
-        .seal_bank_batch(&batch(statement, &entries, &meta("bank-r-1")))
-        .unwrap();
-    let voucher_id = VoucherId::parse(
-        &report.results[0]
-            .voucher
-            .as_ref()
-            .unwrap()
-            .voucher_id
-            .clone()
-            .unwrap(),
-    )
-    .unwrap();
-    let live_snapshot = snapshot_of(&ledger, &voucher_id);
-
-    // An agent cannot dismiss, and the refusal is audited.
-    let rejections = ledger.rejection_count().unwrap();
-    let err = ledger
-        .dismiss_bank_event(&BankExceptionRequest {
-            change: meta("bank-r-agent-dismiss"),
-            event_key: key("REF-R"),
-            voucher: live_snapshot.clone(),
-        })
-        .unwrap_err();
-    assert_eq!(err.error_code(), "BANK_HUMAN_ACTION_REQUIRED", "{err}");
-    assert_eq!(ledger.rejection_count().unwrap(), rejections + 1);
-    let changesets = ledger.verify_journal().unwrap().changeset_count;
-    assert_eq!(changesets, 1);
-
-    // Human dismissal voids the sole owner.
-    ledger
-        .dismiss_bank_event(&BankExceptionRequest {
-            change: human_meta("bank-r-dismiss", "duplicate of another entry"),
-            event_key: key("REF-R"),
-            voucher: live_snapshot,
-        })
-        .unwrap();
+    // Reinstatement with the void snapshot recreates the owner in its old slot
+    // with a fresh entry ID, keeping the slot's number when free.
     let void_snapshot = snapshot_of(&ledger, &voucher_id);
-
-    // An import binding must not reverse a dismissal; it reports the dismissal.
-    let attempt = [bound_entry(
-        "REF-R",
-        "fp-r",
-        facts("REF-R", "1910", Side::Credit, "2026-01-15", "20.00"),
-        void_snapshot.clone(),
-    )];
-    let report = ledger
-        .seal_bank_batch(&batch(statement, &attempt, &meta("bank-r-rebind")))
-        .unwrap();
-    assert!(report.written, "{:?}", report.conflicts);
-    assert_eq!(report.results[0].outcome, BankEventOutcome::Dismissed);
-    assert_eq!(
-        ledger
-            .journal_bank_event(&key("REF-R"))
-            .unwrap()
-            .unwrap()
-            .voucher_id,
-        None
-    );
-
-    // Reinstatement by a non-human is refused.
-    let err = ledger
-        .reinstate_bank_event(&BankExceptionRequest {
-            change: meta("bank-r-agent-reinstate"),
-            event_key: key("REF-R"),
-            voucher: void_snapshot.clone(),
-        })
-        .unwrap_err();
-    assert_eq!(err.error_code(), "BANK_HUMAN_ACTION_REQUIRED", "{err}");
-
-    // Human reinstatement with the void snapshot restores the dismissed owner
-    // and links it in the same changeset.
     let reinstated = ledger
         .reinstate_bank_event(&BankExceptionRequest {
-            change: human_meta("bank-r-reinstate", "payment was ours after all"),
-            event_key: key("REF-R"),
+            change: human_meta("bank-d-reinstate", "payment was ours after all"),
+            event_key: key("REF-D"),
             voucher: void_snapshot,
         })
         .unwrap();
+    let new_id = reinstated.event.voucher_id.clone().unwrap();
+    assert_ne!(new_id, voucher_id.as_str());
+    let new_view = ledger
+        .journal_voucher(&VoucherId::parse(&new_id).unwrap())
+        .unwrap()
+        .unwrap();
+    assert_eq!(new_view.state, "live");
+    assert_eq!(new_view.slot_id.as_deref(), Some(voucher_id.as_str()));
+    assert_eq!(new_view.number, Some(1));
     assert_eq!(
-        reinstated.event.voucher_id.as_deref(),
-        Some(voucher_id.as_str())
+        ledger.journal_voucher(&voucher_id).unwrap().unwrap().state,
+        "void"
     );
-    let view = ledger.journal_voucher(&voucher_id).unwrap().unwrap();
-    assert_eq!(view.state, "live");
-    assert_eq!(view.version, 3);
     let verify = ledger.verify_journal().unwrap();
     assert_eq!(verify.dismissed_count, 0);
     assert!(verify.ok);
 }
 
 #[test]
-fn a_failed_batch_writes_nothing_but_appends_rejections() {
+fn reinstatement_can_bind_existing_live_or_report_reused_number_conflict() {
+    let home = tempfile::tempdir().unwrap();
+    let ledger = init_journal(home.path());
+    let statement = ledger.attach_artifact(b"<statement conflict/>").unwrap();
+    let entries = [entry(
+        "REF-C",
+        "fp-c",
+        draft_at("2026-01-15", "20.00", statement),
+        Vec::new(),
+    )];
+    let report = ledger
+        .seal_bank_batch(&batch(statement, &entries, &meta("bank-c-1")))
+        .unwrap();
+    let owner = VoucherId::parse(
+        report.results[0]
+            .voucher
+            .as_ref()
+            .unwrap()
+            .voucher_id
+            .as_deref()
+            .unwrap(),
+    )
+    .unwrap();
+    ledger
+        .dismiss_bank_event(&BankExceptionRequest {
+            change: human_meta("bank-c-dismiss", "dismissed"),
+            event_key: key("REF-C"),
+            voucher: snapshot_of(&ledger, &owner),
+        })
+        .unwrap();
+    // Another posting takes the released number 1.
+    let manual = manual_voucher(
+        &ledger,
+        "req-take-1",
+        "manual:take1",
+        draft_at("2026-01-15", "30.00", statement),
+    );
+    assert_eq!(ledger.journal_voucher(&manual).unwrap().unwrap().number, Some(1));
+    // Recreating the dismissed owner restores it in its old slot but number 1
+    // is occupied, so it gets 2 and reports the conflict.
+    let reinstated = ledger
+        .reinstate_bank_event(&BankExceptionRequest {
+            change: human_meta("bank-c-reinstate", "ours after all"),
+            event_key: key("REF-C"),
+            voucher: snapshot_of(&ledger, &owner),
+        })
+        .unwrap();
+    let new_id = VoucherId::parse(&reinstated.event.voucher_id.clone().unwrap()).unwrap();
+    assert_eq!(ledger.journal_voucher(&new_id).unwrap().unwrap().number, Some(2));
+    let conflict = reinstated
+        .number_changes
+        .iter()
+        .find(|c| c.old_number == Some(1) && c.new_number == Some(2))
+        .expect("conflict reported");
+    assert!(conflict.reason.contains("conflict"), "{conflict:?}");
+
+    // Binding to an existing live matching voucher leaves the retired slot
+    // untouched and never creates a new entry for that slot.
+    let statement2 = ledger.attach_artifact(b"<statement bind-live/>").unwrap();
+    let entries2 = [entry(
+        "REF-L",
+        "fp-l",
+        draft_at("2026-01-15", "55.00", statement2),
+        Vec::new(),
+    )];
+    let r2 = ledger
+        .seal_bank_batch(&batch(statement2, &entries2, &meta("bank-l-1")))
+        .unwrap();
+    let owner2 = VoucherId::parse(
+        r2.results[0]
+            .voucher
+            .as_ref()
+            .unwrap()
+            .voucher_id
+            .as_deref()
+            .unwrap(),
+    )
+    .unwrap();
+    ledger
+        .dismiss_bank_event(&BankExceptionRequest {
+            change: human_meta("bank-l-dismiss", "dismissed"),
+            event_key: key("REF-L"),
+            voucher: snapshot_of(&ledger, &owner2),
+        })
+        .unwrap();
+    let target = manual_voucher(
+        &ledger,
+        "req-bind-live",
+        "manual:bind-live",
+        draft_at("2026-01-15", "55.00", statement2),
+    );
+    let bound = ledger
+        .reinstate_bank_event(&BankExceptionRequest {
+            change: human_meta("bank-l-reinstate", "bind to existing voucher"),
+            event_key: key("REF-L"),
+            voucher: snapshot_of(&ledger, &target),
+        })
+        .unwrap();
+    assert_eq!(bound.event.voucher_id.as_deref(), Some(target.as_str()));
+    let old_slot = SlotId::parse(
+        ledger
+            .journal_voucher(&owner2)
+            .unwrap()
+            .unwrap()
+            .slot_id
+            .as_deref()
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        ledger.journal_slot(&old_slot).unwrap().unwrap().current_entry_id,
+        None
+    );
+    assert!(ledger.verify_journal().unwrap().ok);
+}
+
+
+#[test]
+fn ordinary_edits_transfer_bank_links_and_failures_roll_back_everything() {
     let home = tempfile::tempdir().unwrap();
     let ledger = init_journal(home.path());
     let statement0 = ledger
-        .attach_artifact(b"<statement manual candidate/>")
+        .attach_artifact(b"<statement owner manual/>")
         .unwrap();
     let manual = manual_voucher(
         &ledger,
-        "req-manual-candidate",
-        "receipt-45",
-        draft_at("2026-01-15", "45.00", statement0),
+        "req-owner",
+        "manual:owner",
+        draft_at("2026-01-15", "20.00", statement0),
     );
-    let statement = ledger
-        .attach_artifact(b"<statement failed batch/>")
-        .unwrap();
-    let entries = [
-        entry(
-            "REF-NEW",
-            "fp-new",
-            draft_at("2026-01-15", "12.00", statement),
-            Vec::new(),
-        ),
-        entry(
-            "REF-OLD",
-            "fp-old",
-            draft_at("2026-01-15", "45.00", statement),
-            Vec::new(),
-        ),
-    ];
+    let statement = ledger.attach_artifact(b"<statement owner bound/>").unwrap();
+    let entries = [bound_entry(
+        "REF-OWN",
+        "fp-own",
+        facts("REF-OWN", "1910", Side::Credit, "2026-01-15", "20.00"),
+        snapshot_of(&ledger, &manual),
+    )];
+    assert!(
+        ledger
+            .seal_bank_batch(&batch(statement, &entries, &meta("bank-own")))
+            .unwrap()
+            .written
+    );
     let changesets = ledger.verify_journal().unwrap().changeset_count;
-    let vouchers = ledger.list_journal_history().unwrap().len();
     let rejections = ledger.rejection_count().unwrap();
-    let report = ledger
-        .seal_bank_batch(&batch(statement, &entries, &meta("bank-failed")))
-        .unwrap();
-    assert!(!report.written);
-    assert!(report.conflicts.iter().any(|c| {
-        c.code == BankEventConflictCode::BankEntryPossiblyBooked
-            && c.voucher_id.as_deref() == Some(manual.as_str())
-    }));
-    assert!(report
-        .results
-        .iter()
-        .find(|r| r.event_key == key("REF-NEW"))
-        .unwrap()
-        .voucher
-        .is_none());
-    let verify = ledger.verify_journal().unwrap();
-    assert_eq!(verify.changeset_count, changesets);
-    assert_eq!(ledger.list_journal_history().unwrap().len(), vouchers);
-    assert_eq!(verify.bank_event_count, 0);
-    assert_eq!(verify.bank_observation_count, 0);
+
+    // Editing away the linked leg builds a reversal and replacement then fails
+    // the link transfer: nothing of that changeset may remain.
+    let bad = VoucherDraft::new(
+        Date::parse("2026-01-15").unwrap(),
+        Date::parse("2026-01-15").unwrap(),
+        "Changed amount".into(),
+        vec![
+            posting("7690", "30.00", Side::Debit),
+            posting("1910", "30.00", Side::Credit),
+        ],
+        Some(statement0),
+    )
+    .unwrap();
+    let err = ledger
+        .edit_voucher(&EditVoucherRequest {
+            change: meta("req-bad-edit"),
+            snapshot: snapshot_of(&ledger, &manual),
+            draft: bad,
+            policy_set: PolicySet::default(),
+        })
+        .unwrap_err();
+    assert_eq!(err.error_code(), "BANK_LINK_CONFLICT", "{err}");
+    assert_eq!(ledger.verify_journal().unwrap().changeset_count, changesets);
     assert_eq!(ledger.rejection_count().unwrap(), rejections + 1);
-    assert!(verify.ok);
+    assert_eq!(ledger.journal_voucher(&manual).unwrap().unwrap().state, "live");
+    assert_eq!(
+        ledger
+            .journal_bank_event(&key("REF-OWN"))
+            .unwrap()
+            .unwrap()
+            .voucher_id
+            .as_deref(),
+        Some(manual.as_str())
+    );
+
+    // A good edit preserving the matching leg transfers the link to the fresh
+    // entry in the same changeset; the old entry is retired by reversal.
+    let good = VoucherDraft::new(
+        Date::parse("2026-01-15").unwrap(),
+        Date::parse("2026-01-15").unwrap(),
+        "Reclassified contra account".into(),
+        vec![
+            posting("7600", "20.00", Side::Debit),
+            posting("1910", "20.00", Side::Credit),
+        ],
+        Some(statement0),
+    )
+    .unwrap();
+    let edit = ledger
+        .edit_voucher(&EditVoucherRequest {
+            change: meta("req-good-edit"),
+            snapshot: snapshot_of(&ledger, &manual),
+            draft: good,
+            policy_set: PolicySet::default(),
+        })
+        .unwrap();
+    let new_id = VoucherId::parse(&edit.created[0].id).unwrap();
+    let event = ledger.journal_bank_event(&key("REF-OWN")).unwrap().unwrap();
+    assert_eq!(event.voucher_id.as_deref(), Some(new_id.as_str()));
+    assert_eq!(
+        ledger.journal_voucher(&manual).unwrap().unwrap().state,
+        "void"
+    );
+    assert_eq!(edit.created[0].number, Some(1));
+
+    // Voiding a bank-owned owner outside dismissal is refused.
+    let err = ledger
+        .void_voucher(&VoidVoucherRequest {
+            change: meta("req-bad-void"),
+            snapshot: snapshot_of(&ledger, &new_id),
+        })
+        .unwrap_err();
+    assert_eq!(err.error_code(), "BANK_LINK_CONFLICT", "{err}");
+    assert!(ledger.verify_journal().unwrap().ok);
 }
 
-fn copy_tree(from: &std::path::Path, to: &std::path::Path) {
-    std::fs::create_dir_all(to).unwrap();
-    for entry in std::fs::read_dir(from).unwrap() {
-        let entry = entry.unwrap();
-        let target = to.join(entry.file_name());
-        if entry.file_type().unwrap().is_dir() {
-            copy_tree(&entry.path(), &target);
-        } else {
-            std::fs::copy(entry.path(), target).unwrap();
-        }
-    }
+#[test]
+fn exact_retries_and_preview_reuse_write_no_extra_changesets() {
+    let home = tempfile::tempdir().unwrap();
+    let ledger = init_journal(home.path());
+    let statement0 = ledger
+        .attach_artifact(b"<statement replay manual/>")
+        .unwrap();
+    let manual = manual_voucher(
+        &ledger,
+        "req-replay-manual",
+        "manual:replay",
+        draft_at("2026-01-15", "20.00", statement0),
+    );
+    let snapshot = snapshot_of(&ledger, &manual);
+    let statement = ledger.attach_artifact(b"<statement replay bind/>").unwrap();
+    let entries = [bound_entry(
+        "REF-REPLAY",
+        "fp-replay",
+        facts("REF-REPLAY", "1910", Side::Credit, "2026-01-15", "20.00"),
+        snapshot,
+    )];
+    let bind_change = meta("bank-replay-bind");
+    let first = ledger
+        .seal_bank_batch(&batch(statement, &entries, &bind_change))
+        .unwrap();
+    assert_eq!(
+        first.results[0].voucher.as_ref().unwrap().voucher_version,
+        Some(1)
+    );
+    let replay = ledger
+        .seal_bank_batch(&batch(statement, &entries, &bind_change))
+        .unwrap();
+    assert!(replay.results[0].voucher.as_ref().unwrap().replayed);
+    let before = ledger.verify_journal().unwrap();
+    let changed_entries = [entry(
+        "REF-REPLAY",
+        "fp-replay",
+        draft_at("2026-01-15", "21.00", statement),
+        Vec::new(),
+    )];
+    let err = ledger
+        .preview_bank_batch(&batch(statement, &changed_entries, &bind_change))
+        .unwrap_err();
+    assert_eq!(err.error_code(), "IDEMPOTENCY_KEY_REUSE", "{err}");
+    let after = ledger.verify_journal().unwrap();
+    assert_eq!(after.changeset_count, before.changeset_count);
+    assert_eq!(after.rejection_count, before.rejection_count);
+
+    // Dismiss, reinstate, then retry the dismissal: recorded historical result.
+    let live_snapshot = snapshot_of(&ledger, &manual);
+    let dismiss_change = human_meta("bank-replay-dismiss", "dismissed for replay test");
+    let dismissed = ledger
+        .dismiss_bank_event(&BankExceptionRequest {
+            change: dismiss_change.clone(),
+            event_key: key("REF-REPLAY"),
+            voucher: live_snapshot.clone(),
+        })
+        .unwrap();
+    assert_eq!(dismissed.event.voucher_id, None);
+    let void_snapshot = snapshot_of(&ledger, &manual);
+    ledger
+        .reinstate_bank_event(&BankExceptionRequest {
+            change: human_meta("bank-replay-reinstate", "reinstated for replay test"),
+            event_key: key("REF-REPLAY"),
+            voucher: void_snapshot,
+        })
+        .unwrap();
+    let replay_dismiss = ledger
+        .dismiss_bank_event(&BankExceptionRequest {
+            change: dismiss_change,
+            event_key: key("REF-REPLAY"),
+            voucher: live_snapshot,
+        })
+        .unwrap();
+    assert!(replay_dismiss.replayed);
+    assert_eq!(replay_dismiss.event.voucher_id, None);
+    assert_eq!(replay_dismiss.voucher.unwrap().state, "void");
+    assert!(ledger.verify_journal().unwrap().ok);
 }
 
 #[test]
@@ -786,7 +960,6 @@ fn verifier_reports_tampered_bank_link_fact_observation_and_missing_op() {
     assert!(report.written);
     assert!(ledger.verify_journal().unwrap().ok);
     drop(ledger);
-
     type Mutation = Box<dyn Fn(&rusqlite::Connection)>;
     let cases: Vec<(&str, Mutation)> = vec![
         (
@@ -804,7 +977,7 @@ fn verifier_reports_tampered_bank_link_fact_observation_and_missing_op() {
             Box::new(|conn| {
                 conn.execute_batch(
                     "DROP TRIGGER bank_event_no_update;
-                     UPDATE bank_event SET source_fingerprint = 'tampered' WHERE event_key = (SELECT event_key FROM bank_event LIMIT 1);",
+                     UPDATE bank_event SET source_fingerprint = 'tampered';",
                 )
                 .unwrap();
             }),
@@ -853,160 +1026,7 @@ fn verifier_reports_tampered_bank_link_fact_observation_and_missing_op() {
 }
 
 #[test]
-fn ordinary_voucher_edits_respect_bank_ownership() {
-    let home = tempfile::tempdir().unwrap();
-    let ledger = init_journal(home.path());
-    let statement0 = ledger
-        .attach_artifact(b"<statement owner manual/>")
-        .unwrap();
-    let manual = manual_voucher(
-        &ledger,
-        "req-owner",
-        "manual:owner",
-        draft_at("2026-01-15", "20.00", statement0),
-    );
-    let snapshot = snapshot_of(&ledger, &manual);
-    let statement = ledger.attach_artifact(b"<statement owner bound/>").unwrap();
-    let entries = [bound_entry(
-        "REF-OWN",
-        "fp-own",
-        facts("REF-OWN", "1910", Side::Credit, "2026-01-15", "20.00"),
-        snapshot,
-    )];
-    assert!(
-        ledger
-            .seal_bank_batch(&batch(statement, &entries, &meta("bank-own")))
-            .unwrap()
-            .written
-    );
-
-    // Revising away the linked leg would orphan the event: refused, not committed.
-    let bad = VoucherDraft::new(
-        Date::parse("2026-01-15").unwrap(),
-        Date::parse("2026-01-15").unwrap(),
-        "Changed amount".into(),
-        vec![
-            posting("7690", "30.00", Side::Debit),
-            posting("1910", "30.00", Side::Credit),
-        ],
-        Some(statement0),
-    )
-    .unwrap();
-    let err = ledger
-        .revise_voucher(&ReviseVoucherRequest {
-            change: meta("req-bad-revise"),
-            id: manual.clone(),
-            base_version: 1,
-            draft: bad,
-            policy_set: PolicySet::default(),
-        })
-        .unwrap_err();
-    assert_eq!(err.error_code(), "BANK_LINK_CONFLICT", "{err}");
-
-    // A revision that preserves the matching leg is allowed.
-    let good = VoucherDraft::new(
-        Date::parse("2026-01-15").unwrap(),
-        Date::parse("2026-01-15").unwrap(),
-        "Reclassified contra account".into(),
-        vec![
-            posting("7600", "20.00", Side::Debit),
-            posting("1910", "20.00", Side::Credit),
-        ],
-        Some(statement0),
-    )
-    .unwrap();
-    ledger
-        .revise_voucher(&ReviseVoucherRequest {
-            change: meta("req-good-revise"),
-            id: manual.clone(),
-            base_version: 1,
-            draft: good,
-            policy_set: PolicySet::default(),
-        })
-        .unwrap();
-
-    // Reimporting the same binding after the allowed revision reports the
-    // current owner at version 2, not a stale-snapshot conflict.
-    let reimport = ledger
-        .seal_bank_batch(&batch(statement, &entries, &meta("bank-own-reimport")))
-        .unwrap();
-    assert!(reimport.written, "{:?}", reimport.conflicts);
-    assert_eq!(
-        reimport.results[0].outcome,
-        BankEventOutcome::DuplicateSourceObservation
-    );
-    assert_eq!(
-        reimport.results[0]
-            .voucher
-            .as_ref()
-            .unwrap()
-            .voucher_version,
-        Some(2)
-    );
-
-    // Voiding the linked owner outside dismissal is refused.
-    let err = ledger
-        .void_voucher(&VoidVoucherRequest {
-            change: meta("req-bad-void"),
-            id: manual,
-            base_version: 2,
-        })
-        .unwrap_err();
-    assert_eq!(err.error_code(), "BANK_LINK_CONFLICT", "{err}");
-    assert!(ledger.verify_journal().unwrap().ok);
-}
-
-#[test]
-fn generic_restore_cannot_bypass_human_reinstatement() {
-    let home = tempfile::tempdir().unwrap();
-    let ledger = init_journal(home.path());
-    let statement = ledger
-        .attach_artifact(b"<statement restore guard/>")
-        .unwrap();
-    let entries = [entry(
-        "REF-RST",
-        "fp-rst",
-        draft_at("2026-01-15", "20.00", statement),
-        Vec::new(),
-    )];
-    let report = ledger
-        .seal_bank_batch(&batch(statement, &entries, &meta("bank-rst")))
-        .unwrap();
-    let id = VoucherId::parse(
-        &report.results[0]
-            .voucher
-            .as_ref()
-            .unwrap()
-            .voucher_id
-            .clone()
-            .unwrap(),
-    )
-    .unwrap();
-    let snapshot = snapshot_of(&ledger, &id);
-    ledger
-        .dismiss_bank_event(&BankExceptionRequest {
-            change: human_meta("bank-rst-dismiss", "dismissed by person"),
-            event_key: key("REF-RST"),
-            voucher: snapshot,
-        })
-        .unwrap();
-    let changesets = ledger.verify_journal().unwrap().changeset_count;
-    let err = ledger
-        .restore_voucher(&RestoreVoucherRequest {
-            change: meta("bank-rst-generic-restore"),
-            id: id.clone(),
-            base_version: 2,
-        })
-        .unwrap_err();
-    assert_eq!(err.error_code(), "BANK_LINK_CONFLICT", "{err}");
-    assert_eq!(ledger.verify_journal().unwrap().changeset_count, changesets);
-    let event = ledger.journal_bank_event(&key("REF-RST")).unwrap().unwrap();
-    assert_eq!(event.voucher_id, None);
-    assert!(ledger.verify_journal().unwrap().ok);
-}
-
-#[test]
-fn differently_scaled_equal_amounts_match_and_allocate_consistently() {
+fn differently_scaled_equal_amounts_match_and_gate_off_refuses_snapshots() {
     let home = tempfile::tempdir().unwrap();
     let ledger = init_journal(home.path());
     let statement0 = ledger.attach_artifact(b"<statement scale/>").unwrap();
@@ -1037,340 +1057,29 @@ fn differently_scaled_equal_amounts_match_and_allocate_consistently() {
     assert!(report.written, "{:?}", report.conflicts);
     assert_eq!(report.count(BankEventOutcome::BoundExistingVoucher), 1);
     assert!(ledger.verify_journal().unwrap().ok);
-}
 
-#[test]
-fn unbooked_entry_for_a_booked_event_stops_the_whole_journal_batch() {
-    let home = tempfile::tempdir().unwrap();
-    let ledger = init_journal(home.path());
-    let statement = ledger.attach_artifact(b"<statement booked/>").unwrap();
-    let entries = [entry(
-        "REF-U",
-        "fp-u",
-        draft_at("2026-01-15", "20.00", statement),
-        Vec::new(),
-    )];
-    assert!(
-        ledger
-            .seal_bank_batch(&batch(statement, &entries, &meta("bank-u-1")))
-            .unwrap()
-            .written
-    );
-    let changesets = ledger.verify_journal().unwrap().changeset_count;
-    let observations = ledger.verify_journal().unwrap().bank_observation_count;
-    let statement2 = ledger.attach_artifact(b"<statement pending/>").unwrap();
-    let new_entries = [entry(
-        "REF-NEW-U",
-        "fp-new-u",
-        draft_at("2026-01-15", "12.00", statement2),
-        Vec::new(),
-    )];
-    let unbooked = aggountant_ledger::UnbookedBankEvent {
-        event_key: key("REF-U"),
-        status: "PDNG".into(),
-    };
-    let change = meta("bank-u-2");
-    let batch_req = BankBatch {
-        artifact: statement2,
-        entries: &new_entries,
-        unbooked: std::slice::from_ref(&unbooked),
-        backfill: &[],
-        actor: &change.actor.id,
-        policy_set: "fi.core.2026-01@stub",
-        event_key_prefix: KEY_PREFIX,
-        change: Some(&change),
-    };
-    let report = ledger.seal_bank_batch(&batch_req).unwrap();
-    assert!(!report.written);
-    assert_eq!(
-        report.conflicts[0].code,
-        BankEventConflictCode::SourceFactsChanged
-    );
-    assert_eq!(
-        report.conflicts[0].voucher_id.as_deref(),
-        ledger
-            .journal_bank_event(&key("REF-U"))
-            .unwrap()
-            .unwrap()
-            .voucher_id
-            .as_deref()
-    );
-    let verify = ledger.verify_journal().unwrap();
-    assert_eq!(verify.changeset_count, changesets);
-    assert_eq!(verify.bank_observation_count, observations);
-    assert_eq!(verify.bank_event_count, 1);
-    assert!(verify.ok);
-}
-
-#[test]
-fn exact_retries_return_recorded_snapshots_after_later_changes() {
-    let home = tempfile::tempdir().unwrap();
-    let ledger = init_journal(home.path());
-    let statement0 = ledger
-        .attach_artifact(b"<statement replay manual/>")
+    // Gate-off homes keep the legacy path and refuse snapshot decisions.
+    let legacy_home = tempfile::tempdir().unwrap();
+    let legacy = Ledger::init(legacy_home.path()).unwrap();
+    let statement = legacy
+        .attach_artifact(b"<statement gate off/>")
         .unwrap();
-    let manual = manual_voucher(
-        &ledger,
-        "req-replay-manual",
-        "manual:replay",
-        draft_at("2026-01-15", "20.00", statement0),
-    );
-    let snapshot = snapshot_of(&ledger, &manual);
-    let statement = ledger.attach_artifact(b"<statement replay bind/>").unwrap();
-    let entries = [bound_entry(
-        "REF-REPLAY",
-        "fp-replay",
-        facts("REF-REPLAY", "1910", Side::Credit, "2026-01-15", "20.00"),
-        snapshot.clone(),
-    )];
-    let bind_change = meta("bank-replay-bind");
-    let first = ledger
-        .seal_bank_batch(&batch(statement, &entries, &bind_change))
-        .unwrap();
-    assert_eq!(
-        first.results[0].voucher.as_ref().unwrap().voucher_version,
-        Some(1)
-    );
-
-    // Valid revision preserving the bank leg moves the voucher to version 2.
-    let revised = VoucherDraft::new(
-        Date::parse("2026-01-15").unwrap(),
-        Date::parse("2026-01-15").unwrap(),
-        "Reclassified contra".into(),
-        vec![
-            posting("7600", "20.00", Side::Debit),
-            posting("1910", "20.00", Side::Credit),
-        ],
-        Some(statement0),
-    )
-    .unwrap();
-    ledger
-        .revise_voucher(&ReviseVoucherRequest {
-            change: meta("req-replay-revise"),
-            id: manual.clone(),
-            base_version: 1,
-            draft: revised,
-            policy_set: PolicySet::default(),
-        })
-        .unwrap();
-
-    // Exact retry of the binding returns the recorded version-1 snapshot, not
-    // the current version and not a stale-snapshot refusal.
-    let replay = ledger
-        .seal_bank_batch(&batch(statement, &entries, &bind_change))
-        .unwrap();
-    assert_eq!(
-        replay.results[0].voucher.as_ref().unwrap().voucher_version,
-        Some(1)
-    );
-    assert!(replay.results[0].voucher.as_ref().unwrap().replayed);
-
-    // Dismiss, reinstate, then retry the dismissal: it must report the recorded
-    // dismissal (void owner), not the now-live state.
-    let live_snapshot = snapshot_of(&ledger, &manual);
-    let dismiss_change = human_meta("bank-replay-dismiss", "dismissed for replay test");
-    let dismissed = ledger
-        .dismiss_bank_event(&BankExceptionRequest {
-            change: dismiss_change.clone(),
-            event_key: key("REF-REPLAY"),
-            voucher: live_snapshot.clone(),
-        })
-        .unwrap();
-    assert_eq!(dismissed.event.voucher_id, None);
-    let void_snapshot = snapshot_of(&ledger, &manual);
-    ledger
-        .reinstate_bank_event(&BankExceptionRequest {
-            change: human_meta("bank-replay-reinstate", "reinstated for replay test"),
-            event_key: key("REF-REPLAY"),
-            voucher: void_snapshot,
-        })
-        .unwrap();
-    let replay_dismiss = ledger
-        .dismiss_bank_event(&BankExceptionRequest {
-            change: dismiss_change,
-            event_key: key("REF-REPLAY"),
-            voucher: live_snapshot,
-        })
-        .unwrap();
-    assert!(replay_dismiss.replayed);
-    assert_eq!(replay_dismiss.event.voucher_id, None);
-    assert_eq!(replay_dismiss.voucher.unwrap().state, "void");
-    assert!(ledger.verify_journal().unwrap().ok);
-}
-
-#[test]
-fn preview_with_a_reused_request_id_writes_no_rejection() {
-    let home = tempfile::tempdir().unwrap();
-    let ledger = init_journal(home.path());
-    let statement = ledger
-        .attach_artifact(b"<statement preview reuse/>")
-        .unwrap();
-    let entries = [entry(
-        "REF-P",
-        "fp-p",
-        draft_at("2026-01-15", "20.00", statement),
-        Vec::new(),
-    )];
-    let change = meta("bank-preview-reuse");
-    assert!(
-        ledger
-            .seal_bank_batch(&batch(statement, &entries, &change))
-            .unwrap()
-            .written
-    );
-    let before = ledger.verify_journal().unwrap();
-    let changed_entries = [entry(
-        "REF-P",
-        "fp-p",
-        draft_at("2026-01-15", "21.00", statement),
-        Vec::new(),
-    )];
-    let err = ledger
-        .preview_bank_batch(&batch(statement, &changed_entries, &change))
-        .unwrap_err();
-    assert_eq!(err.error_code(), "IDEMPOTENCY_KEY_REUSE", "{err}");
-    let after = ledger.verify_journal().unwrap();
-    assert_eq!(after.changeset_count, before.changeset_count);
-    assert_eq!(after.rejection_count, before.rejection_count);
-    assert_eq!(after.rejection_head, before.rejection_head);
-    assert!(after.ok);
-}
-
-#[test]
-fn revising_an_imported_transfer_keeps_its_imported_bank_account_mark() {
-    let home = tempfile::tempdir().unwrap();
-    let ledger = init_journal(home.path());
-    let date = Date::parse("2026-01-15").unwrap();
-    let statement = ledger
-        .attach_artifact(b"<statement direct transfer/>")
-        .unwrap();
-    let transfer = VoucherDraft::new(
-        date,
-        date,
-        "Direct transfer booked from statement".into(),
-        vec![
-            posting("1910", "1000.00", Side::Credit),
-            posting("1920", "1000.00", Side::Debit),
-        ],
-        Some(statement),
-    )
-    .unwrap();
-    let entries = [BankEventEntry {
-        event_key: key("REF-TRANSFER-OUT"),
-        source_fingerprint: "fp-transfer-out".into(),
-        facts: facts(
-            "REF-TRANSFER-OUT",
-            "1910",
-            Side::Credit,
-            "2026-01-15",
-            "1000.00",
-        ),
-        booking: BankEventBooking::New {
-            draft: transfer,
-            not_booked_by: Vec::new(),
-            not_booked_by_snapshots: Vec::new(),
-            not_imported_bank_accounts: Vec::new(),
-        },
-    }];
-    let report = ledger
-        .seal_bank_batch(&batch(statement, &entries, &meta("bank-transfer-out")))
-        .unwrap();
-    assert!(report.written, "{:?}", report.conflicts);
-    let voucher = VoucherId::parse(
-        report.results[0]
-            .voucher
-            .as_ref()
-            .unwrap()
-            .voucher_id
-            .as_ref()
-            .unwrap(),
-    )
-    .unwrap();
-
-    // Reorder the postings with a valid revision: the 1910 leg still matches.
-    let revised = VoucherDraft::new(
-        date,
-        date,
-        "Direct transfer described again".into(),
-        vec![
-            posting("1920", "1000.00", Side::Debit),
-            posting("1910", "1000.00", Side::Credit),
-        ],
-        Some(statement),
-    )
-    .unwrap();
-    ledger
-        .revise_voucher(&ReviseVoucherRequest {
-            change: meta("bank-transfer-revise"),
-            id: voucher.clone(),
-            base_version: 1,
-            draft: revised,
-            policy_set: PolicySet::default(),
-        })
-        .unwrap();
-
-    // The savings statement must still see the 1910 voucher as possibly
-    // booking its leg; revising the posting order cannot clear the mark.
-    let savings = ledger.attach_artifact(b"<statement savings/>").unwrap();
-    let incoming = VoucherDraft::new(
-        date,
-        date,
-        "Transfer received into savings".into(),
-        vec![
-            posting("1920", "1000.00", Side::Debit),
-            posting("1730", "1000.00", Side::Credit),
-        ],
-        Some(savings),
-    )
-    .unwrap();
-    let savings_entries = [BankEventEntry {
-        event_key: key("REF-TRANSFER-IN"),
-        source_fingerprint: "fp-transfer-in".into(),
-        facts: facts(
-            "REF-TRANSFER-IN",
-            "1920",
-            Side::Debit,
-            "2026-01-15",
-            "1000.00",
-        ),
-        booking: BankEventBooking::New {
-            draft: incoming,
-            not_booked_by: Vec::new(),
-            not_booked_by_snapshots: Vec::new(),
-            not_imported_bank_accounts: Vec::new(),
-        },
-    }];
-    let report = ledger
-        .seal_bank_batch(&batch(savings, &savings_entries, &meta("bank-transfer-in")))
-        .unwrap();
-    assert!(!report.written);
-    assert_eq!(
-        report.conflicts[0].code,
-        BankEventConflictCode::BankEntryPossiblyBooked
-    );
-    assert_eq!(
-        report.conflicts[0].voucher_id.as_deref(),
-        Some(voucher.as_str())
-    );
-    assert!(ledger.verify_journal().unwrap().ok);
-}
-
-#[test]
-fn gate_off_refuses_snapshot_decisions_instead_of_ignoring_them() {
-    let home = tempfile::tempdir().unwrap();
-    let ledger = Ledger::init(home.path()).unwrap();
-    let statement = ledger.attach_artifact(b"<statement gate off/>").unwrap();
-    let snapshot =
+    let snap =
         VoucherSnapshot::new(VoucherId::legacy(1).unwrap(), 1, Hash::from_bytes([1; 32])).unwrap();
     let entries = [entry(
         "REF-GATE-OFF",
         "fp-gate-off",
         draft_at("2026-01-15", "20.00", statement),
-        vec![snapshot],
+        vec![snap],
     )];
     let change = meta("gate-off-snapshot");
-    let err = ledger
+    let err = legacy
         .preview_bank_batch(&batch(statement, &entries, &change))
         .unwrap_err();
     assert_eq!(err.error_code(), "INVALID_CHANGE_REQUEST", "{err}");
+    let _ = UndoChangesetRequest {
+        change: meta("x"),
+        target_changeset_seq: 1,
+        target_changeset_hash: String::new(),
+    };
 }

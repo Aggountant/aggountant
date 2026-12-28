@@ -944,7 +944,7 @@ fn journal_close_gate_binds_the_preview_and_assigns_permanent_numbers() {
             source_fingerprint: None,
         })
         .unwrap();
-    let id = created.vouchers[0].id.clone();
+    let id = created.created[0].id.clone();
     let engine = ProcessEngine::open_with_gate(
         home.path(),
         aggountant_ledger::EditableVouchersGate::Enabled,
@@ -963,9 +963,10 @@ fn journal_close_gate_binds_the_preview_and_assigns_permanent_numbers() {
         .numbering
         .as_ref()
         .expect("journal close content carries a preview");
-    assert_eq!(numbering.old_h, 0);
-    assert_eq!(numbering.members[0].id, id);
-    assert_eq!(numbering.members[0].preview.as_deref(), Some("~2026-01:1"));
+    assert_eq!(numbering.members.len(), 1);
+    assert_eq!(numbering.members[0].entry_id, id);
+    assert_eq!(numbering.members[0].number, 1);
+    assert!(!numbering.members[0].locked);
     let done = engine
         .answer(&started.run_id, "ApproveClose", "approve")
         .unwrap();
@@ -974,7 +975,8 @@ fn journal_close_gate_binds_the_preview_and_assigns_permanent_numbers() {
         .journal_voucher(&aggountant_model::VoucherId::parse(&id).unwrap())
         .unwrap()
         .unwrap();
-    assert_eq!(view.final_number, Some(1));
+    assert_eq!(view.number, Some(1));
+    assert_eq!(view.number_status.as_deref(), Some("locked"));
     assert!(ledger.verify_journal().unwrap().ok);
 }
 
@@ -1024,7 +1026,7 @@ fn a_stale_approved_journal_close_can_be_rejected_and_refreshed() {
                 source_fingerprint: None,
             })
             .unwrap()
-            .vouchers[0]
+            .created[0]
             .id
             .clone()
     };
@@ -1047,16 +1049,23 @@ fn a_stale_approved_journal_close_can_be_rejected_and_refreshed() {
         )
         .unwrap();
 
-    // Another period is closed (and later one more member appears in it), so
-    // January's approved H and preview changed before its seal could run.
-    let feb_id = create("c2", "journal:feb", "2026-02-15", "20.00");
-    let feb_auth = ledger.begin_close(&feb, "close-feb", "closer").unwrap();
-    let feb_approval = ledger.period_close_approval(&feb).unwrap();
-    let feb_closed = ledger
-        .seal_period_with_approval(&feb, &feb_auth, &feb_approval, &meta("close-feb"))
+    // An owner-authorized posting arrives in January while the approved close
+    // is interrupted, so its approved membership changed before seal could run.
+    let jan_auth = ledger.acquire_authority(&jan, &started.run_id).unwrap();
+    ledger
+        .create_voucher_with_authority(
+            &aggountant_ledger::CreateVoucherRequest {
+                change: meta("c2"),
+                draft: draft("2026-01-20", "20.00"),
+                natural_keys: vec!["journal:jan2".into()],
+                producer: "voucher".into(),
+                policy_set: PolicySet::default(),
+                source_fingerprint: None,
+            },
+            &jan_auth,
+        )
         .unwrap();
-    assert_eq!(feb_closed.assignments[0].id, feb_id);
-    assert_eq!(feb_closed.assignments[0].number, 1);
+    let _ = feb;
 
     let err = engine.resume(&started.run_id).unwrap_err();
     assert_eq!(err.error_code(), "CLOSE_CONTENT_CHANGED");
@@ -1079,8 +1088,8 @@ fn a_stale_approved_journal_close_can_be_rejected_and_refreshed() {
             .journal_voucher(&aggountant_model::VoucherId::parse(&jan_id).unwrap())
             .unwrap()
             .unwrap()
-            .final_number,
-        Some(2)
+            .number,
+        Some(1)
     );
     assert!(ledger.verify_journal().unwrap().ok);
 }
@@ -1126,7 +1135,7 @@ fn create_journal_voucher(
             source_fingerprint: None,
         })
         .unwrap()
-        .vouchers[0]
+        .created[0]
         .id
         .clone()
 }
@@ -1168,19 +1177,15 @@ fn journal_close_gate_ignores_unrelated_posting_and_hides_bridge_numbers() {
             .journal_voucher(&aggountant_model::VoucherId::parse(&jan_id).unwrap())
             .unwrap()
             .unwrap()
-            .final_number,
+            .number,
         Some(1)
     );
-    assert_eq!(
-        ledger
-            .journal_voucher(&aggountant_model::VoucherId::parse(&feb_id).unwrap())
-            .unwrap()
-            .unwrap()
-            .preview
-            .unwrap()
-            .label,
-        "~2026-02:2"
-    );
+    let feb_view = ledger
+        .journal_voucher(&aggountant_model::VoucherId::parse(&feb_id).unwrap())
+        .unwrap()
+        .unwrap();
+    assert_eq!(feb_view.number, Some(2));
+    assert_eq!(feb_view.number_status.as_deref(), Some("reserved"));
     assert!(ledger.verify_journal().unwrap().ok);
 }
 
