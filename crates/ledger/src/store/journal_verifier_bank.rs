@@ -157,7 +157,7 @@ struct ContentInfo {
     canonical: Vec<u8>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct RegState {
     id: String,
     final_no: Option<u64>,
@@ -611,6 +611,7 @@ struct VerifyState {
     links: BTreeMap<String, Link>,
     observations: BTreeMap<(String, String), Observation>,
     registry: BTreeMap<String, RegState>,
+    idempotency: BTreeMap<String, (String, String)>,
     last_op: BTreeMap<String, String>,
     dismissed_owner_event: BTreeMap<String, String>,
 }
@@ -696,6 +697,7 @@ pub(crate) fn verify_bank_facts(conn: &Connection) -> Result<BankVerifyCounts, L
         links: BTreeMap::new(),
         observations: BTreeMap::new(),
         registry: BTreeMap::new(),
+        idempotency: BTreeMap::new(),
         last_op: BTreeMap::new(),
         dismissed_owner_event: BTreeMap::new(),
     };
@@ -725,6 +727,15 @@ pub(crate) fn verify_bank_facts(conn: &Connection) -> Result<BankVerifyCounts, L
             .and_then(Value::as_str)
             .unwrap_or("");
 
+        let created_events: BTreeSet<String> = cs
+            .ops
+            .iter()
+            .filter(|o| o.kind == "voucher.create")
+            .filter_map(|o| o.payload.get("natural_keys").and_then(Value::as_array))
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect();
         // Pre-scan voucher.void and voucher.restore ops of this changeset.
         let mut void_ops: BTreeMap<String, (Value, Value)> = BTreeMap::new();
         let mut restore_ops: BTreeMap<String, (Value, Value)> = BTreeMap::new();
@@ -769,6 +780,29 @@ pub(crate) fn verify_bank_facts(conn: &Connection) -> Result<BankVerifyCounts, L
                         )));
                     }
                     state.registry.insert(id.clone(), reg);
+                    if op.kind == "voucher.create" {
+                        if let Some(keys) = op.payload.get("natural_keys").and_then(Value::as_array)
+                        {
+                            for key in keys {
+                                let key = key
+                                    .as_str()
+                                    .ok_or_else(|| fail("create natural key is not a string"))?;
+                                if state
+                                    .idempotency
+                                    .insert(
+                                        key.to_string(),
+                                        (id.clone(), header_request_digest.to_string()),
+                                    )
+                                    .is_some()
+                                {
+                                    return Err(fail(format!(
+                                        "changeset {} rebinds natural key {key:?}",
+                                        cs.seq
+                                    )));
+                                }
+                            }
+                        }
+                    }
                     state.last_op.insert(id.clone(), op.kind.clone());
                     if op.kind == "voucher.revise" {
                         check_active_links_for_voucher(
@@ -855,6 +889,7 @@ pub(crate) fn verify_bank_facts(conn: &Connection) -> Result<BankVerifyCounts, L
                         &gate_state,
                         &history,
                         header_request_digest,
+                        &created_events,
                     )?;
                 }
                 "bank.dismiss" => {
@@ -1011,34 +1046,20 @@ fn check_idempotency_added(
             "changeset {cs} alias names missing voucher {voucher_id}"
         )));
     }
-    if state.facts.contains_key(natural_key)
-        && state
-            .links
-            .get(natural_key)
-            .and_then(|l| l.voucher_id.as_deref())
-            == Some(voucher_id)
-        && payload.get("link_before").is_some_and(|v| v.is_null())
-    {
-        // A new event binding inserts the alias in the same op as the fact.
-    } else if state.links.contains_key(natural_key) {
+    if state.idempotency.contains_key(natural_key) {
         return Err(fail(format!(
             "changeset {cs} rebinds natural key {natural_key:?}"
         )));
     }
-    // The actual idempotency comparison for aliases is done by the parent's
-    // map via replay_idempotency_alias_for_parent; here we check the alias is
-    // not re-registered on an already existing event.
-    if let Some(fact) = state.facts.get(natural_key) {
-        if fact.created_cs != cs && payload.get("link_before").is_some_and(|v| !v.is_null()) {
-            return Err(fail(format!(
-                "changeset {cs} re-adds an alias for existing bank event {natural_key:?}"
-            )));
-        }
-    }
+    state.idempotency.insert(
+        natural_key.to_string(),
+        (voucher_id.to_string(), original.to_string()),
+    );
     let _ = op;
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn replay_bank_record(
     cs: u64,
     op: &Op,
@@ -1047,6 +1068,7 @@ fn replay_bank_record(
     gate_state: &GateState,
     history: &GateHistory,
     request_digest: &str,
+    created_events: &BTreeSet<String>,
 ) -> Result<(), LedgerError> {
     let id = op
         .id
@@ -1083,10 +1105,10 @@ fn replay_bank_record(
     }
     match (state.facts.get(key), &before_fact) {
         (None, None) => {
-            if after_fact.created_cs != cs {
+            if after_fact.created_cs != cs || after_fact.created_idx != op.idx {
                 return Err(fail(format!(
-                    "changeset {cs} new fact claims created_cs {}",
-                    after_fact.created_cs
+                    "changeset {cs} new fact claims creation coordinates ({}, {})",
+                    after_fact.created_cs, after_fact.created_idx
                 )));
             }
             state.facts.insert(key.to_string(), after_fact.clone());
@@ -1122,6 +1144,11 @@ fn replay_bank_record(
         }
     }
     let link_changed = link_after != old_link;
+    if link_changed && old_link.is_some() {
+        return Err(fail(format!(
+            "changeset {cs} bank.record changes the existing link of {key:?}"
+        )));
+    }
     if link_changed {
         let after = link_after.as_ref().ok_or_else(|| {
             fail(format!(
@@ -1177,7 +1204,7 @@ fn replay_bank_record(
         }
     }
     if !state.links.contains_key(key) {
-        let after = link_after.ok_or_else(|| {
+        let after = link_after.clone().ok_or_else(|| {
             fail(format!(
                 "changeset {cs} bank.record leaves event {key:?} without a link row"
             ))
@@ -1185,6 +1212,48 @@ fn replay_bank_record(
         state.links.insert(key.to_string(), after);
     }
 
+    check_idempotency_added(cs, op, &op.payload, state, request_digest, key)?;
+    let is_new_fact = before_fact.is_none();
+    let expected_outcome = if is_new_fact {
+        if created_events.contains(key) {
+            "new_voucher"
+        } else {
+            "existing_voucher"
+        }
+    } else if state
+        .links
+        .get(key)
+        .and_then(|l| l.voucher_id.as_ref())
+        .is_none()
+    {
+        "dismissed"
+    } else {
+        "duplicate_observation"
+    };
+    if op.payload.get("entry_outcome").and_then(Value::as_str) != Some(expected_outcome) {
+        return Err(fail(format!(
+            "changeset {cs} bank.record outcome is not {expected_outcome} for {key:?}"
+        )));
+    }
+    if is_new_fact {
+        let owner_id = state
+            .links
+            .get(key)
+            .and_then(|l| l.voucher_id.as_deref())
+            .ok_or_else(|| {
+                fail(format!(
+                    "changeset {cs} new bank fact {key:?} has no live owner"
+                ))
+            })?;
+        match state.idempotency.get(key) {
+            Some((id, _)) if id == owner_id => {}
+            _ => {
+                return Err(fail(format!(
+                    "changeset {cs} first bank binding for {key:?} has no alias to {owner_id}"
+                )))
+            }
+        }
+    }
     if let Some(obs_v) = op.payload.get("observation_added") {
         if !obs_v.is_null() {
             let obs = Observation::from_value(obs_v)?;
@@ -1209,8 +1278,6 @@ fn replay_bank_record(
             state.observations.insert(pk, obs);
         }
     }
-    check_idempotency_added(cs, op, &op.payload, state, request_digest, key)?;
-
     if let Some(owner) = op.payload.get("owner") {
         if !owner.is_null() {
             let owner_id = owner
@@ -1238,6 +1305,22 @@ fn replay_bank_record(
             if reg.version != version || content.hash.to_hex() != hash {
                 return Err(fail(format!(
                     "changeset {cs} owner snapshot for {owner_id} disagrees with registry"
+                )));
+            }
+            if link_after.as_ref().and_then(|l| l.voucher_id.as_deref()) != Some(owner_id) {
+                return Err(fail(format!(
+                    "changeset {cs} bank.record owner {owner_id} differs from its link"
+                )));
+            }
+            let registry_snapshot = owner.get("registry").ok_or_else(|| {
+                fail(format!(
+                    "changeset {cs} owner payload lacks registry snapshot"
+                ))
+            })?;
+            let recorded = RegState::from_after(registry_snapshot, owner_id)?;
+            if &recorded != reg {
+                return Err(fail(format!(
+                    "changeset {cs} recorded owner registry for {owner_id} disagrees with replay"
                 )));
             }
         }
@@ -1450,6 +1533,29 @@ fn replay_bank_reinstate(
             if before.state != "void" || before.version + 1 != reg.version {
                 return Err(fail(format!(
                     "changeset {cs} reinstate restore baseline is not the void state"
+                )));
+            }
+            let snap = op
+                .payload
+                .get("voucher_snapshot")
+                .ok_or_else(|| fail(format!("changeset {cs} reinstate lacks voucher_snapshot")))?;
+            let snap_id = snap.get("id").and_then(Value::as_str).unwrap_or("");
+            let snap_ver = snap.get("version").and_then(Value::as_u64).unwrap_or(0);
+            let snap_hash = snap
+                .get("content_hash")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let baseline_content = contents.get(&before.content_seq).ok_or_else(|| {
+                fail(format!(
+                    "changeset {cs} reinstate baseline content is missing"
+                ))
+            })?;
+            if snap_id != owner_id
+                || snap_ver != before.version
+                || snap_hash != baseline_content.hash.to_hex()
+            {
+                return Err(fail(format!(
+                    "changeset {cs} reinstate snapshot disagrees with the void voucher {owner_id}"
                 )));
             }
         }

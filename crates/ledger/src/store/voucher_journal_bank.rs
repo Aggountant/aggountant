@@ -17,7 +17,7 @@ use aggountant_model::{
     AccountId, Date, Money, Side, VoucherBodyV2, VoucherDraft, VoucherId, VoucherSnapshot,
 };
 
-use crate::bank_event::BankEventConflictCode;
+use crate::bank_event::{BankEventConflictCode, DATE_TOLERANCE_DAYS};
 
 const BANK_SCHEMA_SQL: &str = r#"
 CREATE TABLE IF NOT EXISTS bank_event(
@@ -631,6 +631,20 @@ pub(crate) struct JournalBankBatchRequest<'a> {
     pub write: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum JournalBankEvidence {
+    BankReference,
+    AccountAmountDate,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct JournalBankConflictItem {
+    pub code: BankEventConflictCode,
+    pub voucher: Option<JournalBankVoucher>,
+    pub evidence: Option<JournalBankEvidence>,
+    pub message: String,
+}
+
 #[derive(Debug, Clone)]
 pub(crate) enum JournalBankResolution {
     New(JournalBankVoucher),
@@ -642,6 +656,7 @@ pub(crate) enum JournalBankResolution {
         voucher: Option<JournalBankVoucher>,
         message: String,
     },
+    Conflicts(Vec<JournalBankConflictItem>),
 }
 
 pub(crate) struct JournalBankUnbookedConflict {
@@ -810,6 +825,19 @@ fn imported_bank_leg(body: &VoucherBodyV2) -> Option<AccountId> {
     rest.iter()
         .all(|p| p.side != first.side)
         .then(|| first.account.clone())
+}
+
+fn imported_bank_account(
+    tx: &Connection,
+    req: &JournalBankBatchRequest<'_>,
+    content: &ContentRow,
+    body: &VoucherBodyV2,
+) -> Result<Option<AccountId>, LedgerError> {
+    if let Some(fact) = read_fact_opt(tx, &content.natural_key)? {
+        let account = AccountId::new(&fact.account)?;
+        return Ok(req.balance_sheet.contains(&account).then_some(account));
+    }
+    Ok(imported_bank_leg(body).filter(|a| req.balance_sheet.contains(a)))
 }
 
 fn active_links_by_voucher(
@@ -1060,12 +1088,27 @@ fn entry_bank_leg_body(
     )?)
 }
 
+fn bank_dates_near_entry(entry: &JournalBankEntry, body: &VoucherBodyV2) -> bool {
+    let bank_dates: Vec<Date> = std::iter::once(entry.booking_date)
+        .chain(entry.value_date)
+        .collect();
+    [body.posting_date(), body.document_date()]
+        .into_iter()
+        .any(|date| {
+            bank_dates.iter().any(|bank_date| {
+                date.inner()
+                    .since(bank_date.inner())
+                    .is_ok_and(|span| span.get_days().abs() <= DATE_TOLERANCE_DAYS)
+            })
+        })
+}
+
 fn check_import_candidates(
     tx: &Connection,
     req: &JournalBankBatchRequest<'_>,
     entry: &JournalBankEntry,
     not_booked: &[VoucherSnapshot],
-) -> Result<Vec<(JournalBankVoucher, BankEventConflictCode, String)>, LedgerError> {
+) -> Result<Vec<JournalBankConflictItem>, LedgerError> {
     let facts = entry;
     let mut imported_accounts: BTreeMap<AccountId, String> = BTreeMap::new();
     let mut candidates: Vec<(JournalBankVoucher, VoucherBodyV2, Option<AccountId>, bool)> =
@@ -1101,8 +1144,7 @@ fn check_import_candidates(
         let body = read_v2_body(&content)?;
         let from_import = content.natural_key.starts_with(req.event_key_prefix);
         let imported_account = if from_import {
-            let Some(account) = imported_bank_leg(&body).filter(|a| req.balance_sheet.contains(a))
-            else {
+            let Some(account) = imported_bank_account(tx, req, &content, &body)? else {
                 continue;
             };
             imported_accounts.insert(account.clone(), registry.id.clone());
@@ -1127,19 +1169,21 @@ fn check_import_candidates(
             if account == &facts.bank_account {
                 continue;
             }
-            if facts.leg_matches(&body) == 0 {
+            if facts.leg_matches(&body) == 0 || !bank_dates_near_entry(facts, &body) {
                 continue;
             }
             let id = voucher.id.clone();
-            conflicts.push((
-                voucher,
-                BankEventConflictCode::BankEntryPossiblyBooked,
-                format!(
+            conflicts.push(JournalBankConflictItem {
+                code: BankEventConflictCode::BankEntryPossiblyBooked,
+                voucher: Some(voucher),
+                evidence: Some(JournalBankEvidence::AccountAmountDate),
+                message: format!(
                     "bank transaction {:?} may already be booked by voucher {id}, which the bank \
-                     import sealed from the statement of account {account}",
+                     import sealed from the statement of account {account}, dated within \
+                     {DATE_TOLERANCE_DAYS} days",
                     facts.event_key
                 ),
-            ));
+            });
             continue;
         }
         if from_import {
@@ -1157,31 +1201,40 @@ fn check_import_candidates(
             facts.bank_side,
             &facts.amount,
         )?;
-        let available_match = matching > used;
+        let available_match = matching > used && bank_dates_near_entry(facts, &body);
         if !named && !available_match {
             continue;
         }
-        let why = if named {
-            format!(
-                "its natural key {content_natural_key:?} or its description names bank reference {:?}",
-                facts.bank_ref
+        let (evidence, why) = if named {
+            (
+                JournalBankEvidence::BankReference,
+                format!(
+                    "its natural key {content_natural_key:?} or its description names bank \
+                     reference {:?}",
+                    facts.bank_ref
+                ),
             )
         } else {
-            format!(
-                "it posts {} on account {} dated near the bank dates",
-                facts.amount.amount_str(),
-                facts.bank_account
+            (
+                JournalBankEvidence::AccountAmountDate,
+                format!(
+                    "it posts {} on account {} dated within {DATE_TOLERANCE_DAYS} days of the \
+                     bank dates",
+                    facts.amount.amount_str(),
+                    facts.bank_account
+                ),
             )
         };
         let id = voucher.id.clone();
-        conflicts.push((
-            voucher,
-            BankEventConflictCode::BankEntryPossiblyBooked,
-            format!(
+        conflicts.push(JournalBankConflictItem {
+            code: BankEventConflictCode::BankEntryPossiblyBooked,
+            voucher: Some(voucher),
+            evidence: Some(evidence),
+            message: format!(
                 "bank transaction {:?} may already be booked by voucher {id}: {why}",
                 facts.event_key
             ),
-        ));
+        });
     }
 
     let _ = imported_accounts;
@@ -1239,7 +1292,7 @@ fn imported_account_contras_tx(
             continue;
         }
         let body = read_v2_body(&content)?;
-        if let Some(account) = imported_bank_leg(&body).filter(|a| req.balance_sheet.contains(a)) {
+        if let Some(account) = imported_bank_account(tx, req, &content, &body)? {
             imported_accounts.insert(account, registry.id);
         }
     }
@@ -1542,6 +1595,10 @@ pub(crate) fn apply_bank_batch(
                     message,
                 });
             }
+            Ok(EntryResolution::Conflicts(conflicts)) => {
+                any_conflict = true;
+                resolutions.push(JournalBankResolution::Conflicts(conflicts));
+            }
             Err(BatchEntryError::Domain(reject)) => {
                 refusal = Some(reject);
                 resolutions.push(JournalBankResolution::Conflict {
@@ -1560,6 +1617,10 @@ pub(crate) fn apply_bank_batch(
     let mut unbooked_conflicts = Vec::new();
     for key in &req.unbooked {
         let fact = read_fact_opt(&savepoint, key)?;
+        let link = read_link_opt(&savepoint, key)?;
+        if fact.is_some() && link.as_ref().is_some_and(|l| l.voucher_id.is_none()) {
+            continue;
+        }
         let alias_id: Option<String> = savepoint
             .query_row(
                 "SELECT id FROM idempotency WHERE natural_key = ?1",
@@ -1570,7 +1631,6 @@ pub(crate) fn apply_bank_batch(
         if fact.is_none() && alias_id.is_none() {
             continue;
         }
-        let link = read_link_opt(&savepoint, key)?;
         let voucher_id = link.and_then(|l| l.voucher_id).or(alias_id);
         let voucher = match voucher_id {
             Some(id) => read_voucher_bank(&savepoint, &id)?,
@@ -1670,6 +1730,7 @@ enum EntryResolution {
         voucher: Option<JournalBankVoucher>,
         message: String,
     },
+    Conflicts(Vec<JournalBankConflictItem>),
 }
 
 enum BatchEntryError {
@@ -1742,16 +1803,14 @@ fn resolve_entry_in_batch(
             }
             match &entry.booking {
                 JournalBankBooking::Existing { snapshot } => {
-                    if snapshot.id().as_str() != owner.id
-                        || snapshot.version() != owner.version
-                        || snapshot.content_hash() != owner.content_hash
-                    {
+                    if snapshot.id().as_str() != owner.id {
                         return Ok(EntryResolution::Conflict {
                             code: BankEventConflictCode::BankVoucherMismatch,
                             voucher: Some(owner.clone()),
                             message: format!(
-                                "bank event {key:?} is already bound to voucher {} at version {}",
-                                owner.id, owner.version
+                                "bank event {key:?} is already bound to voucher {}, not {}",
+                                owner.id,
+                                snapshot.id()
                             ),
                         });
                     }
@@ -1822,30 +1881,7 @@ fn resolve_entry_in_batch(
                 }
             }
         }
-        // Dismissed event: never auto-rebind by import.
-        if matches!(entry.booking, JournalBankBooking::Existing { .. }) {
-            return Ok(EntryResolution::Conflict {
-                code: BankEventConflictCode::BankVoucherMismatch,
-                voucher: None,
-                message: format!(
-                    "bank transaction {key:?} is dismissed; only an explicit human reinstatement \
-                     with a reason can bind it"
-                ),
-            });
-        }
-        if let JournalBankBooking::New { draft, .. } = &entry.booking {
-            let projection = crate::bank_event::projection_hash(draft)?;
-            if projection != fact.projection_hash {
-                return Ok(EntryResolution::Conflict {
-                    code: BankEventConflictCode::PostingProjectionChanged,
-                    voucher: None,
-                    message: format!(
-                        "bank transaction {key:?} was dismissed and this booking differs from the \
-                         one it was dismissed with"
-                    ),
-                });
-            }
-        }
+        // Dismissed event: never auto-rebind by import; report the dismissal.
         if !observation_exists {
             let obs = BankObservationRow {
                 event_key: key.clone(),
@@ -1994,27 +2030,20 @@ fn resolve_entry_in_batch(
             {
                 return Err(BatchEntryError::Domain(bank_reject(error, target)));
             }
-            if let Some((voucher, code, message)) =
-                check_import_candidates(tx, req, entry, not_booked_snapshots)?
-                    .into_iter()
-                    .next()
+            let mut entry_conflicts =
+                check_import_candidates(tx, req, entry, not_booked_snapshots)?;
+            for (voucher, message) in
+                imported_account_contras_tx(tx, req, entry, draft, not_imported_accounts)?
             {
-                return Ok(EntryResolution::Conflict {
-                    code,
+                entry_conflicts.push(JournalBankConflictItem {
+                    code: BankEventConflictCode::ContraIsImportedBankAccount,
                     voucher: Some(voucher),
+                    evidence: None,
                     message,
                 });
             }
-            if let Some((voucher, message)) =
-                imported_account_contras_tx(tx, req, entry, draft, not_imported_accounts)?
-                    .into_iter()
-                    .next()
-            {
-                return Ok(EntryResolution::Conflict {
-                    code: BankEventConflictCode::ContraIsImportedBankAccount,
-                    voucher: Some(voucher),
-                    message,
-                });
+            if !entry_conflicts.is_empty() {
+                return Ok(EntryResolution::Conflicts(entry_conflicts));
             }
             let op_idx = ops.len() as u64;
             let policy = policy_set_from_id(req.policy_set);
@@ -2415,7 +2444,6 @@ fn apply_exception(
 ) -> Result<JournalBankChangeResult, LedgerError> {
     let meta = &req.change;
     validate_meta(meta)?;
-    ensure_human(meta)?;
     if req.event_key.trim().is_empty() {
         return Err(LedgerError::InvalidChangeRequest(
             "event_key must be non-blank".into(),
@@ -2454,6 +2482,14 @@ fn apply_exception(
         tx.commit()?;
         promote_checkpoint(&store_path)?;
         return Err(rejection.error);
+    }
+
+    if let Err(error) = ensure_human(meta) {
+        let reject = bank_reject(error, format!("fiscal:bank:{}", req.event_key));
+        match refuse_bank_with_rejection(tx, &store_path, meta, &intent_digest, reject) {
+            Ok(()) => unreachable!("refuse_bank_with_rejection always returns Err"),
+            Err(error) => return Err(error),
+        }
     }
 
     let (prev_cs_seq, prev_cs_hash) = changeset_head(&tx)?;

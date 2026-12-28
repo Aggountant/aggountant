@@ -623,7 +623,8 @@ fn unauthorized_relinks_are_refused_and_reinstatement_needs_a_human_binding() {
     .unwrap();
     let live_snapshot = snapshot_of(&ledger, &voucher_id);
 
-    // An agent cannot dismiss.
+    // An agent cannot dismiss, and the refusal is audited.
+    let rejections = ledger.rejection_count().unwrap();
     let err = ledger
         .dismiss_bank_event(&BankExceptionRequest {
             change: meta("bank-r-agent-dismiss"),
@@ -632,6 +633,7 @@ fn unauthorized_relinks_are_refused_and_reinstatement_needs_a_human_binding() {
         })
         .unwrap_err();
     assert_eq!(err.error_code(), "BANK_HUMAN_ACTION_REQUIRED", "{err}");
+    assert_eq!(ledger.rejection_count().unwrap(), rejections + 1);
     let changesets = ledger.verify_journal().unwrap().changeset_count;
     assert_eq!(changesets, 1);
 
@@ -645,21 +647,18 @@ fn unauthorized_relinks_are_refused_and_reinstatement_needs_a_human_binding() {
         .unwrap();
     let void_snapshot = snapshot_of(&ledger, &voucher_id);
 
-    // An import binding must not reverse a dismissal.
+    // An import binding must not reverse a dismissal; it reports the dismissal.
     let attempt = [bound_entry(
         "REF-R",
         "fp-r",
         facts("REF-R", "1910", Side::Credit, "2026-01-15", "20.00"),
         void_snapshot.clone(),
     )];
-    let conflict = ledger
+    let report = ledger
         .seal_bank_batch(&batch(statement, &attempt, &meta("bank-r-rebind")))
         .unwrap();
-    assert!(!conflict.written);
-    assert_eq!(
-        conflict.conflicts[0].code,
-        BankEventConflictCode::BankVoucherMismatch
-    );
+    assert!(report.written, "{:?}", report.conflicts);
+    assert_eq!(report.results[0].outcome, BankEventOutcome::Dismissed);
     assert_eq!(
         ledger
             .journal_bank_event(&key("REF-R"))
@@ -925,6 +924,25 @@ fn ordinary_voucher_edits_respect_bank_ownership() {
             policy_set: PolicySet::default(),
         })
         .unwrap();
+
+    // Reimporting the same binding after the allowed revision reports the
+    // current owner at version 2, not a stale-snapshot conflict.
+    let reimport = ledger
+        .seal_bank_batch(&batch(statement, &entries, &meta("bank-own-reimport")))
+        .unwrap();
+    assert!(reimport.written, "{:?}", reimport.conflicts);
+    assert_eq!(
+        reimport.results[0].outcome,
+        BankEventOutcome::DuplicateSourceObservation
+    );
+    assert_eq!(
+        reimport.results[0]
+            .voucher
+            .as_ref()
+            .unwrap()
+            .voucher_version,
+        Some(2)
+    );
 
     // Voiding the linked owner outside dismissal is refused.
     let err = ledger
@@ -1216,4 +1234,143 @@ fn preview_with_a_reused_request_id_writes_no_rejection() {
     assert_eq!(after.rejection_count, before.rejection_count);
     assert_eq!(after.rejection_head, before.rejection_head);
     assert!(after.ok);
+}
+
+#[test]
+fn revising_an_imported_transfer_keeps_its_imported_bank_account_mark() {
+    let home = tempfile::tempdir().unwrap();
+    let ledger = init_journal(home.path());
+    let date = Date::parse("2026-01-15").unwrap();
+    let statement = ledger
+        .attach_artifact(b"<statement direct transfer/>")
+        .unwrap();
+    let transfer = VoucherDraft::new(
+        date,
+        date,
+        "Direct transfer booked from statement".into(),
+        vec![
+            posting("1910", "1000.00", Side::Credit),
+            posting("1920", "1000.00", Side::Debit),
+        ],
+        Some(statement),
+    )
+    .unwrap();
+    let entries = [BankEventEntry {
+        event_key: key("REF-TRANSFER-OUT"),
+        source_fingerprint: "fp-transfer-out".into(),
+        facts: facts(
+            "REF-TRANSFER-OUT",
+            "1910",
+            Side::Credit,
+            "2026-01-15",
+            "1000.00",
+        ),
+        booking: BankEventBooking::New {
+            draft: transfer,
+            not_booked_by: Vec::new(),
+            not_booked_by_snapshots: Vec::new(),
+            not_imported_bank_accounts: Vec::new(),
+        },
+    }];
+    let report = ledger
+        .seal_bank_batch(&batch(statement, &entries, &meta("bank-transfer-out")))
+        .unwrap();
+    assert!(report.written, "{:?}", report.conflicts);
+    let voucher = VoucherId::parse(
+        report.results[0]
+            .voucher
+            .as_ref()
+            .unwrap()
+            .voucher_id
+            .as_ref()
+            .unwrap(),
+    )
+    .unwrap();
+
+    // Reorder the postings with a valid revision: the 1910 leg still matches.
+    let revised = VoucherDraft::new(
+        date,
+        date,
+        "Direct transfer described again".into(),
+        vec![
+            posting("1920", "1000.00", Side::Debit),
+            posting("1910", "1000.00", Side::Credit),
+        ],
+        Some(statement),
+    )
+    .unwrap();
+    ledger
+        .revise_voucher(&ReviseVoucherRequest {
+            change: meta("bank-transfer-revise"),
+            id: voucher.clone(),
+            base_version: 1,
+            draft: revised,
+            policy_set: PolicySet::default(),
+        })
+        .unwrap();
+
+    // The savings statement must still see the 1910 voucher as possibly
+    // booking its leg; revising the posting order cannot clear the mark.
+    let savings = ledger.attach_artifact(b"<statement savings/>").unwrap();
+    let incoming = VoucherDraft::new(
+        date,
+        date,
+        "Transfer received into savings".into(),
+        vec![
+            posting("1920", "1000.00", Side::Debit),
+            posting("1730", "1000.00", Side::Credit),
+        ],
+        Some(savings),
+    )
+    .unwrap();
+    let savings_entries = [BankEventEntry {
+        event_key: key("REF-TRANSFER-IN"),
+        source_fingerprint: "fp-transfer-in".into(),
+        facts: facts(
+            "REF-TRANSFER-IN",
+            "1920",
+            Side::Debit,
+            "2026-01-15",
+            "1000.00",
+        ),
+        booking: BankEventBooking::New {
+            draft: incoming,
+            not_booked_by: Vec::new(),
+            not_booked_by_snapshots: Vec::new(),
+            not_imported_bank_accounts: Vec::new(),
+        },
+    }];
+    let report = ledger
+        .seal_bank_batch(&batch(savings, &savings_entries, &meta("bank-transfer-in")))
+        .unwrap();
+    assert!(!report.written);
+    assert_eq!(
+        report.conflicts[0].code,
+        BankEventConflictCode::BankEntryPossiblyBooked
+    );
+    assert_eq!(
+        report.conflicts[0].voucher_id.as_deref(),
+        Some(voucher.as_str())
+    );
+    assert!(ledger.verify_journal().unwrap().ok);
+}
+
+#[test]
+fn gate_off_refuses_snapshot_decisions_instead_of_ignoring_them() {
+    let home = tempfile::tempdir().unwrap();
+    let ledger = Ledger::init(home.path()).unwrap();
+    let statement = ledger.attach_artifact(b"<statement gate off/>").unwrap();
+    let snapshot =
+        VoucherSnapshot::new(VoucherId::legacy(1).unwrap(), 1, Hash::from_bytes([1; 32])).unwrap();
+    let entries = [entry(
+        "REF-GATE-OFF",
+        "fp-gate-off",
+        draft_at("2026-01-15", "20.00", statement),
+        vec![snapshot],
+    )];
+    let change = meta("gate-off-snapshot");
+    let err = ledger
+        .preview_bank_batch(&batch(statement, &entries, &change))
+        .unwrap_err();
+    assert_eq!(err.error_code(), "INVALID_CHANGE_REQUEST", "{err}");
 }

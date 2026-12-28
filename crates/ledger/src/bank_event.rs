@@ -46,7 +46,7 @@ use aggountant_model::{
 
 use crate::store::voucher_journal::voucher_journal_bank::{
     BankExceptionRequest, JournalBankBatchRequest, JournalBankBooking, JournalBankEntry,
-    JournalBankResolution, JournalBankVoucher,
+    JournalBankEvidence, JournalBankResolution, JournalBankVoucher,
 };
 use crate::store::voucher_journal::VoucherChangeMeta;
 
@@ -707,6 +707,29 @@ impl Ledger {
                         warnings: entry_warnings,
                     });
                 }
+                JournalBankResolution::Conflicts(items) => {
+                    let request_hash = request_hashes.get(index).cloned().unwrap_or_default();
+                    for item in items {
+                        conflict_hashes.push(request_hash.clone());
+                        conflicts.push(BankEventConflict {
+                            event_key: entry.event_key.clone(),
+                            error_code: item.code.as_str(),
+                            code: item.code,
+                            voucher_number: 0,
+                            voucher_id: item.voucher.as_ref().map(|v| v.id.clone()),
+                            voucher_version: item.voucher.as_ref().map(|v| v.version),
+                            evidence: item.evidence.map(|e| match e {
+                                JournalBankEvidence::BankReference => {
+                                    CandidateEvidence::BankReference
+                                }
+                                JournalBankEvidence::AccountAmountDate => {
+                                    CandidateEvidence::AccountAmountDate
+                                }
+                            }),
+                            message: item.message,
+                        });
+                    }
+                }
                 JournalBankResolution::Dismissed => {
                     results.push(BankEventResult {
                         event_key: entry.event_key.clone(),
@@ -798,7 +821,21 @@ impl Ledger {
                 .read_voucher_by_natural_key(&entry.event_key)?
                 .is_some();
             let (request_hash, projection, bind, gate) = match &entry.booking {
-                BankEventBooking::New { draft, .. } => {
+                BankEventBooking::New {
+                    draft,
+                    not_booked_by_snapshots,
+                    ..
+                } => {
+                    if !not_booked_by_snapshots.is_empty() {
+                        return Err(refusal(
+                            LedgerError::InvalidChangeRequest(
+                                "not_booked_by_snapshots requires the gated editable-voucher \
+                                 journal store; this home selects vouchers by number"
+                                    .into(),
+                            ),
+                            &self.draft_request_hash(draft)?,
+                        ));
+                    }
                     let request_hash = self.draft_request_hash(draft)?;
                     if draft.attachment_ref() != Some(batch.artifact) {
                         let err = LedgerError::Model(
