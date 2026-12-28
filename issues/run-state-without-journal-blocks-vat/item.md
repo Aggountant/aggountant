@@ -4,8 +4,10 @@ updated: 2026-12-28
 type: bug
 reporter: akonan
 status: open
-priority: normal
+priority: high
 related: ['@run-lease-before-journal-check']
+lane: process-runs
+lane_seq: 1
 ---
 
 # A run directory with files but no journal blocks file-vat status and start
