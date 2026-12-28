@@ -390,7 +390,7 @@ pub(crate) fn verify_numbering(conn: &Connection) -> Result<(), LedgerError> {
         }
     }
     let mut vouchers: BTreeMap<String, VoucherState> = BTreeMap::new();
-    let mut period_heads: BTreeMap<String, (u64, Hash)> = BTreeMap::new();
+    let mut period_heads: BTreeMap<String, (u64, Hash, Option<String>, String)> = BTreeMap::new();
     let mut claimed_pts: BTreeSet<u64> = BTreeSet::new();
     let mut last_log_seq = 0u64;
     let mut last_log_hash = Hash::zero();
@@ -402,6 +402,17 @@ pub(crate) fn verify_numbering(conn: &Connection) -> Result<(), LedgerError> {
         if header_kind != "voucher_change" && header_kind != "period_change" {
             return Err(verify_error(format!(
                 "changeset {} has unknown kind {header_kind:?}",
+                cs.seq
+            )));
+        }
+        let header_head = header
+            .get("period_head")
+            .ok_or_else(|| verify_error(format!("changeset {} header lacks period_head", cs.seq)))?;
+        let claimed_seq = expect_u64(header_head, "seq")?;
+        let claimed_hash = parse_hash(expect_str(header_head, "hash")?, "period_head")?;
+        if claimed_seq != last_log_seq || claimed_hash != last_log_hash {
+            return Err(verify_error(format!(
+                "changeset {} period_head (seq {claimed_seq}) does not equal the transition head established by preceding changesets (seq {last_log_seq})",
                 cs.seq
             )));
         }
@@ -660,12 +671,52 @@ pub(crate) fn verify_numbering(conn: &Connection) -> Result<(), LedgerError> {
 
         let head = period_heads
             .get(&pt.period_id)
-            .copied()
-            .unwrap_or((0, Hash::zero()));
+            .cloned()
+            .unwrap_or((0, Hash::zero(), None, "Open".into()));
         if pt.period_seq != head.0 + 1 || pt.prev_hash != head.1 {
             return Err(verify_error(format!(
                 "period {} transition {} does not chain from the previous period head",
                 pt.period_id, pt.period_seq
+            )));
+        }
+        if pt.from_state != head.3 {
+            return Err(verify_error(format!(
+                "period {} transition {} from_state {} does not follow {}",
+                pt.period_id, pt.period_seq, pt.from_state, head.3
+            )));
+        }
+        let legal = matches!(
+            (pt.from_state.as_str(), pt.to_state.as_str()),
+            ("Open", "Closing")
+                | ("Closing", "Sealed")
+                | ("Closing", "Open")
+                | ("Sealed", "Open")
+                | ("Sealed", "Closing")
+                | ("Sealed", "Sealed")
+        );
+        if !legal {
+            return Err(verify_error(format!(
+                "period {} transition {} is an illegal edge {}→{}",
+                pt.period_id, pt.period_seq, pt.from_state, pt.to_state
+            )));
+        }
+        let owner_bound_edge = matches!(
+            (pt.from_state.as_str(), pt.to_state.as_str()),
+            ("Closing", "Sealed")
+                | ("Closing", "Open")
+                | ("Sealed", "Open")
+                | ("Sealed", "Closing")
+        );
+        if owner_bound_edge && pt.owning_run_id.is_none() {
+            return Err(verify_error(format!(
+                "period {} transition {} requires an owning run",
+                pt.period_id, pt.period_seq
+            )));
+        }
+        if owner_bound_edge && pt.owning_run_id != head.2 {
+            return Err(verify_error(format!(
+                "period {} transition {} from {} to {} changes owner from {:?} to {:?} without authority",
+                pt.period_id, pt.period_seq, pt.from_state, pt.to_state, head.2, pt.owning_run_id
             )));
         }
         let recomputed = period_transition_hash(
@@ -690,7 +741,10 @@ pub(crate) fn verify_numbering(conn: &Connection) -> Result<(), LedgerError> {
                 pt.seq
             )));
         }
-        period_heads.insert(pt.period_id.clone(), (pt.period_seq, pt.hash));
+        period_heads.insert(
+            pt.period_id.clone(),
+            (pt.period_seq, pt.hash, pt.owning_run_id.clone(), pt.to_state.clone()),
+        );
         last_log_seq = pt.seq;
         last_log_hash = pt.hash;
 
@@ -943,6 +997,7 @@ mod tests {
         let conn = Connection::open(home.join("fiscal.sqlite")).unwrap();
         conn.execute_batch(
             "PRAGMA foreign_keys=OFF;
+             DROP TRIGGER IF EXISTS changeset_no_update;
              DROP TRIGGER IF EXISTS changeset_op_no_update;
              DROP TRIGGER IF EXISTS changeset_op_no_delete;
              DROP TRIGGER IF EXISTS voucher_registry_immutable;
@@ -1108,4 +1163,173 @@ mod tests {
         let err = verify_numbering(&conn).unwrap_err();
         assert_eq!(err.error_code(), "HASH_CHAIN_BROKEN", "{err}");
     }
+    #[test]
+    fn verifier_rejects_a_stale_period_head_on_a_voucher_changeset() {
+        let (base, _cs, _id_a, _id_b) = closed_home();
+        // Add an ordinary February voucher changeset after the January close.
+        let ledger = Ledger::open_with_gate(base.path(), EditableVouchersGate::Enabled).unwrap();
+        let created = ledger
+            .create_voucher(&CreateVoucherRequest {
+                change: meta("create-feb"),
+                draft: {
+                    let date = Date::parse("2026-02-15").unwrap();
+                    let line = |account: &str, side: Side| Posting {
+                        account: AccountId::new(account).unwrap(),
+                        amount: Money::parse("30.00", eur()).unwrap(),
+                        side,
+                        vat_code: None,
+                    };
+                    VoucherDraft::new(
+                        date,
+                        date,
+                        "Synthetic February item".into(),
+                        vec![line("7690", Side::Debit), line("1910", Side::Credit)],
+                        None,
+                    )
+                    .unwrap()
+                },
+                natural_keys: vec!["synthetic:verify:feb".into()],
+                producer: "voucher".into(),
+                policy_set: PolicySet::default(),
+                source_fingerprint: None,
+            })
+            .unwrap();
+        drop(created);
+        drop(ledger);
+        let conn = opening_connection(base.path());
+        let last_seq: u64 = conn
+            .query_row("SELECT MAX(seq) FROM changeset", [], |r| r.get::<_, i64>(0))
+            .unwrap() as u64;
+        let header: Vec<u8> = conn
+            .query_row(
+                "SELECT header FROM changeset WHERE seq = ?1",
+                params![last_seq as i64],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let mut header_value: Value = serde_json::from_slice(&header).unwrap();
+        header_value["period_head"] = serde_json::json!({
+            "seq": 0,
+            "hash": Hash::zero().to_hex(),
+        });
+        let bytes = crate::store::voucher_journal::canonical_json(&header_value).unwrap();
+        conn.execute(
+            "UPDATE changeset SET header = ?1 WHERE seq = ?2",
+            params![bytes, last_seq as i64],
+        )
+        .unwrap();
+        let err = verify_numbering(&conn).unwrap_err();
+        assert_eq!(err.error_code(), "HASH_CHAIN_BROKEN", "{err}");
+        assert!(err.to_string().contains("period_head"), "{err}");
+    }
+
+    #[test]
+    fn verifier_rejects_a_close_that_changes_the_owning_run() {
+        let (base, cs, _id_a, _id_b) = closed_home();
+        let conn = opening_connection(base.path());
+        let (prev_hash_blob, period_id, seq_blob, from_state, to_state, actor, ts): (
+            Vec<u8>,
+            String,
+            Vec<u8>,
+            String,
+            String,
+            String,
+            String,
+        ) = conn
+            .query_row(
+                "SELECT prev_hash, period_id, hash, from_state, to_state, actor, ts
+                 FROM period_transition WHERE period_id = '2026-01' AND from_state = 'Closing' AND to_state = 'Sealed'",
+                [],
+                |r| {
+                    Ok((
+                        r.get(0)?,
+                        r.get(1)?,
+                        r.get(2)?,
+                        r.get(3)?,
+                        r.get(4)?,
+                        r.get(5)?,
+                        r.get(6)?,
+                    ))
+                },
+            )
+            .unwrap();
+        let prev_hash = blob_hash(&prev_hash_blob, "prev").unwrap();
+        let old_hash = blob_hash(&seq_blob, "hash").unwrap();
+        let new_hash = period_transition_hash(
+            &prev_hash,
+            &period_id,
+            2,
+            &from_state,
+            &to_state,
+            Some("run-intruder"),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            &actor,
+            &ts,
+        );
+        conn.execute(
+            "UPDATE period_transition SET owning_run_id = 'run-intruder', hash = ?1
+             WHERE period_id = ?2 AND from_state = 'Closing' AND to_state = 'Sealed'",
+            params![new_hash.as_bytes().as_slice(), period_id],
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE period SET owning_run_id = 'run-intruder', head_hash = ?1 WHERE period_id = ?2",
+            params![new_hash.as_bytes().as_slice(), period_id],
+        )
+        .unwrap();
+        let header: Vec<u8> = conn
+            .query_row(
+                "SELECT header FROM changeset WHERE seq = ?1",
+                params![cs as i64],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let mut header_value: Value = serde_json::from_slice(&header).unwrap();
+        header_value["period_transition"]["run_id"] = Value::from("run-intruder");
+        header_value["period_transition"]["hash"] = Value::from(new_hash.to_hex());
+        conn.execute(
+            "UPDATE changeset SET header = ?1 WHERE seq = ?2",
+            params![
+                crate::store::voucher_journal::canonical_json(&header_value).unwrap(),
+                cs as i64
+            ],
+        )
+        .unwrap();
+        let ops: Vec<(u64, String, Vec<u8>)> = conn
+            .prepare("SELECT idx, kind, payload FROM changeset_op WHERE cs = ?1 ORDER BY idx")
+            .unwrap()
+            .query_map(params![cs as i64], |r| {
+                Ok((r.get::<_, i64>(0)? as u64, r.get(1)?, r.get(2)?))
+            })
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        for (idx, kind, payload) in ops {
+            if kind != "period.transition" {
+                continue;
+            }
+            let mut payload_value: Value = serde_json::from_slice(&payload).unwrap();
+            payload_value["run_id"] = Value::from("run-intruder");
+            payload_value["hash"] = Value::from(new_hash.to_hex());
+            conn.execute(
+                "UPDATE changeset_op SET payload = ?1 WHERE cs = ?2 AND idx = ?3",
+                params![
+                    crate::store::voucher_journal::canonical_json(&payload_value).unwrap(),
+                    cs as i64,
+                    idx as i64
+                ],
+            )
+            .unwrap();
+        }
+        let _ = old_hash;
+        let err = verify_numbering(&conn).unwrap_err();
+        assert_eq!(err.error_code(), "HASH_CHAIN_BROKEN", "{err}");
+        assert!(err.to_string().contains("owner"), "{err}");
+    }
+
 }

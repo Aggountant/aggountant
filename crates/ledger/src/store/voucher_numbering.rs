@@ -88,6 +88,8 @@ pub struct PeriodClosePreview {
     pub old_h: u64,
     pub snapshot_head: String,
     pub members: Vec<PeriodClosePreviewMember>,
+    /// The approval image this exact preview would need to seal the period.
+    pub approval: PeriodCloseApproval,
 }
 
 /// One permanent number assigned by a close changeset.
@@ -271,7 +273,15 @@ fn membership_period_for_date(conn: &Connection, date: Date) -> Result<PeriodId,
     let month_row = crate::store::sqlite_fiscal::read_period_row_opt(conn, &month.to_string())?;
     let quarter_row =
         crate::store::sqlite_fiscal::read_period_row_opt(conn, &quarter.to_string())?;
-    if month_row.is_some() {
+    let active = |row: &Option<PeriodRow>| {
+        row.as_ref()
+            .is_some_and(|row| row.state != PeriodState::Open || row.vat_filed)
+    };
+    if active(&month_row) {
+        Ok(month)
+    } else if active(&quarter_row) {
+        Ok(quarter)
+    } else if month_row.is_some() && quarter_row.is_none() {
         Ok(month)
     } else if quarter_row.is_some() {
         Ok(quarter)
@@ -315,6 +325,7 @@ pub(crate) fn period_close_preview(
             preview,
         });
     }
+    let approval = approval_from_members(&period.to_string(), &row, old_h, &members, None);
     tx.commit()?;
     Ok(PeriodClosePreview {
         period: period.to_string(),
@@ -322,6 +333,7 @@ pub(crate) fn period_close_preview(
         old_h,
         snapshot_head: snapshot_hash.to_hex(),
         members: rows,
+        approval,
     })
 }
 

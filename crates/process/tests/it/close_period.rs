@@ -980,3 +980,118 @@ fn journal_close_gate_binds_the_preview_and_assigns_permanent_numbers() {
     assert_eq!(view.final_number, Some(1));
     assert!(ledger.verify_journal().unwrap().ok);
 }
+
+#[test]
+fn a_stale_approved_journal_close_can_be_rejected_and_refreshed() {
+    let home = tempfile::tempdir().unwrap();
+    let ledger = aggountant_ledger::Ledger::init_with_gate(
+        home.path(),
+        aggountant_ledger::EditableVouchersGate::Enabled,
+    )
+    .unwrap();
+    let draft = |date: &str, amount: &str| {
+        let eur = Currency::new("EUR").unwrap();
+        let posting = |acc: &str, side| Posting {
+            account: AccountId::new(acc).unwrap(),
+            amount: Money::parse(amount, eur.clone()).unwrap(),
+            side,
+            vat_code: None,
+        };
+        let d = Date::parse(date).unwrap();
+        VoucherDraft::new(
+            d,
+            d,
+            "Esimerkki Oy hosting".into(),
+            vec![posting("7690", Side::Debit), posting("1910", Side::Credit)],
+            None,
+        )
+        .unwrap()
+    };
+    let meta = |request_id: &str| aggountant_ledger::VoucherChangeMeta {
+        request_id: request_id.into(),
+        actor: aggountant_ledger::VoucherChangeActor {
+            kind: "agent".into(),
+            id: "fictional-agent".into(),
+        },
+        principal: "Esimerkki Oy".into(),
+        reason: "test close".into(),
+    };
+    let create = |request_id: &str, key: &str, date: &str, amount: &str| {
+        ledger
+            .create_voucher(&aggountant_ledger::CreateVoucherRequest {
+                change: meta(request_id),
+                draft: draft(date, amount),
+                natural_keys: vec![key.into()],
+                producer: "voucher".into(),
+                policy_set: PolicySet::default(),
+                source_fingerprint: None,
+            })
+            .unwrap()
+            .vouchers[0]
+            .id
+            .clone()
+    };
+    let jan = PeriodId::parse("2026-01").unwrap();
+    let feb = PeriodId::parse("2026-02").unwrap();
+    let jan_id = create("c1", "journal:jan", "2026-01-15", "12.40");
+    let engine = ProcessEngine::open_with_gate(
+        home.path(),
+        aggountant_ledger::EditableVouchersGate::Enabled,
+    );
+    let started = engine
+        .start_close_period(&jan, &PolicySet::default())
+        .unwrap();
+    engine
+        .answer_seam(
+            &started.run_id,
+            "ApproveClose",
+            "approve",
+            Seam::CrashAfterGateAnswer,
+        )
+        .unwrap();
+
+    // Another period is closed (and later one more member appears in it), so
+    // January's approved H and preview changed before its seal could run.
+    let feb_id = create("c2", "journal:feb", "2026-02-15", "20.00");
+    let feb_auth = ledger.begin_close(&feb, "close-feb", "closer").unwrap();
+    let feb_approval = ledger.period_close_approval(&feb).unwrap();
+    let feb_closed = ledger
+        .seal_period_with_approval(
+            &feb,
+            &feb_auth,
+            &feb_approval,
+            &meta("close-feb"),
+        )
+        .unwrap();
+    assert_eq!(feb_closed.assignments[0].id, feb_id);
+    assert_eq!(feb_closed.assignments[0].number, 1);
+
+    let err = engine.resume(&started.run_id).unwrap_err();
+    assert_eq!(err.error_code(), "CLOSE_CONTENT_CHANGED");
+    // The approved-but-unsealed stale close can be rejected back to Open.
+    let rejected = engine
+        .answer(&started.run_id, "ApproveClose", "reject")
+        .unwrap();
+    assert_eq!(rejected.status, RunStatus::Rejected);
+    assert_eq!(
+        ledger.period_view(&jan).unwrap().state,
+        PeriodState::Open
+    );
+
+    let restarted = engine
+        .start_close_period(&jan, &PolicySet::default())
+        .unwrap();
+    let done = engine
+        .answer(&restarted.run_id, "ApproveClose", "approve")
+        .unwrap();
+    assert_eq!(done.status, RunStatus::Completed);
+    assert_eq!(
+        ledger
+            .journal_voucher(&aggountant_model::VoucherId::parse(&jan_id).unwrap())
+            .unwrap()
+            .unwrap()
+            .final_number,
+        Some(2)
+    );
+    assert!(ledger.verify_journal().unwrap().ok);
+}

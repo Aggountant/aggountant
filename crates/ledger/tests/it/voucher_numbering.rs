@@ -699,3 +699,37 @@ fn two_concurrent_closes_cannot_both_consume_the_same_next_number() {
     assert_eq!(first_number, Some(1));
     assert!(ledger.verify_journal().unwrap().ok);
 }
+
+#[test]
+fn preview_uses_active_quarter_not_an_inactive_month_remnant() {
+    let home = tempfile::tempdir().unwrap();
+    let ledger = init_journal(home.path());
+    let jan = PeriodId::parse("2026-01").unwrap();
+    let q1 = PeriodId::parse("2026-Q1").unwrap();
+    let jan_id = create_on(&ledger, "r1", "k:jan", "2026-01-10", "10.00");
+    let feb_id = create_on(&ledger, "r2", "k:feb", "2026-02-10", "20.00");
+
+    // Rejecting January's close leaves an Open month row behind. Starting Q1
+    // makes the quarter the active coverage; per-voucher previews must rank in
+    // the quarter, not in the inactive month remnant.
+    let jan_auth = ledger.begin_close(&jan, "close-jan", "closer").unwrap();
+    ledger.reject_close(&jan, &jan_auth, "closer").unwrap();
+    let _q1_auth = ledger.begin_close(&q1, "close-q1", "closer").unwrap();
+
+    let jan_preview = ledger.journal_voucher(&jan_id).unwrap().unwrap().preview.unwrap();
+    let feb_preview = ledger.journal_voucher(&feb_id).unwrap().unwrap().preview.unwrap();
+    assert_eq!(jan_preview.period, "2026-Q1");
+    assert_eq!(jan_preview.label, "~2026-Q1:1");
+    assert_eq!(feb_preview.period, "2026-Q1");
+    assert_eq!(feb_preview.label, "~2026-Q1:2");
+    let period_preview = ledger.period_close_preview(&q1).unwrap();
+    assert_eq!(
+        period_preview
+            .members
+            .iter()
+            .map(|m| (m.id.as_str(), m.preview.as_deref().unwrap()))
+            .collect::<Vec<_>>(),
+        vec![(jan_id.as_str(), "~2026-Q1:1"), (feb_id.as_str(), "~2026-Q1:2")]
+    );
+    assert!(ledger.verify_journal().unwrap().ok);
+}

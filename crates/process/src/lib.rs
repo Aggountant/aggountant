@@ -858,18 +858,32 @@ impl ProcessEngine {
         let gate = f.gate(gate_id).ok_or_else(|| {
             ProcessError::GateNotOpen(format!("no gate {gate_id} on run {run_id}"))
         })?;
-        if gate.answered.is_some() {
-            return Err(ProcessError::GateNotOpen(format!(
-                "gate {gate_id} already answered"
-            )));
+        let period = self.period_of(&f)?;
+        if let Some(answered) = gate.answered.as_deref() {
+            let stale_approved_reject = answered == "approve"
+                && answer == "reject"
+                && gate_id == GATE_APPROVE_CLOSE
+                && f.workflow == "close-period"
+                && !f.effect_succeeded(EFFECT_SEAL);
+            let allowed = if stale_approved_reject {
+                let ledger = self.open_ledger()?;
+                let fiscal = ledger.period_view(&period)?;
+                fiscal.state == PeriodState::Closing
+                    && fiscal.owning_run_id.as_deref() == Some(run_id)
+            } else {
+                false
+            };
+            if !allowed {
+                return Err(ProcessError::GateNotOpen(format!(
+                    "gate {gate_id} already answered"
+                )));
+            }
         }
         if answer != "approve" && answer != "reject" {
             return Err(ProcessError::InvalidAnswer(format!(
                 "ApproveClose accepts approve|reject, got {answer:?}"
             )));
         }
-
-        let period = self.period_of(&f)?;
         if answer == "approve" {
             // The approval binds what the gate showed: the period lock and the
             // close content. Closing blocks writes into the period, but the
@@ -1299,8 +1313,9 @@ impl ProcessEngine {
             if recomputed != gate_hash {
                 let error = ProcessError::CloseContentChanged(format!(
                     "what ApproveClose of run {run_id} showed for period {period} has changed \
-                     (bound {gate_hash}, now {recomputed}); reject this close and start a new one \
-                     so the user approves what the books now say"
+                     (bound {gate_hash}, now {recomputed}); reject this close with \
+                     `run answer --gate ApproveClose --answer reject` and start a new one so \
+                     the user approves what the books now say"
                 ));
                 journal.append(EventPayload::EffectRejected {
                     effect_key: EFFECT_SEAL.to_string(),
@@ -1308,7 +1323,16 @@ impl ProcessEngine {
                 })?;
                 return Err(error);
             }
-            let mut approval = ledger.period_close_approval(period)?;
+            let mut approval = content
+                .numbering
+                .as_ref()
+                .ok_or_else(|| {
+                    ProcessError::JournalCorrupt(format!(
+                        "journal close content of period {period} lacks its numbering approval"
+                    ))
+                })?
+                .approval
+                .clone();
             approval.close_inputs_hash = Some(content.content_hash());
             let meta = VoucherChangeMeta {
                 request_id: format!("process-close-seal:{run_id}"),
