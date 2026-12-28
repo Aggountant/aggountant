@@ -2,12 +2,14 @@
 created: 2026-12-28
 updated: 2026-12-28
 type: improvement
-status: in-progress
+status: done
 priority: high
 lane: voucher-model
 lane_seq: 40
 collision: [crates/ledger]
 preparation: ready
+closed: 2026-12-28
+closed_by: agent
 ---
 
 # Tests take voucher numbers from responses
@@ -23,5 +25,5 @@ Many tests write down the number a voucher is expected to get and use it in late
 
 ## Acceptance criteria
 
-- [ ] The test suite passes with a test-only numbering offset of 1000, except for the tests whose subject is the number. Those are listed in `result.md`.
-- [ ] No product behaviour changes and no assertion is removed without a named replacement.
+- [x] The test suite passes with a test-only numbering offset of 1000, except for the tests whose subject is the number. Those are listed in `result.md`.
+- [x] No product behaviour changes and no assertion is removed without a named replacement.
