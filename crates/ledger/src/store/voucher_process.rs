@@ -723,6 +723,23 @@ pub(crate) fn check_entry_change_allowed(
     id: &str,
     operation: &str,
 ) -> Result<(), LedgerError> {
+    let is_correction: Option<i64> = conn
+        .query_row(
+            "SELECT 1 FROM voucher_dependency
+             WHERE entry_id = ?1 AND kind = 'Correction' AND state = 'open'
+             UNION ALL
+             SELECT 1 FROM voucher_link WHERE correcting_id = ?1
+             LIMIT 1",
+            params![id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if is_correction.is_some() {
+        return Err(LedgerError::CorrectionTargetProtected(format!(
+            "voucher {id} is a structured correction and is permanent; direct a further \
+             correction at the mistake instead"
+        )));
+    }
     let blockers = blockers_for_entry(conn, id)?;
     if blockers.is_empty() {
         return Ok(());

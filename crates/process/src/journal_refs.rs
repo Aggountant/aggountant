@@ -252,10 +252,10 @@ pub(crate) fn obligation_dependency(
     }
 }
 
-pub(crate) fn matched_receipt_dependency(intake_id: &str) -> ProcessDependencySpec {
+pub(crate) fn matched_receipt_dependency(run_id: &str, intake_id: &str) -> ProcessDependencySpec {
     ProcessDependencySpec {
         id: format!("matched-receipt:{intake_id}"),
         kind: ProcessDependencyKind::MatchedReceipt,
-        reference: format!("intake candidate {intake_id}"),
+        reference: format!("intake candidate {intake_id} of run {run_id}"),
     }
 }

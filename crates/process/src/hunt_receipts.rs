@@ -548,7 +548,7 @@ impl ProcessEngine {
         let natural_key = Intake::candidate_id(&bank_account, &txn_id);
         let dependencies = intake_id
             .as_deref()
-            .map(|id| vec![journal_refs::matched_receipt_dependency(id)])
+            .map(|id| vec![journal_refs::matched_receipt_dependency(run_id, id)])
             .unwrap_or_default();
         let policy_set = PolicySet {
             id: state.policy_set.clone(),

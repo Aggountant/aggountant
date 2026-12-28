@@ -1102,7 +1102,12 @@ fn apply_year_change(
         ..
     } = &change
     {
-        let registry = read_registry_opt(&tx, entry.id().as_str())?;
+        let valid_snapshot = require_live_snapshot(&tx, entry).is_ok();
+        let registry = if valid_snapshot {
+            read_registry_opt(&tx, entry.id().as_str())?
+        } else {
+            None
+        };
         if let Some(registry) = registry {
             if let Some(slot_id) = registry.slot_id.as_deref() {
                 let number: Option<i64> = tx
@@ -1571,14 +1576,7 @@ fn read_attribution_outcome(
             ))
         },
     )?;
-    let cs_seq: Option<i64> = guard
-        .query_row(
-            "SELECT cs FROM changeset_op WHERE kind = 'year.attribute' ORDER BY cs DESC LIMIT 1",
-            [],
-            |r| r.get(0),
-        )
-        .optional()?;
-    let cs_seq = cs_seq.unwrap_or(origin);
+    let cs_seq = origin;
     let (request_id, cs_hash) = match read_changeset(&guard, cs_seq.max(1) as u64) {
         Ok(cs) => (cs.request_id, cs.hash.to_hex()),
         Err(_) => (String::new(), Hash::zero().to_hex()),

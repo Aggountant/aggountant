@@ -2323,12 +2323,10 @@ fn randomized_source_document_sequence_checks_net_numbers_and_lineage() {
                     .filter(|(_, p)| !p.completed)
                     .map(|(i, _)| i)
                     .collect();
-                let Some(index) = pending
-                    .get((next(&mut seed) as usize) % pending.len())
-                    .copied()
-                else {
+                if pending.is_empty() {
                     continue;
-                };
+                }
+                let index = pending[(next(&mut seed) as usize) % pending.len()];
                 let item = proc_model[index].clone();
                 proc_ledger
                     .complete_process_effect(

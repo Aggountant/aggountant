@@ -326,7 +326,7 @@ fn hunt_crash_between_posting_and_matched_marker_converges_and_protects_receipt(
                 dependencies: vec![ProcessDependencySpec {
                     id: format!("matched-receipt:{intake_id}"),
                     kind: ProcessDependencyKind::MatchedReceipt,
-                    reference: format!("intake candidate {intake_id}"),
+                    reference: format!("intake candidate {intake_id} of run {run_id}"),
                 }],
             },
         })
