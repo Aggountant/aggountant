@@ -2470,7 +2470,10 @@ pub(crate) fn read_period_row_opt(
 
 /// Read the authoritative `fiscal_year` row, synthesizing the implicit `Open` state
 /// for a year that has never sealed.
-pub(crate) fn read_fiscal_year_row(conn: &Connection, year: i32) -> Result<FiscalYearRow, LedgerError> {
+pub(crate) fn read_fiscal_year_row(
+    conn: &Connection,
+    year: i32,
+) -> Result<FiscalYearRow, LedgerError> {
     Ok(read_fiscal_year_row_opt(conn, year)?.unwrap_or_else(|| implicit_open_year(year)))
 }
 

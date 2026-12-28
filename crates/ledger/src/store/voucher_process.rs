@@ -18,7 +18,7 @@ use aggountant_model::{Hash, VoucherDraft, VoucherSnapshot};
 use crate::error::LedgerError;
 use crate::store::voucher_journal::{
     read_content_opt, read_entry_body, read_registry_opt, read_v2_body, view_by_id_current,
-    JournalVoucherView, OpBuilder, Reject, RegistryRow,
+    JournalVoucherView, OpBuilder, RegistryRow, Reject,
 };
 
 const FORMAT_VERSION: u64 = 1;
@@ -35,18 +35,6 @@ pub enum ProcessDependencyKind {
 }
 
 impl ProcessDependencyKind {
-    pub fn from_str(value: &str) -> Option<Self> {
-        match value {
-            "Attribution" => Some(Self::Attribution),
-            "Obligation" => Some(Self::Obligation),
-            "MatchedReceipt" => Some(Self::MatchedReceipt),
-            "Proposal" => Some(Self::Proposal),
-            "Payroll" => Some(Self::Payroll),
-            "YearClose" => Some(Self::YearClose),
-            "Correction" => Some(Self::Correction),
-            _ => None,
-        }
-    }
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Attribution => "Attribution",
@@ -182,6 +170,7 @@ pub(crate) fn validate_binding(
 
 /// Dependencies implied by a create request itself: structured corrections are
 /// permanent, and a payroll proposal key protects the voucher sealed from it.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn insert_create_dependencies(
     tx: &Connection,
     entry_id: &str,
@@ -385,6 +374,7 @@ pub(crate) fn append_process_effect(
 }
 
 /// Complete pending process effect rows for one run/effect (and optional resume key).
+#[allow(clippy::type_complexity)]
 pub(crate) fn build_complete_process(
     builder: &mut OpBuilder<'_>,
     run_id: &str,
@@ -461,7 +451,19 @@ pub(crate) fn build_complete_process(
     }
     let mut entries = Vec::new();
     for row in pending {
-        let (run_id, effect_key, resume_key, entry_id, document_id, slot_id, version, hash, _state, kind, producer) = row;
+        let (
+            run_id,
+            effect_key,
+            resume_key,
+            entry_id,
+            document_id,
+            slot_id,
+            version,
+            hash,
+            _state,
+            kind,
+            producer,
+        ) = row;
         builder
             .tx
             .execute(
@@ -498,6 +500,7 @@ pub(crate) fn build_complete_process(
 }
 
 /// Release one open dependency (e.g. an obligation that was resolved).
+#[allow(clippy::type_complexity)]
 pub(crate) fn build_release_dependency(
     builder: &mut OpBuilder<'_>,
     dep_id: &str,
@@ -541,7 +544,20 @@ pub(crate) fn build_release_dependency(
         )
         .optional()
         .map_err(|e| builder.reject(e.into(), target.clone()))?;
-    let Some((_dep_id, entry_id, document_id, slot_id, kind, version, hash, reference, state, origin_cs, _released)) = row else {
+    let Some((
+        _dep_id,
+        entry_id,
+        document_id,
+        slot_id,
+        kind,
+        version,
+        hash,
+        reference,
+        state,
+        origin_cs,
+        _released,
+    )) = row
+    else {
         return Err(builder.reject(
             LedgerError::VoucherNotFound(format!("no dependency {dep_id:?} exists")),
             target,
@@ -777,8 +793,6 @@ pub(crate) struct ProposalKeyState {
     pub current_entries: Vec<ProposalCurrentEntry>,
     pub original_draft: VoucherDraft,
     pub source_fingerprint: Option<String>,
-    pub policy_set: String,
-    pub producer: String,
     pub retired: bool,
 }
 
@@ -827,9 +841,8 @@ pub(crate) fn proposal_key_state(
         .collect::<Result<Vec<_>, _>>()?;
     let mut current_entries = Vec::new();
     for (id, document_id, slot_id, number, version, content_seq) in rows {
-        let content = read_content_opt(conn, content_seq)?.ok_or_else(|| {
-            LedgerError::HashChainBroken(format!("voucher {id} content missing"))
-        })?;
+        let content = read_content_opt(conn, content_seq)?
+            .ok_or_else(|| LedgerError::HashChainBroken(format!("voucher {id} content missing")))?;
         current_entries.push(ProposalCurrentEntry {
             id,
             document_id,
@@ -846,8 +859,6 @@ pub(crate) fn proposal_key_state(
         current_entries,
         original_draft,
         source_fingerprint: content.source_fingerprint,
-        policy_set: content.policy_set,
-        producer: registry.producer,
         retired,
     }))
 }
@@ -874,9 +885,8 @@ pub(crate) fn live_entry_by_number(
     if registry.state != "live" {
         return Ok(None);
     }
-    let content = read_content_opt(conn, registry.content_seq)?.ok_or_else(|| {
-        LedgerError::HashChainBroken(format!("voucher {id} content missing"))
-    })?;
+    let content = read_content_opt(conn, registry.content_seq)?
+        .ok_or_else(|| LedgerError::HashChainBroken(format!("voucher {id} content missing")))?;
     Ok(Some((registry, content.hash)))
 }
 
@@ -895,9 +905,8 @@ pub(crate) fn require_live_snapshot(
             registry.state
         )));
     }
-    let content = read_content_opt(conn, registry.content_seq)?.ok_or_else(|| {
-        LedgerError::Store(format!("voucher {} content missing", snapshot.id()))
-    })?;
+    let content = read_content_opt(conn, registry.content_seq)?
+        .ok_or_else(|| LedgerError::Store(format!("voucher {} content missing", snapshot.id())))?;
     if registry.version != snapshot.version() || content.hash != snapshot.content_hash() {
         return Err(LedgerError::StaleBaseVersion(format!(
             "voucher {} is version {} {}, not the attributed snapshot version {} {}",
@@ -908,7 +917,10 @@ pub(crate) fn require_live_snapshot(
             snapshot.content_hash()
         )));
     }
-    if matches!(read_entry_body(&content)?, aggountant_model::VoucherEntryBody::Reversal(_)) {
+    if matches!(
+        read_entry_body(&content)?,
+        aggountant_model::VoucherEntryBody::Reversal(_)
+    ) {
         return Err(LedgerError::VoucherStateConflict(
             "a reversal cannot be attributed to a statement year".into(),
         ));
@@ -939,4 +951,122 @@ pub(crate) fn create_matches_existing(
     Ok(body.draft() == *draft
         && content.policy_set == policy_set
         && content.source_fingerprint.as_deref() == source_fingerprint)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::voucher_journal::VoucherChangeMeta;
+    use crate::{CreateVoucherRequest, EditableVouchersGate, Ledger};
+    use aggountant_domain::PolicySet;
+    use aggountant_model::{
+        AccountId, Currency, Date, Money, Posting, Side, VoucherDraft, VoucherId,
+    };
+
+    fn init(home: &std::path::Path) -> Ledger {
+        Ledger::init_with_gate(home, EditableVouchersGate::Enabled).unwrap()
+    }
+    fn meta(id: &str) -> VoucherChangeMeta {
+        VoucherChangeMeta {
+            request_id: id.into(),
+            actor: crate::store::voucher_journal::VoucherChangeActor {
+                kind: "agent".into(),
+                id: "agent".into(),
+            },
+            principal: "Esimerkki Oy".into(),
+            reason: "test".into(),
+        }
+    }
+    fn draft() -> VoucherDraft {
+        let d = Date::parse("2026-01-15").unwrap();
+        let eur = Currency::new("EUR").unwrap();
+        VoucherDraft::new(
+            d,
+            d,
+            "synthetic".into(),
+            vec![
+                Posting {
+                    account: AccountId::new("7690").unwrap(),
+                    amount: Money::new(rust_decimal::Decimal::new(10000, 2), eur.clone()),
+                    side: Side::Debit,
+                    vat_code: None,
+                },
+                Posting {
+                    account: AccountId::new("1910").unwrap(),
+                    amount: Money::new(rust_decimal::Decimal::new(10000, 2), eur),
+                    side: Side::Credit,
+                    vat_code: None,
+                },
+            ],
+            None,
+        )
+        .unwrap()
+    }
+    fn request(id: &str) -> CreateProcessVoucherRequest {
+        CreateProcessVoucherRequest {
+            change: meta(id),
+            draft: draft(),
+            natural_keys: vec!["process:key".into()],
+            producer: "process:test".into(),
+            policy_set: PolicySet::default(),
+            source_fingerprint: None,
+            binding: ProcessBinding {
+                run_id: "run-1".into(),
+                effect_key: "seal".into(),
+                resume_key: "process:key".into(),
+                kind: "test".into(),
+                dependencies: vec![ProcessDependencySpec {
+                    id: "obligation:obl-1".into(),
+                    kind: ProcessDependencyKind::Obligation,
+                    reference: "obligation obl-1".into(),
+                }],
+            },
+        }
+    }
+
+    #[test]
+    fn process_create_crash_is_all_or_nothing() {
+        for point in 1..=4u8 {
+            let home = tempfile::tempdir().unwrap();
+            let ledger = init(home.path());
+            let before = ledger.verify_journal().unwrap();
+            crate::store::voucher_journal::set_crash_point(point);
+            let outcome = ledger.create_process_voucher(&request("p-crash"));
+            crate::store::voucher_journal::set_crash_point(0);
+            let reopened =
+                Ledger::open_with_gate(home.path(), EditableVouchersGate::Enabled).unwrap();
+            let after = reopened.verify_journal().unwrap();
+            assert!(after.ok, "point {point}");
+            if point <= 2 {
+                assert!(outcome.is_err(), "point {point}");
+                assert_eq!(after.changeset_seq, before.changeset_seq, "point {point}");
+                assert_eq!(after.live_count, 0, "point {point}");
+            } else {
+                let _ = outcome;
+                assert_eq!(after.live_count, 1, "point {point}");
+                let view = reopened.list_journal_history().unwrap();
+                // Pending process effect protects against removal after recovery.
+                let id = VoucherId::parse(&view[0].id).unwrap();
+                let ledger2 = reopened;
+                let snap_view = ledger2.journal_voucher(&id).unwrap().unwrap();
+                let snap = VoucherSnapshot::new(
+                    id.clone(),
+                    snap_view.version,
+                    Hash::parse_hex(&snap_view.content_hash).unwrap(),
+                )
+                .unwrap();
+                let err = ledger2
+                    .edit_voucher(&crate::EditVoucherRequest {
+                        change: meta("edit-after-crash"),
+                        snapshot: snap,
+                        draft: draft(),
+                        policy_set: PolicySet::default(),
+                    })
+                    .unwrap_err();
+                assert_ne!(err.error_code(), "STORE_ERROR", "point {point}");
+            }
+        }
+        // Silence unused import if this test is ever simplified.
+        let _ = std::any::type_name::<CreateVoucherRequest>();
+    }
 }

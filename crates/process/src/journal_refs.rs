@@ -48,7 +48,6 @@ pub(crate) struct SealedProcessVoucher {
     pub entry_id: Option<String>,
     pub current_entries: Vec<JournalVoucherView>,
     pub posted: bool,
-    pub replayed: bool,
     pub journal: bool,
 }
 
@@ -71,14 +70,20 @@ impl SealedProcessVoucher {
                 format!(
                     "{} (#{})",
                     v.id,
-                    v.number.map(|n| n.to_string()).unwrap_or_else(|| "?".into())
+                    v.number
+                        .map(|n| n.to_string())
+                        .unwrap_or_else(|| "?".into())
                 )
             })
             .collect();
         format!(
             "{what} {} {}",
             listed.join(", "),
-            if self.posted { "sealed" } else { "already in the books" }
+            if self.posted {
+                "sealed"
+            } else {
+                "already in the books"
+            }
         )
     }
 
@@ -112,8 +117,9 @@ pub(crate) fn seal_process_voucher(
             policy_set: policy_set.clone(),
         };
         let sealed = match source_fingerprint {
-            Some(fingerprint) => ledger
-                .seal_with_source_fingerprint(draft, &request, fingerprint)?,
+            Some(fingerprint) => {
+                ledger.seal_with_source_fingerprint(draft, &request, fingerprint)?
+            }
             None => ledger.seal(draft, &request)?,
         };
         return Ok(SealedProcessVoucher {
@@ -121,7 +127,6 @@ pub(crate) fn seal_process_voucher(
             entry_id: sealed.voucher_id.clone(),
             current_entries: Vec::new(),
             posted: !sealed.replayed,
-            replayed: sealed.replayed,
             journal: false,
         });
     }
@@ -139,20 +144,21 @@ pub(crate) fn seal_process_voucher(
         kind: kind.to_string(),
         dependencies,
     };
-    let result: ProcessVoucherResult = ledger.create_process_voucher(&CreateProcessVoucherRequest {
-        change: meta,
-        draft: draft.clone(),
-        natural_keys: vec![natural_key.to_string()],
-        producer: producer.to_string(),
-        policy_set: policy_set.clone(),
-        source_fingerprint: source_fingerprint.map(str::to_string),
-        binding,
-    })?;
+    let result: ProcessVoucherResult =
+        ledger.create_process_voucher(&CreateProcessVoucherRequest {
+            change: meta,
+            draft: draft.clone(),
+            natural_keys: vec![natural_key.to_string()],
+            producer: producer.to_string(),
+            policy_set: policy_set.clone(),
+            source_fingerprint: source_fingerprint.map(str::to_string),
+            binding,
+        })?;
     let number = result
         .current_entries
         .first()
         .and_then(|v| v.number)
-        .or_else(|| result.original.number)
+        .or(result.original.number)
         .unwrap_or(0);
     let entry_id = result
         .current_entries
@@ -164,7 +170,6 @@ pub(crate) fn seal_process_voucher(
         entry_id,
         current_entries: result.current_entries,
         posted: result.posted,
-        replayed: result.replayed,
         journal: true,
     })
 }

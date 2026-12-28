@@ -4654,11 +4654,7 @@ pub(crate) fn apply_change(
             rows
         };
         if !matching.is_empty() && matching.iter().all(|(state, _)| state == "completed") {
-            let cs_seq = matching
-                .iter()
-                .filter_map(|(_, cs)| *cs)
-                .max()
-                .unwrap_or(0) as u64;
+            let cs_seq = matching.iter().filter_map(|(_, cs)| *cs).max().unwrap_or(0) as u64;
             let cs = read_changeset(&tx, cs_seq)?;
             let result = result_from_changeset(&tx, &cs, true)?;
             tx.commit()?;
@@ -5824,7 +5820,7 @@ fn read_attributions(conn: &Connection) -> Result<Vec<StoredAttribution>, Ledger
             hash: hash_from_blob(&hash)?,
         });
     }
-    let mut next_seq = out.iter().map(|a| a.seq).max().unwrap_or(0);
+    let base_seq = out.iter().map(|a| a.seq).max().unwrap_or(0);
     let mut stmt = conn.prepare(
         "SELECT number, effective_year, run_id, actor, ts FROM journal_attribution ORDER BY seq ASC",
     )?;
@@ -5837,11 +5833,10 @@ fn read_attributions(conn: &Connection) -> Result<Vec<StoredAttribution>, Ledger
             r.get::<_, String>(4)?,
         ))
     })?;
-    for row in rows {
+    for (index, row) in rows.enumerate() {
         let (voucher_number, effective_year, run_id, actor, ts) = row?;
-        next_seq += 1;
         out.push(StoredAttribution {
-            seq: next_seq,
+            seq: base_seq + index as i64 + 1,
             voucher_number,
             effective_year,
             prev_hash: Hash::zero(),

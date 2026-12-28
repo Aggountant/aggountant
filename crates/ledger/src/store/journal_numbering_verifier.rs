@@ -829,9 +829,9 @@ pub(crate) fn verify_numbering(conn: &Connection) -> Result<u64, LedgerError> {
                     replay.last_pt_hash = hash;
                 }
                 "bank.record" | "bank.dismiss" | "bank.reinstate" | "bank.transfer"
-                | "changeset.undo" | "rebook.claimed" | "evidence.attached"
-                | "process.effect" | "process.completed" | "process.release"
-                | "year.define" | "year.attribute" | "year.transition" => {}
+                | "changeset.undo" | "rebook.claimed" | "evidence.attached" | "process.effect"
+                | "process.completed" | "process.release" | "year.define" | "year.attribute"
+                | "year.transition" => {}
                 other => {
                     return Err(verify_error(format!(
                         "changeset {} has unknown journal operation kind {other}",

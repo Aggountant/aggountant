@@ -4,10 +4,11 @@
 use aggountant_domain::PolicySet;
 use aggountant_ledger::VoucherEntryBodyView;
 use aggountant_ledger::{
-    AttachEvidenceRequest, CreateVoucherRequest, EditVoucherRequest, EditableVouchersGate,
-    JournalRange, Ledger, LedgerError, MergeVoucherRequest, MonthlyReportOptions,
-    RebookVoucherRequest, SplitVoucherRequest, UndoChangesetRequest, VoidVoucherRequest,
-    VoucherChangeActor, VoucherChangeMeta,
+    AttachEvidenceRequest, CreateProcessVoucherRequest, CreateVoucherRequest, EditVoucherRequest,
+    EditableVouchersGate, JournalAttributionRequest, JournalRange, Ledger, LedgerError,
+    MergeVoucherRequest, MonthlyReportOptions, PeriodCloseApproval, ProcessBinding,
+    ProcessDependencyKind, ProcessDependencySpec, RebookVoucherRequest, SplitVoucherRequest,
+    UndoChangesetRequest, VoidVoucherRequest, VoucherChangeActor, VoucherChangeMeta,
 };
 use aggountant_model::{
     AccountId, Currency, Date, DocumentId, Hash, Money, PeriodId, Posting, Side, SlotId,
@@ -2152,6 +2153,308 @@ fn randomized_source_document_sequence_checks_net_numbers_and_lineage() {
         }
         bank_check(&ledger, &bank_model, bank_step);
     }
+
+    // Extend the oracle with R5 process effects, dependency release, ID
+    // attributions and the journal year seal.
+    #[derive(Clone)]
+    struct ProcModel {
+        key: String,
+        entry_id: String,
+        number: u64,
+        effect_key: String,
+        run_id: String,
+        completed: bool,
+        dep: Option<(String, bool)>,
+    }
+    let proc_home = tempfile::tempdir().unwrap();
+    let proc_ledger = init_journal(proc_home.path());
+    let mut proc_model: Vec<ProcModel> = Vec::new();
+    let mut attr_model: std::collections::BTreeMap<String, i32> = Default::default();
+    let mut proc_next_number = 1u64;
+    let mut proc_counter = 0u64;
+    let proc_check = |ledger: &Ledger,
+                      model: &[ProcModel],
+                      attrs: &std::collections::BTreeMap<String, i32>,
+                      next_number: u64,
+                      step: u64| {
+        let report = ledger.verify_journal().unwrap();
+        assert!(report.ok, "proc step {step}");
+        assert_eq!(
+            report.attribution_count as usize,
+            attrs.len(),
+            "proc step {step}: attribution count"
+        );
+        let live = ledger.list_journal_live().unwrap();
+        assert_eq!(live.len(), model.len(), "proc step {step}: live count");
+        let series = ledger.journal_number_series().unwrap();
+        assert_eq!(
+            series.len() as u64,
+            next_number - 1,
+            "proc step {step}: series"
+        );
+        for item in model {
+            let lookup = ledger.journal_lookup_key(&item.key).unwrap().unwrap();
+            assert_eq!(
+                lookup.current_entries.len(),
+                1,
+                "proc step {step}: current entries"
+            );
+            assert_eq!(
+                lookup.current_entries[0].id, item.entry_id,
+                "proc step {step}: current id"
+            );
+            assert_eq!(
+                lookup.current_entries[0].number,
+                Some(item.number),
+                "proc step {step}: number"
+            );
+            if item.dep.is_some() || !item.completed {
+                let view = ledger
+                    .journal_voucher(&VoucherId::parse(&item.entry_id).unwrap())
+                    .unwrap()
+                    .unwrap();
+                let snap = VoucherSnapshot::new(
+                    VoucherId::parse(&view.id).unwrap(),
+                    view.version,
+                    Hash::parse_hex(&view.content_hash).unwrap(),
+                )
+                .unwrap();
+                let err = ledger
+                    .void_voucher(&VoidVoucherRequest {
+                        change: meta(&format!("try-void-{step}-{}", item.number), "protected"),
+                        snapshot: snap,
+                    })
+                    .unwrap_err();
+                assert_eq!(err.error_code(), "DEPENDENCY_PROTECTED", "proc step {step}");
+            }
+        }
+        for (entry_id, year) in attrs {
+            let view = ledger
+                .journal_voucher(&VoucherId::parse(entry_id).unwrap())
+                .unwrap()
+                .unwrap();
+            assert_eq!(view.state, "live");
+            let err = ledger
+                .edit_voucher(&EditVoucherRequest {
+                    change: meta(&format!("try-attr-{step}-{entry_id}"), "attributed"),
+                    snapshot: VoucherSnapshot::new(
+                        VoucherId::parse(&view.id).unwrap(),
+                        view.version,
+                        Hash::parse_hex(&view.content_hash).unwrap(),
+                    )
+                    .unwrap(),
+                    draft: draft("999.00", "2026-01-15"),
+                    policy_set: PolicySet::default(),
+                })
+                .unwrap_err();
+            assert_eq!(err.error_code(), "DEPENDENCY_PROTECTED", "proc step {step}");
+            let _ = year;
+        }
+    };
+    for proc_step in 0..25u64 {
+        proc_counter += 1;
+        request_counter += 1;
+        let rid = format!("proc-rand-{request_counter}");
+        let mut op = next(&mut seed) % 5;
+        if proc_model.is_empty() && op != 0 {
+            op = 0;
+        }
+        match op {
+            0 => {
+                let cents = 1000 + (next(&mut seed) % 5000) as i64;
+                let date = if next(&mut seed) % 2 == 0 {
+                    "2026-01-15"
+                } else {
+                    "2026-02-15"
+                };
+                let key = format!("rand-proc-key-{proc_counter}");
+                let effect_key = format!("seal-{proc_counter}");
+                let run_id = format!("run-{proc_counter}");
+                let dep_id = if next(&mut seed) % 2 == 0 {
+                    Some(format!("obligation:obl-{proc_counter}"))
+                } else {
+                    None
+                };
+                let deps = dep_id
+                    .as_ref()
+                    .map(|id| {
+                        vec![ProcessDependencySpec {
+                            id: id.clone(),
+                            kind: ProcessDependencyKind::Obligation,
+                            reference: format!("obligation {id}"),
+                        }]
+                    })
+                    .unwrap_or_default();
+                let outcome = proc_ledger
+                    .create_process_voucher(&CreateProcessVoucherRequest {
+                        change: meta(&rid, "random process voucher"),
+                        draft: draft(&amount(cents), date),
+                        natural_keys: vec![key.clone()],
+                        producer: "process:random".into(),
+                        policy_set: PolicySet::default(),
+                        source_fingerprint: None,
+                        binding: ProcessBinding {
+                            run_id: run_id.clone(),
+                            effect_key: effect_key.clone(),
+                            resume_key: key.clone(),
+                            kind: "random".into(),
+                            dependencies: deps,
+                        },
+                    })
+                    .unwrap();
+                assert!(outcome.posted, "proc step {proc_step}");
+                let entry_id = outcome.current_entries[0].id.clone();
+                assert_eq!(outcome.current_entries[0].number, Some(proc_next_number));
+                proc_next_number += 1;
+                proc_model.push(ProcModel {
+                    key,
+                    entry_id,
+                    number: proc_next_number - 1,
+                    effect_key,
+                    run_id,
+                    completed: false,
+                    dep: dep_id.map(|id| (id, false)),
+                });
+            }
+            1 => {
+                let pending: Vec<usize> = proc_model
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, p)| !p.completed)
+                    .map(|(i, _)| i)
+                    .collect();
+                let Some(index) = pending
+                    .get((next(&mut seed) as usize) % pending.len())
+                    .copied()
+                else {
+                    continue;
+                };
+                let item = proc_model[index].clone();
+                proc_ledger
+                    .complete_process_effect(
+                        &meta(&rid, "complete process effect"),
+                        &item.run_id,
+                        &item.effect_key,
+                        Some(&item.key),
+                    )
+                    .unwrap();
+                proc_model[index].completed = true;
+            }
+            2 => {
+                let open: Vec<usize> = proc_model
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, p)| p.dep.as_ref().is_some_and(|(_, released)| !released))
+                    .map(|(i, _)| i)
+                    .collect();
+                if open.is_empty() {
+                    continue;
+                }
+                let index = open[(next(&mut seed) as usize) % open.len()];
+                let dep_id = proc_model[index].dep.as_ref().unwrap().0.clone();
+                proc_ledger
+                    .release_process_dependency(&meta(&rid, "release obligation"), &dep_id)
+                    .unwrap();
+                proc_model[index].dep.as_mut().unwrap().1 = true;
+            }
+            3 => {
+                let candidates: Vec<String> = proc_model
+                    .iter()
+                    .filter(|p| !attr_model.contains_key(&p.entry_id))
+                    .map(|p| p.entry_id.clone())
+                    .collect();
+                if candidates.is_empty() {
+                    continue;
+                }
+                let entry_id = candidates[(next(&mut seed) as usize) % candidates.len()].clone();
+                let view = proc_ledger
+                    .journal_voucher(&VoucherId::parse(&entry_id).unwrap())
+                    .unwrap()
+                    .unwrap();
+                let snap = VoucherSnapshot::new(
+                    VoucherId::parse(&entry_id).unwrap(),
+                    view.version,
+                    Hash::parse_hex(&view.content_hash).unwrap(),
+                )
+                .unwrap();
+                proc_ledger
+                    .attribute_journal_voucher(&JournalAttributionRequest {
+                        change: meta(&rid, "random attribution"),
+                        entry: snap,
+                        effective_year: 2026,
+                        run_id: format!("cy-{proc_counter}"),
+                        actor: "random".into(),
+                    })
+                    .unwrap();
+                attr_model.insert(entry_id, 2026);
+            }
+            _ => {
+                // Repeating an existing key with the same content is a replay.
+                let Some(item) = proc_model.get((next(&mut seed) as usize) % proc_model.len())
+                else {
+                    continue;
+                };
+                let existing = proc_ledger.journal_lookup_key(&item.key).unwrap().unwrap();
+                let view = existing.current_entries[0].clone();
+                let body = match &view.body {
+                    VoucherEntryBodyView::Ordinary(body) => body,
+                    _ => panic!("ordinary expected"),
+                };
+                let replay = proc_ledger
+                    .create_process_voucher(&CreateProcessVoucherRequest {
+                        change: meta(&rid, "repeat process key"),
+                        draft: body.draft(),
+                        natural_keys: vec![item.key.clone()],
+                        producer: "process:random".into(),
+                        policy_set: PolicySet::default(),
+                        source_fingerprint: None,
+                        binding: ProcessBinding {
+                            run_id: format!("repeat-run-{proc_counter}"),
+                            effect_key: format!("repeat-{proc_counter}"),
+                            resume_key: item.key.clone(),
+                            kind: "random".into(),
+                            dependencies: Vec::new(),
+                        },
+                    })
+                    .unwrap();
+                assert!(!replay.posted, "proc step {proc_step}");
+                assert_eq!(replay.current_entries[0].id, item.entry_id);
+            }
+        }
+        proc_check(
+            &proc_ledger,
+            &proc_model,
+            &attr_model,
+            proc_next_number,
+            proc_step,
+        );
+    }
+    // Seal all four quarters of 2026 and the fiscal year on the journal home.
+    for q in 1..=4 {
+        let p = PeriodId::new(2026, q).unwrap();
+        let auth = proc_ledger
+            .begin_close(&p, &format!("rand-close-{q}"), "rand")
+            .unwrap();
+        let approval: PeriodCloseApproval = proc_ledger.period_close_approval(&p).unwrap();
+        proc_ledger
+            .seal_period_with_approval(
+                &p,
+                &auth,
+                &approval,
+                &meta(&format!("rand-seal-{q}"), "seal"),
+            )
+            .unwrap();
+    }
+    proc_ledger
+        .seal_year(
+            2026,
+            &"c".repeat(64),
+            &Default::default(),
+            "cy-rand",
+            "rand",
+        )
+        .unwrap();
+    assert!(proc_ledger.verify_journal().unwrap().ok);
 }
 
 fn assert_reversal_cancels(ledger: &Ledger, name: &str, draft: VoucherDraft) {

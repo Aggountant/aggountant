@@ -55,7 +55,6 @@ pub struct Obligation {
 pub struct Obligations {
     home: PathBuf,
     root: PathBuf,
-    gate: EditableVouchersGate,
 }
 
 impl Obligations {
@@ -64,10 +63,10 @@ impl Obligations {
     }
 
     pub(crate) fn open_with_gate(home: &Path, gate: EditableVouchersGate) -> Self {
+        let _ = gate;
         Obligations {
             home: home.to_path_buf(),
             root: home.join("process").join("obligations"),
-            gate,
         }
     }
 
@@ -191,15 +190,9 @@ impl Obligations {
         if o.status == ObligationStatus::Resolved {
             return Ok(o);
         }
-        if self.gate == EditableVouchersGate::Enabled {
-            let ledger = Ledger::open_with_gate(&self.home, self.gate)?;
-            if ledger.journal_enabled() {
-                crate::journal_refs::release_obligation_dependency(
-                    &ledger,
-                    id,
-                    "process:obligation",
-                )?;
-            }
+        let ledger = Ledger::open_existing(&self.home)?;
+        if ledger.journal_enabled() {
+            crate::journal_refs::release_obligation_dependency(&ledger, id, "process:obligation")?;
         }
         o.status = ObligationStatus::Resolved;
         self.write(&o)?;

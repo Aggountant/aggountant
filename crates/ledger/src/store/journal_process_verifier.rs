@@ -49,7 +49,9 @@ fn expect_opt_str<'a>(v: &'a Value, key: &str) -> Result<Option<&'a str>, Ledger
     match v.get(key) {
         Some(Value::Null) | None => Ok(None),
         Some(Value::String(s)) => Ok(Some(s)),
-        _ => Err(verify_error(format!("payload {key} is not a string or null"))),
+        _ => Err(verify_error(format!(
+            "payload {key} is not a string or null"
+        ))),
     }
 }
 
@@ -113,9 +115,8 @@ struct ContentInfo {
 }
 
 fn read_contents(conn: &Connection) -> Result<BTreeMap<u64, ContentInfo>, LedgerError> {
-    let mut stmt = conn.prepare(
-        "SELECT seq, id, hash, canonical_bytes FROM voucher_content ORDER BY seq ASC",
-    )?;
+    let mut stmt = conn
+        .prepare("SELECT seq, id, hash, canonical_bytes FROM voucher_content ORDER BY seq ASC")?;
     let rows = stmt
         .query_map([], |r| {
             Ok((
@@ -150,14 +151,11 @@ fn read_contents(conn: &Connection) -> Result<BTreeMap<u64, ContentInfo>, Ledger
 struct LegacyAttribution {
     voucher_number: u64,
     effective_year: i32,
-    run_id: String,
-    actor: String,
-    ts: String,
 }
 
 fn read_legacy_attributions(conn: &Connection) -> Result<Vec<LegacyAttribution>, LedgerError> {
     let mut stmt = conn.prepare(
-        "SELECT voucher_number, effective_year, owning_run_id, actor, ts
+        "SELECT voucher_number, effective_year
          FROM adjustment_attribution ORDER BY seq ASC",
     )?;
     let rows = stmt
@@ -165,9 +163,6 @@ fn read_legacy_attributions(conn: &Connection) -> Result<Vec<LegacyAttribution>,
             Ok(LegacyAttribution {
                 voucher_number: r.get::<_, i64>(0)? as u64,
                 effective_year: r.get::<_, i32>(1)?,
-                run_id: r.get::<_, String>(2)?,
-                actor: r.get::<_, String>(3)?,
-                ts: r.get::<_, String>(4)?,
             })
         })?
         .collect::<Result<Vec<_>, _>>()?;
@@ -182,9 +177,8 @@ struct PeriodTransition {
 }
 
 fn read_period_transitions(conn: &Connection) -> Result<Vec<PeriodTransition>, LedgerError> {
-    let mut stmt = conn.prepare(
-        "SELECT seq, period_id, to_state FROM period_transition ORDER BY seq ASC",
-    )?;
+    let mut stmt =
+        conn.prepare("SELECT seq, period_id, to_state FROM period_transition ORDER BY seq ASC")?;
     let rows = stmt
         .query_map([], |r| {
             Ok(PeriodTransition {
@@ -402,7 +396,19 @@ fn read_actual_dependencies(
         .collect::<Result<Vec<_>, _>>()?;
     let mut out = BTreeMap::new();
     for row in rows {
-        let (dep_id, entry_id, document_id, slot_id, version, hash, kind, reference, state, origin, released) = row;
+        let (
+            dep_id,
+            entry_id,
+            document_id,
+            slot_id,
+            version,
+            hash,
+            kind,
+            reference,
+            state,
+            origin,
+            released,
+        ) = row;
         out.insert(
             dep_id.clone(),
             DependencyRow {
@@ -423,9 +429,7 @@ fn read_actual_dependencies(
     Ok(out)
 }
 
-fn read_actual_journal_attributions(
-    conn: &Connection,
-) -> Result<Vec<JournalAttrRow>, LedgerError> {
+fn read_actual_journal_attributions(conn: &Connection) -> Result<Vec<JournalAttrRow>, LedgerError> {
     let mut stmt = conn.prepare(
         "SELECT seq, entry_id, document_id, slot_id, number, snapshot_version, snapshot_hash,
                 effective_year, run_id, actor, ts, origin_cs
@@ -528,7 +532,11 @@ fn read_actual_definitions(
         .query_map([], |r| {
             Ok((
                 r.get::<_, String>(0)?,
-                (r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?),
+                (
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                ),
             ))
         })?
         .collect::<Result<Vec<_>, _>>()?;
@@ -559,7 +567,9 @@ struct YearTransitionRow {
     hash: Hash,
 }
 
-fn read_year_transition_rows(conn: &Connection) -> Result<BTreeMap<u64, YearTransitionRow>, LedgerError> {
+fn read_year_transition_rows(
+    conn: &Connection,
+) -> Result<BTreeMap<u64, YearTransitionRow>, LedgerError> {
     let mut stmt = conn.prepare(
         "SELECT seq, year, year_seq, prev_hash, from_state, to_state, statements_hash,
                 owning_run_id, actor, ts, hash
@@ -623,14 +633,6 @@ fn read_actual_slots(conn: &Connection) -> Result<BTreeMap<String, SlotState>, L
     Ok(rows.into_iter().map(|s| (s.slot_id.clone(), s)).collect())
 }
 
-#[derive(Clone)]
-struct YearDefinition {
-    start: Date,
-    end: Date,
-    actor: String,
-    recorded_at: String,
-}
-
 struct Replay {
     entries: BTreeMap<String, EntryState>,
     slots: BTreeMap<String, SlotState>,
@@ -648,8 +650,8 @@ impl Replay {
     fn calendar(&self) -> Result<FiscalCalendar, LedgerError> {
         let mut defs = Vec::new();
         for (start, (end, _, _)) in &self.definitions {
-            let start_date =
-                Date::parse(start).map_err(|e| verify_error(format!("bad definition {start}: {e}")))?;
+            let start_date = Date::parse(start)
+                .map_err(|e| verify_error(format!("bad definition {start}: {e}")))?;
             let end_date =
                 Date::parse(end).map_err(|e| verify_error(format!("bad definition {end}: {e}")))?;
             let fy = FiscalYear::new(start_date, end_date)
@@ -686,11 +688,7 @@ impl Replay {
             if let Some(slot_id) = &entry.slot_id {
                 if let Some(slot) = self.slots.get(slot_id) {
                     if let Some(number) = slot.number {
-                        if self
-                            .legacy_attributions
-                            .get(&number)
-                            .is_some()
-                        {
+                        if self.legacy_attributions.contains_key(&number) {
                             return Err(verify_error(format!(
                                 "{operation} retires or rebooks entry {id} attributed in the legacy numeric log"
                             )));
@@ -701,12 +699,9 @@ impl Replay {
         }
         Ok(())
     }
-
 }
 
 pub(crate) struct ProcessYearVerifyReport {
-    pub process_effect_count: u64,
-    pub dependency_count: u64,
     pub journal_attribution_count: u64,
 }
 
@@ -738,11 +733,7 @@ pub(crate) fn verify_process_and_years(
     let mut last_year_log_seq = 0u64;
 
     for cs in &changesets {
-        let header_kind = cs
-            .header
-            .get("kind")
-            .and_then(Value::as_str)
-            .unwrap_or("");
+        let header_kind = cs.header.get("kind").and_then(Value::as_str).unwrap_or("");
         let period_head_seq = cs
             .header
             .get("period_head")
@@ -771,8 +762,7 @@ pub(crate) fn verify_process_and_years(
                     let content = contents.get(&content_seq).ok_or_else(|| {
                         verify_error(format!("create {id} names missing content {content_seq}"))
                     })?;
-                    let content_hash =
-                        parse_hash(expect_str(payload, "hash")?, "create hash")?;
+                    let content_hash = parse_hash(expect_str(payload, "hash")?, "create hash")?;
                     if content.hash != content_hash || content.id != id {
                         return Err(verify_error(format!(
                             "changeset {} create {id} content row disagrees",
@@ -861,7 +851,11 @@ pub(crate) fn verify_process_and_years(
                     for dep_value in deps {
                         let dep = DependencyRow::from_value(&dep_value)?;
                         if dep.entry_id != id
-                            || dep.document_id != after.get("document_id").and_then(Value::as_str).unwrap_or("")
+                            || dep.document_id
+                                != after
+                                    .get("document_id")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or("")
                             || dep.slot_id != slot_id
                             || dep.snapshot_version != 1
                             || dep.snapshot_hash != content_hash
@@ -994,11 +988,10 @@ pub(crate) fn verify_process_and_years(
                         return Err(verify_error("process.effect snapshot id disagrees"));
                     }
                     let version = expect_u64(snapshot, "version")?;
-                    let hash = parse_hash(expect_str(snapshot, "content_hash")?, "process snapshot")?;
+                    let hash =
+                        parse_hash(expect_str(snapshot, "content_hash")?, "process snapshot")?;
                     let origin_cs = expect_u64(payload, "origin_cs")?;
-                    if origin_cs != cs.seq
-                        || expect_str(payload, "state")? != "pending"
-                    {
+                    if origin_cs != cs.seq || expect_str(payload, "state")? != "pending" {
                         return Err(verify_error(format!(
                             "changeset {} process.effect origin/state is illegal",
                             cs.seq
@@ -1111,9 +1104,12 @@ pub(crate) fn verify_process_and_years(
                         let resume = expect_str(&entry, "resume_key")?;
                         let entry_id = expect_str(&entry, "entry_id")?;
                         let version = expect_u64(&entry, "snapshot_version")?;
-                        let hash = parse_hash(expect_str(&entry, "snapshot_hash")?, "completed snapshot")?;
+                        let hash =
+                            parse_hash(expect_str(&entry, "snapshot_hash")?, "completed snapshot")?;
                         if row_run != run_id || row_effect != effect_key {
-                            return Err(verify_error("process.completed entry disagrees with its run/effect"));
+                            return Err(verify_error(
+                                "process.completed entry disagrees with its run/effect",
+                            ));
                         }
                         let key = (run_id.clone(), effect_key.clone(), resume.to_string());
                         let effect = replay.effects.get_mut(&key).ok_or_else(|| {
@@ -1200,7 +1196,9 @@ pub(crate) fn verify_process_and_years(
                     for (s, (e, _, _)) in replay.definitions.iter() {
                         let sd = Date::parse(s).map_err(|e| verify_error(e.to_string()))?;
                         let ed = Date::parse(e).map_err(|e| verify_error(e.to_string()))?;
-                        defs.push(FiscalYear::new(sd, ed).map_err(|e| verify_error(e.to_string()))?);
+                        defs.push(
+                            FiscalYear::new(sd, ed).map_err(|e| verify_error(e.to_string()))?,
+                        );
                     }
                     defs.push(fy);
                     let new_calendar = FiscalCalendar::new(defs)
@@ -1253,7 +1251,9 @@ pub(crate) fn verify_process_and_years(
                     }
                     // active periods remain representable
                     {
-                        let mut stmt = conn.prepare("SELECT period_id FROM period WHERE state <> 'Open' OR vat_filed = 1")?;
+                        let mut stmt = conn.prepare(
+                            "SELECT period_id FROM period WHERE state <> 'Open' OR vat_filed = 1",
+                        )?;
                         let ids = stmt
                             .query_map([], |r| r.get::<_, String>(0))?
                             .collect::<Result<Vec<_>, _>>()?;
@@ -1282,9 +1282,7 @@ pub(crate) fn verify_process_and_years(
                             }
                         }
                     }
-                    replay
-                        .definitions
-                        .insert(start, (end, actor, recorded_at));
+                    replay.definitions.insert(start, (end, actor, recorded_at));
                 }
                 "year.attribute" => {
                     if header_kind != "year_change" {
@@ -1342,9 +1340,14 @@ pub(crate) fn verify_process_and_years(
                         )));
                     }
                     let slot = replay.slots.get(&slot_id).ok_or_else(|| {
-                        verify_error(format!("changeset {} attribution names missing slot {slot_id}", cs.seq))
+                        verify_error(format!(
+                            "changeset {} attribution names missing slot {slot_id}",
+                            cs.seq
+                        ))
                     })?;
-                    if slot.number != Some(number) || slot.current_entry_id.as_deref() != Some(entry_id.as_str()) {
+                    if slot.number != Some(number)
+                        || slot.current_entry_id.as_deref() != Some(entry_id.as_str())
+                    {
                         return Err(verify_error(format!(
                             "changeset {} attribution number/current disagrees with slot {slot_id}",
                             cs.seq
@@ -1380,16 +1383,14 @@ pub(crate) fn verify_process_and_years(
                             cs.seq
                         )));
                     }
-                    if replay.legacy_attributions.get(&number).is_some() {
+                    if replay.legacy_attributions.contains_key(&number) {
                         return Err(verify_error(format!(
                             "changeset {} attributes entry {entry_id} (#{number}) which the legacy numeric log already attributes",
                             cs.seq
                         )));
                     }
                     if replay.attributions.iter().any(|a| {
-                        a.entry_id == entry_id
-                            || a.number == number
-                            || a.slot_id == slot_id
+                        a.entry_id == entry_id || a.number == number || a.slot_id == slot_id
                     }) {
                         return Err(verify_error(format!(
                             "changeset {} attributes entry {entry_id} a second time",
@@ -1452,10 +1453,10 @@ pub(crate) fn verify_process_and_years(
                     let log_seq = expect_u64(payload, "log_seq")?;
                     let from = expect_str(payload, "from")?.to_string();
                     let to = expect_str(payload, "to")?.to_string();
-                    let statements_hash = expect_opt_str(payload, "statements_hash")?.map(str::to_string);
-                    let asset_register_json = payload
-                        .get("asset_register_json")
-                        .and_then(|v| match v {
+                    let statements_hash =
+                        expect_opt_str(payload, "statements_hash")?.map(str::to_string);
+                    let asset_register_json =
+                        payload.get("asset_register_json").and_then(|v| match v {
                             Value::Null => None,
                             Value::String(s) => Some(s.clone()),
                             _ => None,
@@ -1571,9 +1572,9 @@ pub(crate) fn verify_process_and_years(
                         )));
                     }
                     let calendar = replay.calendar()?;
-                    let fiscal_year = calendar
-                        .year(year)
-                        .map_err(|e| verify_error(format!("year transition target missing: {e}")))?;
+                    let fiscal_year = calendar.year(year).map_err(|e| {
+                        verify_error(format!("year transition target missing: {e}"))
+                    })?;
                     let (expected_source, expected_opening) =
                         year_members_for_replay(&replay, &contents, &calendar, year)?;
                     let actual_source = payload
@@ -1732,7 +1733,9 @@ pub(crate) fn verify_process_and_years(
     let actual_years = read_actual_year_states(conn)?;
     for (year, expected) in &replay.years {
         let actual = actual_years.get(year).ok_or_else(|| {
-            verify_error(format!("fiscal_year {year} row missing after replayed transitions"))
+            verify_error(format!(
+                "fiscal_year {year} row missing after replayed transitions"
+            ))
         })?;
         if actual != expected {
             return Err(verify_error(format!(
@@ -1750,10 +1753,7 @@ pub(crate) fn verify_process_and_years(
     // Legacy number attribution must still map to a slot number and must not
     // duplicate a journal attribution.
     let actual_slots = read_actual_slots(conn)?;
-    let numbers: BTreeSet<u64> = actual_slots
-        .values()
-        .filter_map(|s| s.number)
-        .collect();
+    let numbers: BTreeSet<u64> = actual_slots.values().filter_map(|s| s.number).collect();
     for legacy in legacy {
         if !numbers.contains(&legacy.voucher_number) {
             return Err(verify_error(format!(
@@ -1763,8 +1763,6 @@ pub(crate) fn verify_process_and_years(
         }
     }
     Ok(ProcessYearVerifyReport {
-        process_effect_count: replay.effects.len() as u64,
-        dependency_count: replay.dependencies.len() as u64,
         journal_attribution_count: replay.attributions.len() as u64,
     })
 }

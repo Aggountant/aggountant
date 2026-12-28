@@ -23,7 +23,6 @@ use serde_json::{json, Value};
 
 use aggountant_broker::{Broker, Envelope, PullOutcome, SVC_EMAIL_PULL, SVC_KAUPPATILI_PULL};
 use aggountant_domain::{build_draft, DraftInput, PolicySet};
-use aggountant_ledger::{Ledger, SealRequest};
 use aggountant_model::{Date, Money, PeriodId};
 
 use crate::intake::Intake;

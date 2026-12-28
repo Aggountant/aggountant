@@ -1014,12 +1014,26 @@ impl ProcessEngine {
         for line in &depreciation {
             let draft = depreciation_voucher(line, doc_date, posting_date).map_err(map_domain)?;
             let natural_key = depreciation_natural_key(state.year, &line.asset_id);
-            seal_attributed(&ledger, &draft, natural_key, &state, run_id, EFFECT_SEAL_ADJ)?;
+            seal_attributed(
+                &ledger,
+                &draft,
+                natural_key,
+                &state,
+                run_id,
+                EFFECT_SEAL_ADJ,
+            )?;
         }
         for a in &state.input.accruals {
             let draft = accrual_voucher(a, doc_date, posting_date).map_err(map_domain)?;
             let natural_key = accrual_natural_key(state.year, &a.accrual_id);
-            seal_attributed(&ledger, &draft, natural_key, &state, run_id, EFFECT_SEAL_ADJ)?;
+            seal_attributed(
+                &ledger,
+                &draft,
+                natural_key,
+                &state,
+                run_id,
+                EFFECT_SEAL_ADJ,
+            )?;
         }
         journal.append(EventPayload::EffectSucceeded {
             effect_key: EFFECT_SEAL_ADJ.to_string(),

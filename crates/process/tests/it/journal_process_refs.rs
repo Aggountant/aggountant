@@ -13,14 +13,13 @@ use aggountant_broker::{
 };
 use aggountant_domain::{build_draft, DraftInput, PolicySet};
 use aggountant_ledger::{
-    CreateProcessVoucherRequest, EditableVouchersGate, JournalAttributionRequest, Ledger,
-    PeriodCloseApproval, ProcessBinding, ProcessDependencyKind, ProcessDependencySpec,
-    VoucherChangeActor, VoucherChangeMeta,
+    CreateProcessVoucherRequest, EditableVouchersGate, Ledger, PeriodCloseApproval, ProcessBinding,
+    ProcessDependencyKind, ProcessDependencySpec, VoucherChangeActor, VoucherChangeMeta,
 };
 use aggountant_model::{Date, PeriodId, VoucherDraft, VoucherId, VoucherSnapshot};
 use aggountant_process::{
-    CaptureReceiptInput, CloseYearInput, HuntReceiptsInput, MatchStatus,
-    ProcessEngine, RunStatus, SystemClock,
+    CaptureReceiptInput, CloseYearInput, HuntReceiptsInput, MatchStatus, ProcessEngine, RunStatus,
+    SystemClock,
 };
 
 type Steps = Vec<Result<RawResponse, TransportError>>;
@@ -44,9 +43,9 @@ fn hunt_broker(home: &std::path::Path, email: Steps) -> Broker {
     reg.register(Box::new(EmailPullAdapter::new(Box::new(
         ScriptedTransport::new(email),
     ))));
-    reg.register(Box::new(
-        aggountant_broker::KauppatiliPullAdapter::new(Box::new(ScriptedTransport::new(vec![]))),
-    ));
+    reg.register(Box::new(aggountant_broker::KauppatiliPullAdapter::new(
+        Box::new(ScriptedTransport::new(vec![])),
+    )));
     Broker::new(home, vault, reg)
 }
 fn short_hash(parts: &[&str]) -> String {
@@ -57,7 +56,13 @@ fn short_hash(parts: &[&str]) -> String {
     }
     hex::encode(h.finalize())[..32].to_string()
 }
-fn process_meta(action: &str, run_id: &str, effect: &str, resume: &str, reason: String) -> VoucherChangeMeta {
+fn process_meta(
+    action: &str,
+    run_id: &str,
+    effect: &str,
+    resume: &str,
+    reason: String,
+) -> VoucherChangeMeta {
     VoucherChangeMeta {
         request_id: format!("process-{}", short_hash(&[action, run_id, effect, resume])),
         actor: VoucherChangeActor {
@@ -141,20 +146,29 @@ fn capture_crash_between_posting_and_obligation_converges_on_resume_once() {
         .unwrap();
     let run_id = run.run_id.clone();
     engine
-        .answer_capture_receipt(&run_id, "ApproveConsultDisclosure", "approve", &broker, &SystemClock)
+        .answer_capture_receipt(
+            &run_id,
+            "ApproveConsultDisclosure",
+            "approve",
+            &broker,
+            &SystemClock,
+        )
         .unwrap();
     // Read the persisted state to build the same process create the run would
     // post, then post it as if the run crashed after the ledger COMMIT and
     // before the obligation effect.
     let state: Value = serde_json::from_slice(
-        &fs::read(home.path().join(format!("process/runs/{run_id}/capture_state.json"))).unwrap(),
+        &fs::read(
+            home.path()
+                .join(format!("process/runs/{run_id}/capture_state.json")),
+        )
+        .unwrap(),
     )
     .unwrap();
     let draft_sent_hash = state["draft_sent_hash"].as_str().unwrap();
     let period = state["period"].as_str().unwrap();
     let natural_key = format!("capture:{period}:{draft_sent_hash}");
-    let draft_input: DraftInput =
-        serde_json::from_value(state["draft"].clone()).unwrap();
+    let draft_input: DraftInput = serde_json::from_value(state["draft"].clone()).unwrap();
     let draft = build_draft(draft_input).unwrap();
     let effect_key = "seal-voucher";
     let create_meta = process_meta(
@@ -211,7 +225,14 @@ fn capture_crash_between_posting_and_obligation_converges_on_resume_once() {
         .unwrap();
     assert_eq!(view.status, RunStatus::AwaitingGate);
     assert_eq!(ledger.verify_journal().unwrap().live_count, 1);
-    assert_eq!(engine.obligations().open_for_period(&PeriodId::parse("2026-Q1").unwrap()).unwrap().len(), 1);
+    assert_eq!(
+        engine
+            .obligations()
+            .open_for_period(&PeriodId::parse("2026-Q1").unwrap())
+            .unwrap()
+            .len(),
+        1
+    );
     assert!(ledger.verify_journal().unwrap().ok);
 
     // Resolve the obligation; release is recorded and the voucher remains
@@ -267,7 +288,11 @@ fn hunt_crash_between_posting_and_matched_marker_converges_and_protects_receipt(
     let run_id = run.run_id.clone();
     let gate = "ApproveMatch:FI2112345600000785:t1";
     let state: Value = serde_json::from_slice(
-        &fs::read(home.path().join(format!("process/runs/{run_id}/hunt_state.json"))).unwrap(),
+        &fs::read(
+            home.path()
+                .join(format!("process/runs/{run_id}/hunt_state.json")),
+        )
+        .unwrap(),
     )
     .unwrap();
     let txn = &state["txns"][0];
@@ -353,13 +378,21 @@ fn close_year_on_a_journal_home_matches_the_legacy_statements() {
                 vec![
                     aggountant_model::Posting {
                         account: aggountant_model::AccountId::new(debit).unwrap(),
-                        amount: aggountant_model::Money::parse(amount, aggountant_model::Currency::new("EUR").unwrap()).unwrap(),
+                        amount: aggountant_model::Money::parse(
+                            amount,
+                            aggountant_model::Currency::new("EUR").unwrap(),
+                        )
+                        .unwrap(),
                         side: aggountant_model::Side::Debit,
                         vat_code: None,
                     },
                     aggountant_model::Posting {
                         account: aggountant_model::AccountId::new(credit).unwrap(),
-                        amount: aggountant_model::Money::parse(amount, aggountant_model::Currency::new("EUR").unwrap()).unwrap(),
+                        amount: aggountant_model::Money::parse(
+                            amount,
+                            aggountant_model::Currency::new("EUR").unwrap(),
+                        )
+                        .unwrap(),
                         side: aggountant_model::Side::Credit,
                         vat_code: None,
                     },
@@ -431,10 +464,7 @@ fn close_year_on_a_journal_home_matches_the_legacy_statements() {
     let legacy_home = tempfile::tempdir().unwrap();
     let legacy_engine = seed(legacy_home.path(), false);
     let started = legacy_engine
-        .start_close_year(
-            &close_input(),
-            &PolicySet::default(),
-        )
+        .start_close_year(&close_input(), &PolicySet::default())
         .unwrap();
     let run_id = started.run.run_id.clone();
     for gate in [
@@ -443,9 +473,14 @@ fn close_year_on_a_journal_home_matches_the_legacy_statements() {
         "ApproveLiitetiedot",
         "ApproveStatements",
     ] {
-        legacy_engine.answer_close_year(&run_id, gate, "approve").unwrap();
+        legacy_engine
+            .answer_close_year(&run_id, gate, "approve")
+            .unwrap();
     }
-    assert_eq!(legacy_engine.show(&run_id).unwrap().status, RunStatus::Completed);
+    assert_eq!(
+        legacy_engine.show(&run_id).unwrap().status,
+        RunStatus::Completed
+    );
     let legacy_archive: Value = serde_json::from_slice(
         &fs::read(legacy_home.path().join("archive/2026/tilinpaatos.json")).unwrap(),
     )
@@ -454,10 +489,7 @@ fn close_year_on_a_journal_home_matches_the_legacy_statements() {
     let journal_home = tempfile::tempdir().unwrap();
     let journal_engine = seed(journal_home.path(), true);
     let started = journal_engine
-        .start_close_year(
-            &close_input(),
-            &PolicySet::default(),
-        )
+        .start_close_year(&close_input(), &PolicySet::default())
         .unwrap();
     let run_id = started.run.run_id.clone();
     for gate in [
@@ -466,14 +498,20 @@ fn close_year_on_a_journal_home_matches_the_legacy_statements() {
         "ApproveLiitetiedot",
         "ApproveStatements",
     ] {
-        journal_engine.answer_close_year(&run_id, gate, "approve").unwrap();
+        journal_engine
+            .answer_close_year(&run_id, gate, "approve")
+            .unwrap();
     }
-    assert_eq!(journal_engine.show(&run_id).unwrap().status, RunStatus::Completed);
+    assert_eq!(
+        journal_engine.show(&run_id).unwrap().status,
+        RunStatus::Completed
+    );
     let journal_archive: Value = serde_json::from_slice(
         &fs::read(journal_home.path().join("archive/2026/tilinpaatos.json")).unwrap(),
     )
     .unwrap();
     assert_eq!(journal_archive["statements"], legacy_archive["statements"]);
-    let ledger = Ledger::open_with_gate(journal_home.path(), EditableVouchersGate::Enabled).unwrap();
+    let ledger =
+        Ledger::open_with_gate(journal_home.path(), EditableVouchersGate::Enabled).unwrap();
     assert!(ledger.verify_journal().unwrap().ok);
 }

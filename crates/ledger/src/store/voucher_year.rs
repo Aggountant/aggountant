@@ -15,11 +15,11 @@ use aggountant_model::{Hash, Instant, PeriodId, VoucherSnapshot};
 
 use crate::error::LedgerError;
 use crate::period::{AdjustmentAttributionView, FiscalYearState, PeriodState};
+use crate::store::sqlite_fiscal::SqliteFiscalStore;
 use crate::store::sqlite_fiscal::{
-    fiscal_year_transition_hash, first_sealed_year_in, load_calendar, quarters_allowed_in,
+    first_sealed_year_in, fiscal_year_transition_hash, load_calendar, quarters_allowed_in,
     read_fiscal_year_row, read_fiscal_year_row_opt, read_period_row,
 };
-use crate::store::{FiscalStore, FiscalYearDefinitionRequest, FiscalYearTransitionRequest};
 use crate::store::voucher_journal::{
     canonical_json, changeset_hash, changeset_head, crash_at, header_request_digest, log_head,
     op_digest, pending_checkpoint_from_conn, promote_checkpoint, publish_checkpoint,
@@ -27,9 +27,11 @@ use crate::store::voucher_journal::{
     read_v2_body, record_rejection_in_tx, recover_checkpoint, rejection_head, validate_meta,
     JournalLock, OpBuilder, PendingOp, Reject, VoucherChangeMeta,
 };
-use crate::store::voucher_process::{live_entry_by_number, require_live_snapshot, DependencyRow, ProcessDependencyKind};
-use crate::store::sqlite_fiscal::SqliteFiscalStore;
+use crate::store::voucher_process::{
+    live_entry_by_number, require_live_snapshot, DependencyRow, ProcessDependencyKind,
+};
 use crate::store::FiscalYearRow;
+use crate::store::{FiscalStore, FiscalYearDefinitionRequest, FiscalYearTransitionRequest};
 
 const FORMAT_VERSION: u64 = 1;
 const YEAR_HEADER_TAG: &str = "year_change";
@@ -223,7 +225,9 @@ fn build_define(
             )
             .map_err(|e| builder.reject(e.into(), target.clone()))?;
         let rows = stmt
-            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?)))
+            .query_map([], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?))
+            })
             .map_err(|e| builder.reject(e.into(), target.clone()))?;
         let mut out = Vec::new();
         for row in rows {
@@ -243,9 +247,8 @@ fn build_define(
         let before = old.year_of(date).ok().map(|y| y.year());
         let after = new.year_of(date).ok().map(|y| y.year());
         if before != after {
-            let label = |year: Option<i32>| {
-                year.map_or("no fiscal year".to_string(), |y| y.to_string())
-            };
+            let label =
+                |year: Option<i32>| year.map_or("no fiscal year".to_string(), |y| y.to_string());
             return Err(builder.reject(
                 LedgerError::FiscalYearConflict(format!(
                     "fiscal year {}..{} would move voucher {id} (dated {date}) from fiscal \
@@ -365,6 +368,7 @@ fn build_define(
     Ok(None)
 }
 
+#[allow(clippy::type_complexity)]
 fn existing_attribution(
     tx: &Connection,
     entry_id: &str,
@@ -392,7 +396,7 @@ fn existing_attribution(
             },
         )
         .optional()
-        .map_err(|e| Reject::from(e))?;
+        .map_err(Reject::from)?;
     if let Some((seq, _row_number, year, row_run, row_actor, ts, row_entry, document_id)) =
         journal_row
     {
@@ -406,7 +410,16 @@ fn existing_attribution(
                 )
                 .optional()
                 .map_err(Reject::from)?;
-            let _ = (seq, row_run, row_actor, ts, row_entry, document_id, change_cs, run_id);
+            let _ = (
+                seq,
+                row_run,
+                row_actor,
+                ts,
+                row_entry,
+                document_id,
+                change_cs,
+                run_id,
+            );
             return Ok(Some(replayed_journal_attribution(tx, entry_id, number)?));
         }
         return Err(Reject {
@@ -443,6 +456,7 @@ fn existing_attribution(
     Ok(None)
 }
 
+#[allow(clippy::type_complexity)]
 fn replayed_journal_attribution(
     tx: &Connection,
     entry_id: &str,
@@ -484,11 +498,9 @@ fn replayed_journal_attribution(
         )
         .optional()
         .map_err(Reject::from)?
-        .ok_or_else(|| {
-            Reject {
-                error: LedgerError::Store("journal attribution replay row missing".into()),
-                target: format!("fiscal:attribution:{entry_id}"),
-            }
+        .ok_or_else(|| Reject {
+            error: LedgerError::Store("journal attribution replay row missing".into()),
+            target: format!("fiscal:attribution:{entry_id}"),
         })?;
     let (cs_request, cs_hash) = match read_changeset(tx, origin_cs as u64) {
         Ok(cs) => (cs.request_id, cs.hash.to_hex()),
@@ -521,8 +533,8 @@ fn build_attribute(
 ) -> Result<(), Reject> {
     let entry_id = snapshot.id().as_str();
     let target = format!("fiscal:attribution:{entry_id}");
-    let (registry, content) =
-        require_live_snapshot(builder.tx, snapshot).map_err(|e| builder.reject(e, target.clone()))?;
+    let (registry, content) = require_live_snapshot(builder.tx, snapshot)
+        .map_err(|e| builder.reject(e, target.clone()))?;
     let body = read_v2_body(&content).map_err(|e| builder.reject(e, target.clone()))?;
     let slot_id = registry.slot_id.clone().ok_or_else(|| {
         builder.reject(
@@ -702,7 +714,9 @@ fn year_members(
             .prepare("SELECT voucher_number, effective_year FROM adjustment_attribution")
             .map_err(Reject::from)?;
         let rows = stmt
-            .query_map([], |r| Ok((r.get::<_, i64>(0)? as u64, r.get::<_, i32>(1)?)))
+            .query_map([], |r| {
+                Ok((r.get::<_, i64>(0)? as u64, r.get::<_, i32>(1)?))
+            })
             .map_err(Reject::from)?;
         let mut out = BTreeMap::new();
         for row in rows {
@@ -795,7 +809,8 @@ fn build_transition(
         ));
     }
     for pid in &req.required_sealed_periods {
-        let prow = read_period_row(builder.tx, pid).map_err(|e| builder.reject(e, target.clone()))?;
+        let prow =
+            read_period_row(builder.tx, pid).map_err(|e| builder.reject(e, target.clone()))?;
         if prow.state != PeriodState::Sealed {
             return Err(builder.reject(
                 LedgerError::PeriodNotSealed(format!(
@@ -807,18 +822,16 @@ fn build_transition(
             ));
         }
     }
-    let existing =
-        read_fiscal_year_row_opt(builder.tx, req.year).map_err(|e| builder.reject(e, target.clone()))?;
-    let cur = existing
-        .clone()
-        .unwrap_or_else(|| FiscalYearRow {
-            year: req.year,
-            state: FiscalYearState::Open,
-            statements_hash: None,
-            owning_run_id: None,
-            head_seq: 0,
-            head_hash: Hash::zero(),
-        });
+    let existing = read_fiscal_year_row_opt(builder.tx, req.year)
+        .map_err(|e| builder.reject(e, target.clone()))?;
+    let cur = existing.clone().unwrap_or_else(|| FiscalYearRow {
+        year: req.year,
+        state: FiscalYearState::Open,
+        statements_hash: None,
+        owning_run_id: None,
+        head_seq: 0,
+        head_hash: Hash::zero(),
+    });
     if cur.state != req.from {
         return Err(builder.reject(
             LedgerError::PeriodTransitionConflict(format!(
@@ -835,15 +848,12 @@ fn build_transition(
     let fiscal_year = calendar
         .year(req.year)
         .map_err(|e| builder.reject(e.into(), target.clone()))?;
-    let new_seq = cur
-        .head_seq
-        .checked_add(1)
-        .ok_or_else(|| {
-            builder.reject(
-                LedgerError::Store("fiscal-year transition sequence overflow".into()),
-                target.clone(),
-            )
-        })?;
+    let new_seq = cur.head_seq.checked_add(1).ok_or_else(|| {
+        builder.reject(
+            LedgerError::Store("fiscal-year transition sequence overflow".into()),
+            target.clone(),
+        )
+    })?;
     let ts = Instant::now().to_string();
     let hash = fiscal_year_transition_hash(
         &cur.head_hash,
@@ -859,8 +869,7 @@ fn build_transition(
     let (prev_year_seq, _) = log_head(builder.tx, "fiscal_year_transition")
         .map_err(|e| builder.reject(e, target.clone()))?;
     let log_seq = prev_year_seq + 1;
-    let (source_members, opening_members) =
-        year_members(builder.tx, &calendar, req.year)?;
+    let (source_members, opening_members) = year_members(builder.tx, &calendar, req.year)?;
     let opening_input = match calendar.previous(&fiscal_year) {
         Ok(previous) => {
             let row = read_fiscal_year_row_opt(builder.tx, previous.year())
@@ -1156,13 +1165,7 @@ fn apply_year_change(
                 },
             );
         };
-        match existing_attribution(
-            &tx,
-            &registry.id,
-            *voucher_number,
-            *effective_year,
-            "",
-        ) {
+        match existing_attribution(&tx, &registry.id, *voucher_number, *effective_year, "") {
             Ok(Some(_out)) => {
                 tx.commit()?;
                 return Ok(AppliedYear {
@@ -1175,8 +1178,7 @@ fn apply_year_change(
             }
             Ok(None) => {}
             Err(rejection) => {
-                let rollback =
-                    crate::store::voucher_journal::is_storage_failure(&rejection.error);
+                let rollback = crate::store::voucher_journal::is_storage_failure(&rejection.error);
                 if rollback {
                     return Err(rejection.error);
                 }
@@ -1200,7 +1202,13 @@ fn apply_year_change(
                     _policy: &str,
                     _chart: &str|
      -> Result<(), LedgerError> { Ok(()) };
-    let mut builder = OpBuilder::new(&savepoint, cs_seq, &intent_digest, &validate, &meta.actor.id);
+    let mut builder = OpBuilder::new(
+        &savepoint,
+        cs_seq,
+        &intent_digest,
+        &validate,
+        &meta.actor.id,
+    );
     let header_extra = match &change {
         YearChange::Define { req, .. } => match build_define(&mut builder, req, cs_seq) {
             Ok(Some(Value::Null)) => {
@@ -1232,14 +1240,7 @@ fn apply_year_change(
             run_id,
             actor,
             ..
-        } => match build_attribute(
-            &mut builder,
-            entry,
-            *effective_year,
-            run_id,
-            actor,
-            cs_seq,
-        ) {
+        } => match build_attribute(&mut builder, entry, *effective_year, run_id, actor, cs_seq) {
             Ok(()) => None,
             Err(rejection) => {
                 let rollback = crate::store::voucher_journal::is_storage_failure(&rejection.error);
@@ -1461,11 +1462,7 @@ pub(crate) fn apply_year_definition(
             req.year.end()
         ),
     );
-    apply_year_change(
-        store,
-        YearChange::Define { change: &meta, req },
-        false,
-    )?;
+    apply_year_change(store, YearChange::Define { change: &meta, req }, false)?;
     Ok(crate::store::DefinitionResult::Recorded(
         store.fiscal_calendar()?,
     ))
@@ -1503,9 +1500,8 @@ pub(crate) fn apply_attribution_number(
     run_id: &str,
     actor: &str,
 ) -> Result<AdjustmentAttributionView, LedgerError> {
-    let request_hash = sha256_hex(
-        format!("attribution\0{voucher_number}\0{effective_year}\0{run_id}").as_bytes(),
-    );
+    let request_hash =
+        sha256_hex(format!("attribution\0{voucher_number}\0{effective_year}\0{run_id}").as_bytes());
     let meta = system_meta(
         format!("year-attribute:{}:{}", voucher_number, &request_hash[..16]),
         actor,
@@ -1534,6 +1530,7 @@ pub(crate) fn apply_attribution_number(
     })
 }
 
+#[allow(clippy::type_complexity)]
 fn read_attribution_outcome(
     store: &SqliteFiscalStore,
     entry_id: &str,
@@ -1655,11 +1652,152 @@ pub(crate) fn apply_year_transition(
             req.statements_hash.as_deref().unwrap_or("none")
         ),
     );
-    apply_year_change(
-        store,
-        YearChange::Transition { change: &meta, req },
-        true,
-    )?;
+    apply_year_change(store, YearChange::Transition { change: &meta, req }, true)?;
     let guard = store.conn.lock().unwrap();
     read_fiscal_year_row(&guard, req.year)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::sqlite_fiscal::attribution_hash;
+    use crate::{CreateVoucherRequest, EditableVouchersGate, Ledger};
+    use aggountant_domain::PolicySet;
+    use aggountant_model::{
+        AccountId, Currency, Date, Money, Posting, Side, VoucherDraft, VoucherId,
+    };
+    use rusqlite::Connection;
+
+    fn init(home: &std::path::Path) -> Ledger {
+        Ledger::init_with_gate(home, EditableVouchersGate::Enabled).unwrap()
+    }
+    fn meta(id: &str) -> VoucherChangeMeta {
+        VoucherChangeMeta {
+            request_id: id.into(),
+            actor: crate::store::voucher_journal::VoucherChangeActor {
+                kind: "agent".into(),
+                id: "agent".into(),
+            },
+            principal: "Esimerkki Oy".into(),
+            reason: "test".into(),
+        }
+    }
+    fn draft() -> VoucherDraft {
+        let d = Date::parse("2026-01-15").unwrap();
+        let eur = Currency::new("EUR").unwrap();
+        VoucherDraft::new(
+            d,
+            d,
+            "synthetic".into(),
+            vec![
+                Posting {
+                    account: AccountId::new("7690").unwrap(),
+                    amount: Money::new(rust_decimal::Decimal::new(10000, 2), eur.clone()),
+                    side: Side::Debit,
+                    vat_code: None,
+                },
+                Posting {
+                    account: AccountId::new("1910").unwrap(),
+                    amount: Money::new(rust_decimal::Decimal::new(10000, 2), eur),
+                    side: Side::Credit,
+                    vat_code: None,
+                },
+            ],
+            None,
+        )
+        .unwrap()
+    }
+    fn create(ledger: &Ledger) -> VoucherId {
+        let result = ledger
+            .create_voucher(&CreateVoucherRequest {
+                change: meta("c1"),
+                draft: draft(),
+                natural_keys: vec!["synthetic:1".into()],
+                producer: "voucher".into(),
+                policy_set: PolicySet::default(),
+                source_fingerprint: None,
+            })
+            .unwrap();
+        VoucherId::parse(&result.created[0].id).unwrap()
+    }
+    fn snapshot(ledger: &Ledger, id: &VoucherId) -> VoucherSnapshot {
+        let view = ledger.journal_voucher(id).unwrap().unwrap();
+        VoucherSnapshot::new(
+            VoucherId::parse(&view.id).unwrap(),
+            view.version,
+            Hash::parse_hex(&view.content_hash).unwrap(),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn duplicate_across_legacy_numeric_and_journal_attributions_is_refused() {
+        let home = tempfile::tempdir().unwrap();
+        let ledger = init(home.path());
+        let id = create(&ledger);
+        let out = ledger
+            .attribute_journal_voucher(&JournalAttributionRequest {
+                change: meta("attr-1"),
+                entry: snapshot(&ledger, &id),
+                effective_year: 2026,
+                run_id: "cy-1".into(),
+                actor: "test".into(),
+            })
+            .unwrap();
+        assert_eq!(out.number, 1);
+        assert_eq!(ledger.verify_journal().unwrap().attribution_count, 1);
+        drop(ledger);
+        // Insert a valid frozen legacy numeric row for the same voucher number.
+        let conn = Connection::open(home.path().join("fiscal.sqlite")).unwrap();
+        let prev = Hash::zero();
+        let ts = Instant::now().to_string();
+        let hash = attribution_hash(&prev, 1, 1, 2026, "legacy-run", "test", &ts);
+        conn.execute(
+            "INSERT INTO adjustment_attribution(seq, voucher_number, effective_year, prev_hash,
+                owning_run_id, actor, ts, hash)
+             VALUES(1, 1, 2026, ?1, 'legacy-run', 'test', ?2, ?3)",
+            rusqlite::params![prev.as_bytes().as_slice(), ts, hash.as_bytes().as_slice()],
+        )
+        .unwrap();
+        drop(conn);
+        let opened = Ledger::open_with_gate(home.path(), EditableVouchersGate::Enabled).unwrap();
+        let err = opened.verify_journal().unwrap_err();
+        assert_eq!(err.error_code(), "HASH_CHAIN_BROKEN");
+        assert!(
+            err.to_string().contains("legacy numeric log")
+                || err.to_string().contains("already attributes"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn year_attribution_write_is_all_or_nothing_across_crash_boundaries() {
+        for point in 1..=4u8 {
+            let home = tempfile::tempdir().unwrap();
+            let ledger = init(home.path());
+            let id = create(&ledger);
+            let before = ledger.verify_journal().unwrap();
+            crate::store::voucher_journal::set_crash_point(point);
+            let outcome = ledger.attribute_journal_voucher(&JournalAttributionRequest {
+                change: meta("attr-crash"),
+                entry: snapshot(&ledger, &id),
+                effective_year: 2026,
+                run_id: "cy-crash".into(),
+                actor: "test".into(),
+            });
+            crate::store::voucher_journal::set_crash_point(0);
+            let reopened =
+                Ledger::open_with_gate(home.path(), EditableVouchersGate::Enabled).unwrap();
+            let after = reopened.verify_journal().unwrap();
+            assert!(after.ok, "point {point}");
+            if point <= 2 {
+                assert!(outcome.is_err(), "point {point}");
+                assert_eq!(after.changeset_seq, before.changeset_seq, "point {point}");
+                assert_eq!(after.attribution_count, 0, "point {point}");
+            } else {
+                let _ = outcome;
+                assert_eq!(after.attribution_count, 1, "point {point}");
+            }
+        }
+    }
 }

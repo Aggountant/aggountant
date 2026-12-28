@@ -3,15 +3,14 @@
 
 use aggountant_domain::PolicySet;
 use aggountant_ledger::{
-    AttachEvidenceRequest, CreateProcessVoucherRequest, CreateVoucherRequest,
-    EditVoucherRequest, EditableVouchersGate, JournalAttributionRequest, Ledger,
-    PeriodCloseApproval, ProcessBinding, ProcessDependencyKind, ProcessDependencySpec,
-    RebookVoucherRequest, SplitVoucherRequest, UndoChangesetRequest, VoidVoucherRequest,
-    VoucherChangeActor, VoucherChangeMeta,
+    AttachEvidenceRequest, CreateProcessVoucherRequest, CreateVoucherRequest, EditVoucherRequest,
+    EditableVouchersGate, JournalAttributionRequest, Ledger, PeriodCloseApproval, ProcessBinding,
+    ProcessDependencyKind, ProcessDependencySpec, RebookVoucherRequest, SplitVoucherRequest,
+    UndoChangesetRequest, VoidVoucherRequest, VoucherChangeActor, VoucherChangeMeta,
 };
 use aggountant_model::{
-    AccountId, Currency, Date, DocumentId, Hash, Money, PeriodId, Posting, Side,
-    VoucherDraft, VoucherId, VoucherSnapshot,
+    AccountId, Currency, Date, DocumentId, Hash, Money, PeriodId, Posting, Side, VoucherDraft,
+    VoucherId, VoucherSnapshot,
 };
 use rusqlite::Connection;
 
@@ -87,7 +86,12 @@ fn seal_all_quarters(ledger: &Ledger, year: i32) {
         if ledger.journal_enabled() {
             let approval: PeriodCloseApproval = ledger.period_close_approval(&p).unwrap();
             ledger
-                .seal_period_with_approval(&p, &auth, &approval, &meta(&format!("seal-{year}-q{q}"), "close"))
+                .seal_period_with_approval(
+                    &p,
+                    &auth,
+                    &approval,
+                    &meta(&format!("seal-{year}-q{q}"), "close"),
+                )
                 .unwrap();
         } else {
             ledger.seal_period(&p, &auth, "test").unwrap();
@@ -139,19 +143,26 @@ fn process_effect_is_atomic_protected_and_completed_by_run_key() {
     let text = err.to_string();
     assert!(text.contains("run-1"), "{text}");
     assert!(text.contains("obl-run-1"), "{text}");
-    assert!(text.contains("correcting voucher") || text.contains("resolve"), "{text}");
+    assert!(
+        text.contains("correcting voucher") || text.contains("resolve"),
+        "{text}"
+    );
     for result in [
-        ledger.void_voucher(&VoidVoucherRequest {
-            change: meta("void-1", "try void"),
-            snapshot: snapshot(&ledger, &id),
-        }).err(),
-        ledger.split_voucher(&SplitVoucherRequest {
-            change: meta("split-1", "try split"),
-            snapshot: snapshot(&ledger, &id),
-            drafts: vec![draft("40.00", "2026-01-15"), draft("60.00", "2026-01-15")],
-            continuing_index: 0,
-            policy_set: PolicySet::default(),
-        }).err(),
+        ledger
+            .void_voucher(&VoidVoucherRequest {
+                change: meta("void-1", "try void"),
+                snapshot: snapshot(&ledger, &id),
+            })
+            .err(),
+        ledger
+            .split_voucher(&SplitVoucherRequest {
+                change: meta("split-1", "try split"),
+                snapshot: snapshot(&ledger, &id),
+                drafts: vec![draft("40.00", "2026-01-15"), draft("60.00", "2026-01-15")],
+                continuing_index: 0,
+                policy_set: PolicySet::default(),
+            })
+            .err(),
     ] {
         let err = result.expect("change must refuse");
         assert_eq!(err.error_code(), "DEPENDENCY_PROTECTED");
@@ -217,7 +228,13 @@ fn process_effect_is_atomic_protected_and_completed_by_run_key() {
 fn repeated_process_key_after_generic_edit_reports_current_entries_without_reposting() {
     let home = tempfile::tempdir().unwrap();
     let ledger = init_journal(home.path());
-    let original = create_generic(&ledger, "c1", "voucher-match:bank:t1", "100.00", "2026-01-15");
+    let original = create_generic(
+        &ledger,
+        "c1",
+        "voucher-match:bank:t1",
+        "100.00",
+        "2026-01-15",
+    );
     let edit = ledger
         .edit_voucher(&EditVoucherRequest {
             change: meta("e1", "edit generic"),
@@ -339,7 +356,11 @@ fn rebook_one_missing_part_once_and_undo_carries_late_evidence() {
     assert_eq!(err.error_code(), "VOUCHER_STATE_CONFLICT");
     // Original key reports both live parts, never the retired void.
     let lookup = ledger.journal_lookup_key("keys:100").unwrap().unwrap();
-    let live: Vec<String> = lookup.current_entries.iter().map(|v| v.id.clone()).collect();
+    let live: Vec<String> = lookup
+        .current_entries
+        .iter()
+        .map(|v| v.id.clone())
+        .collect();
     assert!(live.contains(&part_a));
     assert!(live.contains(&rebooked.created[0].id));
     assert!(!live.contains(&part_b.to_string()));
@@ -389,10 +410,42 @@ fn rebook_one_missing_part_once_and_undo_carries_late_evidence() {
 #[test]
 fn journal_attribution_is_id_unique_across_sources_and_seals_year_like_legacy() {
     fn books(ledger: &Ledger, journal: bool) {
-        let cap = create_on(ledger, "cap", "5000.00", "2026-01-05", "1910", "2000", journal);
-        let sale = create_on(ledger, "sale", "10000.00", "2026-03-31", "1910", "3000", journal);
-        let exp = create_on(ledger, "exp", "2000.00", "2026-06-30", "7690", "1910", journal);
-        let adj = create_on(ledger, "adj", "500.00", "2027-01-10", "7690", "1910", journal);
+        let cap = create_on(
+            ledger,
+            "cap",
+            "5000.00",
+            "2026-01-05",
+            "1910",
+            "2000",
+            journal,
+        );
+        let sale = create_on(
+            ledger,
+            "sale",
+            "10000.00",
+            "2026-03-31",
+            "1910",
+            "3000",
+            journal,
+        );
+        let exp = create_on(
+            ledger,
+            "exp",
+            "2000.00",
+            "2026-06-30",
+            "7690",
+            "1910",
+            journal,
+        );
+        let adj = create_on(
+            ledger,
+            "adj",
+            "500.00",
+            "2027-01-10",
+            "7690",
+            "1910",
+            journal,
+        );
         seal_all_quarters(ledger, 2026);
         if journal {
             let adj_view = ledger
@@ -431,7 +484,13 @@ fn journal_attribution_is_id_unique_across_sources_and_seals_year_like_legacy() 
                 .unwrap();
         }
         ledger
-            .seal_year(2026, &"a".repeat(64), &Default::default(), "cy-2026", "test")
+            .seal_year(
+                2026,
+                &"a".repeat(64),
+                &Default::default(),
+                "cy-2026",
+                "test",
+            )
             .unwrap();
         let _ = (cap, sale, exp);
     }
@@ -449,7 +508,10 @@ fn journal_attribution_is_id_unique_across_sources_and_seals_year_like_legacy() 
             d,
             d,
             format!("Synthetic {key}"),
-            vec![posting(debit, amount, Side::Debit), posting(credit, amount, Side::Credit)],
+            vec![
+                posting(debit, amount, Side::Debit),
+                posting(credit, amount, Side::Credit),
+            ],
             None,
         )
         .unwrap();
@@ -558,4 +620,167 @@ fn journal_attribution_is_id_unique_across_sources_and_seals_year_like_legacy() 
     drop(conn);
     let opened = Ledger::open_with_gate(tampered.path(), EditableVouchersGate::Enabled).unwrap();
     assert!(opened.verify_journal().is_err());
+}
+
+#[test]
+fn payroll_keys_are_protected_and_context_reports_current_entries() {
+    let home = tempfile::tempdir().unwrap();
+    let ledger = init_journal(home.path());
+    let key = "hourly-pay:ref-1:accrual";
+    let draft_a = draft("100.00", "2026-01-15");
+    let result = ledger
+        .create_voucher(&CreateVoucherRequest {
+            change: meta("pay1", "payroll accrual"),
+            draft: draft_a.clone(),
+            natural_keys: vec![key.into()],
+            producer: "voucher".into(),
+            policy_set: PolicySet::default(),
+            source_fingerprint: None,
+        })
+        .unwrap();
+    let id = VoucherId::parse(&result.created[0].id).unwrap();
+    let err = ledger
+        .edit_voucher(&EditVoucherRequest {
+            change: meta("pay2", "try edit payroll"),
+            snapshot: snapshot(&ledger, &id),
+            draft: draft("110.00", "2026-01-15"),
+            policy_set: PolicySet::default(),
+        })
+        .unwrap_err();
+    assert_eq!(err.error_code(), "DEPENDENCY_PROTECTED");
+    assert!(err.to_string().contains(key), "{err}");
+
+    let context = Ledger::voucher_proposal_context(home.path()).unwrap();
+    let view = context.sealed_key(key).unwrap().unwrap();
+    assert_eq!(view.current_entries.len(), 1);
+    assert_eq!(view.current_entries[0].id, id.as_str());
+    assert_eq!(context.sealed_number(key).unwrap(), Some(1));
+    assert_eq!(context.check_seal(&draft_a, key).unwrap(), Some(1));
+
+    // A generic key edited 1:1 still resolves to the edited entry, never the
+    // retired original.
+    let generic = "hourly-pay-other:ref-2:accrual";
+    let original = create_generic(&ledger, "g1", generic, "60.00", "2026-01-15");
+    let edit = ledger
+        .edit_voucher(&EditVoucherRequest {
+            change: meta("g2", "edit generic"),
+            snapshot: snapshot(&ledger, &original),
+            draft: draft("65.00", "2026-01-15"),
+            policy_set: PolicySet::default(),
+        })
+        .unwrap();
+    let current = edit.created[0].id.clone();
+    let view = context.sealed_key(generic).unwrap().unwrap();
+    assert_eq!(view.current_entries[0].id, current);
+    assert_eq!(view.original_entry_id, original.as_str());
+    assert!(view.retired);
+    assert_eq!(context.sealed_number(generic).unwrap(), Some(2));
+    assert_eq!(
+        context
+            .check_seal(&draft("60.00", "2026-01-15"), generic)
+            .unwrap(),
+        Some(2)
+    );
+    assert!(ledger.verify_journal().unwrap().ok);
+}
+
+#[test]
+fn attachments_are_indexed_across_live_parts_of_a_document() {
+    let home = tempfile::tempdir().unwrap();
+    let ledger = init_journal(home.path());
+    let statement = ledger.attach_artifact(b"<synthetic receipt/>").unwrap();
+    let d = Date::parse("2026-01-15").unwrap();
+    let with_attachment = VoucherDraft::new(
+        d,
+        d,
+        "receipt with attachment".into(),
+        vec![
+            posting("7690", "100.00", Side::Debit),
+            posting("1910", "100.00", Side::Credit),
+        ],
+        Some(statement),
+    )
+    .unwrap();
+    let result = ledger
+        .create_voucher(&CreateVoucherRequest {
+            change: meta("a1", "receipt"),
+            draft: with_attachment,
+            natural_keys: vec!["receipt:split".into()],
+            producer: "voucher".into(),
+            policy_set: PolicySet::default(),
+            source_fingerprint: None,
+        })
+        .unwrap();
+    let id = VoucherId::parse(&result.created[0].id).unwrap();
+    let d0 = Date::parse("2026-01-15").unwrap();
+    let part_a = VoucherDraft::new(
+        d0,
+        d0,
+        "part a".into(),
+        vec![
+            posting("7690", "60.00", Side::Debit),
+            posting("1910", "60.00", Side::Credit),
+        ],
+        Some(statement),
+    )
+    .unwrap();
+    let part_b = VoucherDraft::new(
+        d0,
+        d0,
+        "part b".into(),
+        vec![
+            posting("7690", "40.00", Side::Debit),
+            posting("1910", "40.00", Side::Credit),
+        ],
+        None,
+    )
+    .unwrap();
+    let split = ledger
+        .split_voucher(&SplitVoucherRequest {
+            change: meta("a2", "split receipt"),
+            snapshot: snapshot(&ledger, &id),
+            drafts: vec![part_a, part_b],
+            continuing_index: 0,
+            policy_set: PolicySet::default(),
+        })
+        .unwrap();
+    let mut wanted = std::collections::BTreeSet::new();
+    wanted.insert(statement);
+    let found = ledger.vouchers_attaching(&wanted).unwrap();
+    let numbers = found.get(&statement).unwrap();
+    assert_eq!(numbers.len(), 2, "{numbers:?}");
+    let mut expected: Vec<u64> = split.created.iter().map(|v| v.number.unwrap()).collect();
+    expected.sort_unstable();
+    assert_eq!(numbers, &expected);
+    assert!(ledger.verify_journal().unwrap().ok);
+}
+
+#[test]
+fn journal_fiscal_year_definition_replays_and_verifies() {
+    let home = tempfile::tempdir().unwrap();
+    let ledger = init_journal(home.path());
+    let start = Date::parse("2026-07-01").unwrap();
+    let end = Date::parse("2027-06-30").unwrap();
+    let first = ledger.define_fiscal_year(start, end, "test").unwrap();
+    assert!(!first.replayed);
+    assert_eq!(first.year, 2027);
+    assert_eq!(first.start, start);
+    assert_eq!(first.end, end);
+    assert!(ledger.verify_journal().unwrap().ok);
+    let again = ledger.define_fiscal_year(start, end, "test").unwrap();
+    assert!(again.replayed);
+    assert_eq!(
+        ledger.fiscal_calendar().unwrap().year(2027).unwrap().end(),
+        end
+    );
+    // An 18-month+ definition is refused.
+    let bad = ledger
+        .define_fiscal_year(
+            Date::parse("2028-01-01").unwrap(),
+            Date::parse("2029-07-02").unwrap(),
+            "test",
+        )
+        .unwrap_err();
+    assert_eq!(bad.error_code(), "INVALID_FISCAL_YEAR");
+    assert!(ledger.verify_journal().unwrap().ok);
 }

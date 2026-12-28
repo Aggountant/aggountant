@@ -83,15 +83,15 @@ pub use store::voucher_journal::{
     MergeVoucherRequest, RebookVoucherRequest, SplitVoucherRequest, UndoChangesetRequest,
     VoidVoucherRequest, VoucherChangeActor, VoucherChangeMeta, VoucherEntryBodyView,
 };
+pub use store::voucher_numbering::{
+    JournalNumberEvent, JournalNumberSeriesEntry, JournalPeriodChangeResult, PeriodCloseApproval,
+    PeriodCloseMember, PeriodClosePreview, PeriodClosePreviewMember,
+};
 pub use store::voucher_process::{
     CreateProcessVoucherRequest, JournalKeyLookup, ProcessBinding, ProcessDependencyKind,
     ProcessDependencySpec, ProcessVoucherResult,
 };
 pub use store::voucher_year::{JournalAttributionOutcome, JournalAttributionRequest};
-pub use store::voucher_numbering::{
-    JournalNumberEvent, JournalNumberSeriesEntry, JournalPeriodChangeResult, PeriodCloseApproval,
-    PeriodCloseMember, PeriodClosePreview, PeriodClosePreviewMember,
-};
 pub use voucher_read::{
     VoucherListQuery, VoucherListView, VoucherProvenanceView, VoucherSummary, VoucherView,
 };
@@ -542,8 +542,7 @@ impl VoucherProposalContext {
         if self.fiscal.is_journal() {
             let guard = self.fiscal.conn.lock().unwrap();
             let state = store::voucher_process::proposal_key_state(&guard, natural_key)?;
-            return Ok(state
-                .and_then(|s| s.current_entries.first().map(|e| e.number)));
+            return Ok(state.and_then(|s| s.current_entries.first().map(|e| e.number)));
         }
         Ok(self
             .fiscal
@@ -559,10 +558,11 @@ impl VoucherProposalContext {
         natural_key: &str,
     ) -> Result<Option<u64>, LedgerError> {
         if self.fiscal.is_journal() {
-            let guard = self.fiscal.conn.lock().unwrap();
-            let Some(state) =
+            let state = {
+                let guard = self.fiscal.conn.lock().unwrap();
                 store::voucher_process::proposal_key_state(&guard, natural_key)?
-            else {
+            };
+            let Some(state) = state else {
                 let gate = store::PeriodGate {
                     posting_date: draft.posting_date(),
                     authority: None,
@@ -1640,13 +1640,14 @@ impl Ledger {
                     })?
                     .collect::<Result<Vec<_>, _>>()?;
                 for (entry_id, document_id, number, content_seq) in rows {
-                    rows_by_doc
-                        .entry(document_id)
-                        .or_default()
-                        .push((number, entry_id, content_seq));
+                    rows_by_doc.entry(document_id).or_default().push((
+                        number,
+                        entry_id,
+                        content_seq,
+                    ));
                 }
             }
-            for (document_id, parts) in rows_by_doc {
+            for (_document_id, parts) in rows_by_doc {
                 let mut matched: std::collections::BTreeSet<Hash> = Default::default();
                 for (_number, entry_id, content_seq) in &parts {
                     let content = store::voucher_journal::read_content_opt(&tx, *content_seq)?
@@ -1661,8 +1662,7 @@ impl Ledger {
                             matched.insert(hash);
                         }
                     }
-                    for evidence in
-                        store::voucher_journal::read_evidence_for_entry(&tx, entry_id)?
+                    for evidence in store::voucher_journal::read_evidence_for_entry(&tx, entry_id)?
                     {
                         if let Ok(hash) = Hash::parse_hex(&evidence.evidence_hash) {
                             if wanted.contains(&hash) {
