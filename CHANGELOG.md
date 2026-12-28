@@ -378,6 +378,26 @@ While the version is 0.x, a minor version bump may contain breaking changes.
 
 ### Fixed
 
+- **Year-end close: remaining review fixes.** A carried asset without a class
+  that had no depreciation booked gives the warning
+  `CLOSE_YEAR_ASSET_NOT_DEPRECIATED` in the dry run and at the gates, and
+  balances on fixed-asset accounts outside the register's scope (land and
+  advances, investments) give `CLOSE_YEAR_ASSET_OUTSIDE_REGISTER`. An asset
+  that is not depreciated at all may leave its depreciation accounts out; an
+  asset whose depreciation the run books without them is refused with
+  `ASSET_DEPRECIATION_ACCOUNTS_REQUIRED`. A straight-line plan's last year
+  takes the cent remainder so the asset reaches zero on plan. The maturity
+  notice lists long-term balances too (`long_term_accounts`) and says that the
+  instalment of a long-term balance due within one year must be reclassified;
+  investments `1800` and `1810` are no longer listed as receivables. A row
+  that carries its own postings and has only an empty placeholder child is no
+  longer marked `subtotal`, so summing the non-subtotal rows gives the
+  statements' totals. The guide (fi, en), `close-year start --help`, the
+  error catalogue and the bundled `close-year` skill describe the paths for
+  non-12-month years (short and long), depreciation kept by hand, and generic
+  stock-change, dividend and impairment accounts. Sealed years from earlier
+  builds keep their bytes and verify; no store migration.
+
 - **Month and year close refuse figures known to be wrong, and a rejected year
   close can be run again.** A month or fiscal year cannot be closed on its last
   day or earlier (`PERIOD_NOT_ENDED` for a period, `CLOSE_YEAR_BLOCKED` with

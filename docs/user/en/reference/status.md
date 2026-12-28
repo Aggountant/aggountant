@@ -213,10 +213,13 @@ and statements) and seals the fiscal year. The seal cannot be undone. The
 steps are in [Prepare the financial statements](../tasks/year-end.md).
 
 - Depreciation is calculated at the asset class's maximum rate and rounded
-  down to the cent. A sealed year stores the assets and their book values,
+  down to the cent; the last plan year of straight-line depreciation takes the
+  cent remainder. A sealed year stores the assets and their book values,
   and the next year-end run depreciates them from there. The register must
   match the depreciable fixed-asset account balances (land and advances are
-  outside it), or the run refuses.
+  outside it), or the run refuses. Balances on fixed-asset accounts outside
+  the register and an undepreciated carried asset without a class are warned
+  about.
 - An asset whose depreciation you record yourself (the company depreciates
   less in some year, follows another plan, or does not depreciate the asset)
   is still given to the run: without a class and with its book value at the
@@ -224,7 +227,8 @@ steps are in [Prepare the financial statements](../tasks/year-end.md).
   The register holds it at that value and nothing is calculated for it, in
   that year or later. Each year you give it again with its new book value at
   the end of the year; to have its depreciation calculated again, mark it as
-  removed and give it again with its class.
+  removed and give it again with its class. An asset that is not depreciated
+  at all may leave its depreciation accounts out.
 - The run does not record the sale or scrapping of an asset. Record it
   yourself and mark the asset as removed.
 - The dry run shows the income statement and balance sheet as they would be

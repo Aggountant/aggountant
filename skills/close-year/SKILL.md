@@ -61,14 +61,18 @@ viesti nimeää ajon ja sen jatkamisen tai hylkäämisen. Käynnistyskään ei v
 kirjaa mitään, ja ajon, joka ei ole sinetöinyt mitään, voi hylätä jälkiä jättämättä.
 
 **Poistot.** Ohjelma laskee poiston itse hyödykeluokan enimmäisprosentilla ja
-pyöristää sen alaspäin senttiin, eikä määrää voi antaa. Sinetöity vuosi tallentaa
+pyöristää sen alaspäin senttiin, eikä määrää voi antaa. Tasapoiston viimeinen
+suunnitelmavuosi ottaa senttijäännöksen, jotta hyödyke tulee kokonaan
+poistetuksi. Sinetöity vuosi tallentaa
 hyödykkeet ja niiden menojäännöksen vuoden lopussa, ja seuraavan vuoden ajo jatkaa
 niistä itse. Syötteeseen kuuluvat siksi vain uudet hankinnat ja pois lähteneet
 hyödykkeet (`removed_assets`). Rekisterin pitää täsmätä poistokelpoisten hyödykkeiden tilien
 saldoihin (maa-alueet ja ennakkomaksut eivät kuulu siihen); jos ajo kieltäytyy esteellä `asset-register-mismatch`, viesti antaa
 tilit, kirjanpidon saldon, rekisterin arvon ja erotuksen. Tarkista silloin, että
 myynnit ja romutukset on kirjattu ja nimetty `removed_assets`-luettelossa ja että
-kaikki kirjanpidon hyödykkeet ovat rekisterissä. Käsin annettu menojäännös voi olla
+kaikki kirjanpidon hyödykkeet ovat rekisterissä. Rekisterin ulkopuolisilla
+hyödyketileillä (maa-alueet ja ennakkomaksut, sijoitukset) olevista saldoista
+tulee varoitus `CLOSE_YEAR_ASSET_OUTSIDE_REGISTER`. Käsin annettu menojäännös voi olla
 väärä lähinnä yhdessä kohdassa: ensimmäisessä tilinpäätöksessä, jonka koti tekee,
 koska silloin rekisteriä ei vielä ole ja jokainen hyödyke annetaan menojäännöksineen
 käsin. Ota luvut edellisestä allekirjoitetusta tilinpäätöksestä ja näytä ne
@@ -78,13 +82,19 @@ ovat seuraavien vuosien poistojen pohja.
 Jos yritys poistaa hyödykkeen itse (vähemmän kuin enimmäismäärän, muulla
 suunnitelmalla tai ei lainkaan), anna poisto oikaisuna ja hyödyke kohdassa `assets`
 ilman kenttää `asset_class` ja kentän `book_value_end` kanssa: se on hyödykkeen
-menojäännös vuoden lopussa oikaisun jälkeen. Rekisteri pitää hyödykkeen siinä
+menojäännös vuoden lopussa oikaisun jälkeen. Hyödyke, jota ei poisteta lainkaan,
+voi jättää `expense_account`- ja `accumulated_account`-kentät pois; muuten ne
+tarvitaan, ja niiden puuttuessa ajo kieltäytyy koodilla
+`ASSET_DEPRECIATION_ACCOUNTS_REQUIRED`. Rekisteri pitää hyödykkeen siinä
 arvossa eikä laske sille mitään myöhemminkään; seuraavana vuonna se annetaan samoin
 tiedoin ja uuden `book_value_end`-arvon kanssa, ja laskettuun poistoon palataan
-merkitsemällä se pois lähteneeksi ja antamalla se uudelleen luokan kanssa. Sama
-koskee tilikautta, joka ei ole 12 kuukautta; edelliseltä vuodelta luokan kanssa
-siirtynyt hyödyke merkitään silloin lisäksi pois lähteneeksi. Pois jätetty hyödyke
-tai arvo, jota kirjanpito ei näytä, pysäyttää ajon esteellä
+merkitsemällä se pois lähteneeksi ja antamalla se uudelleen luokan kanssa.
+Siirtyneelle luokattomalle hyödykkeelle, jolle ei kirjata poistoa, ajo antaa
+varoituksen `CLOSE_YEAR_ASSET_NOT_DEPRECIATED`. Sama
+koskee tilikautta, joka ei ole 12 kuukautta (lyhyempi tai pidempi); edelliseltä
+vuodelta luokan kanssa siirtynyt hyödyke merkitään silloin lisäksi pois
+lähteneeksi ja annetaan uudelleen ilman luokkaa ja `book_value_end`-arvon kanssa.
+Pois jätetty hyödyke tai arvo, jota kirjanpito ei näytä, pysäyttää ajon esteellä
 `asset-register-mismatch`. Myyntiä tai romutusta ajo ei kirjaa: kirjaa se tavallisena tositteena
 sille kuukaudelle, jona se tapahtui, ja merkitse hyödyke pois lähteneeksi.
 
@@ -141,12 +151,21 @@ hyväksyntä sen sitoo; näytä se käyttäjälle, älä omaa yhteenvetoasi muis
    koskee silti ohjelman antamaa koko laskelmaa. Poikkeavan suuntainen saldo
    (esim. ALV-saaminen velkatilillä tai pankkitilin ylitys) voi olla taseen
    toisella puolella. `STATEMENTS_MATURITY_ASSUMED_CURRENT` nimeää esikatselussa
-   ja laskelmissa vuoden kuluessa erääntyvinä esitetyt saamiset ja velat.
-   Tarkista eräpäivät ennen hyväksyntää; kirjaa myöhemmin erääntyvä osa saman
-   luonteiselle pitkäaikaiselle tilille. Jollei sellaista tiliä ole (esimerkiksi
+   ja laskelmissa vuoden kuluessa erääntyvinä esitetyt saldot (`accounts`) ja
+   pitkäaikaisina esitetyt saldot (`long_term_accounts`). Sijoitukset `1800` ja
+   `1810` eivät ole saamisia. Tarkista eräpäivät ennen hyväksyntää; kirjaa
+   lyhytaikaisen erän myöhemmin erääntyvä osa saman luonteiselle
+   pitkäaikaiselle tilille ja pitkäaikaisen erän vuoden kuluessa erääntyvä
+   lyhennys lyhytaikaiselle tilille. Jollei sopivaa tiliä ole (esimerkiksi
    pitkäaikaisille myyntisaamisille), sovi erittelystä tekijän kanssa, älä siirrä
    saldoa eri luonteiselle tilille. Jos ajo antaa `STATEMENTS`-virheen eikä
    tilille löydy perusteltua riviä, selvitä kirjauksen luonne tekijän kanssa.
+   Yleiset tilit `4100` (varaston muutos), `8010` (osinkotuotot) ja `6100`
+   (arvonalentumiset) evätään, koska tilikartassa ei ole niiden tarkempaa erää
+   vastaavaa tiliä: korjaa kirjaus oikealle luonnetta osoittavalle tilille
+   oikaisutositteella, tai sovi erillisestä esittämisestä tekijän kanssa. Myös
+   saldo, joka on väärällä puolella eikä sille ole toisella puolella oikeaa
+   riviä, evätään; korjaa se oikealle tilille ja puolelle oikaisutositteella.
    Älä korjaa lukua muuttamalla laskelmaa tai edellisen vuoden sinetöityä aineistoa.
 
 ## Hylkäys ei peru sinetöityä

@@ -27,7 +27,11 @@ pub struct PmaRowPresentation {
 pub struct PmaMaturityNotice {
     pub code: String,
     pub message: String,
+    /// Balances presented as due within one year based on their accounts.
     pub accounts: Vec<PmaCurrentBalance>,
+    /// Balances presented as due after one year based on their accounts.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub long_term_accounts: Vec<PmaCurrentBalance>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -160,23 +164,45 @@ fn fold<'a>(
     for row in rows.rev() {
         let figure = figures.entry(&row.id).or_default();
         figure.visible |= row.required || !figure.amount.is_zero();
-        if let Some(parent) = row.parent.as_deref() {
-            let amount = figure.amount;
-            let long = figure.long;
-            let visible = figure.visible;
-            let parent_figure = figures.entry(parent).or_default();
-            // Within an income group, expenses are shown normal-positive. A
-            // mixed group (financial items) reports its signed net contribution.
-            if row.nature == RowNature::Expense && parent == "IS-10" {
-                parent_figure.amount -= amount;
-            } else {
-                parent_figure.amount += amount;
+        // A placeholder row with no postings and no visible children is not a
+        // child of anything: it must not turn a row that carries its own
+        // postings into a subtotal.
+        let contributes = figure.visible || !figure.amount.is_zero() || !figure.long.is_zero();
+        if contributes {
+            if let Some(parent) = row.parent.as_deref() {
+                let amount = figure.amount;
+                let long = figure.long;
+                let visible = figure.visible;
+                let parent_figure = figures.entry(parent).or_default();
+                // Within an income group, expenses are shown normal-positive. A
+                // mixed group (financial items) reports its signed net contribution.
+                if row.nature == RowNature::Expense && parent == "IS-10" {
+                    parent_figure.amount -= amount;
+                } else {
+                    parent_figure.amount += amount;
+                }
+                parent_figure.long += long;
+                parent_figure.visible |= visible;
+                parent_figure.subtotal = true;
             }
-            parent_figure.long += long;
-            parent_figure.visible |= visible;
-            parent_figure.subtotal = true;
         }
     }
+}
+
+/// Whether `row_id` is `ancestor` or one of its descendants in the layout tree.
+fn is_under(policy: &Policy, row_id: &str, ancestor: &str) -> bool {
+    let mut current = Some(row_id);
+    while let Some(id) = current {
+        if id == ancestor {
+            return true;
+        }
+        current = policy
+            .rows
+            .iter()
+            .find(|row| row.id == id)
+            .and_then(|row| row.parent.as_deref());
+    }
+    false
 }
 
 pub(super) fn project(
@@ -204,6 +230,7 @@ pub(super) fn project(
         .collect();
     let mut figures: BTreeMap<&str, Figure> = BTreeMap::new();
     let mut current = Vec::new();
+    let mut long_accounts = Vec::new();
     for (account, signed) in balances {
         let Some(&kind) = chart.get(account.as_str()) else {
             return Err(DomainError::Statements(format!(
@@ -255,9 +282,14 @@ pub(super) fn project(
         figure.amount += amount;
         if policy.long_term.contains(account) {
             figure.long += amount;
-        } else if target.starts_with("BS-A-BII") || target.starts_with(LIABILITIES) {
+            long_accounts.push(PmaCurrentBalance {
+                account: account.clone(),
+                row_id: target.to_string(),
+                amount: statement_amount_str(amount),
+            });
+        } else if is_under(policy, target, "BS-A-BII") || is_under(policy, target, LIABILITIES) {
             // Annex V discloses maturity in receivables (B II) and debt (D),
-            // not cash, investments, appropriations, or provisions. Use the
+            // not cash, investments (B III), appropriations, or provisions. Use the
             // destination row so an overdraft also appears in this notice.
             current.push(PmaCurrentBalance {
                 account: account.clone(),
@@ -331,10 +363,11 @@ pub(super) fn project(
         balanced: assets == funding,
         opening_balance_source: opening.map(|o| o.source().clone()),
         provenance,
-        maturity_notice: (!current.is_empty()).then(|| PmaMaturityNotice {
+        maturity_notice: (!current.is_empty() || !long_accounts.is_empty()).then(|| PmaMaturityNotice {
             code: "STATEMENTS_MATURITY_ASSUMED_CURRENT".into(),
-            message: "The listed balances are presented as due within one year of fiscal year-end based on their accounts. Check the due dates before approving. Reclassify any long-term portion to a suitable long-term account of the same nature. If the chart lacks one (for example for long-term trade receivables), arrange its separate statutory presentation with the preparer; do not move it to an unrelated account.".into(),
+            message: "The listed current balances are presented as due within one year of fiscal year-end based on their accounts, and the listed long-term balances as due after one year. Check the due dates before approving. Reclassify any long-term portion of a current balance to a suitable long-term account of the same nature, and reclassify the instalment of a long-term balance due within one year to a suitable short-term account. If the chart lacks a suitable account (for example for long-term trade receivables), arrange its separate statutory presentation with the preparer; do not move it to an unrelated account.".into(),
             accounts: current,
+            long_term_accounts: long_accounts,
         }),
     })
 }

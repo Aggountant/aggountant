@@ -55,10 +55,13 @@ with an accounting firm or a bookkeeper, or by yourself.
 
    The run calculates depreciation at the asset class's maximum rate. If the
    company depreciates an asset by another plan, or the fiscal year is not 12
-   months, give that depreciation as a correction and give the asset with
-   its book value at the end of the year instead of a class. Every fixed
-   asset in the books is given either way, because the run compares the
-   assets with the books. More in
+   months (shorter or longer), give that depreciation as a correction and give
+   the asset with its book value at the end of the year instead of a class.
+   Every fixed asset in the books is given either way, because the run
+   compares the assets with the books. An asset that is not depreciated at all
+   need not name depreciation accounts; otherwise they are given. A carried
+   asset without a class for which no depreciation is booked gives the warning
+   `CLOSE_YEAR_ASSET_NOT_DEPRECIATED`. More in
    [What works and what doesn't](../reference/status.md#year-end-financial-statements).
 
 5. **Check the preview before the run.**
@@ -73,11 +76,16 @@ with an accounting firm or a bookkeeper, or by yourself.
    notice, blockers and warnings that the real run would show. Check these
    figures with the preparer before starting the run; the real run on the same
    books and input gives the same statements. Depreciation is rounded down to
-   the cent so it cannot exceed the maximum tax amount. The dry run writes
-   nothing. Negative equity and unfiled VAT periods are warned about but do not
-   stop the seal. The asset register must match the balances of the
-   depreciable fixed-asset accounts (land and advances are outside it); if an
-   asset sold or scrapped is missing from
+   the cent so it cannot exceed the maximum tax amount, and in the last year of
+   a straight-line plan it takes the cent remainder so the asset is fully
+   depreciated on plan. The dry run writes nothing. Negative equity and unfiled
+   VAT periods are warned about but do not stop the seal. The run also warns
+   when a carried asset without a class has no depreciation booked
+   (`CLOSE_YEAR_ASSET_NOT_DEPRECIATED`) and when fixed-asset accounts outside
+   the register's scope (land and advances, investments) hold balances
+   (`CLOSE_YEAR_ASSET_OUTSIDE_REGISTER`). The asset register must match the
+   balances of the depreciable fixed-asset accounts (land and advances are
+   outside it); if an asset sold or scrapped is missing from
    `removed_assets`, the run refuses and gives the account, ledger balance,
    register value and difference.
 
@@ -103,15 +111,27 @@ with an accounting firm or a bookkeeper, or by yourself.
    individually and takes the year's result from the income accounts and
    expenses. It shows a VAT refund as a receivable even if it is on a VAT
    liability account, and a bank overdraft as a current liability. If the run
-   cannot place a balance reliably, it stops and names the account. Check
-   the classification with the preparer before continuing. The preview and
-   statements approval show a notice listing balances presented as due within
-   one year. Check the due dates and move any portion due later to a suitable
-   long-term account of the same nature before approval. If there is no such
-   account (for example for long-term trade receivables), arrange the separate
-   disclosure with the preparer; do not move the balance to an unrelated account.
-   The new layout does not change previously sealed statements or the company's
-   chart.
+   cannot place a balance reliably, it stops and names the account. Generic
+   accounts that do not by themselves identify the item's nature, such as
+   `4100` stock change, `8010` dividend income and `6100` impairment, are
+   refused because the chart has no more specific account for their statutory
+   row: do not guess the row; settle with the preparer where the balance
+   belongs and correct the posting to the account that does identify its nature
+   with a correction voucher. If there is no such account, arrange the separate
+   presentation with the preparer or leave the entry pending until the chart is
+   updated. A balance on the wrong side of its account with no matching row on
+   the other side is also refused and the account is named; correct it to the
+   right account and side with a correction voucher before approving the
+   statements. The preview and statements approval show a notice listing
+   balances presented as current (`accounts`) and as long-term
+   (`long_term_accounts`). Check the due dates: move any portion of a current
+   balance due later to a suitable long-term account of the same nature, and
+   the instalment of a long-term balance due within one year to a short-term
+   account before approval. Investments `1800` and `1810` are not receivables.
+   If there is no suitable account (for example for long-term trade
+   receivables), arrange the separate disclosure with the preparer; do not move
+   the balance to an unrelated account. The new layout does not change
+   previously sealed statements or the company's chart.
 
    An approval covers exactly the content the agent showed you. The first
    approval seals the depreciation and accrual vouchers into the books
@@ -185,10 +205,17 @@ More detail: [What is ready and what is not](../reference/status.md#year-end-fin
   the year, or with a book value that is negative or above the one at the
   start of the year. Give the value the asset has in the books at the end of
   the year.
-- `CLOSE_YEAR_NEGATIVE_EQUITY` and `CLOSE_YEAR_VAT_UNFILED` are warnings:
-  they appear in the dry run and at the gates and do not stop the seal when
-  the figures are correct. Check the negative equity and the unfiled VAT
-  periods before the final approval anyway.
+- `ASSET_DEPRECIATION_ACCOUNTS_REQUIRED`: an asset for which the run books
+  depreciation omits its expense or accumulated-depreciation account. Give
+  both, or leave the class out and give the book value at the end of the year
+  and the depreciation as a correction.
+- `CLOSE_YEAR_NEGATIVE_EQUITY`, `CLOSE_YEAR_VAT_UNFILED`,
+  `CLOSE_YEAR_ASSET_NOT_DEPRECIATED` and
+  `CLOSE_YEAR_ASSET_OUTSIDE_REGISTER` are warnings: they appear in the dry run
+  and at the gates and do not stop the seal when the figures are correct.
+  Check the negative equity, the unfiled VAT periods, an undepreciated carried
+  asset and balances on fixed-asset accounts outside the register before the
+  final approval anyway.
 - Only one close-year run may be open for a fiscal year. Starting another is
   refused with `CLOSE_YEAR_ALREADY_OPEN`, and the message names the existing
   run and the commands to continue or reject it.

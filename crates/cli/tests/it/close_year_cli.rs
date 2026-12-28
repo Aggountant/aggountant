@@ -261,6 +261,10 @@ fn start_help_explains_the_register_and_the_dry_run() {
         "THE ASSET REGISTER",
         "opening_register_year",
         "statements",
+        "CLOSE_YEAR_ASSET_NOT_DEPRECIATED",
+        "CLOSE_YEAR_ASSET_OUTSIDE_REGISTER",
+        "ASSET_DEPRECIATION_ACCOUNTS_REQUIRED",
+        "long_term_accounts",
     ] {
         assert!(
             help.contains(needle),
@@ -417,6 +421,51 @@ fn an_asset_without_class_or_stated_book_value_is_refused_with_an_explained_code
         "book_value_end",
         "ASSET_BOOK_VALUE_END_REQUIRED",
         "ASSET_BOOK_VALUE_END_INVALID",
+    ] {
+        assert!(help.contains(word), "help does not name {word}:\n{help}");
+    }
+}
+
+#[test]
+fn an_asset_that_would_book_depreciation_needs_its_accounts_and_the_code_is_explained() {
+    let home = tempfile::tempdir().unwrap();
+    let home_str = home.path().to_str().unwrap();
+    assert_eq!(invoke(&["--home", home_str, "init"]).status.code(), Some(0));
+    let input = r#"{"year": 2024, "assets": [{
+        "asset_id": "kone-1", "asset_class": "koneet-ja-kalusto",
+        "acquisition_cost": {"amount": "10000.00", "currency": "EUR"},
+        "book_value_start": {"amount": "10000.00", "currency": "EUR"}}]}"#;
+    for dry_run in [true, false] {
+        let mut args = vec!["--home", home_str, "--json", "close-year", "start"];
+        if dry_run {
+            args.push("--dry-run");
+        }
+        let output = invoke_with_stdin(&args, input);
+        assert_eq!(output.status.code(), Some(1));
+        assert!(output.stdout.is_empty());
+        let error: serde_json::Value = serde_json::from_slice(&output.stderr).unwrap();
+        assert_eq!(error["error_code"], "ASSET_DEPRECIATION_ACCOUNTS_REQUIRED");
+        assert!(error["message"]
+            .as_str()
+            .unwrap()
+            .contains("expense_account"));
+    }
+    for lang in ["fi", "en"] {
+        let explained = invoke(&[
+            "explain",
+            "ASSET_DEPRECIATION_ACCOUNTS_REQUIRED",
+            "--lang",
+            lang,
+            "--json",
+        ]);
+        assert_eq!(explained.status.code(), Some(0), "{lang}");
+    }
+    let help =
+        String::from_utf8_lossy(&invoke(&["close-year", "start", "--help"]).stdout).to_string();
+    for word in [
+        "ASSET_DEPRECIATION_ACCOUNTS_REQUIRED",
+        "CLOSE_YEAR_ASSET_NOT_DEPRECIATED",
+        "CLOSE_YEAR_ASSET_OUTSIDE_REGISTER",
     ] {
         assert!(help.contains(word), "help does not name {word}:\n{help}");
     }

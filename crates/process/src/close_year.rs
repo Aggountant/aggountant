@@ -35,8 +35,8 @@ use aggountant_domain::{
     accrual_voucher, compute_depreciation, compute_statements, depreciation_policy_version,
     depreciation_rate_table, depreciation_voucher, kpa_policy, legacy_depreciation_line,
     plan_asset_year, statutory_policy_version, tase_erittelyt, AccrualInput, AssetInput,
-    AssetRegister, DepreciationLine, Liitetiedot, PolicySet, StatementProvenance, Statements,
-    TaseErittelyt,
+    AssetRegister, AssetSource, DepreciationLine, Liitetiedot, PolicySet, StatementProvenance,
+    Statements, TaseErittelyt,
 };
 use aggountant_ledger::{FiscalYearState, Ledger, PeriodState, VoucherView};
 use aggountant_model::{AccountId, AccountKind, Date, Money, PeriodId, VoucherDraft};
@@ -62,6 +62,12 @@ const ARCHIVE_NOT_WRITTEN: &str = "archive not written";
 /// Warning codes shown by the year-end dry run and gates. They never block.
 pub const WARNING_NEGATIVE_EQUITY: &str = "CLOSE_YEAR_NEGATIVE_EQUITY";
 pub const WARNING_VAT_UNFILED: &str = "CLOSE_YEAR_VAT_UNFILED";
+/// A carried asset whose depreciation is the user's own was not depreciated
+/// this year (no stated value and no correction told the register about one).
+pub const WARNING_ASSET_NOT_DEPRECIATED: &str = "CLOSE_YEAR_ASSET_NOT_DEPRECIATED";
+/// Fixed-asset accounts outside the depreciation register hold balances; the
+/// register comparison leaves them out.
+pub const WARNING_ASSET_OUTSIDE_REGISTER: &str = "CLOSE_YEAR_ASSET_OUTSIDE_REGISTER";
 
 /// Fixed-asset accounts that hold non-depreciable assets (advances and land);
 /// the depreciation register cannot represent them, so the register check leaves
@@ -611,15 +617,41 @@ impl ProcessEngine {
         Ok(Some(signed))
     }
 
-    /// The non-blocking findings for the year: negative equity and VAT periods not
-    /// filed. The close may seal these figures because they can be correct.
+    /// The non-blocking findings for the year: negative equity, VAT periods not
+    /// filed, an undepreciated carried asset and balances on fixed-asset accounts
+    /// outside the register. The close may seal these figures because they can be
+    /// correct.
     fn close_year_warnings_for(
         &self,
         ledger: &Ledger,
         subperiods: &[PeriodId],
         plan: &YearPlanInput<'_>,
+        asset_register: Option<&AssetRegister>,
     ) -> Result<Vec<CloseYearWarning>, ProcessError> {
         let mut warnings = Vec::new();
+        if let Some(register) = asset_register {
+            for asset in &register.assets {
+                if asset.source == AssetSource::Carried
+                    && asset.asset_class.is_none()
+                    && asset.depreciation.amount().is_zero()
+                {
+                    warnings.push(CloseYearWarning {
+                        code: WARNING_ASSET_NOT_DEPRECIATED.to_string(),
+                        message: format!(
+                            "asset {:?} is carried at {} EUR with no asset_class and no \
+                             depreciation was booked for it in fiscal year {}; if it should \
+                             be depreciated, give it in `assets` with the carried figures and \
+                             this year's `book_value_end`, and book the depreciation as a \
+                             correction; if it was sold or scrapped, record the disposal and \
+                             name it in `removed_assets`",
+                            asset.asset_id,
+                            aggountant_domain::statement_amount_str(asset.book_value_end.amount()),
+                            plan.fiscal_year.year()
+                        ),
+                    });
+                }
+            }
+        }
         if let Some(signed) = self.projected_signed_balances(
             ledger,
             plan.fiscal_year.year(),
@@ -647,6 +679,39 @@ impl ProcessEngine {
                          figures, because the close can still be sealed with negative equity",
                         plan.fiscal_year.year(),
                         aggountant_domain::statement_amount_str(equity)
+                    ),
+                });
+            }
+            let outside: Vec<String> = chart
+                .iter()
+                .filter(|account| {
+                    account.kind == AccountKind::Asset
+                        && is_fixed_asset_prefix(account.id.as_str())
+                        && !is_fixed_asset_account(account.id.as_str())
+                })
+                .filter_map(|account| {
+                    let balance = signed
+                        .get(account.id.as_str())
+                        .copied()
+                        .unwrap_or(Decimal::ZERO);
+                    (!balance.is_zero()).then(|| {
+                        format!(
+                            "{} {} ({})",
+                            account.id,
+                            account.name,
+                            aggountant_domain::statement_amount_str(balance)
+                        )
+                    })
+                })
+                .collect();
+            if !outside.is_empty() {
+                warnings.push(CloseYearWarning {
+                    code: WARNING_ASSET_OUTSIDE_REGISTER.to_string(),
+                    message: format!(
+                        "fixed-asset accounts outside the depreciation register hold balances: \
+                         {}; the register comparison leaves them out, so check that the balances \
+                         belong on those accounts and disclose them in the notes before sealing",
+                        outside.join("; ")
                     ),
                 });
             }
@@ -694,7 +759,7 @@ impl ProcessEngine {
             doc_date,
             posting_date,
         };
-        self.close_year_warnings_for(&ledger, &subperiods, &plan)
+        self.close_year_warnings_for(&ledger, &subperiods, &plan, state.asset_register.as_ref())
     }
 
     /// Refuse a close whose fixed-asset register does not match the fixed-asset
@@ -727,7 +792,9 @@ impl ProcessEngine {
             }
         }
         for asset in &register.assets {
-            ids.insert(asset.accumulated_account.as_str().to_string());
+            if let Some(account) = &asset.accumulated_account {
+                ids.insert(account.as_str().to_string());
+            }
         }
         let mut ledger_total = Decimal::ZERO;
         let mut involved = Vec::new();
@@ -957,7 +1024,12 @@ impl ProcessEngine {
             doc_date,
             posting_date,
         };
-        let warnings = self.close_year_warnings_for(&ledger, &subperiods, &warning_plan)?;
+        let warnings = self.close_year_warnings_for(
+            &ledger,
+            &subperiods,
+            &warning_plan,
+            Some(&assets.register),
+        )?;
         let AssetPlan {
             opening_register_year,
             register,
@@ -1171,7 +1243,8 @@ impl ProcessEngine {
             }
             Err(error) => return Err(error),
         };
-        let warnings = self.close_year_warnings_for(&ledger, &subperiods, &plan)?;
+        let warnings =
+            self.close_year_warnings_for(&ledger, &subperiods, &plan, Some(&assets.register))?;
         let would_start = blockers.is_empty();
         let message = if would_start {
             format!(
@@ -2570,7 +2643,8 @@ fn plan_assets(
     .map_err(|e| match e {
         // Malformed input keeps its own code; a blocker is something to settle.
         aggountant_domain::DomainError::AssetBookValueEndRequired(_)
-        | aggountant_domain::DomainError::AssetBookValueEndInvalid(_) => {
+        | aggountant_domain::DomainError::AssetBookValueEndInvalid(_)
+        | aggountant_domain::DomainError::AssetDepreciationAccountsRequired(_) => {
             ProcessError::Ledger(e.into())
         }
         e => ProcessError::CloseYearBlocked(format!(
@@ -2693,6 +2767,11 @@ fn first_day_of_period(period: &PeriodId) -> Result<Date, ProcessError> {
         .map_err(|e| ProcessError::Store(format!("bad period date: {e}")))
 }
 
+fn is_fixed_asset_prefix(id: &str) -> bool {
+    let bytes = id.as_bytes();
+    bytes.len() >= 2 && bytes[0] == b'1' && matches!(bytes[1], b'0' | b'1' | b'2' | b'3')
+}
+
 fn is_fixed_asset_account(id: &str) -> bool {
     if NON_DEPRECIABLE_FIXED_ASSET_ACCOUNTS.contains(&id) {
         return false;
@@ -2714,7 +2793,8 @@ fn changed_adjustment_message(year: i32, natural_key: &str, voucher_number: u64)
         "close-year for {year} is blocked: {natural_key} is already sealed as voucher \
          {voucher_number} with different figures, and a sealed voucher cannot be changed. \
          Keep the sealed adjustment unchanged and add a new adjustment for the difference \
-         (a new asset, accrual or correction)"
+         (a new accrual or correction; for a depreciation, reverse it and book the right \
+         amount as corrections, and state the asset's book_value_end)"
     )
 }
 

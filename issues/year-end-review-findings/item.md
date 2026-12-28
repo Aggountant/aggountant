@@ -2,11 +2,12 @@
 created: 2026-12-28
 updated: 2026-12-28
 type: bug
-status: open
+status: in-progress
 priority: high
 related: ['@year-end-hand-kept-assets']
 preparation: ready
 lane: year-end
+assignee: agent
 ---
 
 # Year close: settle the remaining review findings

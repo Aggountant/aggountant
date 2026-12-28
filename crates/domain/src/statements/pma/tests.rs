@@ -103,6 +103,7 @@ fn service_company_vat_refund_and_bank_overdraft() {
             ("2939", "BS-A-BII5", "2040.00"),
         ]
     );
+    assert!(notice.long_term_accounts.is_empty());
     let micro = s.abridged_micro().unwrap();
     assert_eq!(
         figures(micro.income),
@@ -204,15 +205,27 @@ fn equipment_depreciation_financing_appropriations_and_direct_taxes() {
         .unwrap();
     assert_eq!(debt.long_term.as_deref(), Some("4000.00"));
     assert_eq!(debt.short_term.as_deref(), Some("1000.00"));
+    let notice = s.maturity_notice.as_ref().unwrap();
     assert_eq!(
-        s.maturity_notice
-            .as_ref()
-            .unwrap()
+        notice
             .accounts
             .iter()
             .map(|a| a.account.as_str())
             .collect::<Vec<_>>(),
         ["2600"]
+    );
+    assert_eq!(
+        notice
+            .long_term_accounts
+            .iter()
+            .map(|a| (a.account.as_str(), a.row_id.as_str(), a.amount.as_str()))
+            .collect::<Vec<_>>(),
+        [("2500", "BS-LD3", "4000.00")]
+    );
+    assert!(
+        notice.message.contains("instalment") && notice.message.contains("short-term"),
+        "{}",
+        notice.message
     );
     assert!(s.balanced);
 }
@@ -310,4 +323,93 @@ fn accepts_only_reversals_with_an_explicit_destination() {
         let error = compute(&[(account, debit, credit), other]).unwrap_err();
         assert!(error.to_string().contains(account), "{error}");
     }
+}
+
+#[test]
+fn investments_are_not_listed_as_receivables_in_the_maturity_notice() {
+    // 1700 trade receivable, 1800/1810 are financial securities (B III), not
+    // receivables (B II), even though their row ids share the BS-A-BII prefix.
+    let s = compute(&[
+        ("2000", 0, 1700),
+        ("1700", 500, 0),
+        ("1800", 1000, 0),
+        ("1810", 200, 0),
+    ])
+    .unwrap();
+    let notice = s.maturity_notice.as_ref().unwrap();
+    let accounts: Vec<&str> = notice.accounts.iter().map(|a| a.account.as_str()).collect();
+    assert_eq!(accounts, ["1700"]);
+    assert!(notice.long_term_accounts.is_empty());
+}
+
+#[test]
+fn a_long_term_balance_is_listed_and_gets_the_instalment_reminder() {
+    let s = compute(&[("2000", 0, 1000), ("2500", 0, 2000), ("1910", 3000, 0)]).unwrap();
+    let notice = s.maturity_notice.as_ref().unwrap();
+    assert!(notice.accounts.is_empty());
+    assert_eq!(
+        notice
+            .long_term_accounts
+            .iter()
+            .map(|a| (a.account.as_str(), a.amount.as_str()))
+            .collect::<Vec<_>>(),
+        [("2500", "2000.00")]
+    );
+    let message = &notice.message;
+    for needle in ["long-term", "instalment", "within one year", "short-term"] {
+        assert!(message.contains(needle), "missing {needle}: {message}");
+    }
+}
+
+#[test]
+fn a_leaf_row_that_carries_its_own_postings_is_not_a_subtotal_and_rows_sum() {
+    // 1120/1130 map to BS-A-AII2, which has an empty lease placeholder child. Its
+    // own posting must not be hidden behind subtotal=true; the same holds for
+    // 8000 on IS-10d and 1100 on BS-A-AII1.
+    let s = compute(&[
+        ("2000", 0, 20000),
+        ("1910", 20000, 0),
+        ("1120", 5000, 0),
+        ("1130", 0, 1000),
+        ("1150", 4000, 0),
+        ("1160", 0, 500),
+        ("1100", 2000, 0),
+        ("2500", 0, 9500),
+        ("8000", 300, 0),
+        ("3020", 0, 300),
+    ])
+    .unwrap();
+    let subtotal = |statement: &[StatementRow], id: &str| -> bool {
+        statement
+            .iter()
+            .find(|r| r.row_id == id)
+            .unwrap_or_else(|| panic!("missing row {id}"))
+            .presentation
+            .as_ref()
+            .unwrap()
+            .subtotal
+    };
+    assert!(!subtotal(&s.balance, "BS-A-AII2"));
+    assert!(!subtotal(&s.income, "IS-10d"));
+    assert!(!subtotal(&s.balance, "BS-A-AII1"));
+    // Summing the non-subtotal rows of each side gives the statement totals.
+    let mut leaf_assets = Decimal::ZERO;
+    let mut leaf_funding = Decimal::ZERO;
+    for row in &s.balance {
+        let presentation = row.presentation.as_ref().unwrap();
+        if presentation.subtotal {
+            continue;
+        }
+        let amount: Decimal = row.amount.parse().unwrap();
+        match row.nature {
+            RowNature::Assets => leaf_assets += amount,
+            RowNature::EquityLiabilities => leaf_funding += amount,
+            _ => panic!("non-balance row {}", row.row_id),
+        }
+    }
+    assert_eq!(statement_amount_str(leaf_assets), s.assets_total);
+    assert_eq!(
+        statement_amount_str(leaf_funding),
+        s.equity_liabilities_total
+    );
 }

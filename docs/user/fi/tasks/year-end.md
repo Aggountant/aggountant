@@ -50,11 +50,14 @@ tilitoimiston tai kirjanpitäjän kanssa tai itse.
    myyty tai poistettu käytöstä.
 
    Ajo laskee poiston hyödykeluokan enimmäisprosentilla. Jos yritys poistaa
-   hyödykkeen muulla suunnitelmalla tai tilikausi ei ole 12 kuukautta, anna
-   poisto oikaisuna ja anna hyödyke luokan sijasta vuoden lopun
-   menojäännöksen kanssa. Jokainen kirjanpidossa oleva hyödyke annetaan
-   kummassakin tapauksessa, koska ajo vertaa hyödykkeitä kirjanpitoon.
-   Tarkemmin sivulla
+   hyödykkeen muulla suunnitelmalla tai tilikausi ei ole 12 kuukautta
+   (lyhyempi tai pidempi), anna poisto oikaisuna ja anna hyödyke luokan
+   sijasta vuoden lopun menojäännöksen kanssa. Jokainen kirjanpidossa oleva
+   hyödyke annetaan kummassakin tapauksessa, koska ajo vertaa hyödykkeitä
+   kirjanpitoon. Jos hyödykettä ei poisteta lainkaan, sen ei tarvitse nimetä
+   kulu- ja kertyneiden poistojen tiliä; muuten ne annetaan. Siirtyneelle
+   luokattomalle hyödykkeelle, jolle ei kirjata poistoa, ajo antaa varoituksen
+   `CLOSE_YEAR_ASSET_NOT_DEPRECIATED`. Tarkemmin sivulla
    [Mikä toimii ja mikä ei](../reference/status.md#tilinpäätös).
 
 5. **Tarkista esikatselu ennen ajoa.**
@@ -69,9 +72,15 @@ tilitoimiston tai kirjanpitäjän kanssa tai itse.
    huomautukset, esteet ja varoitukset, jotka oikea ajo näyttäisi. Tarkista
    nämä luvut tekijän kanssa ennen kuin aloitat ajon; oikea ajo samoilla
    kirjoilla ja syötteellä antaa samat laskelmat. Poisto pyöristetään alaspäin
-   senttiin, jotta se ei ylitä veron enimmäismäärää. Kuiva ajo ei kirjaa
+   senttiin, jotta se ei ylitä veron enimmäismäärää, ja tasapoistosuunnitelman
+   viimeisenä vuonna poisto ottaa jäljelle jääneen senttijäännöksen, jotta
+   hyödyke tulee kokonaan poistetuksi suunnitelman mukaan. Kuiva ajo ei kirjaa
    mitään. Negatiivinen oma pääoma ja ilmoittamattomat ALV-kaudet varoitetaan,
-   mutta ne eivät estä sinetöintiä. Hyödykerekisterin pitää täsmätä
+   mutta ne eivät estä sinetöintiä. Samoin varoitetaan, jos siirtyneelle
+   luokattomalle hyödykkeelle ei ole kirjattu poistoa
+   (`CLOSE_YEAR_ASSET_NOT_DEPRECIATED`) tai jos poistorekisterin piiriin
+   kuulumattomilla hyödyketileillä (maa-alueet ja ennakkomaksut, sijoitukset)
+   on saldoja (`CLOSE_YEAR_ASSET_OUTSIDE_REGISTER`). Hyödykerekisterin pitää täsmätä
    poistokelpoisten hyödykkeiden tilien saldoihin (maa-alueet ja
    ennakkomaksut eivät kuulu siihen); jos myyty tai romutettu hyödyke puuttuu
    `removed_assets`-luettelosta, ajo kieltäytyy ja kertoo tilin, kirjanpidon
@@ -98,14 +107,25 @@ tilitoimiston tai kirjanpitäjän kanssa tai itse.
    tuloksen tulostileiltä. ALV-saaminen näkyy saamisena myös silloin, kun
    se on ALV-velkatilillä, ja pankkitilin ylitys näkyy lyhytaikaisena velkana.
    Jos saldoa ei voi sijoittaa luotettavasti, ajo pysähtyy ja nimeää tilin.
-   Selvitä oikea erä tekijän kanssa ennen kuin jatkat. Esikatselun ja
-   laskelmien hyväksynnän huomautus erittelee tilit, joiden saldot esitetään
-   vuoden kuluessa erääntyvinä. Tarkista eräpäivät. Kirjaa yli vuoden päästä
-   erääntyvä osuus sopivalle saman luonteiselle pitkäaikaiselle tilille ennen
-   hyväksyntää. Jos sellaista tiliä ei ole (esimerkiksi pitkäaikaisille
-   myyntisaamisille), sovi erittelystä tilinpäätöksen tekijän kanssa. Älä siirrä
-   saldoa eri luonteiselle tilille. Uusi kaava ei muuta aiemmin sinetöityjä
-   laskelmia eikä yrityksen käytössä olevaa tilikarttaa.
+   Yleiset tilit, jotka eivät yksin kerro erän luonnetta, kuten `4100`
+   varaston muutos, `8010` osinkotuotot ja `6100` arvonalentumiset, evätään,
+   koska tilikartassa ei ole niiden tarkempaa erää vastaavaa tiliä: älä arvaa
+   erää, vaan selvitä tekijän kanssa, mihin erään saldo kuuluu, ja korjaa
+   kirjaus oikealle luonnetta osoittavalle tilille oikaisutositteella. Jos
+   tiliä ei ole, sovi erillisestä esittämisestä tekijän kanssa tai jätä kirjaus
+   odottamaan tilikartan päivitystä. Myös saldo, joka on väärällä puolella eikä
+   sille ole toisella puolella oikeaa riviä, evätään ja tili nimetään; korjaa
+   se oikealle tilille ja puolelle oikaisutositteella ennen laskelmien
+   hyväksyntää. Esikatselun ja laskelmien hyväksynnän huomautus erittelee sekä
+   vuoden kuluessa erääntyvinä esitetyt saldot (`accounts`) että pitkäaikaisina
+   esitetyt saldot (`long_term_accounts`). Tarkista eräpäivät: kirjaa
+   lyhytaikaisen erän yli vuoden päästä erääntyvä osuus sopivalle saman
+   luonteiselle pitkäaikaiselle tilille ja pitkäaikaisen erän vuoden kuluessa
+   erääntyvä lyhennys lyhytaikaiselle tilille ennen hyväksyntää. Sijoitukset
+   `1800` ja `1810` eivät ole saamisia. Jos sopivaa tiliä ei ole (esimerkiksi
+   pitkäaikaisille myyntisaamisille), sovi erittelystä tilinpäätöksen tekijän
+   kanssa. Älä siirrä saldoa eri luonteiselle tilille. Uusi kaava ei muuta
+   aiemmin sinetöityjä laskelmia eikä yrityksen käytössä olevaa tilikarttaa.
 
    Hyväksyntä koskee täsmälleen sitä sisältöä, jonka agentti näytti.
    Ensimmäinen hyväksyntä sinetöi poisto- ja jaksotustositteet pysyvästi
@@ -175,10 +195,16 @@ Tarkemmin: [Mitä on valmista ja mitä ei](../reference/status.md#tilinpäätös
   annettiin ilman luokkaa ja ilman vuoden lopun menojäännöstä, tai
   menojäännös on negatiivinen tai suurempi kuin vuoden alussa. Anna arvo,
   joka hyödykkeellä on kirjanpidossa vuoden lopussa.
-- `CLOSE_YEAR_NEGATIVE_EQUITY` ja `CLOSE_YEAR_VAT_UNFILED` ovat varoituksia:
-  ne näkyvät kuivassa ajossa ja hyväksynnöissä eivätkä estä sinetöintiä, jos
-  luvut ovat oikein. Negatiivinen oma pääoma ja ilmoittamattomat ALV-kaudet
-  kannattaa silti tarkistaa ennen viimeistä hyväksyntää.
+- `ASSET_DEPRECIATION_ACCOUNTS_REQUIRED`: hyödykkeeltä, jolle ajo kirjaa
+  poiston, puuttuu kulu- tai kertyneiden poistojen tili. Anna molemmat tai
+  jätä luokka pois ja anna vuoden lopun menojäännös sekä poisto oikaisuna.
+- `CLOSE_YEAR_NEGATIVE_EQUITY`, `CLOSE_YEAR_VAT_UNFILED`,
+  `CLOSE_YEAR_ASSET_NOT_DEPRECIATED` ja
+  `CLOSE_YEAR_ASSET_OUTSIDE_REGISTER` ovat varoituksia: ne näkyvät kuivassa
+  ajossa ja hyväksynnöissä eivätkä estä sinetöintiä, jos luvut ovat oikein.
+  Negatiivinen oma pääoma, ilmoittamattomat ALV-kaudet, poistamatta jäänyt
+  siirtynyt hyödyke ja rekisterin ulkopuolisten hyödyketilien saldot kannattaa
+  silti tarkistaa ennen viimeistä hyväksyntää.
 - Samalle tilikaudelle saa olla vain yksi avoin tilinpäätösajo. Uuden
   aloittaminen evätään koodilla `CLOSE_YEAR_ALREADY_OPEN`, ja viesti nimeää
   olemassa olevan ajon sekä komennot sen jatkamiseen tai hylkäämiseen.

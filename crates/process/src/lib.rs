@@ -53,7 +53,8 @@ pub use close_period::{
 pub use close_year::{
     AdjustmentsContent, CloseYearGateView, CloseYearInput, CloseYearNext, CloseYearNextFor,
     CloseYearPreview, CloseYearShow, CloseYearStart, CloseYearWarning, CorrectionInput,
-    CorrectionStatus, GateContent, WARNING_NEGATIVE_EQUITY, WARNING_VAT_UNFILED,
+    CorrectionStatus, GateContent, WARNING_ASSET_NOT_DEPRECIATED, WARNING_ASSET_OUTSIDE_REGISTER,
+    WARNING_NEGATIVE_EQUITY, WARNING_VAT_UNFILED,
 };
 pub use company_knowledge::{
     AddCompanyKnowledge, CompanyKnowledgeDocument, CompanyKnowledgeItem, CompanyKnowledgeRevision,
@@ -663,22 +664,35 @@ pub(crate) fn clock_today(clock: &dyn Clock) -> Result<Date, ProcessError> {
     .map_err(|e| ProcessError::Store(format!("the clock's date is invalid: {e}")))
 }
 
-/// Refuse to close a period on or before its last day: the remaining days' entries
-/// would still belong to it. The message names the first possible day.
-pub(crate) fn assert_period_ended(
+/// The one period-not-ended rule: a period can be closed only after its last day
+/// has passed, because the remaining days' entries would still belong to it. The
+/// message names the first possible day; `None` when the period has ended.
+pub(crate) fn period_not_ended_message(
     period: &PeriodId,
     clock: &dyn Clock,
-) -> Result<(), ProcessError> {
+) -> Result<Option<String>, ProcessError> {
     let today = clock_today(clock)?;
     let last = period.last_date();
     if today <= last {
         let next = next_day(last)?;
-        return Err(ProcessError::PeriodNotEnded(format!(
+        return Ok(Some(format!(
             "period {period} ends {last} and cannot be closed before it has ended; closing is \
              possible from {next}"
         )));
     }
-    Ok(())
+    Ok(None)
+}
+
+/// Refuse to close a period on or before its last day. The message names the first
+/// possible day.
+pub(crate) fn assert_period_ended(
+    period: &PeriodId,
+    clock: &dyn Clock,
+) -> Result<(), ProcessError> {
+    match period_not_ended_message(period, clock)? {
+        Some(message) => Err(ProcessError::PeriodNotEnded(message)),
+        None => Ok(()),
+    }
 }
 
 /// The calendar day after `date`.
