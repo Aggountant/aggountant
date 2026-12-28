@@ -2976,3 +2976,118 @@ fn a_crash_between_gate_answer_and_sealing_can_still_be_resumed() {
         FiscalYearState::Sealed
     );
 }
+
+#[test]
+fn non_depreciable_fixed_assets_do_not_block_the_year_close() {
+    // Land in 1100 is a fixed asset the depreciation register cannot represent;
+    // it must not make the register check refuse a valid year close.
+    let home = init_home();
+    let ledger = Ledger::open(home.path()).unwrap();
+    seal_voucher(&ledger, "2026-01-10", "1100", "2000", "10000.00", "land");
+    seal_quarters(&ledger, 2026);
+    let engine = open_engine(home.path());
+    let input = CloseYearInput {
+        year: 2026,
+        assets: vec![],
+        removed_assets: vec![],
+        accruals: vec![],
+        corrections: vec![],
+    };
+    let started = engine
+        .start_close_year(&input, &PolicySet::default())
+        .unwrap();
+    assert!(started.asset_register.assets.is_empty());
+    assert_eq!(
+        approve_all(&engine, &started.run.run_id).status,
+        RunStatus::Completed
+    );
+    assert_eq!(
+        ledger.fiscal_year_view(2026).unwrap().state,
+        FiscalYearState::Sealed
+    );
+}
+
+#[test]
+fn a_period_closed_while_the_adjustments_gate_waits_moves_unsealed_adjustments_to_the_next_open_period(
+) {
+    let home = init_home();
+    setup_sealed_year(home.path(), 2026);
+    let engine = open_engine(home.path());
+    let run_id = engine
+        .start_close_year(&base_input(2026), &PolicySet::default())
+        .unwrap()
+        .run
+        .run_id;
+    // Close the first period of the next year while ApproveAdjustments is open.
+    let ledger = Ledger::open(home.path()).unwrap();
+    close_quarter(&ledger, "2027-Q1");
+    // The approval must not be consumed without being able to seal: the new
+    // adjustments move to the next open period.
+    approve(&engine, &run_id, "ApproveAdjustments");
+    let dep = ledger
+        .period_vouchers(&PeriodId::parse("2027-Q2").unwrap())
+        .unwrap()
+        .into_iter()
+        .find(|v| v.postings().iter().any(|p| p.account.as_str() == "6000"))
+        .expect("the unsealed depreciation moved to 2027-Q2");
+    assert_eq!(dep.posting_date().to_string(), "2027-04-01");
+    approve(&engine, &run_id, "ApproveTaseErittelyt");
+    approve(&engine, &run_id, "ApproveLiitetiedot");
+    assert_eq!(
+        approve(&engine, &run_id, "ApproveStatements").status,
+        RunStatus::Completed
+    );
+}
+
+#[test]
+fn an_already_sealed_old_rounding_depreciation_is_replayed_unchanged() {
+    // A run rejected before the rounding change sealed 703.13 (half up) for an
+    // asset whose truncated amount is now 703.12. The new run must keep the sealed
+    // voucher and plan the register from its amount, not refuse a changed value.
+    let home = init_home();
+    let ledger = Ledger::open(home.path()).unwrap();
+    seal_voucher(&ledger, "2026-01-10", "1150", "1910", "2812.50", "machine");
+    seal_quarters(&ledger, 2026);
+    let draft = VoucherDraft::new(
+        Date::parse("2026-12-31").unwrap(),
+        Date::parse("2027-01-01").unwrap(),
+        "Poisto kone-1 (koneet-ja-kalusto)".into(),
+        vec![
+            posting("6000", "703.13", Side::Debit),
+            posting("1160", "703.13", Side::Credit),
+        ],
+        None,
+    )
+    .unwrap();
+    seal_attributed_draft(
+        &ledger,
+        &draft,
+        "closeyear:2026:dep:kone-1",
+        2026,
+        "old-run",
+    );
+    let engine = open_engine(home.path());
+    let input = CloseYearInput {
+        year: 2026,
+        assets: vec![machine("kone-1", "10000.00", "2812.50")],
+        removed_assets: vec![],
+        accruals: vec![],
+        corrections: vec![],
+    };
+    let started = engine
+        .start_close_year(&input, &PolicySet::default())
+        .unwrap();
+    assert_eq!(started.depreciation[0].amount, money("703.13"));
+    assert_eq!(
+        started.asset_register.assets[0].book_value_end,
+        money("2109.37")
+    );
+    assert_eq!(
+        approve_all(&engine, &started.run.run_id).status,
+        RunStatus::Completed
+    );
+    assert_eq!(
+        ledger.fiscal_year_view(2026).unwrap().state,
+        FiscalYearState::Sealed
+    );
+}
