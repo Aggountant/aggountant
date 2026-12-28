@@ -5424,3 +5424,293 @@ fn a_changed_entered_comparison_in_the_run_state_cannot_seal_on_the_old_approval
         FiscalYearState::Open
     );
 }
+
+const EDITION_A: &str =
+    "fi-general-2026@dd5d3f339cebfbc670f55cbd0942c775904c58523d9b07ad8eb48b589c79b63b";
+const EDITION_B: &str =
+    "fi-general-2026@78e58a8c564b4249568d19ad30af377a25172f3588cb6fe51becd438e5751e7c";
+
+fn write_edition_schedule(home: &Path, changes: &[(i32, &str, &str)]) {
+    let changes: Vec<serde_json::Value> = changes
+        .iter()
+        .map(|(year, start, version)| {
+            serde_json::json!({"year": year, "start": start, "version": version})
+        })
+        .collect();
+    std::fs::write(
+        home.join("masterdata/reference/chart_version"),
+        serde_json::to_string(&serde_json::json!({
+            "schema_version": 2,
+            "base": EDITION_A,
+            "changes": changes
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+}
+
+fn seal_year_quarters(ledger: &Ledger, year: i32) {
+    for q in 1..=4 {
+        let p = PeriodId::new(year, q).unwrap();
+        let authority = ledger
+            .begin_close(&p, &format!("setup-{year}-{q}"), "test")
+            .unwrap();
+        ledger.seal_period(&p, &authority, "test").unwrap();
+    }
+}
+
+fn simple_close_input(year: i32, comparison: Option<ComparisonInput>) -> CloseYearInput {
+    CloseYearInput {
+        year,
+        comparison,
+        assets: vec![],
+        accruals: vec![],
+        removed_assets: vec![],
+        corrections: vec![],
+    }
+}
+
+#[test]
+fn a_previous_year_comparison_uses_the_previous_years_own_chart_selection() {
+    let home = init_home();
+    {
+        let ledger = Ledger::open(home.path()).unwrap();
+        seal_voucher(&ledger, "2026-01-05", "1910", "2000", "5000.00", "cap");
+        seal_voucher(&ledger, "2026-03-31", "1910", "3000", "1000.00", "sale");
+        seal_voucher(&ledger, "2026-06-30", "7690", "1910", "100.00", "exp");
+        seal_year_quarters(&ledger, 2026);
+    }
+    let engine = open_engine(home.path());
+    let started = engine
+        .start_close_year(
+            &simple_close_input(2026, Some(ComparisonInput::FirstFiscalYear)),
+            &PolicySet::default(),
+        )
+        .unwrap();
+    assert_eq!(approve_all(&engine, &started.run.run_id).status, RunStatus::Completed);
+    let archive_2026 = home.path().join("archive/2026/tilinpaatos.json");
+    let before_2026 = fs::read(&archive_2026).unwrap();
+    let archived: serde_json::Value = serde_json::from_slice(&before_2026).unwrap();
+    assert_eq!(archived["statements"]["provenance"]["chart_version"], EDITION_A);
+
+    write_edition_schedule(home.path(), &[(2027, "2027-01-01", EDITION_B)]);
+    {
+        let ledger = Ledger::open(home.path()).unwrap();
+        seal_voucher(&ledger, "2027-03-15", "1910", "8020", "500.00", "income-b");
+        seal_voucher(&ledger, "2027-06-15", "8310", "1910", "50.00", "interest-b");
+        seal_year_quarters(&ledger, 2027);
+    }
+    let engine = open_engine(home.path());
+    let started = engine
+        .start_close_year(&simple_close_input(2027, None), &PolicySet::default())
+        .unwrap();
+    assert_eq!(approve_all(&engine, &started.run.run_id).status, RunStatus::Completed);
+
+    let after_2026 = fs::read(&archive_2026).unwrap();
+    assert_eq!(after_2026, before_2026, "the earlier year's archive is unchanged");
+    let archived: serde_json::Value = serde_json::from_slice(
+        &fs::read(home.path().join("archive/2027/tilinpaatos.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(archived["statements"]["provenance"]["chart_version"], EDITION_B);
+    assert_eq!(archived["statements"]["result"], "450.00");
+    let comparison = &archived["statements"]["comparison"];
+    assert_eq!(comparison["kind"], "sealed");
+    assert_eq!(comparison["fiscal_year"], 2026);
+    assert_eq!(comparison["result"], "900.00");
+    assert!(comparison.get("message").is_none());
+}
+
+#[test]
+fn a_shared_account_adjustment_may_post_in_b_and_attribute_to_a() {
+    let home = init_home();
+    {
+        let ledger = Ledger::open(home.path()).unwrap();
+        seal_voucher(&ledger, "2026-01-05", "1910", "2000", "5000.00", "cap");
+        seal_voucher(&ledger, "2026-03-31", "1910", "3000", "1000.00", "sale");
+        seal_year_quarters(&ledger, 2026);
+    }
+    write_edition_schedule(home.path(), &[(2027, "2027-01-01", EDITION_B)]);
+    let engine = open_engine(home.path());
+    let mut input = simple_close_input(2026, Some(ComparisonInput::FirstFiscalYear));
+    input.accruals.push(AccrualInput {
+        accrual_id: "shared".into(),
+        description: "shared account accrual".into(),
+        debit_account: acct("7010"),
+        credit_account: acct("2760"),
+        amount: money("10.00"),
+    });
+    let started = engine
+        .start_close_year(&input, &PolicySet::default())
+        .unwrap();
+    assert_eq!(approve_all(&engine, &started.run.run_id).status, RunStatus::Completed);
+    let ledger = Ledger::open(home.path()).unwrap();
+    let adjustment = ledger
+        .voucher_by_natural_key("closeyear:2026:acc:shared")
+        .unwrap()
+        .unwrap();
+    assert_eq!(adjustment.body.chart_version(), EDITION_B);
+    assert_eq!(adjustment.body.posting_date(), Date::parse("2027-01-01").unwrap());
+    assert_eq!(
+        ledger
+            .adjustment_attribution(adjustment.number)
+            .unwrap()
+            .unwrap()
+            .effective_year,
+        2026
+    );
+    let archived: serde_json::Value = serde_json::from_slice(
+        &fs::read(home.path().join("archive/2026/tilinpaatos.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(archived["statements"]["provenance"]["chart_version"], EDITION_A);
+    assert_eq!(archived["statements"]["result"], "990.00");
+}
+
+#[test]
+fn a_b_only_account_adjustment_or_correction_is_refused_before_sealing_into_a() {
+    // A correction whose account exists only in B is refused by name when the
+    // closing year is A.
+    let home = init_home();
+    {
+        let ledger = Ledger::open(home.path()).unwrap();
+        seal_year_quarters(&ledger, 2026);
+    }
+    write_edition_schedule(home.path(), &[(2027, "2027-01-01", EDITION_B)]);
+    let engine = open_engine(home.path());
+    let mut input = simple_close_input(2026, Some(ComparisonInput::FirstFiscalYear));
+    input.corrections.push(CorrectionInput {
+        correction_id: "b-only".into(),
+        description: "B-only correction".into(),
+        debit_account: acct("8910"),
+        credit_account: acct("1910"),
+        amount: money("10.00"),
+    });
+    let run_id = engine
+        .start_close_year(&input, &PolicySet::default())
+        .unwrap()
+        .run
+        .run_id;
+    let err = engine
+        .seal_close_year_correction(&run_id, "b-only")
+        .unwrap_err();
+    assert_eq!(err.error_code(), "ACCOUNT_NOT_FOUND", "{err}");
+    assert!(err.to_string().contains("8910"), "{err}");
+    assert!(err.to_string().contains("2026"), "{err}");
+    assert_eq!(Ledger::open(home.path()).unwrap().verify().unwrap().voucher_count, 0);
+
+    // A depreciation/accrual adjustment through the same settlement path is
+    // refused too.
+    let home = init_home();
+    {
+        let ledger = Ledger::open(home.path()).unwrap();
+        seal_year_quarters(&ledger, 2026);
+    }
+    write_edition_schedule(home.path(), &[(2027, "2027-01-01", EDITION_B)]);
+    let engine = open_engine(home.path());
+    let mut input = simple_close_input(2026, Some(ComparisonInput::FirstFiscalYear));
+    input.accruals.push(AccrualInput {
+        accrual_id: "b-only".into(),
+        description: "B-only accrual".into(),
+        debit_account: acct("8910"),
+        credit_account: acct("2761"),
+        amount: money("10.00"),
+    });
+    let run_id = engine
+        .start_close_year(&input, &PolicySet::default())
+        .unwrap()
+        .run
+        .run_id;
+    let err = engine
+        .answer_close_year(&run_id, "ApproveAdjustments", "approve")
+        .unwrap_err();
+    assert!(
+        matches!(err.error_code(), "ACCOUNT_NOT_FOUND" | "STATEMENTS"),
+        "{err}"
+    );
+    assert!(err.to_string().contains("8910") || err.to_string().contains("2761"), "{err}");
+    assert_eq!(Ledger::open(home.path()).unwrap().verify().unwrap().voucher_count, 0);
+}
+
+#[test]
+fn extending_b_into_the_open_prior_year_after_january_use_closes_under_b() {
+    let home = init_home();
+    {
+        let ledger = Ledger::open(home.path()).unwrap();
+        seal_voucher(&ledger, "2026-01-05", "1910", "2000", "5000.00", "cap");
+        seal_voucher(&ledger, "2026-03-31", "1910", "3000", "1000.00", "sale");
+        seal_voucher(&ledger, "2026-06-30", "7690", "1910", "100.00", "exp");
+    }
+    write_edition_schedule(home.path(), &[(2027, "2027-01-01", EDITION_B)]);
+    {
+        let ledger = Ledger::open(home.path()).unwrap();
+        seal_voucher(&ledger, "2027-01-10", "1910", "8020", "50.00", "january-b");
+        assert_eq!(
+            ledger
+                .voucher_by_natural_key("january-b")
+                .unwrap()
+                .unwrap()
+                .body
+                .chart_version(),
+            EDITION_B
+        );
+    }
+    // Extend the last selection earlier into the still-open prior year after
+    // January already used B.
+    write_edition_schedule(home.path(), &[(2026, "2026-01-01", EDITION_B)]);
+    {
+        let ledger = Ledger::open(home.path()).unwrap();
+        assert_eq!(
+            ledger.chart_for_year(2026).unwrap().0,
+            EDITION_B
+        );
+        assert_eq!(
+            ledger
+                .voucher_by_natural_key("january-b")
+                .unwrap()
+                .unwrap()
+                .body
+                .chart_version(),
+            EDITION_B
+        );
+        seal_year_quarters(&ledger, 2026);
+    }
+    let engine = open_engine(home.path());
+    let mut input = simple_close_input(2026, Some(ComparisonInput::FirstFiscalYear));
+    input.corrections.push(CorrectionInput {
+        correction_id: "tax-accrual".into(),
+        description: "prior-year tax accrual".into(),
+        debit_account: acct("8910"),
+        credit_account: acct("2761"),
+        amount: money("10.00"),
+    });
+    let started = engine
+        .start_close_year(&input, &PolicySet::default())
+        .unwrap();
+    let run_id = started.run.run_id.clone();
+    engine
+        .seal_close_year_correction(&run_id, "tax-accrual")
+        .unwrap();
+    assert_eq!(approve_all(&engine, &run_id).status, RunStatus::Completed);
+    let ledger = Ledger::open(home.path()).unwrap();
+    let adjustment = ledger
+        .voucher_by_natural_key("closeyear:2026:corr:tax-accrual")
+        .unwrap()
+        .unwrap();
+    assert_eq!(adjustment.body.chart_version(), EDITION_B);
+    assert_eq!(
+        ledger
+            .adjustment_attribution(adjustment.number)
+            .unwrap()
+            .unwrap()
+            .effective_year,
+        2026
+    );
+    let archived: serde_json::Value = serde_json::from_slice(
+        &fs::read(home.path().join("archive/2026/tilinpaatos.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(archived["statements"]["provenance"]["chart_version"], EDITION_B);
+    assert_eq!(archived["statements"]["result"], "890.00");
+    assert!(ledger.verify().unwrap().ok);
+}

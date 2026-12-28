@@ -941,7 +941,15 @@ fn layout_order(statements: &Statements) -> Vec<String> {
             .map(str::to_string)
             .collect()
     } else {
-        let mut rows: Vec<&KpaRow> = kpa_policy().rows.iter().collect();
+        let chart_policy = kpa_policy_for_chart(&statements.provenance.chart_version);
+        let policy = if chart_policy.version == statements.provenance.kpa_policy_version {
+            chart_policy
+        } else if kpa_policy_version() == statements.provenance.kpa_policy_version {
+            kpa_policy()
+        } else {
+            chart_policy
+        };
+        let mut rows: Vec<&KpaRow> = policy.rows.iter().collect();
         rows.sort_by_key(|row| (row.order, row.row_id.clone()));
         rows.into_iter().map(|row| row.row_id.clone()).collect()
     }

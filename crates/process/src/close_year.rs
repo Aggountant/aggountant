@@ -34,10 +34,11 @@ use serde::{Deserialize, Serialize};
 use aggountant_domain::{
     accrual_voucher, check_entered_comparison_against_opening, compute_depreciation,
     compute_statements, compute_statements_with_comparison, depreciation_policy_version,
-    depreciation_rate_table, depreciation_voucher, entered_statement_comparison, kpa_policy,
-    kpa_policy_version, kpa_policy_version_for_chart, legacy_depreciation_lines, plan_asset_year,
-    retain_approved_zero_rows, statutory_policy_version, tase_erittelyt, AccrualInput, AssetInput,
-    AssetRegister, AssetSource, ComparisonFigures, DepreciationLine, Liitetiedot, PolicySet,
+    depreciation_rate_table, depreciation_voucher, entered_statement_comparison,
+    kpa_policy_for_chart, kpa_policy_version, kpa_policy_version_for_chart,
+    legacy_depreciation_lines, plan_asset_year, retain_approved_zero_rows,
+    statutory_policy_version, tase_erittelyt, AccrualInput, AssetInput, AssetRegister,
+    AssetSource, ComparisonFigures, DepreciationLine, Liitetiedot, PolicySet,
     StatementComparison, StatementPeriod, StatementProvenance, Statements, TaseErittelyt,
 };
 use aggountant_ledger::{FiscalYearState, Ledger, PeriodState, VoucherView};
@@ -744,7 +745,7 @@ impl ProcessEngine {
             plan.doc_date,
             plan.posting_date,
         )? {
-            let chart = ledger.chart_list(None)?;
+            let (_, chart) = ledger.chart_for_year(plan.fiscal_year.year())?;
             let kinds: BTreeMap<&str, AccountKind> =
                 chart.iter().map(|a| (a.id.as_str(), a.kind)).collect();
             let mut equity = Decimal::ZERO;
@@ -865,7 +866,7 @@ impl ProcessEngine {
         else {
             return Ok(None);
         };
-        let chart = ledger.chart_list(None)?;
+        let (_, chart) = ledger.chart_for_year(plan.fiscal_year.year())?;
         let mut ids = BTreeSet::new();
         let mut names = BTreeMap::new();
         for account in &chart {
@@ -2344,7 +2345,7 @@ impl ProcessEngine {
     ) -> Result<Statements, ProcessError> {
         let ledger = Ledger::open(&self.home)?;
         let mut data = ledger.fiscal_year_data(state.year)?;
-        let chart = ledger.chart_list(None)?;
+        let chart = data.chart.clone();
         let provenance = statement_provenance(&ledger, state)?;
         if include_pending_adjustments {
             // Reject unclassifiable figures before recording the approval. A
@@ -2408,7 +2409,7 @@ impl ProcessEngine {
             data.opening_balance.as_ref(),
             &data.vouchers,
             &chart,
-            kpa_policy(),
+            data.kpa_policy,
             provenance,
             Some(comparison),
         )
@@ -2420,12 +2421,12 @@ impl ProcessEngine {
     fn build_tase_erittelyt(&self, state: &CloseYearState) -> Result<TaseErittelyt, ProcessError> {
         let ledger = Ledger::open(&self.home)?;
         let data = ledger.fiscal_year_data(state.year)?;
-        let chart = ledger.chart_list(None)?;
+        let chart = &data.chart;
         tase_erittelyt(
             &data.fiscal_year,
             data.opening_balance.as_ref(),
             &data.vouchers,
-            &chart,
+            chart,
             statement_provenance(&ledger, state)?,
         )
         .map_err(map_domain)
@@ -3043,8 +3044,11 @@ fn resolve_comparison(
             )));
         }
         let prior_data = ledger.fiscal_year_data(prior.year())?;
-        let chart = ledger.chart_list(None)?;
-        let chart_version = ledger.chart_version()?;
+        // The previous year's comparison uses the chart selected for that year,
+        // never the closing year's selection or a global latest chart.
+        let chart = &prior_data.chart;
+        let chart_version = prior_data.chart_version.clone();
+        let prior_kpa_policy = prior_data.kpa_policy;
         let provenance = StatementProvenance {
             chart_version: chart_version.clone(),
             policy_set: policy_set.to_string(),
@@ -3054,8 +3058,8 @@ fn resolve_comparison(
             &prior_data.fiscal_year,
             prior_data.opening_balance.as_ref(),
             &prior_data.vouchers,
-            &chart,
-            kpa_policy(),
+            chart,
+            prior_kpa_policy,
             provenance,
         )
         .map_err(aggountant_ledger::LedgerError::from)?;
@@ -3117,8 +3121,8 @@ fn resolve_comparison(
                                 &prior_data.fiscal_year,
                                 prior_data.opening_balance.as_ref(),
                                 &prior_data.vouchers,
-                                &chart,
-                                kpa_policy(),
+                                chart,
+                                prior_kpa_policy,
                                 legacy_provenance,
                             ) {
                                 if legacy.statements_hash() == *sealed_hash {
@@ -3299,9 +3303,10 @@ fn resolve_comparison(
             }
             let comparison = entered_statement_comparison(*entered_year, period, &entered_rows)
                 .map_err(aggountant_ledger::LedgerError::from)?;
-            let chart = ledger.chart_list(None)?;
+            let (chart_version, chart) = ledger.chart_for_year(fiscal_year.year())?;
+            let policy = kpa_policy_for_chart(&chart_version);
             let provenance = StatementProvenance {
-                chart_version: ledger.chart_version()?,
+                chart_version,
                 policy_set: policy_set.to_string(),
                 kpa_policy_version: statutory_policy_version().to_string(),
             };
@@ -3310,7 +3315,7 @@ fn resolve_comparison(
                 opening_balance,
                 &[],
                 &chart,
-                kpa_policy(),
+                policy,
                 provenance,
             )
             .map_err(aggountant_ledger::LedgerError::from)?;
@@ -3404,7 +3409,7 @@ fn statement_provenance(
     ledger: &Ledger,
     state: &CloseYearState,
 ) -> Result<StatementProvenance, ProcessError> {
-    let chart_version = ledger.chart_version()?;
+    let chart_version = ledger.chart_for_year(state.year)?.0;
     if let Some(statements) = &state.statements {
         if statements.provenance.chart_version != chart_version
             || statements.provenance.policy_set != state.policy_set
@@ -3441,6 +3446,48 @@ fn assert_year_open(ledger: &Ledger, year: i32) -> Result<(), ProcessError> {
     Ok(())
 }
 
+/// A close adjustment may post for the next open year under one chart edition
+/// and be attributed to a closing year under another. Every account must exist
+/// with the same kind in both charts before sealing; a B-only account cannot be
+/// attributed to A.
+fn check_adjustment_accounts_against_both_charts(
+    ledger: &Ledger,
+    draft: &aggountant_model::VoucherDraft,
+    target_year: i32,
+) -> Result<(), ProcessError> {
+    let (posting_version, posting_accounts) = ledger.chart_on(draft.posting_date())?;
+    let (target_version, target_accounts) = ledger.chart_for_year(target_year)?;
+    let posting_kinds: BTreeMap<&str, AccountKind> = posting_accounts
+        .iter()
+        .map(|account| (account.id.as_str(), account.kind))
+        .collect();
+    let target_kinds: BTreeMap<&str, AccountKind> = target_accounts
+        .iter()
+        .map(|account| (account.id.as_str(), account.kind))
+        .collect();
+    for posting in draft.postings() {
+        let account = posting.account.as_str();
+        let posting_kind = posting_kinds.get(account).ok_or_else(|| {
+            aggountant_ledger::LedgerError::AccountNotFound(format!(
+                "adjustment account {account} is absent from posting date {}'s chart {posting_version}",
+                draft.posting_date()
+            ))
+        })?;
+        let target_kind = target_kinds.get(account).ok_or_else(|| {
+            aggountant_ledger::LedgerError::AccountNotFound(format!(
+                "adjustment account {account} is absent from target fiscal year {target_year}'s chart {target_version}; a chart-only account cannot be attributed to this year"
+            ))
+        })?;
+        if posting_kind != target_kind {
+            return Err(aggountant_ledger::LedgerError::AccountNotFound(format!(
+                "adjustment account {account} is {posting_kind:?} in posting chart {posting_version} and {target_kind:?} in target chart {target_version}"
+            ))
+            .into());
+        }
+    }
+    Ok(())
+}
+
 /// Seal one Run voucher into the next open period and attribute it to the closing
 /// year. Both steps replay on a repeat (the seal by natural key, the attribution
 /// by voucher and year), so a Run interrupted between them completes on retry.
@@ -3453,6 +3500,7 @@ fn seal_attributed(
     run_id: &str,
 ) -> Result<(), ProcessError> {
     assert_year_open(ledger, state.year)?;
+    check_adjustment_accounts_against_both_charts(ledger, draft, state.year)?;
     let sealed = ledger.seal(
         draft,
         &aggountant_ledger::SealRequest {

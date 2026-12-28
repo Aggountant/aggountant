@@ -7,7 +7,7 @@ a selection; tests write the v2 `chart_version` schedule by hand.
 
 Every place that reads the chart, its kinds, VAT/settlement roles or a statement
 layout policy, and the date or pin it must use. `close_year.rs` and
-`statements*` are touched after `year-end-comparatives` lands.
+`statements*` are updated on top of `year-end-comparatives`.
 
 ### Selector and snapshot masterdata
 
@@ -47,8 +47,8 @@ layout policy, and the date or pin it must use. `close_year.rs` and
 | `ledger/src/journal_export.rs` | account names/kinds from each original voucher pin; opening from presentation selection; no undated chart list |
 | `process/src/close_period.rs` | selection and policy from `fiscal_year_data`/`chart_for_year`, including opening-not-yet-sealed fallback |
 | `process/src/lib.rs` `snapshot_hash` | bind posting-date selection for the period being closed |
-| `process/src/close_year.rs` | after rebase: selection and policy from year; warnings, asset checks, previews, gates, breakdowns, archive, recomputation; adjustment accounts checked against both charts; previous-year comparison uses that year's own selection |
-| `domain/src/statements*` | after rebase: comparison input/recompute uses previous year's pinned selection; no undated lookup |
+| `process/src/close_year.rs` | selection and policy from year; warnings, asset checks, previews, gates, breakdowns, archive, recomputation; adjustment accounts checked against both charts; previous-year comparison uses that year's own selection |
+| `domain/src/statements*` | comparison input/recompute uses previous year's pinned selection; layout order resolves the selected policy; no undated lookup |
 
 ### CLI and documentation
 
