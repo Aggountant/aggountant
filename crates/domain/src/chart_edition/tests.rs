@@ -800,6 +800,25 @@ fn b_stock_change_impairment_and_group_contribution_reversals_keep_their_signs()
 }
 
 #[test]
+fn b_memo_parent_stays_visible_when_its_balances_offset() {
+    let s = b_statements(&[
+        ("2000", 0, 1000),
+        ("1910", 1000, 0),
+        ("8000", 50, 0),
+        ("1910", 0, 50),
+        ("1910", 50, 0),
+        ("8050", 0, 50),
+    ]);
+    let rows = figures(&s.income);
+    assert!(
+        rows.contains(&("IS-10d", "0.00")),
+        "zero-valued parent must remain visible beside its nonzero memo: {rows:?}"
+    );
+    assert!(rows.contains(&("IS-10d-group", "50.00")), "{rows:?}");
+    assert!(rows.contains(&("IS-10", "0.00")), "{rows:?}");
+}
+
+#[test]
 fn b_abridged_micro_keeps_the_separate_capital_loan_presentation() {
     let s = b_statements(&[
         ("2000", 0, 1000),

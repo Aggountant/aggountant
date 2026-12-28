@@ -367,6 +367,16 @@ fn investments_are_not_listed_as_receivables_in_the_maturity_notice() {
 }
 
 #[test]
+fn edition_a_maturity_notice_text_is_frozen() {
+    let s = compute(&[("2000", 0, 1000), ("2500", 0, 2000), ("1910", 3000, 0)]).unwrap();
+    let notice = s.maturity_notice.as_ref().unwrap();
+    assert_eq!(
+        notice.message,
+        "The listed current balances are presented as due within one year of fiscal year-end based on their accounts, and the listed long-term balances as due after one year. Check the due dates before approving. Reclassify any long-term portion of a current balance to a suitable long-term account of the same nature, and reclassify the instalment of a long-term balance due within one year to a suitable short-term account. If the chart lacks a suitable account (for example for long-term trade receivables), arrange its separate statutory presentation with the preparer; do not move it to an unrelated account."
+    );
+}
+
+#[test]
 fn a_long_term_balance_is_listed_and_gets_the_instalment_reminder() {
     let s = compute(&[("2000", 0, 1000), ("2500", 0, 2000), ("1910", 3000, 0)]).unwrap();
     let notice = s.maturity_notice.as_ref().unwrap();

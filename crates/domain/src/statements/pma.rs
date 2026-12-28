@@ -844,7 +844,9 @@ pub(super) fn project(
             .find(|row| row.id == target && is_memo(row))
             .and_then(|row| row.parent.as_deref());
         if let Some(parent) = memo_parent {
-            figures.entry(parent).or_default().amount += amount;
+            let parent_figure = figures.entry(parent).or_default();
+            parent_figure.amount += amount;
+            parent_figure.visible = true;
         }
         let figure = figures.entry(target).or_default();
         figure.amount += amount;
@@ -934,11 +936,21 @@ pub(super) fn project(
         opening_balance_source: opening.map(|o| o.source().clone()),
         provenance,
         comparison: None,
-        maturity_notice: (!current.is_empty() || !long_accounts.is_empty()).then(|| PmaMaturityNotice {
-            code: "STATEMENTS_MATURITY_ASSUMED_CURRENT".into(),
-            message: "The listed current balances are presented as due within one year of fiscal year-end based on their accounts, and the listed long-term balances as due after one year. Check the due dates before approving. Reclassify any long-term portion of a current balance to a suitable long-term account of the same nature, and reclassify the instalment of a long-term balance due within one year to a suitable short-term account. Long-term trade receivables, and long-term receivables from associated and group companies, have their own accounts (1701, 1721, 1723, 1240). If the chart still lacks a suitable account for the item, arrange its separate statutory presentation with the preparer; do not move it to an unrelated account.".into(),
-            accounts: current,
-            long_term_accounts: long_accounts,
+        maturity_notice: (!current.is_empty() || !long_accounts.is_empty()).then(|| {
+            // Edition A's statement bytes are frozen: its notice stays verbatim.
+            // Charts that carry the long-term accounts added by edition B get
+            // wording that names them.
+            let message = if chart.contains_key("1701") && chart.contains_key("1723") {
+                "The listed current balances are presented as due within one year of fiscal year-end based on their accounts, and the listed long-term balances as due after one year. Check the due dates before approving. Reclassify any long-term portion of a current balance to a suitable long-term account of the same nature, and reclassify the instalment of a long-term balance due within one year to a suitable short-term account. Long-term trade receivables, and long-term receivables from associated and group companies, have their own accounts (1701, 1721, 1723, 1240). If the chart still lacks a suitable account for the item, arrange its separate statutory presentation with the preparer; do not move it to an unrelated account."
+            } else {
+                "The listed current balances are presented as due within one year of fiscal year-end based on their accounts, and the listed long-term balances as due after one year. Check the due dates before approving. Reclassify any long-term portion of a current balance to a suitable long-term account of the same nature, and reclassify the instalment of a long-term balance due within one year to a suitable short-term account. If the chart lacks a suitable account (for example for long-term trade receivables), arrange its separate statutory presentation with the preparer; do not move it to an unrelated account."
+            };
+            PmaMaturityNotice {
+                code: "STATEMENTS_MATURITY_ASSUMED_CURRENT".into(),
+                message: message.into(),
+                accounts: current,
+                long_term_accounts: long_accounts,
+            }
         }),
     })
 }
