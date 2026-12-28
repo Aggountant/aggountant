@@ -230,26 +230,34 @@ fn january_wage_and_both_vouchers_match_to_the_cent() {
 #[test]
 fn unsuitable_periods_and_changed_accruals_do_not_hide_the_wage() {
     for (period, seal, accrual, changed, same_year, code) in [
-        ("2026-12", true, false, false, false, "PERIOD_SEALED"),
-        ("2026-12", false, false, false, false, "PERIOD_CLOSING"),
-        ("2026-Q4", true, false, false, false, "PERIOD_SEALED"),
-        ("2026-12", true, true, false, false, ""),
-        ("2026-12", true, true, true, false, "IDEMPOTENCY_KEY_REUSE"),
-        ("2027-01", true, false, false, false, "PERIOD_SEALED"),
-        ("2027-01", true, false, false, true, "PERIOD_SEALED"),
+        ("2025-12", true, false, false, false, "PERIOD_SEALED"),
+        ("2025-12", false, false, false, false, "PERIOD_CLOSING"),
+        ("2025-Q4", true, false, false, false, "PERIOD_SEALED"),
+        ("2025-12", true, true, false, false, ""),
+        ("2025-12", true, true, true, false, "IDEMPOTENCY_KEY_REUSE"),
+        ("2026-01", true, false, false, false, "PERIOD_SEALED"),
+        ("2026-01", true, false, false, true, "PERIOD_SEALED"),
     ] {
         let dir = practice_home();
         let home = dir.path();
         let mut input: Value = serde_json::from_str(EXAMPLE).unwrap();
+        // Keep the cross-year accrual and payment in ended periods so the test
+        // does not depend on today's date.
+        input["payment_date"] = json!("2026-01-08");
+        input["earnings_start"] = json!("2025-12-13");
+        input["earnings_end"] = json!("2025-12-31");
+        input["tax_card"]["valid_from"] = json!("2026-01-01");
+        input["tax_card"]["valid_to"] = json!("2026-12-31");
+        input["year_totals_before"]["year"] = json!(2026);
         if same_year {
-            input["earnings_start"] = json!("2027-01-01");
-            input["earnings_end"] = json!("2027-01-07");
+            input["earnings_start"] = json!("2026-01-01");
+            input["earnings_end"] = json!("2026-01-07");
         }
         let first = ok(run(home, &["payroll", "compute"], &input.to_string(), true));
         let first = first["calculation"]["voucher_proposals"]
             .as_array()
             .unwrap();
-        let key = if period.starts_with("2026") {
+        let key = if period.starts_with("2025") {
             &first[0]["natural_key"]
         } else {
             &first.last().unwrap()["natural_key"]
@@ -268,7 +276,7 @@ fn unsuitable_periods_and_changed_accruals_do_not_hide_the_wage() {
         }
         let out = ok(run(home, &["payroll", "compute"], &input.to_string(), true));
         let c = &out["calculation"];
-        assert_eq!(c["net"]["amount"], "794.60");
+        assert_eq!(c["net"]["amount"], "793.10");
         if code.is_empty() {
             assert!(c["voucher_blocker"].is_null());
             assert_eq!(c["voucher_proposals"], json!([first[1]]));
