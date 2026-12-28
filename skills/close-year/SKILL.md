@@ -75,10 +75,17 @@ käsin. Ota luvut edellisestä allekirjoitetusta tilinpäätöksestä ja näytä
 käyttäjälle kuivan ajon tuloksesta ennen käynnistystä, sillä sinetöinnin jälkeen ne
 ovat seuraavien vuosien poistojen pohja.
 
-Jos yritys poistaa jonakin vuonna vähemmän tai muulla suunnitelmalla, merkitse
-hyödyke sille vuodelle pois lähteneeksi ja anna sen poisto oikaisuna; seuraavana
-vuonna se annetaan uudelleen menojäännöksineen. Sama koskee tilikautta, joka ei ole
-12 kuukautta. Myyntiä tai romutusta ajo ei kirjaa: kirjaa se tavallisena tositteena
+Jos yritys poistaa hyödykkeen itse (vähemmän kuin enimmäismäärän, muulla
+suunnitelmalla tai ei lainkaan), anna poisto oikaisuna ja hyödyke kohdassa `assets`
+ilman kenttää `asset_class` ja kentän `book_value_end` kanssa: se on hyödykkeen
+menojäännös vuoden lopussa oikaisun jälkeen. Rekisteri pitää hyödykkeen siinä
+arvossa eikä laske sille mitään myöhemminkään; seuraavana vuonna se annetaan samoin
+tiedoin ja uuden `book_value_end`-arvon kanssa, ja laskettuun poistoon palataan
+merkitsemällä se pois lähteneeksi ja antamalla se uudelleen luokan kanssa. Sama
+koskee tilikautta, joka ei ole 12 kuukautta; edelliseltä vuodelta luokan kanssa
+siirtynyt hyödyke merkitään silloin lisäksi pois lähteneeksi. Pois jätetty hyödyke
+tai arvo, jota kirjanpito ei näytä, pysäyttää ajon esteellä
+`asset-register-mismatch`. Myyntiä tai romutusta ajo ei kirjaa: kirjaa se tavallisena tositteena
 sille kuukaudelle, jona se tapahtui, ja merkitse hyödyke pois lähteneeksi.
 
 **Jaksotukset.** Ajo ei pura jaksotusta seuraavana vuonna. Jaksotettu lasku tai
@@ -150,7 +157,9 @@ Sinetöimättömän kohdan korjaat suoraan syötteeseen. Jo sinetöity kohta ann
 uudelle ajolle samalla tunnisteella, samoilla tileillä ja samalla summalla, koska
 ohjelma tunnistaa tositteen tunnisteesta ja käyttää sen alkuperäistä kirjauspäivää,
 vaikka seuraavan vuoden ensimmäinen kausi olisi jo suljettu; jos se oli väärin, se
-perutaan uudella vastaoikaisulla eikä jätetä pois. Jo sinetöidyn kirjauksen summan
+perutaan uudella vastaoikaisulla eikä jätetä pois. Väärän poiston kohdalla anna sama
+hyödyke samoin luvuin, vastaoikaisu ja oikea poisto oikaisuina sekä hyödykkeelle
+`book_value_end`, eli menojäännös, johon oikaisut sen jättävät. Jo sinetöidyn kirjauksen summan
 tai tietojen muuttaminen evätään koodilla `CLOSE_YEAR_ADJUSTMENT_CHANGED`: anna
 erotus uutena poistona, jaksotuksena tai oikaisuna. Säilytä siksi käynnistyksen
 syöte. Ohjelma nimeää kirjaukset, joita uusi ajo ei kata, ja kieltäytyy näyttämästä

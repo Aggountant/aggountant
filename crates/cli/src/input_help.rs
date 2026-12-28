@@ -336,19 +336,26 @@ Run it:
 pub(crate) const CLOSE_YEAR_START: &str = r#"INPUT (JSON on stdin)
   Unknown fields are refused.
   year         required. The calendar year the fiscal year ends in.
-  assets       optional list of assets to depreciate (poistot) that the previous
-               sealed year does not carry; the Domain computes every amount.
+  assets       optional list of fixed assets that the previous sealed year does
+               not carry; the Domain computes every depreciation amount.
                Each requires:
-                 asset_id, asset_class (a class of the depreciation rate table:
-                 koneet-ja-kalusto, rakennukset, aineettomat-oikeudet),
-                 expense_account (debited), accumulated_account (credited),
-                 acquisition_cost (straight-line base) and book_value_start
-                 (reducing-balance base; equals the cost in the first year),
-                 both {"amount":"...","currency":"EUR"}.
+                 asset_id, expense_account (debited), accumulated_account
+                 (credited), acquisition_cost (straight-line base) and
+                 book_value_start (reducing-balance base; equals the cost in
+                 the first year), both {"amount":"...","currency":"EUR"}.
+               And one or both of:
+                 asset_class (a class of the depreciation rate table:
+                 koneet-ja-kalusto, rakennukset, aineettomat-oikeudet): the
+                 run computes and books the year's depreciation at the
+                 class's maximum rate.
+                 book_value_end: the asset's book value at the end of the
+                 year as your own entries leave it. See DEPRECIATION YOU
+                 BOOK YOURSELF.
   removed_assets
                optional list of asset_ids that leave the register in this year
-               (sold, scrapped, or depreciated by hand from now on). They get
-               no depreciation from the run.
+               (sold or scrapped), or that are given again in `assets` with
+               other values. They get no depreciation from the run unless
+               given again.
   accruals     optional list of accruals (jaksotukset). Each requires
                accrual_id, description, debit_account, credit_account, amount.
   corrections  optional list of entries for the closing year that the program
@@ -391,6 +398,34 @@ THE ASSET REGISTER
   value and difference. A company with fixed-asset balances but no register
   gets the same refusal with guidance.
 
+DEPRECIATION YOU BOOK YOURSELF
+  The classes depreciate at the maximum rate. For an asset on another plan,
+  an asset that is not depreciated, or any asset in a fiscal year that is not
+  12 months (computed depreciation is refused there), give the asset without
+  asset_class and with book_value_end, and give its depreciation in
+  `corrections`:
+    {"asset_id": "machine-1", "expense_account": "6000",
+     "accumulated_account": "1160",
+     "acquisition_cost": {"amount": "10000.00", "currency": "EUR"},
+     "book_value_start": {"amount": "10000.00", "currency": "EUR"},
+     "book_value_end": {"amount": "9000.00", "currency": "EUR"}}
+  The register closes the asset at book_value_end and stores it without a
+  class, so later years compute nothing for it: it is carried at that value,
+  and a year in which you depreciate it restates it in `assets` with the
+  carried figures and that year's book_value_end. To return it to computed
+  depreciation, name it in `removed_assets` and give it again with
+  asset_class. An asset without asset_class and without book_value_end is
+  refused with ASSET_BOOK_VALUE_END_REQUIRED; a book_value_end that is
+  negative, not whole cents in EUR, or above book_value_start with
+  ASSET_BOOK_VALUE_END_INVALID. A stated value is not taken on trust: the
+  register total must still equal the fixed-asset accounts to the cent.
+  book_value_end together with asset_class books the computed depreciation
+  and closes the asset at the stated value. That is the remedy when a
+  rejected run already sealed a depreciation that was wrong: give the same
+  asset with the same figures (its voucher is reused), reverse the voucher
+  and book the right depreciation in `corrections`, and state the resulting
+  book_value_end. The asset is stored without a class.
+
 BLOCKERS AND WARNINGS
   The fiscal year must have ended: closing on its last day or earlier is
   refused with the blocker `year-not-ended` naming the first possible day.
@@ -409,8 +444,9 @@ BLOCKERS AND WARNINGS
 DRY RUN
   `close-year start --dry-run` takes the same input and writes nothing. It
   shows `asset_register` (per asset: source carried|input, book_value_start,
-  depreciation, book_value_end), `depreciation` (method and rate_percent per
-  asset), `accruals`, `corrections`, `opening_register_year` (the sealed year
+  depreciation, book_value_end, and asset_class unless you book its
+  depreciation yourself), `depreciation` (method and rate_percent per
+  computed asset), `accruals`, `corrections`, `opening_register_year` (the sealed year
   the carried assets come from, null when there is none), `statements`,
   `warnings`, `blockers` and `would_start`.
   `statements` is the income statement and balance sheet as they would be with

@@ -354,3 +354,70 @@ fn start_dry_run_prints_the_projected_statements_without_starting_a_run() {
     let runs = home_dir.path().join("process/runs");
     assert_eq!(std::fs::read_dir(runs).map_or(0, |d| d.count()), 0);
 }
+
+#[test]
+fn an_asset_without_class_or_stated_book_value_is_refused_with_an_explained_code() {
+    let home = tempfile::tempdir().unwrap();
+    let home_str = home.path().to_str().unwrap();
+    assert_eq!(invoke(&["--home", home_str, "init"]).status.code(), Some(0));
+    let start = |input: &str, dry_run: bool| {
+        let mut args = vec!["--home", home_str, "--json", "close-year", "start"];
+        if dry_run {
+            args.push("--dry-run");
+        }
+        let mut child = Command::new(env!("CARGO_BIN_EXE_aggountant"))
+            .args(&args)
+            .env_remove("AGGOUNTANT_HOME")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(input.as_bytes())
+            .unwrap();
+        child.wait_with_output().unwrap()
+    };
+    let asset = |extra: &str| {
+        format!(
+            r#"{{"year": 2024, "assets": [{{"asset_id": "kone-1", "expense_account": "6000",
+            "accumulated_account": "1160",
+            "acquisition_cost": {{"amount": "10000.00", "currency": "EUR"}},
+            "book_value_start": {{"amount": "10000.00", "currency": "EUR"}}{extra}}}]}}"#
+        )
+    };
+    for (input, code) in [
+        (asset(""), "ASSET_BOOK_VALUE_END_REQUIRED"),
+        (
+            asset(r#", "book_value_end": {"amount": "10000.01", "currency": "EUR"}"#),
+            "ASSET_BOOK_VALUE_END_INVALID",
+        ),
+    ] {
+        for dry_run in [true, false] {
+            let output = start(&input, dry_run);
+            assert_eq!(output.status.code(), Some(1));
+            assert!(output.stdout.is_empty());
+            let error: serde_json::Value = serde_json::from_slice(&output.stderr).unwrap();
+            assert_eq!(error["error_code"], code);
+            assert_eq!(error["error_kind"], "user");
+            assert!(error["message"].as_str().unwrap().contains("kone-1"));
+            assert!(error["hint"].as_str().is_some_and(|hint| !hint.is_empty()));
+        }
+        for lang in ["fi", "en"] {
+            let explained = invoke(&["explain", code, "--lang", lang, "--json"]);
+            assert_eq!(explained.status.code(), Some(0), "{code} in {lang}");
+        }
+    }
+    let help =
+        String::from_utf8_lossy(&invoke(&["close-year", "start", "--help"]).stdout).to_string();
+    for word in [
+        "book_value_end",
+        "ASSET_BOOK_VALUE_END_REQUIRED",
+        "ASSET_BOOK_VALUE_END_INVALID",
+    ] {
+        assert!(help.contains(word), "help does not name {word}:\n{help}");
+    }
+}

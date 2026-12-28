@@ -135,6 +135,14 @@ pub enum DomainError {
     /// unresolvable dated rate, non-EUR/negative base, or an un-bookable line).
     #[error("DEPRECIATION: {0}")]
     Depreciation(String),
+    /// A close-year asset has no `asset_class`, so nothing computes its
+    /// depreciation, and no `book_value_end` says what the year did to it.
+    #[error("ASSET_BOOK_VALUE_END_REQUIRED: {0}")]
+    AssetBookValueEndRequired(String),
+    /// A close-year asset's `book_value_end` is not whole cents in EUR between
+    /// zero and its `book_value_start`.
+    #[error("ASSET_BOOK_VALUE_END_INVALID: {0}")]
+    AssetBookValueEndInvalid(String),
     /// A close-year statement projection failed (an account with postings maps to no
     /// KPA row / is not in the chart, a foreign currency, or an invalid policy).
     #[error("STATEMENTS: {0}")]
@@ -162,6 +170,8 @@ impl DomainError {
             DomainError::Hetu(_) => "INVALID_HETU",
             DomainError::Payroll(_) => "PAYROLL",
             DomainError::Depreciation(_) => "DEPRECIATION",
+            DomainError::AssetBookValueEndRequired(_) => "ASSET_BOOK_VALUE_END_REQUIRED",
+            DomainError::AssetBookValueEndInvalid(_) => "ASSET_BOOK_VALUE_END_INVALID",
             DomainError::Statements(_) => "STATEMENTS",
             DomainError::TravelInput(_) => "TRAVEL_INPUT_INVALID",
         }

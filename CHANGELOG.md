@@ -11,6 +11,21 @@ While the version is 0.x, a minor version bump may contain breaking changes.
 
 ### Added
 
+- **A year can close with assets whose depreciation you book yourself.** The
+  year close compares the asset register with the fixed-asset accounts, and
+  the register could only hold assets depreciated at their class's maximum
+  rate. A company on another depreciation plan, a first fiscal year that is
+  not 12 months, and a rejected run that had sealed a wrong depreciation
+  therefore had no input that passed. An asset in the `close-year start`
+  input can now give `book_value_end`, its book value at the end of the year,
+  and leave `asset_class` out: the run computes nothing for it, the
+  depreciation is given as a correction, and the register holds the asset at
+  the stated value and carries it into the next year. The comparison itself
+  is unchanged, so a stated value the books do not show is refused as before.
+  New error codes `ASSET_BOOK_VALUE_END_REQUIRED` and
+  `ASSET_BOOK_VALUE_END_INVALID`. Registers of years already sealed are read
+  unchanged; no store migration.
+
 - **The year-end dry run shows the financial statements before anything is
   sealed.** `close-year start --dry-run` now includes `statements`: the income
   statement and balance sheet as they would be with the input's depreciation,

@@ -53,6 +53,14 @@ with an accounting firm or a bookkeeper, or by yourself.
    year's run continues from them. From then on you give only new
    acquisitions and say which assets were sold or taken out of use.
 
+   The run calculates depreciation at the asset class's maximum rate. If the
+   company depreciates an asset by another plan, or the fiscal year is not 12
+   months, give that depreciation as a correction and give the asset with
+   its book value at the end of the year instead of a class. Every fixed
+   asset in the books is given either way, because the run compares the
+   assets with the books. More in
+   [What works and what doesn't](../reference/status.md#year-end-financial-statements).
+
 5. **Check the preview before the run.**
 
    > Show the preview for 2026: one machine of 2,000.00 euros in machinery
@@ -167,8 +175,16 @@ More detail: [What is ready and what is not](../reference/status.md#year-end-fin
   the accounts, ledger balance, register value and difference. Check that
   every asset in the books is in the register, every register item is in the
   books, and every sale or scrapping is recorded and named in
-  `removed_assets`. A company with fixed-asset balances but no register gets
-  the same refusal with guidance.
+  `removed_assets`. An asset whose depreciation you record yourself as a
+  correction is given without a class and with its book value at the end of
+  the year (`book_value_end`); leaving it out gives this refusal. A company
+  with fixed-asset balances but no register gets the same refusal with
+  guidance.
+- `ASSET_BOOK_VALUE_END_REQUIRED` and `ASSET_BOOK_VALUE_END_INVALID`: an
+  asset was given without a class and without its book value at the end of
+  the year, or with a book value that is negative or above the one at the
+  start of the year. Give the value the asset has in the books at the end of
+  the year.
 - `CLOSE_YEAR_NEGATIVE_EQUITY` and `CLOSE_YEAR_VAT_UNFILED` are warnings:
   they appear in the dry run and at the gates and do not stop the seal when
   the figures are correct. Check the negative equity and the unfiled VAT
@@ -200,8 +216,11 @@ More detail: [What is ready and what is not](../reference/status.md#year-end-fin
   entry in the books, including one the earlier run recorded in the new year
   but did not yet attribute to the year being closed, which would otherwise
   stay in the new year's result. If such an entry was wrong, include it all
-  the same and reverse it with a correction in the new run. Once one run has
-  sealed the year, any other open run for it can only be rejected.
+  the same and reverse it with a correction in the new run. If it was a
+  depreciation, give the same asset with the same figures, the reversal and
+  the right depreciation as corrections, and the asset's book value at the
+  end of the year (`book_value_end`) as those corrections leave it. Once one
+  run has sealed the year, any other open run for it can only be rejected.
 
 ## See also
 

@@ -114,9 +114,13 @@ instructions are in
   year.
 - Depreciation is not calculated for a fiscal year that is not 12 months
   long. Calculate that year's depreciation yourself and give it to the
-  year-end run as a correction, so it is attributed to the right year. Assets
-  carried from the previous year are marked as removed for that year and
-  given again, with their book values, in the next year-end run.
+  year-end run as a correction, so it is attributed to the right year, and
+  give each asset without a class and with its book value at the end of the
+  year, as described under
+  [Year-end financial statements](#year-end-financial-statements). An asset
+  carried from the previous year with a class is also marked as removed. In
+  the next 12-month year, mark the asset as removed and give it again with
+  its class to have its depreciation calculated.
 
 ## VAT return
 
@@ -215,10 +219,15 @@ steps are in [Prepare the financial statements](../tasks/year-end.md).
   down to the cent. A sealed year stores the assets and their book values,
   and the next year-end run depreciates them from there. The register must
   match the depreciable fixed-asset account balances (land and advances are
-  outside it), or the run refuses. If the company
-  depreciates less in some year, or follows another plan, mark the asset as
-  removed for that year, give its depreciation as a correction and give the
-  asset again with its book value the next year.
+  outside it), or the run refuses.
+- An asset whose depreciation you record yourself (the company depreciates
+  less in some year, follows another plan, or does not depreciate the asset)
+  is still given to the run: without a class and with its book value at the
+  end of the year (`book_value_end`), and its depreciation as a correction.
+  The register holds it at that value and nothing is calculated for it, in
+  that year or later. Each year you give it again with its new book value at
+  the end of the year; to have its depreciation calculated again, mark it as
+  removed and give it again with its class.
 - The run does not record the sale or scrapping of an asset. Record it
   yourself and mark the asset as removed.
 - The dry run shows the income statement and balance sheet as they would be

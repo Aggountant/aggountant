@@ -112,9 +112,12 @@ käännetään lähdekoodista Rust-työkaluilla. Windowsia ei ole testattu. Ohje
   tilikaudelle.
 - Poistoja ei lasketa tilikaudelle, joka ei ole 12 kuukautta. Laske sen
   tilikauden poistot itse ja anna ne tilinpäätösajolle oikaisuna, jolloin ne
-  kohdistuvat oikealle vuodelle. Edelliseltä vuodelta siirtyneet hyödykkeet
-  merkitään sille vuodelle poistuneiksi ja annetaan menojäännöksineen
-  uudelleen seuraavassa tilinpäätöksessä.
+  kohdistuvat oikealle vuodelle, ja anna jokainen hyödyke ilman luokkaa ja
+  vuoden lopun menojäännöksen kanssa, kuten kohdassa
+  [Tilinpäätös](#tilinpäätös) kerrotaan. Edelliseltä vuodelta luokan kanssa
+  siirtynyt hyödyke merkitään lisäksi poistuneeksi. Seuraavana 12 kuukauden
+  tilikautena merkitse hyödyke poistuneeksi ja anna se uudelleen luokan
+  kanssa, jolloin sen poisto lasketaan.
 
 ## ALV-ilmoitus
 
@@ -211,10 +214,15 @@ tilikauden. Sinetöintiä ei voi perua. Vaiheet ovat sivulla
   menojäännöksen, ja seuraava tilinpäätösajo poistaa ne siitä eteenpäin.
   Hyödykerekisterin pitää täsmätä poistokelpoisten hyödykkeiden tilien
   saldoihin (maa-alueet ja ennakkomaksut eivät kuulu siihen) tai ajo
-  kieltäytyy. Jos yritys poistaa jonakin vuonna vähemmän tai muulla
-  suunnitelmalla, merkitse hyödyke sille vuodelle poistuneeksi, anna sen
-  poisto oikaisuna ja anna hyödyke menojäännöksineen uudelleen seuraavana
-  vuonna.
+  kieltäytyy.
+- Hyödyke, jonka poiston kirjaat itse (yritys poistaa jonakin vuonna
+  vähemmän tai muulla suunnitelmalla, tai hyödykettä ei poisteta), annetaan
+  silti ajolle: ilman luokkaa ja vuoden lopun menojäännöksen kanssa
+  (`book_value_end`), ja sen poisto oikaisuna. Rekisteri pitää hyödykkeen
+  tässä arvossa, eikä sille lasketa mitään sinä vuonna eikä myöhemmin. Anna
+  se joka vuosi uudelleen uuden vuoden lopun menojäännöksen kanssa; jos
+  haluat, että sen poisto lasketaan taas, merkitse se poistuneeksi ja anna
+  se uudelleen luokan kanssa.
 - Hyödykkeen myyntiä tai romutusta ajo ei kirjaa. Kirjaa se itse ja merkitse
   hyödyke poistuneeksi.
 - Kuiva ajo näyttää tuloslaskelman ja taseen sellaisina kuin ne olisivat, kun
