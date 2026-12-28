@@ -197,8 +197,7 @@ impl ProcessEngine {
 
         let run_id = new_run_id_with("rp");
         let run_dir = self.run_dir(&run_id);
-        fs::create_dir_all(&run_dir).map_err(|e| ProcessError::Store(e.to_string()))?;
-        let _lease = self.acquire_lease(&run_id)?;
+        let _lease = self.create_run_lease(&run_id)?;
         let journal = Journal::new(&run_dir);
 
         // Persist the original intent (non-PII: gross + tulolaji) so `resolve_errors`

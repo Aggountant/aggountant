@@ -108,8 +108,7 @@ impl ProcessEngine {
         let proposal_hash = proposal_hash(report, timestamp)?;
         let run_id = format!("wr-{}", report.identity_hash());
         let dir = self.run_dir(&run_id);
-        fs::create_dir_all(&dir).map_err(store)?;
-        let _lease = self.acquire_lease(&run_id)?;
+        let _lease = self.create_run_lease(&run_id)?;
         let path = dir.join("wage.json");
         if path.exists() {
             let state = self.read_wage(&run_id)?;

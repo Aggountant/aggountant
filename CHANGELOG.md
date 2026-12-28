@@ -434,6 +434,11 @@ While the version is 0.x, a minor version bump may contain breaking changes.
   refused. The guide, help and `tuntipalkka` skill state the partial-week
   method, the divisor an agreement may require, how paid absence is entered and
   that a week split over two months is a partial week in each month.
+- **A refused workflow command on a mistyped Run id leaves no directory
+  behind.** Every workflow command now checks that the Run's journal exists
+  before taking its lease, and only commands that start a new Run create its
+  directory. An empty directory left by an earlier version is ignored by Run
+  discovery.
 - **An incomplete run directory is refused with a next step, and dotfiles do
   not make one.** A directory under `process/runs` holding only `lease` and
   dotfiles such as `.DS_Store` is treated as an empty leftover and ignored. A

@@ -698,7 +698,7 @@ impl ProcessEngine {
         let run_id = run_id_for(preview.month, &preview.record_hash);
         let dir = self.run_dir(&run_id);
         let state_path = dir.join(STATE_FILE);
-        let _lease = self.acquire_lease(&run_id)?;
+        let _lease = self.create_run_lease(&run_id)?;
         let journal = Journal::new(&dir);
         if state_path.exists() {
             if classify(&journal.read_all()?, EmployerReportReceipt::parse)
@@ -934,7 +934,7 @@ impl ProcessEngine {
         }
         let run_id = run_id_for(month, &external_hash(&receipt));
         let dir = self.run_dir(&run_id);
-        let _lease = self.acquire_lease(&run_id)?;
+        let _lease = self.create_run_lease(&run_id)?;
         write_state(
             &dir.join(STATE_FILE),
             &RunState {
