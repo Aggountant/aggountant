@@ -2,12 +2,15 @@
 created: 2026-12-28
 updated: 2026-12-28
 type: bug
-status: open
+status: fixed
 priority: high
 lane: year-end
 lane_seq: 6
 collision: [crates/process]
 preparation: ready
+assignee: agent
+closed: 2026-12-28
+closed_by: agent
 ---
 
 # A rejected year close can be run again and sealed
@@ -29,7 +32,13 @@ Nothing prevents two open runs for the same year either.
 
 ## Acceptance criteria
 
-- [ ] Reject, close the next January, rerun with the same input: the year is sealed, and the earlier vouchers are not duplicated.
-- [ ] The same with an additional adjustment in the new run.
-- [ ] A changed amount leaves no stuck run; the original input still seals the year afterwards.
-- [ ] A second open run for the same year is refused; a crash between gate answer and sealing can still be resumed.
+- [x] Reject, close the next January, rerun with the same input: the year is sealed, and the earlier vouchers are not duplicated.
+- [x] The same with an additional adjustment in the new run.
+- [x] A changed amount leaves no stuck run; the original input still seals the year afterwards.
+- [x] A second open run for the same year is refused; a crash between gate answer and sealing can still be resumed.
+
+## Resolution
+
+### 2026-12-28T10:28:25Z · @agent
+
+Implemented and verified; see result.md, review.md and assessment.md. Review findings fixed in 771e6c1 and 05fdc9a.
