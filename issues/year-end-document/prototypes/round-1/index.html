@@ -1,0 +1,920 @@
+<!doctype html>
+<html lang="fi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Tilinpäätös · kierros 1</title>
+<style>
+/* ---- Pääkirja tokens (site/src/styles/ledger.css), as in the payslip ---- */
+:root {
+  color-scheme: light;
+  --paper: #f5f1e6; --card: #fffdf7; --ink: #1f2a33; --soft: #55606a;
+  --edge: #d8d0bb; --margin: #b4493c; --tint: #f8f3e6; --rule: rgba(80, 120, 140, .13);
+  --serif: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Charter, "Bitstream Charter", Cambria, Georgia, serif;
+  --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --paper: #161c21; --card: #1c242a; --ink: #e4ddcd; --soft: #a4aaa9;
+  --edge: #3d4a54; --margin: #d0705f; --tint: #232d34; --rule: rgba(205, 218, 224, .07);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --paper: #161c21; --card: #1c242a; --ink: #e4ddcd; --soft: #a4aaa9;
+    --edge: #3d4a54; --margin: #d0705f; --tint: #232d34; --rule: rgba(205, 218, 224, .07);
+  }
+}
+* { box-sizing: border-box; }
+body { background-image: repeating-linear-gradient(180deg, transparent 0, transparent calc(9mm - 1px), var(--rule) calc(9mm - 1px), var(--rule) 9mm) !important; }
+body { margin: 0; background: var(--paper); color: var(--ink); font: 16px/1.5 var(--serif); -webkit-text-size-adjust: 100%; }
+a { color: inherit; text-decoration-color: var(--margin); text-decoration-thickness: 1px; text-underline-offset: .2em; }
+a:hover { color: var(--margin); }
+a:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+
+/* ---- Shared by the three directions ---- */
+.sheet { position: relative; width: 210mm; max-width: 100%; margin: 0 auto; padding: 14mm 16mm 14mm 22mm;
+  background: var(--card); border: 1px solid var(--edge); font-size: 15px; line-height: 1.45; }
+.sheet::before { content: ""; position: absolute; top: 0; bottom: 0; left: 14mm; border-left: 1.5px solid var(--margin); }
+.sheet + .sheet { margin-top: 18px; }
+.sheet :is(h1, h2, h3, p, dl, dd, table, ol, ul) { margin: 0; }
+.sheet :is(h1, h2) { font-weight: 400; text-wrap: balance; }
+.sheet h2 { font-size: 21px; line-height: 1.25; }
+.sheet h3 { font-size: 15px; line-height: 1.35; font-weight: 700; }
+.sheet section { margin-top: 28px; scroll-margin-top: 12px; }
+.sheet :is(p + p, p + table, table + p, dl + p) { margin-top: 5px; }
+wbr { display: none; }
+[id] { scroll-margin-top: 12px; }
+.soft { color: var(--soft); }
+.nw { white-space: nowrap; font-variant-numeric: tabular-nums lining-nums; }
+.running { display: flex; justify-content: space-between; gap: 16px; font-size: 13.5px; color: var(--soft); padding-bottom: 14px; }
+
+.sheet table { width: 100%; border-collapse: collapse; }
+.sheet :is(th, td) { text-align: left; font-weight: 400; vertical-align: baseline; padding: 4px 0; border-bottom: 1px dotted var(--edge); }
+.sheet thead :is(th, td) { font: 600 12.5px/1.3 var(--sans); color: var(--soft); vertical-align: bottom; border-bottom: 1px solid var(--ink); }
+.sheet .n { width: 1%; text-align: right; padding-left: 18px; font-variant-numeric: tabular-nums lining-nums; white-space: nowrap; }
+.sheet tr.h > :is(th, td) { border-bottom: 0; padding-top: 9px; }
+.sheet tr.h.l0 > th { font-weight: 700; }
+.sheet tr.l1 > th { padding-left: 1.1em; }
+.sheet tr.l2 > th { padding-left: 2.2em; }
+.sheet tr.l3 > th { padding-left: 3.3em; }
+.sheet tr.s > .n { border-top: 1px solid var(--ink); }
+.sheet tr.k > :is(th, .n, .ref) { font-weight: 700; border-top: 1px solid var(--ink); border-bottom: 1px solid var(--ink); }
+.sheet tr.t > :is(th, .n, .ref) { font-weight: 700; font-size: 1.1em; border-top: 1px solid var(--ink); border-bottom: 4px double var(--ink); padding: 7px 0 5px; }
+.sheet tr.t > .n { padding-left: 18px; }
+
+.facts { display: grid; grid-template-columns: 1fr 1fr; gap: 0 28px; }
+.facts > div { display: grid; grid-template-columns: 7.4em 1fr; gap: 10px; padding: 4px 0; border-bottom: 1px dotted var(--edge); }
+.facts dt { color: var(--soft); }
+
+.signs { display: grid; grid-template-columns: 1fr 1fr; gap: 0 32px; }
+.signs > div { padding-top: 52px; }
+.signs span { display: block; border-top: 1px solid var(--ink); padding-top: 4px; }
+.place { padding-top: 10px; }
+.audit { margin-top: 26px !important; }
+
+/* What is still open: a slip clipped to the page. Never in a finished document. */
+.open { border: 1px dashed var(--margin); background: var(--tint); padding: 6px 10px; }
+.open b.st { color: var(--margin); }
+.st { font: 600 12px/1.4 var(--sans); letter-spacing: .02em; }
+.no { display: inline-block; min-width: 1.75em; padding: 0 .4em; border: 1px solid var(--margin); border-radius: 1em; text-align: center; font: 600 12px/1.6 var(--sans); color: var(--margin); }
+.draft { color: var(--margin); font: 600 13px/1.4 var(--sans); }
+
+/* ---- 1. Tasekirja: a book of separate leaves, notes numbered at the back ---- */
+.tk .sheet { min-height: 297mm; }
+.tk h2 { padding-bottom: 14px; }
+.tk .ref { width: 3.6em; text-align: right; font-size: .92em; }
+.tk .cover { display: flex; flex-direction: column; }
+.tk .cover h1 { font-size: 46px; line-height: 1.15; margin-top: 52mm; }
+.tk .cover .sub { font-size: 24px; margin-top: 10px; }
+.tk .cover .facts { grid-template-columns: 1fr; margin-top: 16mm; max-width: 120mm; }
+.tk .toc { list-style: none; padding: 0; margin-top: auto !important; max-width: 120mm; }
+.tk .toc li { padding: 5px 0; border-bottom: 1px dotted var(--edge); }
+.tk .toc li.x { border-bottom: 0; padding-top: 12px; }
+.tk .note { display: grid; grid-template-columns: 2.2em 1fr; margin-top: 18px; }
+.tk .note > div > * + * { margin-top: 5px; }
+.tk .check td:first-child { width: 2.6em; }
+.tk .check .st { white-space: nowrap; width: 6.5em; }
+.tk .check p { color: var(--soft); }
+
+/* ---- 2. Rinnalla: notes in the margin, left of the red line ---- */
+.rn .sheet { --pl: 9mm; --m: 47mm; --g: 9mm; padding: 14mm 14mm 14mm var(--pl); }
+.rn .sheet::before { left: calc(var(--pl) + var(--m) + var(--g) / 2); }
+.rn .two { display: grid; grid-template-columns: var(--m) minmax(0, 1fr); column-gap: var(--g); }
+.rn .two > .side { font-size: 13px; line-height: 1.4; }
+.rn .two > .main { grid-column: 2; }
+.rn .two > .main > * + * { margin-top: 7px; }
+.rn .two > .main > h2 { margin-top: 0; }
+.rn header h1 { font-size: 30px; line-height: 1.15; }
+.rn header .sub { font-size: 19px; }
+.rn header .facts { grid-template-columns: 1fr; margin-top: 12px; }
+.rn table.st2 { table-layout: fixed; }
+.rn .st2 .side { width: calc(var(--m) + var(--g)); padding: 4px var(--g) 8px 0; border: 0; font-size: 13px; line-height: 1.4; vertical-align: top; }
+.rn .st2 thead .side { border: 0; }
+.rn .st2 .n { width: 27mm; padding-left: 8px; }
+.rn .side h3 { font-size: 13px; }
+.rn .side > * + .mn, .rn .mn + .mn { margin-top: 9px; }
+.rn .mn > * + * { margin-top: 3px; }
+.rn .side .open { padding: 5px 8px 7px; }
+.rn .below { margin-top: 20px; }
+.rn .status { border-block: 1px solid var(--margin); padding: 8px 0 9px; }
+.rn .status ol { list-style: none; padding: 0; columns: 2; column-gap: 24px; margin-top: 5px !important; }
+.rn .status li { break-inside: avoid; padding: 2px 0; }
+
+/* ---- 3. Selitys: the answer first, then every line in plain words ---- */
+.se .top { display: flex; justify-content: space-between; align-items: baseline; gap: 20px; }
+.se .lead { margin-top: 26px; }
+.se .lead h1 { font-size: 23px; line-height: 1.25; }
+.se .big { font-size: 64px; line-height: 1.12; letter-spacing: -.02em; }
+.se h2 { padding-bottom: 5px; border-bottom: 1.5px solid var(--ink); }
+.se .intro { padding: 7px 0 8px; max-width: 40em; }
+.se .why { display: block; font-size: 13.5px; line-height: 1.4; color: var(--soft); max-width: 34em; font-weight: 400; }
+.se tr.t .why { font-size: 13.5px; }
+.se .st3 tr:not(.h) > th { padding-top: 5px; padding-bottom: 5px; }
+.se .qa { padding: 9px 0 10px; border-bottom: 1px dotted var(--edge); }
+.se .qa > * + * { margin-top: 4px; }
+.se .qa .law { font-size: 13.5px; color: var(--soft); }
+.se .three { list-style: none; padding: 0; counter-reset: a; }
+.se .three li { padding: 9px 0; border-bottom: 1px dotted var(--edge); }
+.se .three b { font-weight: 700; }
+.se .ask { list-style: none; padding: 0; }
+.se .ask > li { display: grid; grid-template-columns: 2.4em 1fr; padding: 13px 0; border-bottom: 1px dotted var(--edge); }
+.se .ask > li > div > * + * { margin-top: 4px; }
+.se .ask dl { display: grid; grid-template-columns: 7.2em 1fr; gap: 3px 10px; font-size: 14px; }
+.se .ask dt { color: var(--soft); }
+.se .ask .ex { font-style: italic; }
+
+.list td, .list th { vertical-align: top; }
+.sheet .list :is(th, td) { padding-right: 12px; }
+.sheet .list :is(th, td):last-child { padding-right: 0; white-space: nowrap; width: 1%; }
+
+/* ---- Phone ---- */
+@media screen and (max-width: 640px) {
+  .sheet, .rn .sheet { width: 100%; padding: 20px 14px 26px 22px; border-width: 1px 0; font-size: 15px; }
+  .sheet::before, .rn .sheet::before { left: 10px; }
+  .tk .sheet { min-height: 0; }
+  .facts { grid-template-columns: 1fr; }
+  .sheet .n, .sheet tr.t > .n { padding-left: 9px; font-size: 13.5px; }
+  .sheet tr.t > .n { font-size: 14px; }
+  .sheet tr.l1 > th { padding-left: .6em; }
+  .sheet tr.l2 > th { padding-left: 1.2em; }
+  .sheet tr.l3 > th { padding-left: 1.8em; }
+  .sheet thead .n { white-space: normal; }
+  wbr { display: inline; }
+  .signs { grid-template-columns: 1fr; }
+  .tk .ref { width: 1.9em; padding-left: 4px; }
+  .tk .cover h1 { font-size: 36px; margin-top: 18mm; }
+  .tk .cover .sub { font-size: 20px; }
+  .tk .toc { margin-top: 14mm !important; }
+  .tk .note { grid-template-columns: 1.6em 1fr; }
+  .tk .check :is(table, tbody, tr, td) { display: block; border: 0; padding: 0; width: auto; }
+  .tk .check thead { display: none; }
+  .tk .check tbody tr { display: grid; grid-template-columns: 2.2em 1fr; border-bottom: 1px dotted var(--edge); padding: 9px 0; }
+  .tk .check td:first-child { width: auto; grid-row: span 2; }
+  .running { flex-wrap: wrap; gap: 0 16px; }
+  .se .big { font-size: 46px; }
+  .se .ask > li { grid-template-columns: 2.2em 1fr; }
+  .se .ask dl { grid-template-columns: 1fr; gap: 0; }
+  .se .ask dd { margin-bottom: 5px !important; }
+
+  /* Rinnalla: the margin note moves under its own row */
+  .rn .two { display: flex; flex-direction: column; }
+  .rn .two > .side { order: 2; margin-top: 10px; font-size: 14px; }
+  .rn .two > .side:empty { display: none; }
+  .rn .status ol { columns: 1; }
+  .rn .st2, .rn .st2 :is(thead, tbody) { display: block; }
+  .rn .st2 tr { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; }
+  .rn .st2 .n { width: 89px; }
+  .rn .st2 .side { grid-column: 1 / -1; order: 9; width: auto; padding: 6px 0 9px 12px; margin: 2px 0 6px; border-left: 1.5px solid var(--margin); font-size: 14px; }
+  .rn .side h3 { font-size: 14px; }
+  .rn .st2 .side.void { display: none; }
+  .rn .st2 tr > :not(.side) { align-self: stretch; }
+
+  .list thead { display: none; }
+  .list, .list :is(tbody, tr, th, td) { display: block; }
+  .sheet .list tr { border-bottom: 1px dotted var(--edge); padding: 7px 0; }
+  .sheet .list :is(th, td), .sheet .list :is(th, td):last-child { border: 0; padding: 0; width: auto; white-space: normal; }
+  .list th { font-weight: 700 !important; }
+}
+
+/* ---- A4, black on white whatever the screen theme is ---- */
+.pline { display: none; }
+@page { size: A4; margin: 13mm 14mm 17mm 12mm; }
+@media print {
+  :root, :root[data-theme], :root:not([data-theme="light"]) {
+    color-scheme: light;
+    --paper: #fff; --card: #fff; --ink: #000; --soft: #333; --edge: #888; --margin: #000; --tint: #fff; --rule: transparent;
+  }
+  html, body { background: #fff !important; }
+  a { text-decoration: none; }
+  .sheet { width: auto; min-height: 0 !important; margin: 0 !important; padding: 0 1px 0 9mm; border: 0; background: none; font-size: 10pt; line-height: 1.34; }
+  .sheet::before { display: none; }
+  .pline { display: block; position: fixed; top: 0; bottom: 0; left: 3mm; border-left: .75pt solid #000; }
+  .sheet h2 { font-size: 14pt; break-after: avoid; }
+  .sheet h3 { font-size: 10pt; break-after: avoid; }
+  .sheet section { margin-top: 18px; }
+  .sheet :is(th, td) { padding-top: 2.6px; padding-bottom: 2.6px; }
+  .sheet thead :is(th, td) { font-size: 8pt; }
+  .sheet tr.h > :is(th, td) { padding-top: 6px; }
+  .sheet tr.t > :is(th, .n) { padding-top: 4px; padding-bottom: 3px; }
+  .sheet tr, .facts > div, .signs, .note, .qa, .mn, .ask > li, .three li, .open, .keep { break-inside: avoid; }
+  .sheet table.stmt, .sheet table.small, .below { break-inside: avoid; }
+  .sheet table.list { break-inside: auto; }
+  .page { break-before: page; }
+  .sheet section.page { margin-top: 0; }
+  .signs > div { padding-top: 13mm; }
+
+  .tk .sheet { break-after: page; }
+  .tk .sheet:last-of-type { break-after: auto; }
+  .tk .cover { min-height: 262mm !important; }
+  .tk .cover h1 { font-size: 32pt; }
+  .tk .cover .sub { font-size: 17pt; }
+  .tk .running { font-size: 9pt; padding-bottom: 9px; }
+  .tk h2 { padding-bottom: 8px; }
+  .tk .note { margin-top: 12px; }
+
+  .rn .sheet { --pl: 0mm; --m: 45mm; --g: 8mm; padding: 0 1px 0 0; }
+  .rn .pline { left: 49mm; }
+  .rn .st2 .side, .rn .two > .side, .rn .side h3 { font-size: 8.6pt; line-height: 1.32; }
+  .rn .st2 .n { width: 25mm; }
+  .rn header h1 { font-size: 21pt; }
+  .rn header .sub { font-size: 13pt; }
+  .rn .status { border-color: #000; }
+
+  .se .three a { display: none; }
+  .se .big { font-size: 40pt; }
+  .se .lead { margin-top: 16px; }
+  .se .lead h1 { font-size: 15pt; }
+  .se .why, .se tr.t .why, .se .qa .law, .se .ask dl { font-size: 8.8pt; line-height: 1.28; }
+  .se .st3 tr:not(.h) > th { padding-top: 2.6px; padding-bottom: 2.6px; }
+  .se .qa { padding: 6px 0 7px; }
+  .se .ask > li { padding: 8px 0; }
+
+  .harness, .proto-picker { display: none !important; }
+  #stage { padding: 0 !important; }
+}
+
+/* ---- Harness: not part of the document ---- */
+.harness { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; max-width: 210mm; margin: 0 auto; padding: 12px 0; font: 14px/1.3 var(--sans); }
+.harness label { display: flex; align-items: center; gap: 8px; }
+.harness :is(select, button) { font: inherit; min-height: 36px; max-width: 100%; padding: 6px 10px; color: var(--ink); background: var(--card); border: 1px solid var(--edge); border-radius: 0; }
+.harness :is(select, button):focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+#stage { padding-bottom: 96px; }
+@media screen and (max-width: 640px) {
+  .harness { padding: 10px 12px; }
+  .harness label { width: 100%; }
+  .harness label > span { width: 4.2em; }
+  .harness label select { flex: 1; min-width: 0; }
+}
+
+/* ---- Picker (PICKER.md, verbatim) ---- */
+.proto-picker {
+  position: fixed;
+  bottom: 24px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 2147483647;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  border-radius: 999px;
+  background: rgba(10, 10, 10, 0.82);
+  -webkit-backdrop-filter: blur(12px) saturate(1.4);
+  backdrop-filter: blur(12px) saturate(1.4);
+  box-shadow:
+    0 0 0 1px rgba(255, 255, 255, 0.08) inset,
+    0 8px 24px rgba(0, 0, 0, 0.24),
+    0 2px 6px rgba(0, 0, 0, 0.12);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-size: 13px;
+  line-height: 1;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.proto-picker-highlight {
+  position: absolute;
+  top: 4px;
+  left: 0;
+  height: 28px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  will-change: transform;
+}
+
+/* The slide is enabled only after first paint (data-ready), so load doesn't animate. */
+.proto-picker[data-ready] .proto-picker-highlight {
+  transition:
+    transform 250ms cubic-bezier(0.23, 1, 0.32, 1),
+    width 250ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .proto-picker[data-ready] .proto-picker-highlight { transition: none; }
+}
+
+.proto-picker-item {
+  position: relative; /* sits above the highlight */
+  display: flex;
+  align-items: center;
+  height: 28px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.55);
+  font: inherit;
+  cursor: pointer;
+  transition: color 150ms ease-out;
+}
+
+.proto-picker-item:hover {
+  color: rgba(255, 255, 255, 0.85);
+}
+
+.proto-picker-item:active {
+  transform: scale(0.97);
+}
+
+.proto-picker-item:focus-visible {
+  outline: 2px solid rgba(255, 255, 255, 0.4);
+  outline-offset: 2px;
+}
+
+.proto-picker-item[data-active] {
+  color: #fff;
+}
+
+.proto-picker-divider {
+  width: 1px;
+  height: 16px;
+  margin: 0 4px;
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.proto-picker-replay {
+  padding: 0 10px;
+  font-size: 14px;
+}
+
+.proto-picker[data-position="top"] {
+  bottom: auto;
+  top: 24px;
+}
+</style>
+</head>
+<body>
+<div class="harness" role="group" aria-label="Prototyypin asetukset">
+  <label><span>Yhtiö</span> <select id="scenario"></select></label>
+  <label><span>Vaihe</span> <select id="moment"><option value="luonnos">Luonnos</option><option value="valmis">Allekirjoitettava</option></select></label>
+  <label><span>Teema</span> <select id="theme"><option value="">Laitteen mukaan</option><option value="light">Vaalea</option><option value="dark">Tumma</option></select></label>
+  <button type="button" id="print">Tulosta</button>
+</div>
+<main id="stage"></main>
+<nav class="proto-picker" aria-label="Prototype variants">
+  <span class="proto-picker-highlight" aria-hidden="true"></span>
+  <button class="proto-picker-item" data-active aria-current="true">Tasekirja</button>
+  <button class="proto-picker-item">Rinnalla</button>
+  <button class="proto-picker-item">Selitys</button>
+</nav>
+<script>
+/* Synthetic data. The figures stand in for what the CLI returns: the harness
+   adds the subtotals, the product must not. Amounts are in cents. */
+const c = (a, b) => [Math.round(a * 100), Math.round(b * 100)];
+const h = (l, name, at) => ({ t: 'h', l, name, at });
+const r = (l, id, name, a, b) => ({ t: 'r', l, id, name, v: c(a, b) });
+const sum = (t, l, id, name, of) => ({ t, l, id, name, of });
+
+const short = {
+  label: 'Lyhyt: yhden hengen yhtiö, voittoa',
+  name: 'Esimerkki Oy', id: '1234567-1', home: 'Helsinki', act: 'mikroyrityssäännösten', kind: 'Mikroyritys',
+  signed: 'Helsingissä 16.3.2027', signers: [['Maija Malli', 'hallituksen jäsen']],
+  is: [
+    r(0, 'IS-1', 'Liikevaihto', 80000, 64000),
+    r(0, 'IS-5', 'Materiaalit ja palvelut', -8000, -33000),
+    r(0, 'IS-8', 'Liiketoiminnan muut kulut', -11640, -13500),
+    sum('k', 0, 'IS-9', 'Liikevoitto (-tappio)', ['IS-1', 'IS-5', 'IS-8']),
+    sum('k', 0, 'IS-11', 'Voitto (tappio) ennen tilinpäätössiirtoja ja veroja', ['IS-9']),
+    r(0, 'IS-13', 'Tuloverot', -12072, -3500),
+    sum('t', 0, 'IS-15', 'Tilikauden voitto (tappio)', ['IS-11', 'IS-13']),
+  ],
+  assets: [
+    h(0, 'Vaihtuvat vastaavat', 'h-vaihtuvat'),
+    r(1, 'BS-A-BII', 'Saamiset', 9330, 6275),
+    r(1, 'BS-A-BIV', 'Rahat ja pankkisaamiset', 69130, 24000),
+    sum('k', 0, 'BS-A-B', 'Vaihtuvat vastaavat yhteensä', ['BS-A-BII', 'BS-A-BIV']),
+    sum('t', 0, 'BS-A', 'Vastaavaa yhteensä', ['BS-A-B']),
+  ],
+  liab: [
+    h(0, 'Oma pääoma'),
+    r(1, 'BS-LAI', 'Osakepääoma', 2500, 2500),
+    r(1, 'BS-LAV', 'Edellisten tilikausien voitto (tappio)', 24000, 10000),
+    r(1, 'BS-LAVI', 'Tilikauden voitto (tappio)', 48288, 14000),
+    sum('k', 0, 'BS-LA', 'Oma pääoma yhteensä', ['BS-LAI', 'BS-LAV', 'BS-LAVI']),
+    h(0, 'Vieras pääoma', 'h-vieras'),
+    r(1, 'BS-LD', 'Lyhytaikainen vieras pääoma', 3672, 3775),
+    sum('t', 0, 'BS-L', 'Vastattavaa yhteensä', ['BS-LA', 'BS-LD']),
+  ],
+  notes: [
+    { id: 'periaatteet', at: 'top', title: 'Laatimisperiaatteet', q: 'Millä säännöillä tilinpäätös on tehty?',
+      text: ['Tilinpäätös on laadittu pien- ja mikroyrityksen tilinpäätöksessä esitettävistä tiedoista annetun valtioneuvoston asetuksen (1753/2015) mikroyrityssäännösten mukaisesti.'] },
+    { id: 'henkilosto', at: 'IS-1', row: 'IS-8', title: 'Henkilöstö', q: 'Onko yhtiöllä työntekijöitä?',
+      text: ['Henkilöstön keskimääräinen lukumäärä tilikauden aikana: 0 (2025: 0).'] },
+    { id: 'omapaaoma', at: 'BS-LAI', row: 'BS-LAV', title: 'Oman pääoman muutokset', q: 'Miten oma pääoma muuttui?', table: { head: ['2026', '2025'], rows: [
+      ['Osakepääoma 1.1. ja 31.12.', c(2500, 2500)],
+      ['Edellisten tilikausien voitto 1.1.', c(24000, 10000)],
+      ['Osingonjako', c(0, 0)],
+      ['Edellisten tilikausien voitto 31.12.', c(24000, 10000), 's'],
+      ['Tilikauden voitto', c(48288, 14000)],
+      ['Oma pääoma yhteensä 31.12.', c(74788, 26500), 'k'] ] } },
+  ],
+  proposal: [
+    'Yhtiön jakokelpoinen vapaa oma pääoma 31.12.2026 on 72 288,00 €. Siitä edellisten tilikausien voittoa on 24 000,00 € ja tilikauden voittoa 48 288,00 €.',
+    'Hallitus ehdottaa, että osinkoa jaetaan 300,00 € osakkeelta eli yhteensä 30 000,00 € ja että loppuosa 42 288,00 € jätetään omaan pääomaan.',
+  ],
+  proposalDraft: ['Yhtiön jakokelpoinen vapaa oma pääoma 31.12.2026 on 72 288,00 €. Siitä edellisten tilikausien voittoa on 24 000,00 € ja tilikauden voittoa 48 288,00 €.'],
+  books: [],
+  lead: { word: 'Tilikauden voitto', v: '48 288,00 €', text: 'Voittoa jäi, kun 80 000,00 euron myynnistä vähennettiin 19 640,00 euroa kuluja ja 12 072,00 euroa veroa.' },
+  three: [
+    ['Tulos', 'Yhtiö teki voittoa 48 288,00 €. Vuonna 2025 voitto oli 14 000,00 €.', 'tulos'],
+    ['Asema', 'Vuoden lopussa yhtiöllä oli varoja 78 460,00 € ja velkaa 3 672,00 €. Erotus 74 788,00 € on yhtiön omaa pääomaa.', 'tase'],
+    ['Ehdotus', 'Hallitus ehdottaa osinkoa 30 000,00 €. Osakkeenomistajat päättävät siitä, kun he vahvistavat tilinpäätöksen.', 'ehdotus'],
+  ],
+  threeDraft: ['Ehdotus', 'Hallituksen ehdotus puuttuu. Osinkoa voi ehdottaa enintään 72 288,00 €.', 'ehdotus'],
+  why: {
+    'IS-1': 'Myynti ilman arvonlisäveroa. 16 000,00 € enemmän kuin vuonna 2025.',
+    'IS-5': 'Työtä ja myyntiä varten ostetut tavarat ja alihankinta. 25 000,00 € vähemmän kuin vuonna 2025.',
+    'IS-8': 'Muut toiminnan kulut, esimerkiksi ohjelmat, vakuutukset ja kirjanpito.',
+    'IS-9': 'Mitä toiminnasta jäi ennen korkoja ja veroja.',
+    'IS-11': 'Sama kuin liikevoitto, koska yhtiöllä ei ollut korkoja eikä tilinpäätössiirtoja.',
+    'IS-13': 'Yhteisövero, 20 % verotettavasta tulosta 60 360,00 €.',
+    'IS-15': 'Tämä jäi yhtiölle. Osinko maksetaan voitosta vasta, kun siitä on päätetty.',
+    'BS-A-BII': 'Rahaa, jonka muut ovat yhtiölle velkaa: asiakkaiden maksamattomia laskuja ja etukäteen maksettuja kuluja.',
+    'BS-A-BIV': 'Yhtiön tileillä 31.12.2026.',
+    'BS-A': 'Kaikki, mitä yhtiöllä on. Summan on oltava sama kuin Vastattavaa yhteensä.',
+    'BS-LAI': 'Yhtiöön pysyvästi sijoitettu raha. Sitä ei voi jakaa osinkona.',
+    'BS-LAV': 'Aiempien vuosien voitot, joita ei ole jaettu osinkona.',
+    'BS-LAVI': 'Sama luku kuin tuloslaskelman viimeisellä rivillä.',
+    'BS-LA': 'Omistajien osuus yhtiön varoista.',
+    'BS-LD': 'Vuoden sisällä maksettavat velat: arvonlisävero 2 800,00 €, tulovero 672,00 € ja muut 200,00 €.',
+    'BS-L': 'Millä varat on rahoitettu: omistajien ja velkojien osuus yhteensä.',
+  },
+  ask: [
+    { id: 'ehdotus', st: 'Puuttuu', title: 'Hallituksen ehdotus voitonkäytöstä', sec: 'ehdotus', law: 'PMA 1:1.5, OYL 13:2 ja 13:5',
+      q: 'Paljonko osinkoa hallitus ehdottaa?', known: 'Jaettavaa on enintään 72 288,00 €. Tilillä oli vuoden lopussa 69 130,00 €.',
+      why: 'Osakkeenomistajat päättävät osingosta ehdotuksen pohjalta. Yhtiön on pystyttävä maksamaan velkansa myös osingon jälkeen.',
+      ex: 'Osinkoa 30 000 €, loput omaan pääomaan.' },
+    { id: 'henk', st: 'Tarkista', title: 'Henkilöstön määrä 0', note: 'henkilosto', row: 'IS-1', law: 'PMA 3:11',
+      q: 'Pitääkö paikkansa, ettei yhtiöllä ollut työntekijöitä?', known: 'Palkanlaskennassa ei ole vuonna 2026 yhtään työsuhdetta.',
+      why: 'Määrä ilmoitetaan aina, myös kun se on nolla.', ex: 'Kyllä, vain minä hallituksessa.' },
+    { id: 'poikkeus', st: 'Vastaa', title: 'Poikkeukselliset tuotot ja kulut', row: 'IS-8', law: 'PMA 3:2',
+      q: 'Oliko vuodessa jotain suurta, joka ei toistu?', known: 'Suurin yksittäinen kulu on 2 150,00 €, ohjelmistolisenssi.',
+      why: 'Lukija vertaa vuosia. Kertaluonteinen erä kerrotaan, jotta vertailu ei johda harhaan.', ex: 'Ei ollut.' },
+    { id: 'johto', st: 'Vastaa', title: 'Lainat ja vakuudet johdolle', row: 'h-vaihtuvat', law: 'PMA 3:9',
+      q: 'Onko yhtiö lainannut sinulle tai varajäsenelle rahaa tai taannut lainaanne?', known: 'Kirjanpidossa ei ole lainaa hallituksen jäsenille. Takaukset eivät näy kirjanpidossa.',
+      why: 'Johdon saamat lainat ja vakuudet kerrotaan aina, pienetkin.', ex: 'Ei ole.' },
+    { id: 'vastuut', st: 'Vastaa', title: 'Vakuudet ja vastuut taseen ulkopuolella', row: 'h-vieras', law: 'PMA 3:7',
+      q: 'Onko yhtiöllä sopimuksia, joista on vielä maksettavaa, tai annettuja vakuuksia?', known: 'Kirjanpidossa ei ole leasing- eikä vuokramaksuja.',
+      why: 'Sitoumus, esimerkiksi määräaikainen leasing, ei näy taseessa ennen kuin se laskutetaan.', ex: 'Puhelimen leasing, jäljellä 480 €.' },
+    { id: 'lahipiiri', st: 'Vastaa', title: 'Kaupat omistajan ja johdon kanssa', sec: 'muut', law: 'PMA 3:10',
+      q: 'Onko yhtiö ostanut tai myynyt sinulle jotain muulla kuin tavallisella hinnalla?', known: 'Kirjanpidossa ei ole laskuja hallituksen jäseniltä.',
+      why: 'Olennaiset kaupat, joiden ehdot poikkeavat tavanomaisista, kerrotaan.', ex: 'Ei ole.' },
+    { id: 'jalkeen', st: 'Vastaa', title: 'Tapahtumat tilikauden jälkeen', sec: 'muut', law: 'PMA 3:3',
+      q: 'Onko vuodenvaihteen jälkeen tapahtunut jotain, mikä muuttaa kuvaa yhtiöstä?', known: 'Ohjelma ei voi tietää tätä.',
+      why: 'Suuri menetetty asiakas tai uusi laina vaikuttaa siihen, miten lukuihin voi luottaa.', ex: 'Ei mitään olennaista.' },
+    { id: 'paivays', st: 'Puuttuu', title: 'Paikka ja päiväys', sec: 'allekirjoitus', law: 'KPL 3:6 ja 3:7',
+      q: 'Milloin ja missä allekirjoitat?', known: 'Tilinpäätös on laadittava viimeistään 30.4.2027.',
+      why: 'Päiväys on päivä, jona hallitus allekirjoittaa. Se merkitään viimeisenä.', ex: 'Helsingissä 16.3.' },
+  ],
+  ready: ['Tuloslaskelma ja tase vertailutietoineen', 'Laatimisperiaatteet', 'Oman pääoman muutokset', 'Luettelo kirjanpidoista ja aineistoista'],
+};
+
+const long = {
+  label: 'Pitkä: lainoja, tappiota, oma pääoma miinuksella',
+  name: 'Esimerkkipaja Oy', id: '1234567-1', home: 'Helsinki', act: 'pienyrityssäännösten', kind: 'Pienyritys',
+  signed: 'Helsingissä 22.3.2027',
+  signers: [['Maija Malli', 'hallituksen puheenjohtaja'], ['Matti Meikäläinen', 'hallituksen jäsen'], ['Kaisa Kuvitteellinen', 'toimitusjohtaja']],
+  auditor: 'Tiina Tarkastamo, HT',
+  is: [
+    r(0, 'IS-1', 'Liikevaihto', 1124612.75, 1318240.10),
+    r(0, 'IS-2', 'Valmiiden ja keskeneräisten tuotteiden varastojen muutos', -14224.45, 6512.40),
+    r(0, 'IS-4', 'Liiketoiminnan muut tuotot', 8400, 3000),
+    h(0, 'Materiaalit ja palvelut'), h(1, 'Aineet, tarvikkeet ja tavarat'),
+    r(2, 'IS-5aa', 'Ostot tilikauden aikana', -402763.18, -441287.66),
+    r(2, 'IS-5ab', 'Varastojen muutos', -9582.50, 4105.25),
+    r(1, 'IS-5b', 'Ulkopuoliset palvelut', -118296.40, -96402.75),
+    sum('s', 1, 'IS-5', 'Materiaalit ja palvelut yhteensä', ['IS-5aa', 'IS-5ab', 'IS-5b']),
+    h(0, 'Henkilöstökulut'),
+    r(1, 'IS-6a', 'Palkat ja palkkiot', -361480, -398204),
+    h(1, 'Henkilösivukulut'),
+    r(2, 'IS-6ba', 'Eläkekulut', -62138.41, -68491.09),
+    r(2, 'IS-6bb', 'Muut henkilösivukulut', -11231.96, -12650.87),
+    sum('s', 1, 'IS-6', 'Henkilöstökulut yhteensä', ['IS-6a', 'IS-6ba', 'IS-6bb']),
+    h(0, 'Poistot ja arvonalentumiset'),
+    r(1, 'IS-7a', 'Suunnitelman mukaiset poistot', -38919.03, -46214.80),
+    r(0, 'IS-8', 'Liiketoiminnan muut kulut', -186427.29, -262881.32),
+    sum('k', 0, 'IS-9', 'Liikevoitto (-tappio)', ['IS-1', 'IS-2', 'IS-4', 'IS-5', 'IS-6', 'IS-7a', 'IS-8']),
+    h(0, 'Rahoitustuotot ja -kulut'),
+    r(1, 'IS-10d', 'Muut korko- ja rahoitustuotot', 118.62, 84.90),
+    r(1, 'IS-10g', 'Korkokulut ja muut rahoituskulut', -15937.44, -15806.21),
+    sum('s', 1, 'IS-10', 'Rahoitustuotot ja -kulut yhteensä', ['IS-10d', 'IS-10g']),
+    sum('k', 0, 'IS-11', 'Voitto (tappio) ennen tilinpäätössiirtoja ja veroja', ['IS-9', 'IS-10']),
+    sum('t', 0, 'IS-15', 'Tilikauden voitto (tappio)', ['IS-11']),
+  ],
+  assets: [
+    h(0, 'Pysyvät vastaavat'), h(1, 'Aineettomat hyödykkeet'),
+    r(2, 'BS-A-AI2', 'Aineettomat oikeudet', 4200, 6300),
+    h(1, 'Aineelliset hyödykkeet', 'h-aineelliset'),
+    r(2, 'BS-A-AII1', 'Maa- ja vesialueet', 18400, 18400),
+    r(2, 'BS-A-AII2', 'Rakennukset ja rakennelmat', 100000, 106200),
+    r(2, 'BS-A-AII3', 'Koneet ja kalusto', 96318.40, 121924.53),
+    sum('s', 2, 'BS-A-AII', 'Aineelliset hyödykkeet yhteensä', ['BS-A-AII1', 'BS-A-AII2', 'BS-A-AII3']),
+    h(1, 'Sijoitukset'),
+    r(2, 'BS-A-AIII5', 'Muut osakkeet ja osuudet', 2000, 2000),
+    sum('k', 0, 'BS-A-A', 'Pysyvät vastaavat yhteensä', ['BS-A-AI2', 'BS-A-AII', 'BS-A-AIII5']),
+    h(0, 'Vaihtuvat vastaavat'), h(1, 'Vaihto-omaisuus'),
+    r(2, 'BS-A-BI1', 'Aineet ja tarvikkeet', 38112.60, 47695.10),
+    r(2, 'BS-A-BI2', 'Keskeneräiset tuotteet', 11340, 20980),
+    r(2, 'BS-A-BI3', 'Valmiit tuotteet/tavarat', 17462.35, 22046.80),
+    sum('s', 2, 'BS-A-BI', 'Vaihto-omaisuus yhteensä', ['BS-A-BI1', 'BS-A-BI2', 'BS-A-BI3']),
+    h(1, 'Pitkäaikaiset saamiset'),
+    r(2, 'BS-A-BII4L', 'Lainasaamiset', 4000, 8000),
+    h(1, 'Lyhytaikaiset saamiset'),
+    r(2, 'BS-A-BII1', 'Myyntisaamiset', 142871.94, 168236.18),
+    r(2, 'BS-A-BII4', 'Lainasaamiset', 4000, 4000),
+    r(2, 'BS-A-BII5', 'Muut saamiset', 3148.26, 0),
+    r(2, 'BS-A-BII7', 'Siirtosaamiset', 6241.50, 7902.75),
+    sum('s', 2, 'BS-A-BII', 'Saamiset yhteensä', ['BS-A-BII4L', 'BS-A-BII1', 'BS-A-BII4', 'BS-A-BII5', 'BS-A-BII7']),
+    r(1, 'BS-A-BIV', 'Rahat ja pankkisaamiset', 21437.82, 48915.06),
+    sum('k', 0, 'BS-A-B', 'Vaihtuvat vastaavat yhteensä', ['BS-A-BI', 'BS-A-BII', 'BS-A-BIV']),
+    sum('t', 0, 'BS-A', 'Vastaavaa yhteensä', ['BS-A-A', 'BS-A-B']),
+  ],
+  liab: [
+    h(0, 'Oma pääoma'),
+    r(1, 'BS-LAI', 'Osakepääoma', 8000, 8000),
+    h(1, 'Muut rahastot'),
+    r(2, 'BS-LAIV1', 'Sijoitetun vapaan oman pääoman rahasto', 30000, 30000),
+    r(1, 'BS-LAV', 'Edellisten tilikausien voitto (tappio)', 8441.90, 18437.95),
+    r(1, 'BS-LAVI', 'Tilikauden voitto (tappio)', -87869.29, -9996.05),
+    sum('k', 0, 'BS-LA', 'Oma pääoma yhteensä', ['BS-LAI', 'BS-LAIV1', 'BS-LAV', 'BS-LAVI']),
+    h(0, 'Vieras pääoma', 'h-vieras'), h(1, 'Pitkäaikainen vieras pääoma'),
+    r(2, 'BS-LD-sub', 'Pääomalainat', 20000, 0),
+    r(2, 'BS-LD3L', 'Lainat rahoituslaitoksilta', 142000, 178000),
+    sum('s', 2, 'BS-LDL', 'Pitkäaikainen yhteensä', ['BS-LD-sub', 'BS-LD3L']),
+    h(1, 'Lyhytaikainen vieras pääoma'),
+    r(2, 'BS-LD3', 'Lainat rahoituslaitoksilta', 36000, 36000),
+    r(2, 'BS-LD5', 'Saadut ennakot', 12400, 8600),
+    r(2, 'BS-LD6', 'Ostovelat', 158734.28, 171476.40),
+    r(2, 'BS-LD10', 'Muut velat', 64318.77, 58902.13),
+    r(2, 'BS-LD11', 'Siirtovelat', 77507.21, 83179.99),
+    sum('s', 2, 'BS-LDS', 'Lyhytaikainen yhteensä', ['BS-LD3', 'BS-LD5', 'BS-LD6', 'BS-LD10', 'BS-LD11']),
+    sum('k', 0, 'BS-LD', 'Vieras pääoma yhteensä', ['BS-LDL', 'BS-LDS']),
+    sum('t', 0, 'BS-L', 'Vastattavaa yhteensä', ['BS-LA', 'BS-LD']),
+  ],
+  notes: [
+    { id: 'periaatteet', at: 'top', title: 'Laatimisperiaatteet', q: 'Millä säännöillä tilinpäätös on tehty?',
+      text: ['Tilinpäätös on laadittu pien- ja mikroyrityksen tilinpäätöksessä esitettävistä tiedoista annetun valtioneuvoston asetuksen (1753/2015) pienyrityssäännösten mukaisesti.'] },
+    { id: 'poistot', at: 'h-aineelliset', row: 'IS-7a', title: 'Poistoperiaatteet', q: 'Miten hankinnat jaetaan kuluiksi eri vuosille?',
+      text: ['Suunnitelman mukaiset poistot ovat tasapoistoja: rakennukset 25 vuotta, koneet ja kalusto 3–8 vuotta, aineettomat oikeudet 5 vuotta. Ne poikkeavat verotuksen enimmäispoistoista.'] },
+    { id: 'jatkuvuus', sec: 'muut', title: 'Toiminnan jatkuvuus', q: 'Voiko yhtiö jatkaa, vaikka oma pääoma on miinuksella?',
+      text: ['Yhtiön oma pääoma on tilikauden tappion vuoksi negatiivinen. Tilinpäätös on silti laadittu olettaen, että toiminta jatkuu.', 'Hallituksen arvio perustuu helmikuussa 2027 saatuun tilaukseen, syksyllä 2026 tehtyihin kulusäästöihin ja rahoittajan myöntämään lyhennysvapaaseen. Jos ne eivät toteudu suunnitellusti, yhtiön kyky jatkaa toimintaansa on epävarma.'] },
+    { id: 'poikkeus', row: 'IS-8', title: 'Poikkeukselliset erät', q: 'Oliko vuodessa jotain, mikä ei toistu?',
+      text: ['Liiketoiminnan muihin kuluihin sisältyy yhden asiakkaan konkurssista johtuva luottotappio 21 300,00 €.'] },
+    { id: 'jalkeen', sec: 'muut', title: 'Tilikauden jälkeiset tapahtumat', q: 'Mitä on tapahtunut vuodenvaihteen jälkeen?',
+      text: ['Yhtiö sai helmikuussa 2027 tilauksen, jonka arvo on noin 180 000 €. Rahoittaja myönsi maaliskuussa 2027 kuuden kuukauden lyhennysvapaan, joka siirtää lyhennyksiä 18 000,00 €.'] },
+    { id: 'viisi', row: 'BS-LD3L', title: 'Yli viiden vuoden kuluttua erääntyvät velat', q: 'Kuinka paljon lainoista on pitkiä?',
+      text: ['Pitkäaikaisista veloista erääntyy yli viiden vuoden kuluttua 60 000,00 € (2025: 68 000,00 €).'] },
+    { id: 'vakuudet', row: 'BS-LD3', title: 'Annetut vakuudet', q: 'Mitä yhtiö on pantannut lainojen vakuudeksi?',
+      text: ['Vakuudet on annettu rahoituslaitoslainoista ja ilmoitetaan enintään velan määräisinä.'], table: { head: ['31.12.2026', '31.12.2025'], rows: [
+        ['Kiinteistökiinnitykset', c(100000, 108000)], ['Yrityskiinnitykset', c(78000, 106000)], ['Vakuudet yhteensä', c(178000, 214000), 'k'] ] } },
+    { id: 'vastuut', row: 'BS-LD11', title: 'Taseen ulkopuoliset sitoumukset', q: 'Onko maksettavaa, joka ei näy taseessa?',
+      text: ['Leasingsopimuksista on maksamatta yhteensä 24 000,00 € (2025: 33 600,00 €).'] },
+    { id: 'johto', row: 'BS-A-BII4L', title: 'Lainat hallituksen jäsenille', q: 'Onko yhtiö lainannut rahaa johdolleen?',
+      text: ['Hallituksen jäsenille on annettu lainaa 8 000,00 €, josta 4 000,00 € on pitkäaikaista. Lainaa oli tilikauden alussa 12 000,00 €. Sitä lyhennettiin 4 000,00 €, eikä uutta lainaa annettu. Korko on 4 %, ja laina maksetaan takaisin vuosina 2027 ja 2028.'] },
+    { id: 'lahipiiri', at: 'h-vieras', row: 'BS-LD-sub', title: 'Liiketoimet intressitahojen kanssa', q: 'Onko omistajien kanssa tehty kauppaa poikkeavin ehdoin?',
+      text: ['Hallituksen jäsen antoi yhtiölle 20 000,00 euron pääomalainan. Laina on koroton eikä sillä ole vakuutta, joten ehdot poikkeavat tavanomaisista.'] },
+    { id: 'henkilosto', row: 'IS-6a', title: 'Henkilöstö', q: 'Montako työntekijää yhtiöllä oli?',
+      text: ['Henkilöstön keskimääräinen lukumäärä tilikauden aikana: 9 (2025: 10).'] },
+    { id: 'omapaaoma', row: 'BS-LAI', title: 'Oman pääoman muutokset', q: 'Miten oma pääoma muuttui?', table: { head: ['2026', '2025'], rows: [
+      ['Osakepääoma 1.1. ja 31.12.', c(8000, 8000)],
+      ['Sijoitetun vapaan oman pääoman rahasto 1.1. ja 31.12.', c(30000, 30000)],
+      ['Edellisten tilikausien voitto 1.1. ja 31.12.', c(8441.90, 18437.95)],
+      ['Tilikauden tappio', c(-87869.29, -9996.05)],
+      ['Oma pääoma yhteensä 31.12.', c(-41427.39, 46441.90), 'k'] ] } },
+    { id: 'menetys', at: 'BS-LAIV1', row: 'BS-LA', title: 'Oma pääoma osakeyhtiölain 20 luvun 23 §:n mukaan', q: 'Onko osakepääoma menetetty?',
+      table: { head: ['31.12.2026'], rows: [
+        ['Oma pääoma taseessa', c(-41427.39, 0)], ['Pääomalainat luetaan omaksi pääomaksi', c(20000, 0)], ['Oma pääoma laskelmassa', c(-21427.39, 0), 'k'] ] },
+      after: ['Hallitus on tehnyt osakepääoman menettämisestä rekisteri-ilmoituksen 15.3.2027.'] },
+  ],
+  proposal: [
+    'Yhtiöllä ei ole jakokelpoista vapaata omaa pääomaa. Vapaa oma pääoma 31.12.2026 on −49 427,39 €.',
+    'Hallitus ehdottaa, että tilikauden tappio 87 869,29 € siirretään edellisten tilikausien voiton (tappion) tilille ja että osinkoa ei jaeta.',
+  ],
+  books: [['Palkkatositteet', 'Palkkalaskelmat ja niiden viennit', 6], ['Inventaariluettelo', 'Vaihto-omaisuuden erittely 31.12.2026', 10]],
+  lead: { word: 'Tilikauden tappio', v: '−87 869,29 €', text: 'Myynti pieneni 193 627,35 euroa edellisestä vuodesta, ja kulut olivat tuottoja suuremmat.' },
+  three: [
+    ['Tulos', 'Yhtiö teki tappiota 87 869,29 €. Vuonna 2025 tappio oli 9 996,05 €.', 'tulos'],
+    ['Asema', 'Vuoden lopussa yhtiöllä oli varoja 469 532,87 € ja velkaa 510 960,26 €. Velkaa on siis 41 427,39 € enemmän kuin varoja, eli oma pääoma on negatiivinen.', 'tase'],
+    ['Ehdotus', 'Osinkoa ei jaeta. Tappio jää vähentämään omaa pääomaa.', 'ehdotus'],
+  ],
+  why: {
+    'IS-1': 'Myynti ilman arvonlisäveroa. 193 627,35 € vähemmän kuin vuonna 2025.',
+    'IS-2': 'Omia tuotteita oli varastossa vähemmän kuin vuotta aiemmin.',
+    'IS-4': 'Tuottoja, jotka eivät ole varsinaista myyntiä.',
+    'IS-5': 'Tuotteisiin ostetut aineet ja alihankinta.',
+    'IS-6': 'Palkat ja työnantajan maksut.',
+    'IS-7a': 'Aiemmin ostettujen koneiden ja rakennuksen hinnasta tälle vuodelle kuuluva osa.',
+    'IS-8': 'Muut toiminnan kulut, esimerkiksi energia, kuljetukset ja luottotappiot.',
+    'IS-9': 'Mitä toiminnasta jäi ennen korkoja. Miinus tarkoittaa tappiota.',
+    'IS-10': 'Pääosin pankkilainojen korkoja.',
+    'IS-15': 'Tappio pienentää omaa pääomaa. Tuloveroa ei tule.',
+    'BS-A-AI2': 'Esimerkiksi ohjelmistojen käyttöoikeuksia.',
+    'BS-A-AII': 'Mitä maasta, rakennuksesta ja koneista on vielä poistamatta. Luku ei ole myyntihinta.',
+    'BS-A-BI': 'Varasto hankintahinnoin.',
+    'BS-A-BII': 'Rahaa, jonka muut ovat yhtiölle velkaa, pääosin asiakkaiden laskuja.',
+    'BS-A-BIV': 'Yhtiön tileillä 31.12.2026.',
+    'BS-A': 'Kaikki, mitä yhtiöllä on. Summan on oltava sama kuin Vastattavaa yhteensä.',
+    'BS-LAI': 'Yhtiöön pysyvästi sijoitettu raha.',
+    'BS-LAIV1': 'Omistajien muu sijoitus yhtiöön.',
+    'BS-LAV': 'Aiempien vuosien voitot, joita ei ole jaettu.',
+    'BS-LA': 'Varat miinus velat. Miinus tarkoittaa, että velkaa on enemmän kuin varoja.',
+    'BS-LD-sub': 'Laina, jonka saa takaisin vasta muiden velkojien jälkeen.',
+    'BS-LDL': 'Maksetaan myöhemmin kuin vuoden kuluttua.',
+    'BS-LDS': 'Maksetaan vuoden 2027 aikana.',
+    'BS-L': 'Millä varat on rahoitettu.',
+  },
+  ask: [
+    { id: 'ilmoitus', st: 'Tee', title: 'Rekisteri-ilmoitus osakepääoman menettämisestä', note: 'menetys', row: 'BS-LA', law: 'OYL 20:23',
+      q: 'Onko hallitus ilmoittanut osakepääoman menettämisestä kaupparekisteriin?', known: 'Oma pääoma on −41 427,39 €, ja pääomalaina mukaan luettuna −21 427,39 €.',
+      why: 'Hallituksen on tehtävä ilmoitus viipymättä, kun se huomaa oman pääoman olevan negatiivinen. Älä odota tilinpäätöksen valmistumista.', ex: 'Ilmoitus tehtiin 15.3.' },
+    { id: 'jatkuvuus', st: 'Vastaa', title: 'Toiminnan jatkuvuus', note: 'jatkuvuus', sec: 'muut', law: 'KPL 3:3, PMA 1:3.1',
+      q: 'Miksi hallitus uskoo, että yhtiö pystyy jatkamaan?', known: 'Oma pääoma on negatiivinen. Rahaa oli 21 437,82 € ja vuoden sisällä maksettavia velkoja 348 960,26 €.',
+      why: 'Luvut on laskettu olettaen, että toiminta jatkuu. Lukijan on tiedettävä, mihin oletus nojaa ja mikä siinä on epävarmaa.', ex: 'Uusi tilaus helmikuussa, säästöt syksyllä ja pankin lyhennysvapaa.' },
+    { id: 'jalkeen', st: 'Vastaa', title: 'Tapahtumat tilikauden jälkeen', note: 'jalkeen', sec: 'muut', law: 'PMA 3:3',
+      q: 'Onko vuodenvaihteen jälkeen tapahtunut jotain, mikä muuttaa kuvaa yhtiöstä?', known: 'Ohjelma ei voi tietää tätä.',
+      why: 'Olennaisista tapahtumista kerrotaan myös arvio niiden taloudellisesta merkityksestä.', ex: 'Helmikuussa tuli noin 180 000 euron tilaus.' },
+    { id: 'poikkeus', st: 'Vastaa', title: 'Poikkeukselliset erät', note: 'poikkeus', row: 'IS-8', law: 'PMA 3:2',
+      q: 'Onko 21 300,00 euron luottotappio kertaluonteinen?', known: 'Luottotappio on kirjattu 30.9.2026 yhdestä asiakkaasta. Muut luottotappiot olivat yhteensä 640,00 €.',
+      why: 'Lukija vertaa vuosia. Kertaluonteinen erä kerrotaan, jotta vertailu ei johda harhaan.', ex: 'On, asiakas meni konkurssiin.' },
+    { id: 'lahipiiri', st: 'Vastaa', title: 'Pääomalainan ehdot', note: 'lahipiiri', row: 'BS-LD-sub', law: 'PMA 3:10',
+      q: 'Kuka antoi pääomalainan ja millä ehdoilla?', known: 'Pääomalaina 20 000,00 € on nostettu 2.11.2026. Sopimusta ei ole liitetty kirjanpitoon.',
+      why: 'Johdon tai omistajan antama laina kerrotaan, jos sen ehdot poikkeavat tavanomaisista.', ex: 'Maija antoi, koroton, ei vakuutta.' },
+    { id: 'vakuudet', st: 'Vastaa', title: 'Lainojen vakuudet', note: 'vakuudet', row: 'BS-LD3', law: 'PMA 3:7.1 kohta 1',
+      q: 'Mitkä vakuudet pankilla on lainoista?', known: 'Rahoituslaitoslainoja on 178 000,00 €. Vakuudet näkyvät pankin saldotodistuksessa.',
+      why: 'Vakuudet eritellään lajeittain ja enintään velan määräisinä.', ex: 'Pankin saldotodistus liitteenä.' },
+    { id: 'vastuut', st: 'Tarkista', title: 'Leasingvastuut 24 000,00 €', note: 'vastuut', row: 'BS-LD11', law: 'PMA 3:7.1 kohta 2',
+      q: 'Onko leasingsopimusten lisäksi muita sitoumuksia?', known: 'Kahdesta sopimuksesta on maksamatta 24 000,00 €.',
+      why: 'Sopimus, josta on vielä maksettavaa, ei näy taseessa.', ex: 'Ei ole muita.' },
+    { id: 'ehdotus', st: 'Tarkista', title: 'Hallituksen ehdotus: ei osinkoa', sec: 'ehdotus', law: 'PMA 1:1.5, OYL 13:5',
+      q: 'Sopiiko ehdotus, että tappio siirretään edellisten tilikausien tilille?', known: 'Jaettavaa ei ole, joten osinkoa ei voi ehdottaa.',
+      why: 'Hallituksen ehdotus kuuluu tilinpäätökseen myös tappiovuonna.', ex: 'Sopii.' },
+    { id: 'paivays', st: 'Puuttuu', title: 'Paikka ja päiväys', sec: 'allekirjoitus', law: 'KPL 3:6 ja 3:7',
+      q: 'Milloin hallitus ja toimitusjohtaja allekirjoittavat?', known: 'Tilinpäätös on laadittava viimeistään 30.4.2027. Tilintarkastaja tekee merkintänsä allekirjoitusten jälkeen.',
+      why: 'Päiväys on päivä, jona hallitus allekirjoittaa. Se merkitään viimeisenä.', ex: 'Helsingissä 22.3.' },
+  ],
+  ready: ['Tuloslaskelma ja tase vertailutietoineen', 'Laatimis- ja poistoperiaatteet', 'Yli viiden vuoden velat', 'Lainat hallituksen jäsenille', 'Henkilöstön määrä', 'Oman pääoman muutokset', 'Luettelo kirjanpidoista ja aineistoista'],
+};
+
+const cases = [short, long];
+for (const x of cases) {
+  x.v = {};
+  for (const row of [...x.is, ...x.assets, ...x.liab]) {
+    if (row.of) row.v = [0, 1].map(i => row.of.reduce((s, id) => s + x.v[id][i], 0));
+    if (row.id) x.v[row.id] = row.v;
+  }
+  x.ask.forEach((a, i) => { a.no = i + 1; });
+}
+
+/* ---- Pieces that say the same thing in every direction ---- */
+let ex = short, draft = false;
+const fmt = v => (v < 0 ? '−' : '') + (Math.abs(v) / 100).toFixed(2).replace('.', ',').replace(/\B(?=(\d{3})+(?!\d))/g, '\u00a0');
+/* Keep amounts, dates and the euro sign on one line in running text. */
+const tx = s => s.replace(/−?\d{1,3}(?: \d{3})*(?:,\d\d)?(?: (?:€|euroa|euron))/g, m => `<span class="nw">${m.replace(/ /g, '\u00a0')}</span>`)
+  .replace(/−\d/g, m => '\u2060' + m);
+const ps = a => (a || []).map(t => `<p>${tx(t)}</p>`).join('');
+const PERIOD = '1.1.–31.12.2026';
+const IS_HEAD = ['1.1.–<wbr>31.12.2026', '1.1.–<wbr>31.12.2025'], BS_HEAD = ['31.12.2026', '31.12.2025'];
+const askFor = p => draft ? ex.ask.filter(p) : [];
+const noteOf = id => ex.notes.find(n => n.id === id);
+const openNote = n => askFor(a => a.note === n.id && a.st !== 'Tarkista')[0];
+const count = () => ex.ask.length;
+
+const openLine = a => `<p class="open"><span class="no">${a.no}</span> <b class="st">${a.st}</b> ${a.title}</p>`;
+const smallTable = n => `<table class="small"><thead><tr><th scope="col">Euroa</th>${n.table.head.map(x => `<th scope="col" class="n">${x}</th>`).join('')}</tr></thead><tbody>${
+  n.table.rows.map(([l, v, t]) => `<tr class="${t || 'r'}"><th scope="row">${l}</th>${n.table.head.map((_, i) => `<td class="n">${fmt(v[i])}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+const noteBody = n => {
+  const a = openNote(n);
+  if (a && !n.table) return openLine(a);
+  if (a && n.id === 'vakuudet') return openLine(a);
+  return ps(n.text) + (n.table ? smallTable(n) : '') + (a ? openLine(a) : ps(n.after)) +
+    askFor(q => q.note === n.id && q.st === 'Tarkista').map(openLine).join('');
+};
+const proposal = () => {
+  const a = askFor(q => q.id === 'ehdotus')[0];
+  return ps(a && ex.proposalDraft ? ex.proposalDraft : ex.proposal) + (a ? openLine(a) : '');
+};
+const signatures = () => draft
+  ? openLine(ex.ask.find(a => a.id === 'paivays')) + `<p class="place soft">Allekirjoittavat: ${ex.signers.map(s => s.join(', ')).join('; ')}. Allekirjoituspaikat tulevat asiakirjaan, kun kaikki ${count()} kohtaa on ratkaistu.</p>`
+  : `<p class="place">${ex.signed}</p><div class="signs">${ex.signers.map(([n, r]) => `<div><span>${n}<br><span class="soft" style="border:0;padding:0">${r}</span></span></div>`).join('')}</div>`;
+const audit = () => ex.auditor ? `<div class="keep audit"><h3>Tilinpäätösmerkintä</h3>${draft
+  ? '<p class="soft">Tilintarkastaja tekee merkinnän, kun tilinpäätös on allekirjoitettu ja tarkastettu.</p>'
+  : `<p>Suoritetusta tilintarkastuksesta on tänään annettu kertomus.</p><p>Helsingissä ____.____.2027</p><div class="signs"><div><span>${ex.auditor}</span></div></div>`}</div>` : '';
+const bookRows = () => [
+  ['Päiväkirja', 'Kaikki viennit aikajärjestyksessä, jokaisella tositteen tunniste', 10],
+  ['Pääkirja', 'Samat viennit tileittäin', 10],
+  ['Tililuettelo', 'Tilit ja tilinpäätöksen rivit, joille ne kuuluvat', 10],
+  ['Tase-erittelyt', 'Mistä taseen erät koostuvat 31.12.2026', 10],
+  ['Myyntilaskut', 'Tositteet M1 alkaen, viittaus päiväkirjaan', 6],
+  ['Ostolaskut ja kuitit', 'Tositteet O1 alkaen, viittaus päiväkirjaan', 6],
+  ['Tiliotteet', 'Tositteet T1 alkaen, täsmäytetty pankkitiliin', 6],
+  ['Muistio- ja liitetietotositteet', 'Tositteet K1 alkaen: jaksotukset, verot ja liitetietojen perusteet', 6],
+  ...ex.books,
+];
+const books = () => `<p>Kaikki aineisto on sähköisenä yhtiön kirjanpitokansiossa ja sen varmuuskopiossa.</p>
+  <table class="list"><thead><tr><th scope="col">Kirjanpito tai aineisto</th><th scope="col">Sisältö ja yhteys muihin</th><th scope="col">Säilytettävä vähintään</th></tr></thead><tbody>${
+  bookRows().map(([a, b, y]) => `<tr><th scope="row">${a}</th><td>${b}</td><td>31.12.${2026 + y}</td></tr>`).join('')}</tbody></table>`;
+const facts = () => `<dl class="facts"><div><dt>Y-tunnus</dt><dd>${ex.id}</dd></div><div><dt>Kotipaikka</dt><dd>${ex.home}</dd></div><div><dt>Tilikausi</dt><dd>${PERIOD}</dd></div><div><dt>Säilytettävä</dt><dd>vähintään 31.12.2036 asti</dd></div></dl>`;
+const BOOKS_NOTE = 'Luettelo kuuluu kirjanpitoon (kirjanpitolaki 2:7 a). Se ei ole tilinpäätöksen osa.';
+
+/* One statutory table. The rows, order and names are the same everywhere;
+   a direction only adds a column (ref, side) or a sentence (why). */
+function statement(rows, head, o = {}) {
+  const notes = id => ex.notes.filter(n => n.row === id);
+  const side = id => id ? ex.notes.filter(n => (n.at || n.row) === id).map(n => ({ n })).concat(askFor(a => a.row === id && !a.note).map(a => ({ a }))) : [];
+  const starts = rows.map(row => side(row.id || row.at).length > 0);
+  const cellAt = i => {
+    if (!o.side) return '';
+    if (i > 0 && !starts[i]) return '';
+    let span = 1;
+    while (i + span < rows.length && !starts[i + span]) span++;
+    const items = side(rows[i].id || rows[i].at);
+    return `<td role="cell" class="side${items.length ? '' : ' void'}" rowspan="${span}">${items.map(marginNote).join('')}</td>`;
+  };
+  const ref = row => o.ref ? `<td class="ref">${row.id ? notes(row.id).map(n => `<a href="#liite-${n.id}">${ex.notes.indexOf(n) + 1}</a>`).join(', ') : ''}</td>` : '';
+  const why = row => o.why && ex.why[row.id] ? `<span class="why">${tx(ex.why[row.id])}</span>` : '';
+  const R = o.side ? s => ` role="${s}"` : () => '';
+  return `<table class="stmt ${o.cls || ''}"${R('table')} aria-label="${o.label}"><thead${R('rowgroup')}><tr${R('row')}>${o.side ? '<td class="side void" role="cell"></td>' : ''}<th scope="col"${R('columnheader')}>${o.first || 'Euroa'}</th>${o.ref ? '<th scope="col" class="ref">Liite</th>' : ''}${head.map(x => `<th scope="col" class="n"${R('columnheader')}>${x}</th>`).join('')}</tr></thead><tbody${R('rowgroup')}>${
+    rows.map((row, i) => `<tr class="${row.t} l${row.l}"${R('row')}>${cellAt(i)}<th scope="row"${R('rowheader')}>${row.name}${why(row)}</th>${ref(row)}${
+      row.v ? row.v.map(v => `<td class="n"${R('cell')}>${fmt(v)}</td>`).join('') : `<td class="n"${R('cell')}></td><td class="n"${R('cell')}></td>`}</tr>`).join('')}</tbody></table>`;
+}
+function marginNote({ n, a }) {
+  if (a) return `<div class="mn open" id="kohta-${a.id}"><p><span class="no">${a.no}</span> <b class="st">${a.st}</b></p><h3>${a.q}</h3>${n ? ps(n.text) : `<p class="soft">${tx(a.known)}</p>`}</div>`;
+  const q = askFor(x => x.note === n.id)[0];
+  if (q) return marginNote({ a: q, n: q.st === 'Tarkista' ? n : null });
+  return `<div class="mn"><h3>${n.title}</h3>${n.table ? `<p><a href="#liite-${n.id}">Erittely taseen alla</a></p>` : ps(n.text)}</div>`;
+}
+
+/* ---- 1. Tasekirja ---- */
+function tasekirja() {
+  const run = `<div class="running"><span>${ex.name}, <span class="nw">${ex.id}</span></span>${draft ? '<span class="draft">Luonnos</span>' : `<span>Tilinpäätös ${PERIOD}</span>`}</div>`;
+  const sheet = (id, body, cls = '') => `<article class="sheet ${cls}" id="${id}">${run}${body}</article>`;
+  const check = !draft ? '' : `<article class="sheet check" id="luonnos"><div class="running"><span>${ex.name}, <span class="nw">${ex.id}</span></span><span class="draft">Luonnos, ei allekirjoitettavaksi</span></div>
+    <h2>Ennen allekirjoitusta: ${count()} kohtaa auki</h2>
+    <p style="padding-bottom:12px">Vastaa agentillesi kohdan numerolla. Kun vastaus on ”ei”, asiakirjaan ei tule liitetietoa. Vastaus tallentuu liitetietotositteeksi.</p>
+    <table><thead><tr><th scope="col">Nro</th><th scope="col">Tila</th><th scope="col">Asia</th></tr></thead><tbody>${
+    ex.ask.map(a => `<tr id="kohta-${a.id}"><td><span class="no">${a.no}</span></td><td class="st">${a.st}</td><td><b>${a.title}</b> <span class="soft">(${a.law})</span><br>${tx(a.q)}<p>${tx(a.known)}</p></td></tr>`).join('')}</tbody></table>
+    <section class="keep"><h3>Valmiina kirjanpidosta</h3><p>${ex.ready.join(' · ')}</p></section></article>`;
+  const undecided = askFor(a => !a.note && (a.row || a.sec === 'muut'));
+  return `<div class="tk"><div class="pline"></div>${check}
+  <article class="sheet cover" id="kansi"><h1>${ex.name}</h1><p class="sub">Tilinpäätös ${PERIOD}</p>${draft ? '<p class="draft" style="margin-top:8px">Luonnos, ei allekirjoitettavaksi</p>' : ''}${facts()}
+    <ol class="toc" aria-label="Sisällys"><li><a href="#tulos">Tuloslaskelma</a></li><li><a href="#tase">Tase</a></li><li><a href="#liitteet">Liitetiedot</a></li><li><a href="#ehdotus">Hallituksen ehdotus voitonkäytöstä</a></li><li><a href="#allekirjoitus">Päiväys ja allekirjoitukset</a></li><li class="x soft">Tilinpäätöksen jälkeen: <a href="#luettelo">luettelo kirjanpidoista ja aineistoista</a></li></ol></article>
+  ${sheet('tulos', `<h2>Tuloslaskelma</h2>${statement(ex.is, IS_HEAD, { ref: true, label: 'Tuloslaskelma' })}`)}
+  ${ex === short
+    ? sheet('tase', `<h2>Tase</h2>${statement(ex.assets, BS_HEAD, { ref: true, label: 'Tase, vastaavaa', first: 'Vastaavaa' })}<section>${statement(ex.liab, BS_HEAD, { ref: true, label: 'Tase, vastattavaa', first: 'Vastattavaa' })}</section>`)
+    : sheet('tase', `<h2>Tase, vastaavaa</h2>${statement(ex.assets, BS_HEAD, { ref: true, label: 'Tase, vastaavaa' })}`) + sheet('tase2', `<h2>Tase, vastattavaa</h2>${statement(ex.liab, BS_HEAD, { ref: true, label: 'Tase, vastattavaa' })}`)}
+  <article class="sheet" id="liitteet">${run}<h2>Liitetiedot</h2>${ex.notes.map((n, i) => `<div class="note" id="liite-${n.id}"><span>${i + 1}</span><div><h3>${n.title}</h3>${noteBody(n)}</div></div>`).join('')}
+    ${undecided.length ? `<div class="note"><span></span><div>${undecided.map(openLine).join('')}</div></div>` : ''}
+  <div class="keep"><section id="ehdotus"><h2>Hallituksen ehdotus voitonkäytöstä</h2>${proposal()}</section>
+  <section id="allekirjoitus"><h2>Päiväys ja allekirjoitukset</h2>${signatures()}${audit()}</section></div></article>
+  ${sheet('luettelo', `<h2>Luettelo kirjanpidoista ja aineistoista</h2><p class="soft">${BOOKS_NOTE}</p>${books()}`)}</div>`;
+}
+
+/* ---- 2. Rinnalla ---- */
+function rinnalla() {
+  const two = (id, title, body, side = '', cls = '') => `<section class="two ${cls}" id="${id}"><div class="side">${side}</div><div class="main">${title ? `<h2>${title}</h2>` : ''}${body}</div></section>`;
+  const head = title => `<div class="two"><div class="side"></div><div class="main"><h2>${title}</h2></div></div>`;
+  const below = ids => ex.notes.filter(n => n.table && ids.includes(n.row)).map(n => `<div class="below" id="liite-${n.id}"><h3>${n.title}</h3>${noteBody(n)}</div>`).join('');
+  const inSide = sec => askFor(a => a.sec === sec).map(a => marginNote({ a })).join('');
+  const general = ex.notes.filter(n => n.sec === 'muut');
+  const sideOfGeneral = askFor(a => a.sec === 'muut' && !a.note);
+  const big = ex === long;
+  const st = (rows, hd, label, first) => statement(rows, hd, { side: true, cls: 'st2', label, first });
+  return `<div class="rn"><div class="pline"></div><article class="sheet">
+  <header class="two"><div class="side">${draft ? '<p class="draft">Luonnos, ei allekirjoitettavaksi</p>' : ''}<p class="soft">Liitetiedot ovat sen luvun kohdalla, jota ne selittävät.</p>${marginNote({ n: noteOf('periaatteet') })}</div><div class="main"><h1>${ex.name}</h1><p class="sub">Tilinpäätös ${PERIOD}</p>${facts()}</div></header>
+  ${draft ? `<section class="two"><div class="side"></div><div class="main status"><h3>${count()} kohtaa auki ennen allekirjoitusta</h3><ol>${ex.ask.map(a => `<li><span class="no">${a.no}</span> <a href="#kohta-${a.id}">${a.title}</a></li>`).join('')}</ol><p class="soft">Kohdat ovat asiakirjassa omilla paikoillaan. Vastaa agentillesi numerolla.</p></div></section>` : ''}
+  <section id="tulos" class="keep">${head('Tuloslaskelma')}${st(ex.is, IS_HEAD, 'Tuloslaskelma')}</section>
+  <section id="tase" class="keep">${head(big ? 'Tase, vastaavaa' : 'Tase')}${st(ex.assets, BS_HEAD, 'Tase, vastaavaa', big ? '' : 'Vastaavaa')}</section>
+  <section id="tase2" class="keep">${big ? head('Tase, vastattavaa') : ''}${st(ex.liab, BS_HEAD, 'Tase, vastattavaa', big ? '' : 'Vastattavaa')}</section>
+  <section class="two" id="erittelyt"><div class="side"></div><div class="main"><h2>${big ? 'Taseen erittelyt' : 'Taseen erittely'}</h2>${below(ex.liab.map(x => x.id))}</div></section>
+  ${general.length ? general.map((n, i) => two('liite-' + n.id, '', `<h3>${n.title}</h3>${openNote(n) ? '<p class="soft">Teksti tulee tähän, kun kohtaan on vastattu.</p>' : ps(n.text)}`, askFor(a => a.note === n.id).map(a => marginNote({ a })).join(''))).join('') : ''}
+  ${sideOfGeneral.map(x => two('muut-' + x.id, '', `<h3>${x.title}</h3><p class="soft">Tähän tulee teksti vain, jos kerrottavaa on.</p>`, marginNote({ a: x }))).join('')}
+  <div class="keep">${two('ehdotus', 'Hallituksen ehdotus voitonkäytöstä', draft ? ps(ex.proposalDraft || ex.proposal) : ps(ex.proposal), inSide('ehdotus'))}
+  ${two('allekirjoitus', 'Päiväys ja allekirjoitukset', (draft ? signatures().replace(/<p class="open">.*?<\/p>/, '') : signatures()) + audit(), inSide('allekirjoitus'))}</div>
+  ${two('luettelo', 'Luettelo kirjanpidoista ja aineistoista', books(), `<p class="soft">${BOOKS_NOTE}</p>`, 'page')}
+  </article></div>`;
+}
+
+/* ---- 3. Selitys ---- */
+function selitys() {
+  const three = draft && ex.threeDraft ? [...ex.three.slice(0, 2), ex.threeDraft] : ex.three;
+  const big = ex === long;
+  const ask = !draft ? '' : `<section id="luonnos" class="page"><h2>${count()} asiaa, jotka vain sinä tiedät</h2><p class="intro">Vastaa agentillesi omin sanoin, kohdan numero riittää viitteeksi. Agentti kirjoittaa vastauksesta asiakirjan tekstin ja näyttää sen sinulle. Jos vastaus on ”ei”, asiakirjaan ei tule mitään.</p>
+    <ol class="ask">${ex.ask.map(a => `<li id="kohta-${a.id}"><span><span class="no">${a.no}</span></span><div><h3>${tx(a.q)}</h3><dl><dt>Kirjanpidosta</dt><dd>${tx(a.known)}</dd><dt>Miksi kysytään</dt><dd>${tx(a.why)} <span class="soft">(${a.law})</span></dd><dt>Esimerkiksi</dt><dd class="ex">”${tx(a.ex)}”</dd></dl></div></li>`).join('')}</ol></section>`;
+  return `<div class="se"><div class="pline"></div><article class="sheet">
+  <div class="top"><span>${ex.name}</span><span>Tilinpäätös ${PERIOD}</span></div>
+  ${draft ? `<p class="open" style="margin-top:14px"><b class="st">Luonnos</b> Ei vielä allekirjoitettavissa. <a href="#luonnos">${count()} asiaa odottaa vastaustasi.</a></p>` : ''}
+  <div class="lead"><h1>${ex.lead.word} vuodelta 2026</h1><p class="big nw">${ex.lead.v}</p><p>${tx(ex.lead.text)}</p></div>
+  <section><h2>${draft ? 'Mitä olet allekirjoittamassa' : 'Mitä tilinpäätös kertoo'}</h2><ol class="three">${three.map(([t, s, to]) => `<li><b>${t}.</b> ${tx(s)} <a href="#${to}">Katso luvut</a></li>`).join('').replace('Katso luvut</a></li>', 'Tuloslaskelma</a></li>').replace('Katso luvut', 'Tase').replace('Katso luvut', 'Koko ehdotus')}</ol></section>
+  <section><h2>Yhtiö ja tilikausi</h2>${facts()}</section>
+  ${ask}
+  <section id="tulos" class="keep"><h2>Tuloslaskelma</h2><p class="intro">Mitä yhtiö tienasi ja mihin raha meni. Miinusmerkki tarkoittaa kulua tai tappiota.</p>${statement(ex.is, IS_HEAD, { why: true, cls: 'st3', label: 'Tuloslaskelma' })}</section>
+  <section id="tase" class="keep"><h2>Tase: vastaavaa</h2><p class="intro">Mitä yhtiöllä oli tilikauden viimeisenä päivänä.</p>${statement(ex.assets, BS_HEAD, { why: true, cls: 'st3', label: 'Tase, vastaavaa' })}</section>
+  <section class="keep"><h2>Tase: vastattavaa</h2><p class="intro">Kenelle varat kuuluvat: mikä on omistajien ja mikä velkaa.</p>${statement(ex.liab, BS_HEAD, { why: true, cls: 'st3', label: 'Tase, vastattavaa' })}</section>
+  <section id="liitteet" class="${big ? 'page' : ''}"><h2>Liitetiedot</h2>${ex.notes.map(n => `<div class="qa" id="liite-${n.id}"><h3>${n.q}</h3><p class="law">Liitetieto: ${n.title.toLowerCase()}</p>${noteBody(n)}</div>`).join('')}${askFor(a => !a.note && (a.row || a.sec === 'muut')).length ? `<div class="qa"><p>Kohdista ${askFor(a => !a.note && (a.row || a.sec === 'muut')).map(a => `<a href="#kohta-${a.id}"><span class="no">${a.no}</span></a>`).join(' ')} voi tulla lisää liitetietoja.</p></div>` : ''}</section>
+  <div class="keep"><section id="ehdotus"><h2>Hallituksen ehdotus voitonkäytöstä</h2><div class="intro">${proposal()}</div></section>
+  <section id="allekirjoitus"><h2>Päiväys ja allekirjoitukset</h2><p class="intro">Allekirjoittajat vastaavat siitä, että tilinpäätös antaa oikean ja riittävän kuvan yhtiöstä.</p>${signatures()}${audit()}</section></div>
+  <section id="luettelo" class="page"><h2>Luettelo kirjanpidoista ja aineistoista</h2><p class="intro">Mistä luvut tulevat ja kuinka kauan aineisto on säilytettävä. ${BOOKS_NOTE}</p>${books()}</section>
+  </article></div>`;
+}
+
+/* ---- Harness ---- */
+const variants = [tasekirja, rinnalla, selitys];
+const params = new URLSearchParams(location.search);
+const pick = { s: document.getElementById('scenario'), at: document.getElementById('moment'), theme: document.getElementById('theme') };
+pick.s.innerHTML = cases.map((x, i) => `<option value="${i + 1}">${x.label}</option>`).join('');
+pick.s.value = params.get('s') === '2' ? '2' : '1';
+pick.at.value = params.get('at') === 'luonnos' ? 'luonnos' : 'valmis';
+pick.theme.value = ['light', 'dark'].includes(params.get('theme')) ? params.get('theme') : '';
+const footer = document.head.appendChild(document.createElement('style'));
+function settings() {
+  ex = cases[pick.s.value - 1]; draft = pick.at.value === 'luonnos';
+  if (pick.theme.value) document.documentElement.dataset.theme = pick.theme.value; else delete document.documentElement.dataset.theme;
+  footer.textContent = `@page { @bottom-left { content: "${ex.name} ${ex.id} · Tilinpäätös ${PERIOD}${draft ? ' · LUONNOS' : ''}"; font: 8pt Palatino, "Bitstream Charter", Georgia, serif; } @bottom-right { content: counter(page) " / " counter(pages); font: 8pt Palatino, "Bitstream Charter", Georgia, serif; } }`;
+  document.title = `${ex.name}, tilinpäätös 2026${draft ? ' (luonnos)' : ''}`;
+  const url = new URL(location);
+  for (const [k, el] of Object.entries(pick)) el.value ? url.searchParams.set(k, el.value) : url.searchParams.delete(k);
+  history.replaceState(null, '', url);
+}
+settings();
+for (const el of Object.values(pick)) el.addEventListener('change', () => { settings(); mount(current); });
+document.getElementById('print').addEventListener('click', () => print());
+
+/* ---- Picker wiring (PICKER.md, verbatim) ---- */
+// `variants` is an array of render functions, one per variant, in picker order.
+const stage = document.getElementById('stage');
+const picker = document.querySelector('.proto-picker');
+const highlight = picker.querySelector('.proto-picker-highlight');
+const items = [...picker.querySelectorAll('.proto-picker-item:not(.proto-picker-replay)')];
+const replay = picker.querySelector('.proto-picker-replay');
+let current = 0;
+
+function moveHighlight() {
+  const el = items[current];
+  highlight.style.width = el.offsetWidth + 'px';
+  highlight.style.transform = `translateX(${el.offsetLeft}px)`;
+}
+
+function mount(i) {
+  stage.innerHTML = '';
+  // Clear first, render next frame, so entrance animations re-run.
+  requestAnimationFrame(() => { stage.innerHTML = variants[i](); });
+}
+
+function setActive(i) {
+  if (i < 0 || i >= variants.length) return;
+  current = i;
+  items.forEach((el, j) => {
+    el.toggleAttribute('data-active', j === i);
+    if (j === i) el.setAttribute('aria-current', 'true');
+    else el.removeAttribute('aria-current');
+  });
+  moveHighlight();
+  const url = new URL(location);
+  url.searchParams.set('v', i + 1);
+  history.replaceState(null, '', url);
+  mount(i);
+}
+
+items.forEach((el, i) => el.addEventListener('click', () => setActive(i)));
+replay?.addEventListener('click', () => mount(current));
+window.addEventListener('resize', moveHighlight);
+
+document.addEventListener('keydown', (e) => {
+  if (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || e.target.isContentEditable) return;
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  const num = parseInt(e.key, 10);
+  if (num >= 1 && num <= variants.length) setActive(num - 1);
+  else if (e.key === 'ArrowRight') setActive((current + 1) % variants.length);
+  else if (e.key === 'ArrowLeft') setActive((current - 1 + variants.length) % variants.length);
+  else if (e.key === 'r' || e.key === 'R') mount(current);
+});
+
+setActive((parseInt(new URLSearchParams(location.search).get('v'), 10) || 1) - 1);
+// Enable the slide only after first paint, so load doesn't animate.
+requestAnimationFrame(() => requestAnimationFrame(() => picker.setAttribute('data-ready', '')));
+</script>
+</body>
+</html>
