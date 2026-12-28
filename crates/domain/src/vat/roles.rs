@@ -370,6 +370,28 @@ impl VatAccountRoleTable {
             })
     }
 
+    /// Combine this table with another by exact chart version. A version already
+    /// present in `self` is refused here; callers compare it first and only merge
+    /// versions absent from the home table.
+    pub fn merged(&self, other: &Self) -> Result<Self, DomainError> {
+        let mut merged = self.clone();
+        for chart in &other.charts {
+            if merged
+                .charts
+                .iter()
+                .any(|existing| existing.chart_version == chart.chart_version)
+            {
+                return Err(DomainError::VatStructure(format!(
+                    "VAT account-role tables both list chart_version {:?}",
+                    chart.chart_version
+                )));
+            }
+            merged.charts.push(chart.clone());
+        }
+        validate_vat_account_role_table(&merged)?;
+        Ok(merged)
+    }
+
     /// Resolve one exact, activated chart snapshot. Prefix fallback is deliberately
     /// forbidden: roles from another edition can silently turn a filing into 0,00.
     pub fn resolve(&self, chart_version: &str) -> Result<&ChartVatRoles, DomainError> {

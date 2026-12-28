@@ -1414,7 +1414,14 @@ impl ProcessEngine {
         content_hash: Option<&str>,
     ) -> Result<String, ProcessError> {
         let view = ledger.period_view(period)?;
-        let chart_version = ledger.chart_version()?;
+        let (first_month, _) = period.month_bounds();
+        let period_start = aggountant_model::Date::from_ymd(
+            period.year(),
+            first_month.into(),
+            1,
+        )
+        .map_err(|error| ProcessError::Store(format!("bad period start: {error}")))?;
+        let chart_version = ledger.chart_on(period_start)?.0;
         let mut h = Sha256::new();
         for field in [
             view.period.as_str(),

@@ -512,6 +512,9 @@ pub fn assignment_for<'a>(
 pub struct PreparedEntryBinding<'a> {
     pub natural_key: &'a str,
     pub source_fingerprint: &'a str,
+    /// The chart edition selected for this entry's posting date, or the original
+    /// pin of the voucher an existing entry is bound to.
+    pub chart_version: &'a str,
     /// The Ledger's canonical request hash of the exact draft that will seal;
     /// `None` for an entry bound to an existing voucher.
     pub draft_request_hash: Option<&'a str>,
@@ -532,7 +535,6 @@ pub struct PreparedEntryBinding<'a> {
 /// [`BankTransaction::source_fingerprint`].
 pub fn import_preparation_hash(
     actor: &str,
-    chart_version: &str,
     policy_set: &str,
     attachment_ref: &Hash,
     entries: &[PreparedEntryBinding<'_>],
@@ -547,12 +549,12 @@ pub fn import_preparation_hash(
     let mut hasher = Sha256::new();
     hasher.update(b"aggountant:bank-import-preparation:v1");
     field(&mut hasher, "actor", actor);
-    field(&mut hasher, "chart_version", chart_version);
     field(&mut hasher, "policy_set", policy_set);
     field(&mut hasher, "attachment_ref", &attachment_ref.to_hex());
     field(&mut hasher, "entry_count", &entries.len().to_string());
     for entry in entries {
         field(&mut hasher, "natural_key", entry.natural_key);
+        field(&mut hasher, "chart_version", entry.chart_version);
         field(&mut hasher, "source_fingerprint", entry.source_fingerprint);
         // The fields below are framed by name and written only when present,
         // so an entry with an assignment alone hashes as it always has.

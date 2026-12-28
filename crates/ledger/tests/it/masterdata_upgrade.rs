@@ -182,7 +182,7 @@ fn older_home_is_upgraded_and_its_sealed_vouchers_still_verify() {
     let ledger = Ledger::open(home.path()).unwrap();
     assert_eq!(
         ledger.chart_version().unwrap(),
-        applied.active_chart_version,
+        applied.base_chart_version,
         "active chart choice unchanged"
     );
     let report = ledger.verify().unwrap();
@@ -246,7 +246,7 @@ fn roles_are_not_added_for_a_company_chart_the_bundle_does_not_know() {
     let before = tree(&reference);
 
     let applied = Ledger::upgrade_masterdata(home.path(), true).unwrap();
-    assert_eq!(applied.active_chart_version, version);
+    assert_eq!(applied.base_chart_version, version);
     assert_eq!(
         states(&applied),
         vec![

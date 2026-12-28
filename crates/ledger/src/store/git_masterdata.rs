@@ -59,7 +59,7 @@ use aggountant_domain::{
     verify_additive_edition, verify_equivalent_edition_roles, SettlementAccountRoleTable,
     VatAccountRoleTable, VatRoleTag,
 };
-use aggountant_model::{Account, AccountId, AccountKind};
+use aggountant_model::{Account, AccountId, AccountKind, Date};
 
 use crate::error::LedgerError;
 use crate::store::MasterDataRefStore;
@@ -160,11 +160,32 @@ pub struct UpgradeItem {
     pub detail: Option<String>,
 }
 
+/// One chart selection boundary: from the fiscal year labelled `year`, whose
+/// fiscal year starts on `start`, the selected chart version is `version`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChartBoundary {
+    pub year: i32,
+    pub start: Date,
+    pub version: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ChartScheduleFile {
+    schema_version: u32,
+    base: String,
+    changes: Vec<ChartBoundary>,
+}
+
 /// The outcome of [`GitMasterDataRefStore::upgrade`].
 #[derive(Debug)]
 pub struct MasterdataUpgrade {
     pub applied: bool,
-    pub active_chart_version: String,
+    /// The bootstrap chart edition the home's `chart-of-accounts.json` defines.
+    pub base_chart_version: String,
+    /// The selected later boundaries, strictly later than the base.
+    pub chart_schedule: Vec<ChartBoundary>,
     pub items: Vec<UpgradeItem>,
     /// Why the home's masterdata would not open after the upgrade (dry-run: after
     /// the planned additions; apply: the real reopen), or `None` when it opens.
@@ -277,19 +298,20 @@ impl ChartRoleSidecar {
 
 #[derive(Debug)]
 pub(crate) struct GitMasterDataRefStore {
-    accounts: Vec<Account>,
-    ids: HashSet<AccountId>,
-    chart_version: String,
+    base_chart_version: String,
+    /// Selected later boundaries, sorted strictly later. Empty means the single
+    /// bootstrap edition.
+    schedule: Vec<ChartBoundary>,
     /// Exact, immutable account semantics by content-addressed chart version.
     snapshots: BTreeMap<String, Vec<Account>>,
-    /// Imported VAT roles travel with the company chart and resolve by its full version.
+    /// Effective VAT roles: the home's root table plus the frozen sidecars of
+    /// versions in the selected history, by exact chart version.
     vat_roles: VatAccountRoleTable,
-    /// Bank and tax accounts VAT is paid and refunded through, by full chart version;
-    /// empty when the home has no settlement role file.
+    /// Effective settlement roles, by exact chart version; empty when the home has
+    /// neither the root file nor a selected sidecar.
     settlement_roles: SettlementAccountRoleTable,
-    /// Installed single-edition role sidecars, by exact chart version. Slice 1 has
-    /// no selector, so they are validated and staged but not selected for posting;
-    /// a later slice loads the sidecars of selected history.
+    /// Installed single-edition role sidecars, by exact chart version, validated
+    /// against the registered editions even when not selected.
     chart_role_sidecars: BTreeMap<String, ChartRoleSidecar>,
 }
 
@@ -433,7 +455,7 @@ impl GitMasterDataRefStore {
                 )
             })
             .collect();
-        validate_chart_vat_roles(&chart_version, &snapshots, &root_vat)?;
+        validate_chart_vat_roles(std::slice::from_ref(&chart_version), &snapshots, &root_vat)?;
         validate_chart_settlement_roles(&snapshots, Some(&root_vat), &root_settlement)?;
         validate_registered_sidecars(&snapshots, &sidecars)?;
         let mut store = Self::from_chart(chart, chart_version, root_vat, root_settlement);
@@ -458,7 +480,7 @@ impl GitMasterDataRefStore {
     fn open_unhinted(dir: &Path) -> Result<Self, LedgerError> {
         let reference = dir.join("reference");
         prove_registered_editions()?;
-        let (chart, chart_version) = read_active_chart(&reference)?;
+        let (chart, base_version, schedule) = read_active_chart(&reference)?;
 
         let role_path = reference.join(VAT_ROLES_FILE);
         let role_raw = fs::read_to_string(&role_path).map_err(|e| {
@@ -467,18 +489,42 @@ impl GitMasterDataRefStore {
                 role_path.display()
             ))
         })?;
-        let vat_roles = parse_vat_roles(&role_raw)?;
-        let settlement_roles =
+        let root_vat = parse_vat_roles(&role_raw)?;
+        let root_settlement =
             read_settlement_roles(&reference)?.unwrap_or_else(SettlementAccountRoleTable::empty);
 
         let snapshots = read_snapshots(&reference)?;
         let sidecars = read_sidecars(&reference, &snapshots)?;
-        validate_chart_vat_roles(&chart_version, &snapshots, &vat_roles)?;
-        validate_chart_settlement_roles(&snapshots, Some(&vat_roles), &settlement_roles)?;
+        let selected_versions = selection_versions(&base_version, &schedule);
+        validate_selection_material(
+            &base_version,
+            &schedule,
+            &selected_versions,
+            &snapshots,
+            &sidecars,
+        )?;
         validate_registered_sidecars(&snapshots, &sidecars)?;
-        check_role_table_conflicts(&vat_roles, &settlement_roles, &sidecars)?;
+        check_role_table_conflicts(&root_vat, &root_settlement, &sidecars)?;
+        let (vat_roles, settlement_roles) = effective_role_tables(
+            &selected_versions,
+            &root_vat,
+            &root_settlement,
+            &sidecars,
+        )?;
+        validate_chart_vat_roles(&selected_versions, &snapshots, &vat_roles)?;
+        validate_chart_settlement_roles(&snapshots, Some(&vat_roles), &settlement_roles)?;
+        if !schedule.is_empty() {
+            for version in &selected_versions {
+                if settlement_roles.resolve(version).is_none() {
+                    return Err(LedgerError::MasterDataCorrupt(format!(
+                        "chart selection includes {version:?} but the home has no settlement-account roles for it; run `aggountant home upgrade --dry-run` then `--apply` to add the bundled roles, or give the chart's bank and tax accounts the role in {SETTLEMENT_ROLES_FILE}"
+                    )));
+                }
+            }
+        }
 
-        let mut store = Self::from_chart(chart, chart_version, vat_roles, settlement_roles);
+        let mut store = Self::from_chart(chart, base_version, vat_roles, settlement_roles);
+        store.schedule = schedule;
         store.snapshots = snapshots;
         store.chart_role_sidecars = sidecars;
         Ok(store)
@@ -502,7 +548,7 @@ impl GitMasterDataRefStore {
     pub(crate) fn upgrade(dir: &Path, apply: bool) -> Result<MasterdataUpgrade, LedgerError> {
         let reference = dir.join("reference");
         prove_registered_editions()?;
-        let (active, active_version) = read_active_chart(&reference)?;
+        let (active, active_version, schedule) = read_active_chart(&reference)?;
         let mut snapshots = read_snapshots(&reference)?;
         snapshots.insert(active_version.clone(), active.accounts);
 
@@ -549,7 +595,7 @@ impl GitMasterDataRefStore {
         };
         let roles = match (&root_vat, &root_vat_bytes, role_item.state) {
             (Some(root), Some(bytes), UpgradeState::Create) => {
-                match validate_chart_vat_roles(&active_version, &snapshots, root) {
+                match validate_chart_vat_roles(std::slice::from_ref(&active_version), &snapshots, root) {
                     Ok(()) => {
                         root_creates.push((VAT_ROLES_FILE.to_string(), bytes.clone()));
                         Ok(root.clone())
@@ -585,7 +631,7 @@ impl GitMasterDataRefStore {
                         .is_some_and(|root| retired_vat_roles_extended(&raw, root));
                 if extended {
                     let root = root_vat.as_ref().expect("checked Some");
-                    match validate_chart_vat_roles(&active_version, &snapshots, root) {
+                    match validate_chart_vat_roles(std::slice::from_ref(&active_version), &snapshots, root) {
                         Ok(()) => {
                             role_item.state = UpgradeState::Update;
                             role_item.detail = Some(
@@ -737,21 +783,38 @@ impl GitMasterDataRefStore {
                 .entry(version.clone())
                 .or_insert_with(|| sidecar.clone());
         }
-        let mut check = roles.and_then(|roles| {
-            validate_chart_vat_roles(&active_version, &snapshots, &roles)?;
-            match settlement? {
-                Some(settlement) => {
-                    validate_chart_settlement_roles(&snapshots, Some(&roles), &settlement)?;
-                    check_role_table_conflicts(&roles, &settlement, &planned_sidecars)?;
+        let selected_versions = selection_versions(&active_version, &schedule);
+        let mut check = (|| -> Result<(), LedgerError> {
+            let root_vat = roles?;
+            let root_settlement = settlement?.unwrap_or_else(SettlementAccountRoleTable::empty);
+            validate_selection_material(
+                &active_version,
+                &schedule,
+                &selected_versions,
+                &snapshots,
+                &planned_sidecars,
+            )?;
+            validate_registered_sidecars(&snapshots, &planned_sidecars)?;
+            check_role_table_conflicts(&root_vat, &root_settlement, &planned_sidecars)?;
+            let (vat_roles, settlement_roles) = effective_role_tables(
+                &selected_versions,
+                &root_vat,
+                &root_settlement,
+                &planned_sidecars,
+            )?;
+            validate_chart_vat_roles(&selected_versions, &snapshots, &vat_roles)?;
+            validate_chart_settlement_roles(&snapshots, Some(&vat_roles), &settlement_roles)?;
+            if !schedule.is_empty() {
+                for version in &selected_versions {
+                    if settlement_roles.resolve(version).is_none() {
+                        return Err(LedgerError::MasterDataCorrupt(format!(
+                            "chart selection includes {version:?} but the home has no settlement-account roles for it"
+                        )));
+                    }
                 }
-                None => check_role_table_conflicts(
-                    &roles,
-                    &SettlementAccountRoleTable::empty(),
-                    &planned_sidecars,
-                )?,
             }
-            validate_registered_sidecars(&snapshots, &planned_sidecars)
-        });
+            Ok(())
+        })();
 
         if apply {
             // Snapshots first: root roles and sidecars refer to them.
@@ -778,7 +841,8 @@ impl GitMasterDataRefStore {
         }
         Ok(MasterdataUpgrade {
             applied: apply,
-            active_chart_version: active_version,
+            base_chart_version: active_version,
+            chart_schedule: schedule,
             items,
             masterdata_check: check.err(),
         })
@@ -786,19 +850,16 @@ impl GitMasterDataRefStore {
 
     fn from_chart(
         mut chart: ChartFile,
-        chart_version: String,
+        base_chart_version: String,
         vat_roles: VatAccountRoleTable,
         settlement_roles: SettlementAccountRoleTable,
     ) -> Self {
         // Canonical read order: by account id.
         chart.accounts.sort_by(|a, b| a.id.cmp(&b.id));
-        let ids = chart.accounts.iter().map(|a| a.id.clone()).collect();
-        let accounts = chart.accounts;
-        let snapshots = BTreeMap::from([(chart_version.clone(), accounts.clone())]);
+        let snapshots = BTreeMap::from([(base_chart_version.clone(), chart.accounts)]);
         GitMasterDataRefStore {
-            accounts,
-            ids,
-            chart_version,
+            base_chart_version,
+            schedule: Vec::new(),
             snapshots,
             vat_roles,
             settlement_roles,
@@ -812,6 +873,18 @@ impl GitMasterDataRefStore {
 
     pub(crate) fn settlement_roles(&self) -> &SettlementAccountRoleTable {
         &self.settlement_roles
+    }
+
+    pub(crate) fn chart_base_version(&self) -> String {
+        self.base_chart_version.clone()
+    }
+
+    pub(crate) fn chart_schedule(&self) -> &[ChartBoundary] {
+        &self.schedule
+    }
+
+    pub(crate) fn chart_versions(&self) -> Vec<String> {
+        selection_versions(&self.base_chart_version, &self.schedule)
     }
 
     pub(crate) fn chart_role_sidecar(&self, chart_version: &str) -> Option<&ChartRoleSidecar> {
@@ -865,10 +938,13 @@ fn with_upgrade_hint(dir: &Path, error: LedgerError) -> LedgerError {
     ))
 }
 
-/// Read the active chart and cross-check it against the stored `chart_version`, so a
-/// hand-edit that changes chart content without updating the version (or vice
-/// versa) is caught, not trusted.
-fn read_active_chart(reference: &Path) -> Result<(ChartFile, String), LedgerError> {
+/// Read the bootstrap chart and `chart_version`. A legacy single full version is
+/// accepted beside the recomputed bootstrap; a v2 schedule must name the same base
+/// and a strictly later chain of reviewed successor editions. Snapshot and role
+/// existence are checked by the caller so `upgrade` can plan missing material.
+fn read_active_chart(
+    reference: &Path,
+) -> Result<(ChartFile, String, Vec<ChartBoundary>), LedgerError> {
     let chart_path = reference.join("chart-of-accounts.json");
     if !chart_path.exists() {
         return Err(LedgerError::MasterDataNotInitialized(format!(
@@ -885,23 +961,189 @@ fn read_active_chart(reference: &Path) -> Result<(ChartFile, String), LedgerErro
     // masterdata (a user deletion or a foreign partial write), not a generic
     // backend I/O failure — surface it with the specific code.
     let version_path = reference.join("chart_version");
-    let stored = fs::read_to_string(&version_path)
-        .map_err(|e| {
+    let stored_raw = fs::read_to_string(&version_path).map_err(|e| {
+        LedgerError::MasterDataCorrupt(format!(
+            "chart present but {} is missing or unreadable: {e}",
+            version_path.display()
+        ))
+    })?;
+    let stored = stored_raw.trim();
+    let (base, changes) = if stored.starts_with('{') || stored.starts_with('[') {
+        let document: ChartScheduleFile = serde_json::from_str(stored).map_err(|e| {
             LedgerError::MasterDataCorrupt(format!(
-                "chart present but {} is missing or unreadable: {e}",
+                "{} is not a valid chart selection document: {e}",
                 version_path.display()
             ))
-        })?
-        .trim()
-        .to_string();
-    if stored != recomputed {
+        })?;
+        if document.schema_version != 2 {
+            return Err(LedgerError::MasterDataCorrupt(format!(
+                "{} has unsupported chart selection schema_version {}",
+                version_path.display(),
+                document.schema_version
+            )));
+        }
+        (document.base, document.changes)
+    } else {
+        (stored.to_string(), Vec::new())
+    };
+    if base != recomputed {
         return Err(LedgerError::MasterDataCorrupt(format!(
-            "chart_version file {stored:?} disagrees with the chart content \
+            "chart_version base {base:?} disagrees with the chart content \
              (recomputed {recomputed:?}) — the chart was edited without \
              re-deriving its content hash"
         )));
     }
-    Ok((chart, recomputed))
+    validate_chart_chain(&recomputed, &changes)?;
+    Ok((chart, recomputed, changes))
+}
+
+fn is_full_chart_version(version: &str) -> bool {
+    let Some((name, digest)) = version.split_once('@') else {
+        return false;
+    };
+    !name.is_empty()
+        && !name.contains('@')
+        && name.trim() == name
+        && digest.len() == 64
+        && digest
+            .bytes()
+            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+fn validate_chart_chain(base: &str, changes: &[ChartBoundary]) -> Result<(), LedgerError> {
+    let editions = parse_bundled_charts()?;
+    let mut previous_version = base.to_string();
+    let mut previous_year: Option<i32> = None;
+    let mut previous_start: Option<Date> = None;
+    for change in changes {
+        if !is_full_chart_version(&change.version) {
+            return Err(LedgerError::MasterDataCorrupt(format!(
+                "chart selection change for year {} names {:?}, which is not a full name@sha256 chart version",
+                change.year, change.version
+            )));
+        }
+        if let Some(year) = previous_year {
+            if change.year <= year {
+                return Err(LedgerError::MasterDataCorrupt(format!(
+                    "chart selection boundaries must be strictly later, one per year: year {} follows year {year}",
+                    change.year
+                )));
+            }
+        }
+        if let Some(start) = previous_start {
+            if change.start <= start {
+                return Err(LedgerError::MasterDataCorrupt(format!(
+                    "chart selection boundary {} for year {} does not start after the previous boundary {start}",
+                    change.start, change.year
+                )));
+            }
+        }
+        if change.version == previous_version {
+            return Err(LedgerError::MasterDataCorrupt(format!(
+                "chart selection year {} repeats {previous_version:?} instead of selecting a reviewed successor",
+                change.year
+            )));
+        }
+        let source = editions
+            .iter()
+            .position(|edition| edition.chart_version == previous_version)
+            .ok_or_else(|| {
+                LedgerError::MasterDataCorrupt(format!(
+                    "chart selection pairs {previous_version:?} with {:?}, an unreviewed or unregistered edition pair",
+                    change.version
+                ))
+            })?;
+        let successor = BUNDLED_CHARTS[source].successor.ok_or_else(|| {
+            LedgerError::MasterDataCorrupt(format!(
+                "chart selection year {} would move from {previous_version:?} to {:?}, which is not a reviewed forward successor",
+                change.year, change.version
+            ))
+        })?;
+        let expected = &editions[successor].chart_version;
+        if &change.version != expected {
+            return Err(LedgerError::MasterDataCorrupt(format!(
+                "chart selection year {} names {:?}, not the reviewed successor {expected:?} of {previous_version:?}",
+                change.year, change.version
+            )));
+        }
+        previous_version = change.version.clone();
+        previous_year = Some(change.year);
+        previous_start = Some(change.start);
+    }
+    Ok(())
+}
+
+fn selection_versions(base: &str, schedule: &[ChartBoundary]) -> Vec<String> {
+    let mut versions = Vec::with_capacity(schedule.len() + 1);
+    versions.push(base.to_string());
+    versions.extend(schedule.iter().map(|change| change.version.clone()));
+    versions
+}
+
+/// Every selected version needs its immutable snapshot; every later selection
+/// boundary needs its installed frozen role sidecar. Upgrade plans the missing
+/// files before applying the same check.
+fn validate_selection_material(
+    base: &str,
+    schedule: &[ChartBoundary],
+    selected_versions: &[String],
+    snapshots: &BTreeMap<String, Vec<Account>>,
+    sidecars: &BTreeMap<String, ChartRoleSidecar>,
+) -> Result<(), LedgerError> {
+    let base_snapshot = snapshot_path(base)?;
+    if !snapshots.contains_key(base) {
+        return Err(LedgerError::MasterDataCorrupt(format!(
+            "chart selection base {base:?} has no immutable snapshot at {base_snapshot}; run `aggountant home upgrade --dry-run` then `--apply`"
+        )));
+    }
+    for change in schedule {
+        if !snapshots.contains_key(&change.version) {
+            return Err(LedgerError::MasterDataCorrupt(format!(
+                "chart selection year {} names {:?}, whose immutable snapshot {} is missing; run `aggountant home upgrade --dry-run` then `--apply`",
+                change.year,
+                change.version,
+                snapshot_path(&change.version)?
+            )));
+        }
+        if !sidecars.contains_key(&change.version) {
+            return Err(LedgerError::MasterDataCorrupt(format!(
+                "chart selection year {} names {:?}, whose frozen chart role sidecar is missing; run `aggountant home upgrade --dry-run` then `--apply`",
+                change.year, change.version
+            )));
+        }
+    }
+    debug_assert_eq!(selected_versions.len(), schedule.len() + 1);
+    Ok(())
+}
+
+fn effective_role_tables(
+    selected_versions: &[String],
+    root_vat: &VatAccountRoleTable,
+    root_settlement: &SettlementAccountRoleTable,
+    sidecars: &BTreeMap<String, ChartRoleSidecar>,
+) -> Result<(VatAccountRoleTable, SettlementAccountRoleTable), LedgerError> {
+    let mut vat = root_vat.clone();
+    let mut settlement = root_settlement.clone();
+    for version in selected_versions {
+        let Some(sidecar) = sidecars.get(version) else {
+            continue;
+        };
+        if !vat
+            .snapshots()
+            .iter()
+            .any(|snapshot| snapshot.chart_version() == version)
+        {
+            vat = vat
+                .merged(&sidecar.vat)
+                .map_err(|error| proof_error("chart role sidecar merge failed", error))?;
+        }
+        if settlement.resolve(version).is_none() {
+            settlement = settlement
+                .merged(&sidecar.settlement)
+                .map_err(|error| proof_error("chart role sidecar merge failed", error))?;
+        }
+    }
+    Ok((vat, settlement))
 }
 
 fn parse_vat_roles(raw: &str) -> Result<VatAccountRoleTable, LedgerError> {
@@ -1168,7 +1410,7 @@ fn validate_registered_sidecars(
                 "chart role sidecar {version:?} has no matching immutable chart snapshot"
             ))
         })?;
-        validate_chart_vat_roles(version, snapshots, &sidecar.vat)?;
+        validate_chart_vat_roles(std::slice::from_ref(&version.to_string()), snapshots, &sidecar.vat)?;
         validate_chart_settlement_roles(snapshots, Some(&sidecar.vat), &sidecar.settlement)?;
         verify_equivalent_edition_roles(
             version,
@@ -1463,18 +1705,12 @@ fn create_new_file(reference: &Path, path: &str, bytes: &[u8]) -> Result<(), Led
 /// Activation gate joining the imported role document to the actual immutable chart
 /// snapshots. Domain validation owns role-table semantics; this boundary owns the facts
 /// only masterdata can prove: every tagged account exists with the right balance-sheet
-/// kind, and the active chart has both input- and sales-VAT coverage.
+/// kind, and every selected chart has both input- and sales-VAT coverage.
 fn validate_chart_vat_roles(
-    active_chart_version: &str,
+    selected_chart_versions: &[String],
     snapshots: &BTreeMap<String, Vec<Account>>,
     roles: &VatAccountRoleTable,
 ) -> Result<(), LedgerError> {
-    let active = roles.resolve(active_chart_version).map_err(|e| {
-        LedgerError::MasterDataCorrupt(format!("active chart VAT role activation failed: {e}"))
-    })?;
-    let mut has_input = false;
-    let mut has_sales = false;
-
     for role_snapshot in roles.snapshots() {
         let chart = snapshots
             .get(role_snapshot.chart_version())
@@ -1525,17 +1761,26 @@ fn validate_chart_vat_roles(
         }
     }
 
-    for role in active.accounts() {
-        has_input |= role.role() == VatRoleTag::InputVat;
-        has_sales |= matches!(
-            role.role(),
-            VatRoleTag::ReverseChargeOutputVat | VatRoleTag::TaggedOnly
-        );
-    }
-    if !has_input || !has_sales {
-        return Err(LedgerError::MasterDataCorrupt(format!(
-            "active chart {active_chart_version:?} VAT roles are incomplete: input-vat and sales/output-vat coverage are both required"
-        )));
+    for active_chart_version in selected_chart_versions {
+        let active = roles.resolve(active_chart_version).map_err(|e| {
+            LedgerError::MasterDataCorrupt(format!(
+                "chart {active_chart_version:?} VAT role activation failed: {e}"
+            ))
+        })?;
+        let mut has_input = false;
+        let mut has_sales = false;
+        for role in active.accounts() {
+            has_input |= role.role() == VatRoleTag::InputVat;
+            has_sales |= matches!(
+                role.role(),
+                VatRoleTag::ReverseChargeOutputVat | VatRoleTag::TaggedOnly
+            );
+        }
+        if !has_input || !has_sales {
+            return Err(LedgerError::MasterDataCorrupt(format!(
+                "chart {active_chart_version:?} VAT roles are incomplete: input-vat and sales/output-vat coverage are both required"
+            )));
+        }
     }
     Ok(())
 }
@@ -1590,24 +1835,12 @@ fn validate_chart_settlement_roles(
 }
 
 impl MasterDataRefStore for GitMasterDataRefStore {
-    fn chart_version(&self) -> Result<String, LedgerError> {
-        Ok(self.chart_version.clone())
-    }
-
-    fn list_accounts(&self) -> Result<Vec<Account>, LedgerError> {
-        Ok(self.accounts.clone())
-    }
-
     fn list_accounts_at(&self, chart_version: &str) -> Result<Vec<Account>, LedgerError> {
         self.snapshots.get(chart_version).cloned().ok_or_else(|| {
             LedgerError::MasterDataCorrupt(format!(
                 "immutable chart snapshot {chart_version:?} is unavailable"
             ))
         })
-    }
-
-    fn account_exists(&self, id: &AccountId) -> Result<bool, LedgerError> {
-        Ok(self.ids.contains(id))
     }
 }
 
@@ -1914,21 +2147,23 @@ mod tests {
         let reopened = GitMasterDataRefStore::open(&md).unwrap();
 
         assert_eq!(
-            written.chart_version().unwrap(),
-            reopened.chart_version().unwrap()
+            written.chart_base_version(),
+            reopened.chart_base_version()
         );
+        let base = reopened.chart_base_version();
         assert_eq!(
-            written.list_accounts().unwrap(),
-            reopened.list_accounts().unwrap()
+            written.list_accounts_at(&base).unwrap(),
+            reopened.list_accounts_at(&base).unwrap()
         );
         // The real chart is substantial, not the S1 5-account stub.
-        assert!(reopened.list_accounts().unwrap().len() > 50);
-        assert!(reopened
-            .account_exists(&AccountId::new("7690").unwrap())
-            .unwrap());
-        assert!(!reopened
-            .account_exists(&AccountId::new("9999").unwrap())
-            .unwrap());
+        let accounts = reopened.list_accounts_at(&base).unwrap();
+        assert!(accounts.len() > 50);
+        assert!(accounts
+            .iter()
+            .any(|account| account.id == AccountId::new("7690").unwrap()));
+        assert!(!accounts
+            .iter()
+            .any(|account| account.id == AccountId::new("9999").unwrap()));
     }
 
     #[test]
@@ -1937,12 +2172,10 @@ mod tests {
         let b = tempfile::tempdir().unwrap();
         let va = GitMasterDataRefStore::init(&a.path().join("masterdata"))
             .unwrap()
-            .chart_version()
-            .unwrap();
+            .chart_base_version();
         let vb = GitMasterDataRefStore::init(&b.path().join("masterdata"))
             .unwrap()
-            .chart_version()
-            .unwrap();
+            .chart_base_version();
         assert_eq!(va, vb, "same chart content → same content hash");
         assert!(va.starts_with("fi-general-2026@"));
         // "<chart>@" + full 64 hex chars (32-byte SHA-256).

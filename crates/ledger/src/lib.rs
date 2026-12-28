@@ -32,7 +32,7 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 
 use aggountant_domain::{
-    compute_statements, kpa_policy, kpa_policy_version, tase_erittelyt, AssetRegister, PolicySet,
+    compute_statements, kpa_policy_for_chart, tase_erittelyt, AssetRegister, KpaPolicy, PolicySet,
     StatementProvenance,
 };
 use aggountant_model::{
@@ -65,7 +65,9 @@ pub use reports::{
     ReportProvenance, ReportRow, ReportSourceRef, ReportStatus, ReportVoucherSource,
     MONTHLY_REPORT_SCHEMA_VERSION,
 };
-pub use store::git_masterdata::{MasterdataUpgrade, UpgradeItem, UpgradeResource, UpgradeState};
+pub use store::git_masterdata::{
+    ChartBoundary, MasterdataUpgrade, UpgradeItem, UpgradeResource, UpgradeState,
+};
 pub use voucher_read::{
     SealedAttachmentReference, VoucherAttachmentReference, VoucherListQuery, VoucherListView,
     VoucherProvenanceView, VoucherSummary, VoucherView,
@@ -361,6 +363,12 @@ pub struct FiscalYearData {
     /// Projection-only voucher views. Attributed adjustments may be re-dated into
     /// their statement year; use [`Ledger::year_vouchers`] for original sealed bodies.
     pub vouchers: Vec<VoucherBody>,
+    /// The chart edition selected for the year's presentation.
+    pub chart_version: String,
+    /// The selected chart's accounts, readable by the presentation.
+    pub chart: Vec<Account>,
+    /// The KPA period policy selected by the chart edition.
+    pub kpa_policy: &'static KpaPolicy,
 }
 
 /// Result of `verify` — a full chain walk.
@@ -636,12 +644,16 @@ impl Ledger {
         let artifact = FsArtifactStore::open(&home.join("artifacts"))?;
         let masterdata = GitMasterDataRefStore::open(&home.join("masterdata"))?;
         let pii = SqlitePiiStore::open(&pii_path(home))?;
-        Ok(Ledger {
+        let ledger = Ledger {
             fiscal,
             artifact,
             masterdata,
             pii,
-        })
+        };
+        let snapshot = ledger.fiscal.verification_snapshot()?;
+        ledger.validate_selection_against_calendar(&snapshot.calendar)?;
+        ledger.validate_sealed_pins(&snapshot)?;
+        Ok(ledger)
     }
 
     /// Read the active chart and fiscal calendar for an offline voucher proposal,
@@ -715,17 +727,151 @@ impl Ledger {
         self.pii.ytd_gross(employee_id, tax_year)
     }
 
-    /// List the chart of accounts (F7 read). `_at` is accepted for the
-    /// `chart list --active-at` surface; S1 has a single chart version.
-    pub fn chart_list(
-        &self,
-        _at: Option<aggountant_model::Date>,
-    ) -> Result<Vec<Account>, LedgerError> {
-        self.masterdata.list_accounts()
+    /// List one selected chart's accounts. `Some(date)` uses posting-date
+    /// selection; `None` keeps the legacy bare read only while the home has one
+    /// edition, and otherwise requires a date.
+    pub fn chart_list(&self, at: Option<Date>) -> Result<Vec<Account>, LedgerError> {
+        match at {
+            Some(date) => Ok(self.chart_on(date)?.1),
+            None => {
+                if !self.masterdata.chart_schedule().is_empty() {
+                    return Err(LedgerError::ChartSelectionRequired(
+                        "this home selects more than one chart edition by fiscal year; \
+                         use `chart list --at YYYY-MM-DD` to choose the posting date"
+                            .into(),
+                    ));
+                }
+                let base = self.masterdata.chart_base_version();
+                self.masterdata.list_accounts_at(&base)
+            }
+        }
     }
 
+    /// The bootstrap chart edition the home's chart file defines. Accounting reads
+    /// use [`Self::chart_for_year`] or [`Self::chart_on`] instead.
+    pub fn chart_base_version(&self) -> Result<String, LedgerError> {
+        Ok(self.masterdata.chart_base_version())
+    }
+
+    /// The chart selection boundaries strictly later than the bootstrap edition.
+    pub fn chart_schedule(&self) -> Vec<ChartBoundary> {
+        self.masterdata.chart_schedule().to_vec()
+    }
+
+    /// Legacy single-edition accessor; returns the bootstrap version. New code uses
+    /// [`Self::chart_for_year`] or [`Self::chart_on`].
     pub fn chart_version(&self) -> Result<String, LedgerError> {
-        self.masterdata.chart_version()
+        Ok(self.masterdata.chart_base_version())
+    }
+
+    /// The chart selected for fiscal `year`, with its accounts. The last boundary
+    /// at or before the fiscal year's start applies, otherwise the bootstrap base.
+    pub fn chart_for_year(&self, year: i32) -> Result<(String, Vec<Account>), LedgerError> {
+        let calendar = self.fiscal.fiscal_calendar()?;
+        self.chart_for_year_in(&calendar, year)
+    }
+
+    /// The chart selected for the fiscal year containing `date`, with its accounts.
+    pub fn chart_on(&self, date: Date) -> Result<(String, Vec<Account>), LedgerError> {
+        let calendar = self.fiscal.fiscal_calendar()?;
+        let fiscal_year = calendar.year_of(date)?;
+        self.chart_for_year_in(&calendar, fiscal_year.year())
+    }
+
+    /// Resolve an immutable chart snapshot by the exact version pinned in a voucher.
+    pub fn chart_at_version(&self, chart_version: &str) -> Result<Vec<Account>, LedgerError> {
+        self.masterdata.list_accounts_at(chart_version)
+    }
+
+    fn chart_for_year_in(
+        &self,
+        calendar: &FiscalCalendar,
+        year: i32,
+    ) -> Result<(String, Vec<Account>), LedgerError> {
+        let fiscal_year = calendar.year(year)?;
+        let mut version = self.masterdata.chart_base_version();
+        for change in self.masterdata.chart_schedule() {
+            if change.start <= fiscal_year.start() {
+                version = change.version.clone();
+            } else {
+                break;
+            }
+        }
+        let accounts = self.masterdata.list_accounts_at(&version)?;
+        Ok((version, accounts))
+    }
+
+    fn selection_chain_for_year(
+        &self,
+        calendar: &FiscalCalendar,
+        year: i32,
+    ) -> Result<(String, Vec<String>), LedgerError> {
+        let fiscal_year = calendar.year(year)?;
+        let base = self.masterdata.chart_base_version();
+        let mut chain = vec![base.clone()];
+        let mut selected = base;
+        for change in self.masterdata.chart_schedule() {
+            if change.start <= fiscal_year.start() {
+                selected = change.version.clone();
+                chain.push(change.version.clone());
+            } else {
+                break;
+            }
+        }
+        Ok((selected, chain))
+    }
+
+    fn validate_selection_against_calendar(
+        &self,
+        calendar: &FiscalCalendar,
+    ) -> Result<(), LedgerError> {
+        for change in self.masterdata.chart_schedule() {
+            let fiscal_year = calendar.year(change.year).map_err(|error| {
+                LedgerError::MasterDataCorrupt(format!(
+                    "chart selection boundary names fiscal year {} (start {}), which is missing or skipped in the home's fiscal calendar: {error}",
+                    change.year, change.start
+                ))
+            })?;
+            if fiscal_year.start() != change.start {
+                return Err(LedgerError::MasterDataCorrupt(format!(
+                    "chart selection boundary for fiscal year {} is {} but the fiscal year starts {}",
+                    change.year, change.start, fiscal_year.start()
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    fn validate_sealed_pins(&self, snapshot: &store::FiscalSnapshot) -> Result<(), LedgerError> {
+        for stored in &snapshot.vouchers {
+            let body = aggountant_wire::decode_voucher_body(&stored.canonical)?;
+            let posting_year = snapshot.calendar.year_of(body.posting_date())?.year();
+            let (selected, chain) = self.selection_chain_for_year(&snapshot.calendar, posting_year)?;
+            if !chain.iter().any(|version| version == body.chart_version()) {
+                return Err(LedgerError::MasterDataCorrupt(format!(
+                    "voucher {} is pinned to chart_version {}, which is not fiscal year {}'s selected chart {} or a proven predecessor ({})",
+                    body.number(),
+                    body.chart_version(),
+                    posting_year,
+                    selected,
+                    chain.join(", ")
+                )));
+            }
+            let accounts = self.masterdata.list_accounts_at(body.chart_version())?;
+            let known: std::collections::BTreeSet<&str> =
+                accounts.iter().map(|account| account.id.as_str()).collect();
+            for posting in body.postings() {
+                if !known.contains(posting.account.as_str()) {
+                    return Err(LedgerError::MasterDataCorrupt(format!(
+                        "voucher {} posts account {}, which is absent from its pinned chart_version {}",
+                        body.number(),
+                        posting.account,
+                        body.chart_version()
+                    )));
+                }
+            }
+        }
+        Ok(())
     }
 
     /// The evidence hash for a prior-year opening. A balance-only prior year
@@ -869,22 +1015,36 @@ impl Ledger {
     }
 
     /// Dry-run validation (Ledger, no write): every posting account exists in the
-    /// resolved chart version, and any referenced attachment is present.
+    /// chart selected by the draft's posting date, and any referenced attachment is
+    /// present.
     pub fn validate(&self, draft: &VoucherDraft) -> Result<ValidationReport, LedgerError> {
-        let chart_version = self.masterdata.chart_version()?;
+        let (chart_version, accounts) = self.chart_on(draft.posting_date())?;
+        self.validate_against_chart(draft, &chart_version, &accounts)
+    }
+
+    fn validate_against_chart(
+        &self,
+        draft: &VoucherDraft,
+        chart_version: &str,
+        accounts: &[Account],
+    ) -> Result<ValidationReport, LedgerError> {
+        let known: std::collections::BTreeSet<&str> = accounts
+            .iter()
+            .map(|account| account.id.as_str())
+            .collect();
         for p in draft.postings() {
-            if !self.masterdata.account_exists(&p.account)? {
+            if !known.contains(p.account.as_str()) {
                 return Err(LedgerError::AccountNotFound(format!(
                     "account {} not in chart_version {}",
                     p.account, chart_version
                 )));
             }
         }
-        // F25 record-time mistag guard: refuse a generic band VAT code on an account
+        // F25 record-time mistag guard: refuse a generic code on an account
         // whose supply has a dedicated rate-class treatment that diverges on this date.
         aggountant_domain::check_vat_rate_class_mistag_with_role_table(
             self.masterdata.vat_roles(),
-            &chart_version,
+            chart_version,
             draft.document_date(),
             draft.postings(),
         )?;
@@ -893,10 +1053,10 @@ impl Ledger {
                 return Err(LedgerError::ArtifactNotFound(attachment.to_hex()));
             }
         }
-        let warnings = self.untagged_vat_warnings(draft, &chart_version)?;
+        let warnings = self.untagged_vat_warnings(draft, chart_version, accounts)?;
         Ok(ValidationReport {
             ok: true,
-            chart_version,
+            chart_version: chart_version.to_string(),
             posting_count: draft.postings().len(),
             currency: draft.currency().as_str().to_string(),
             attachment_present: draft.attachment_ref().is_some(),
@@ -958,15 +1118,14 @@ impl Ledger {
         &self,
         draft: &VoucherDraft,
         chart_version: &str,
+        accounts: &[Account],
     ) -> Result<Vec<ValidationWarning>, LedgerError> {
         // A chart without VAT roles has no VAT accounts to warn about.
         let Ok(roles) = self.masterdata.vat_roles().resolve(chart_version) else {
             return Ok(Vec::new());
         };
-        let kinds: std::collections::HashMap<String, aggountant_model::AccountKind> = self
-            .masterdata
-            .list_accounts()?
-            .into_iter()
+        let kinds: std::collections::HashMap<String, aggountant_model::AccountKind> = accounts
+            .iter()
             .map(|account| (account.id.as_str().to_string(), account.kind))
             .collect();
         // Checked as the body sealing would produce. A draft whose VAT code cannot be
@@ -1090,20 +1249,60 @@ impl Ledger {
         source_fingerprint: Option<&str>,
         expected_chart_version: Option<&str>,
     ) -> Result<SealedVoucher, LedgerError> {
-        let chart_version = self.masterdata.chart_version()?;
         let request_hash = self.draft_request_hash(draft)?;
+        // A committed natural key replays on its original pin before any fresh
+        // chart approval is compared. Changed requests or source facts still
+        // conflict, refused and audited the same way the store reports them.
+        if let Some(existing) = self.fiscal.read_voucher_by_natural_key(&req.natural_key)? {
+            let source_conflict = match (
+                existing.provenance.source_fingerprint.as_deref(),
+                source_fingerprint,
+            ) {
+                (None, _) => false,
+                (Some(stored), Some(incoming)) => stored != incoming,
+                (Some(_), None) => true,
+            };
+            if existing.provenance.request_hash == request_hash && !source_conflict {
+                return Ok(SealedVoucher::from_stored(existing, true));
+            }
+            let err = if source_conflict && existing.provenance.request_hash == request_hash {
+                LedgerError::IdempotencyKeyReuse(format!(
+                    "natural_key {:?} already sealed voucher #{} with source fingerprint \
+                     {:?}, incoming {:?}; projected voucher content is unchanged",
+                    req.natural_key,
+                    existing.number,
+                    existing.provenance.source_fingerprint,
+                    source_fingerprint
+                ))
+            } else {
+                LedgerError::IdempotencyKeyReuse(format!(
+                    "natural_key {:?} already sealed voucher #{} with a different \
+                     request_hash (existing {}, incoming {request_hash})",
+                    req.natural_key, existing.number, existing.provenance.request_hash
+                ))
+            };
+            return Err(self.refuse(err, &request_hash, req));
+        }
+
+        let (chart_version, accounts) = match self.chart_on(draft.posting_date()) {
+            Ok(selected) => selected,
+            Err(err) => return Err(self.refuse(err, &request_hash, req)),
+        };
         if expected_chart_version.is_some_and(|expected| expected != chart_version) {
             let err = LedgerError::ChartVersionChanged(format!(
-                "approved chart_version {:?}, active chart_version {:?}",
+                "approved chart_version {:?}, selected chart_version {:?} for posting date {}",
                 expected_chart_version.expect("checked Some"),
-                chart_version
+                chart_version,
+                draft.posting_date()
             ));
             return Err(self.refuse(err, &request_hash, req));
         }
 
         // Pre-commit validation. A failure here is a *refused write* → rejection
         // log, then surface the error (never a silent refusal).
-        if let Err(err) = self.check_seal_content(draft, &req.policy_set.id, &chart_version, None) {
+        if let Err(err) =
+            self.check_seal_content(draft, &req.policy_set.id, &chart_version, &accounts, None)
+        {
             return Err(self.refuse(err, &request_hash, req));
         }
 
@@ -1178,10 +1377,15 @@ impl Ledger {
         draft: &VoucherDraft,
         policy_set: &str,
         chart_version: &str,
+        accounts: &[Account],
         pending_artifact: Option<Hash>,
     ) -> Result<(), LedgerError> {
+        let known: std::collections::BTreeSet<&str> = accounts
+            .iter()
+            .map(|account| account.id.as_str())
+            .collect();
         for p in draft.postings() {
-            if !self.masterdata.account_exists(&p.account)? {
+            if !known.contains(p.account.as_str()) {
                 return Err(LedgerError::AccountNotFound(format!(
                     "account {} not in chart_version {}",
                     p.account, chart_version
@@ -1428,7 +1632,8 @@ impl Ledger {
 
     /// First-class statement inputs for `year`, read from one consistent fiscal
     /// snapshot. `vouchers` contains sealed vouchers only; opening balances are
-    /// separate domain data and never consume an in-band voucher number.
+    /// separate domain data and never consume an in-band voucher number. The
+    /// returned chart and KPA policy are the presentation selection for the year.
     pub fn fiscal_year_data(&self, year: i32) -> Result<FiscalYearData, LedgerError> {
         let snapshot = self.fiscal.verification_snapshot()?;
         let calendar = &snapshot.calendar;
@@ -1438,12 +1643,12 @@ impl Ledger {
             .iter()
             .map(|a| (a.voucher_number, a.effective_year))
             .collect();
-        let chart = self.chart_list(None)?;
-        let active_chart_version = self.chart_version()?;
-        let active_kinds: BTreeMap<String, AccountKind> = chart
+        let (selected_version, chart) = self.chart_for_year_in(calendar, year)?;
+        let selected_kinds: BTreeMap<String, AccountKind> = chart
             .iter()
             .map(|account| (account.id.as_str().to_string(), account.kind))
             .collect();
+        let kpa_policy = kpa_policy_for_chart(&selected_version);
         let mut kinds_by_version: BTreeMap<String, BTreeMap<String, AccountKind>> = BTreeMap::new();
         let mut statement_roles: Option<(AccountId, Hash)> = None;
 
@@ -1476,18 +1681,18 @@ impl Ledger {
                 let pinned = &kinds_by_version[body.chart_version()];
                 for posting in body.postings() {
                     let source = pinned.get(posting.account.as_str());
-                    let target = active_kinds.get(posting.account.as_str());
+                    let target = selected_kinds.get(posting.account.as_str());
                     if source != target || source.is_none() {
                         return Err(LedgerError::MasterDataCorrupt(format!(
                             "account {} used by voucher {} is {:?} under pinned chart {} and \
-                             {:?} under active chart {}; an explicit ExternalCutover opening \
+                             {:?} under selected chart {}; an explicit ExternalCutover opening \
                              balance with account_mapping_hash and live_period is required",
                             posting.account,
                             body.number(),
                             source,
                             body.chart_version(),
                             target,
-                            active_chart_version
+                            selected_version
                         )));
                     }
                 }
@@ -1533,11 +1738,10 @@ impl Ledger {
                         AccountKind::Income | AccountKind::Expense => {
                             balance_sheet_only = false;
                             if statement_roles.is_none() {
-                                statement_roles =
-                                    Some(self.statement_account_roles_for(
-                                        &active_chart_version,
-                                        &chart,
-                                    )?);
+                                statement_roles = Some(self.statement_account_roles_for(
+                                    &selected_version,
+                                    &chart,
+                                )?);
                             }
                             let retained = &statement_roles.as_ref().expect("resolved").0;
                             *prior_signed
@@ -1575,7 +1779,7 @@ impl Ledger {
                 Some(prior) if prior.state == FiscalYearState::Sealed => {
                     let role_policy_hash = match &statement_roles {
                         Some((_, hash)) => *hash,
-                        None => self.opening_role_policy_hash(&active_chart_version, &chart)?,
+                        None => self.opening_role_policy_hash(&selected_version, &chart)?,
                     };
                     OpeningBalanceSource::PriorFiscalYear {
                         prior_year,
@@ -1588,7 +1792,7 @@ impl Ledger {
                     &prior_fiscal_year,
                     &fiscal_year,
                     &prior_vouchers,
-                    &active_chart_version,
+                    &selected_version,
                 )? {
                     Some(source) => source,
                     None => {
@@ -1635,6 +1839,9 @@ impl Ledger {
             fiscal_year,
             opening_balance,
             vouchers,
+            chart_version: selected_version,
+            chart,
+            kpa_policy,
         })
     }
 
@@ -1704,6 +1911,11 @@ impl Ledger {
         actor: &str,
     ) -> Result<FiscalYearDefinitionView, LedgerError> {
         let year = FiscalYear::new(start, end)?;
+        let current = self.fiscal_calendar()?;
+        if !current.defined().contains(&year) {
+            let proposed = current.with_definition(year)?;
+            self.validate_selection_against_calendar(&proposed)?;
+        }
         let (calendar, replayed) =
             match self
                 .fiscal
@@ -1763,11 +1975,10 @@ impl Ledger {
             )));
         }
         let data = self.fiscal_year_data(year)?;
-        let chart = self.chart_list(None)?;
         let provenance = StatementProvenance {
-            chart_version: self.chart_version()?,
+            chart_version: data.chart_version.clone(),
             policy_set: policy_set.to_string(),
-            kpa_policy_version: kpa_policy_version().to_string(),
+            kpa_policy_version: data.kpa_policy.version.clone(),
         };
         // Domain projection failures propagate with their own code preserved (the
         // `LedgerError::Statements` variant wraps `DomainError`, not a flattened string).
@@ -1775,15 +1986,15 @@ impl Ledger {
             &data.fiscal_year,
             data.opening_balance.as_ref(),
             &data.vouchers,
-            &chart,
-            kpa_policy(),
+            &data.chart,
+            data.kpa_policy,
             provenance.clone(),
         )?;
         let erittelyt = tase_erittelyt(
             &data.fiscal_year,
             data.opening_balance.as_ref(),
             &data.vouchers,
-            &chart,
+            &data.chart,
             provenance,
         )?;
         close_package_hash(
@@ -1996,6 +2207,64 @@ impl Ledger {
         // voucher would leave its own year's statements without entering any other.
         if let Err(error) = self.fiscal_year(effective_year) {
             return Err(self.refuse_attribution(error, &request_hash, voucher_number, actor));
+        }
+        // An adjustment may post in one edition and be attributed to another. Every
+        // account must exist with a compatible meaning in both charts; a B-only
+        // account can contribute to B but never to A.
+        let posting_accounts = match self.chart_for_year(posting_year) {
+            Ok((_, accounts)) => accounts,
+            Err(error) => {
+                return Err(self.refuse_attribution(error, &request_hash, voucher_number, actor))
+            }
+        };
+        let target_accounts = match self.chart_for_year(effective_year) {
+            Ok((_, accounts)) => accounts,
+            Err(error) => {
+                return Err(self.refuse_attribution(error, &request_hash, voucher_number, actor))
+            }
+        };
+        let posting_kinds: BTreeMap<&str, AccountKind> = posting_accounts
+            .iter()
+            .map(|account| (account.id.as_str(), account.kind))
+            .collect();
+        let target_kinds: BTreeMap<&str, AccountKind> = target_accounts
+            .iter()
+            .map(|account| (account.id.as_str(), account.kind))
+            .collect();
+        for posting in body.postings() {
+            let account = posting.account.as_str();
+            if !posting_kinds.contains_key(account) {
+                let error = LedgerError::AccountNotFound(format!(
+                    "cannot attribute voucher {voucher_number} to statement year {effective_year}: account {account} is absent from posting year {posting_year}'s selected chart"
+                ));
+                return Err(self.refuse_attribution(error, &request_hash, voucher_number, actor));
+            }
+            match target_kinds.get(account) {
+                Some(kind) => {
+                    if posting_kinds.get(account) != Some(kind) {
+                        let error = LedgerError::AccountNotFound(format!(
+                            "cannot attribute voucher {voucher_number} to statement year {effective_year}: account {account} has a different kind in the posting year and target year charts"
+                        ));
+                        return Err(self.refuse_attribution(
+                            error,
+                            &request_hash,
+                            voucher_number,
+                            actor,
+                        ));
+                    }
+                }
+                None => {
+                    let error = LedgerError::AccountNotFound(format!(
+                        "cannot attribute voucher {voucher_number} to statement year {effective_year}: account {account} is absent from statement year {effective_year}'s selected chart"
+                    ));
+                    return Err(self.refuse_attribution(
+                        error,
+                        &request_hash,
+                        voucher_number,
+                        actor,
+                    ));
+                }
+            }
         }
         let result = self.fiscal.attribute_adjustment(&AttributionRequest {
             voucher_number,
@@ -2734,6 +3003,9 @@ impl Ledger {
         // verification exactly as a tampered voucher or period transition does.
         let attribution_count = verify_attributions(&snapshot)?;
 
+        self.validate_selection_against_calendar(&snapshot.calendar)?;
+        self.validate_sealed_pins(&snapshot)?;
+
         let mut software_version_spans: Vec<SoftwareVersionSpan> = Vec::new();
         for voucher in &snapshot.vouchers {
             if let Some(last) = software_version_spans
@@ -2827,11 +3099,18 @@ fn boundary_cutover(
         return Ok(None);
     };
     let source_chart_version = &last.stored.chart_version;
-    if prior_vouchers
+    if let Some(other) = prior_vouchers
         .iter()
-        .any(|voucher| &voucher.stored.chart_version != source_chart_version)
+        .find(|voucher| &voucher.stored.chart_version != source_chart_version)
     {
-        return Ok(None);
+        return Err(LedgerError::PeriodNotSealed(format!(
+            "prior year {} would split an opening-only source across chart editions: voucher {} is pinned to {}, while voucher {} is pinned to {}; a boundary cut-over cannot bridge different editions or infer a mapping from equal numbers",
+            prior_year.year(),
+            other.stored.number,
+            other.stored.chart_version,
+            last.stored.number,
+            source_chart_version
+        )));
     }
     let accounts: std::collections::BTreeSet<&str> = prior_vouchers
         .iter()

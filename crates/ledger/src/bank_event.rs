@@ -460,7 +460,6 @@ impl Ledger {
         batch: &BankBatch<'_>,
         write: bool,
     ) -> Result<BankBatchReport, LedgerError> {
-        let chart_version = self.masterdata.chart_version()?;
         let pending = (!write).then_some(batch.artifact);
         let refusal = |err: LedgerError, request_hash: &str| {
             if write {
@@ -487,12 +486,13 @@ impl Ledger {
         let mut requests = Vec::with_capacity(batch.entries.len());
         let mut warnings = Vec::with_capacity(batch.entries.len());
         let mut request_hashes = Vec::with_capacity(batch.entries.len());
+        let mut request_chart_versions: Vec<String> = Vec::with_capacity(batch.entries.len());
         for (index, entry) in batch.entries.iter().enumerate() {
-            let booked = self
+            let booked_voucher = self
                 .fiscal
-                .read_voucher_by_natural_key(&entry.event_key)?
-                .is_some();
-            let (request_hash, projection, bind, gate) = match &entry.booking {
+                .read_voucher_by_natural_key(&entry.event_key)?;
+            let booked = booked_voucher.is_some();
+            let (request_hash, projection, bind, gate, chart_version) = match &entry.booking {
                 BankEventBooking::New { draft, .. } => {
                     let request_hash = self.draft_request_hash(draft)?;
                     if draft.attachment_ref() != Some(batch.artifact) {
@@ -506,26 +506,44 @@ impl Ledger {
                         );
                         return Err(refusal(err, &request_hash));
                     }
-                    // A transaction already booked seals nothing, so today's
-                    // chart, VAT roles and policy need not accept its booking
-                    // again: the stored projection decides whether it is the same.
+                    // A transaction already booked seals nothing and stays on its
+                    // original pin; a new one resolves by its accounting date.
+                    let (chart_version, accounts) = match &booked_voucher {
+                        Some(existing) => {
+                            let version = existing.chart_version.clone();
+                            let accounts = self.chart_at_version(&version)?;
+                            (version, accounts)
+                        }
+                        None => self.chart_on(draft.posting_date())?,
+                    };
                     if !booked {
                         if let Err(err) = self.check_seal_content(
                             draft,
                             batch.policy_set,
                             &chart_version,
+                            &accounts,
                             pending,
                         ) {
                             return Err(refusal(err, &request_hash));
                         }
                     }
-                    warnings.push(self.untagged_vat_warnings(draft, &chart_version)?);
+                    warnings.push(self.untagged_vat_warnings(
+                        draft,
+                        &chart_version,
+                        &accounts,
+                    )?);
                     let gate = PeriodGate {
                         posting_date: draft.posting_date(),
                         authority: None,
                         corrects_vat_period: draft.corrects_vat_period(),
                     };
-                    (request_hash, projection_hash(draft)?, None, gate)
+                    (
+                        request_hash,
+                        projection_hash(draft)?,
+                        None,
+                        gate,
+                        chart_version,
+                    )
                 }
                 BankEventBooking::Existing { voucher_number } => {
                     let Some(existing) = self.fiscal.read_voucher(*voucher_number)? else {
@@ -572,7 +590,8 @@ impl Ledger {
                         ));
                     }
                     warnings.push(Vec::new());
-                    // A binding seals nothing, so no period gate applies.
+                    // A binding seals nothing, so no period gate applies; the
+                    // binding stays on the existing voucher's original pin.
                     let gate = PeriodGate {
                         posting_date: body.posting_date(),
                         authority: None,
@@ -583,9 +602,11 @@ impl Ledger {
                         projection_hash(&body.draft())?,
                         Some(*voucher_number),
                         gate,
+                        existing.chart_version.clone(),
                     )
                 }
             };
+            request_chart_versions.push(chart_version.clone());
             requests.push(BankEventRequest {
                 provenance: StoredProvenance {
                     actor: batch.actor.to_string(),
@@ -594,7 +615,7 @@ impl Ledger {
                     source_fingerprint: Some(entry.source_fingerprint.clone()),
                     policy_set: batch.policy_set.to_string(),
                     software_version: SOFTWARE_VERSION.to_string(),
-                    chart_version: chart_version.clone(),
+                    chart_version,
                     sealed_at: Instant::now().to_string(),
                     sent_hash: None,
                 },
@@ -675,8 +696,9 @@ impl Ledger {
                     batch.entries[index].event_key
                 ))
             })?;
+            let chart_version = request_chart_versions[index].clone();
             let body =
-                aggountant_model::VoucherBody::from_draft(draft, number, chart_version.clone())?;
+                aggountant_model::VoucherBody::from_draft(draft, number, chart_version)?;
             let (canonical, hash) = aggountant_wire::seal_voucher(prev, &body)?;
             Ok(BuiltVoucher {
                 body,
@@ -803,13 +825,28 @@ impl Ledger {
     /// any other kind of account is not believed.
     fn candidate_vouchers(&self, batch: &BankBatch<'_>) -> Result<CandidateVouchers, LedgerError> {
         use aggountant_model::AccountKind;
-        let balance_sheet: std::collections::BTreeSet<AccountId> = self
-            .masterdata
-            .list_accounts()?
-            .into_iter()
-            .filter(|a| matches!(a.kind, AccountKind::Asset | AccountKind::Liability))
-            .map(|a| a.id)
-            .collect();
+        let mut kinds: std::collections::BTreeMap<String, (AccountKind, String)> =
+            std::collections::BTreeMap::new();
+        let mut balance_sheet: std::collections::BTreeSet<AccountId> =
+            std::collections::BTreeSet::new();
+        for version in self.masterdata.chart_versions() {
+            for account in self.masterdata.list_accounts_at(&version)? {
+                let id = account.id.as_str().to_string();
+                if let Some((existing, previous)) = kinds.get(&id) {
+                    if *existing != account.kind {
+                        return Err(LedgerError::MasterDataCorrupt(format!(
+                            "account {id} is {:?} in chart {previous} and {:?} in chart {version}; imported bank-leg kinds cannot resolve across conflicting editions",
+                            existing, account.kind
+                        )));
+                    }
+                } else {
+                    kinds.insert(id, (account.kind, version.clone()));
+                }
+                if matches!(account.kind, AccountKind::Asset | AccountKind::Liability) {
+                    balance_sheet.insert(account.id);
+                }
+            }
+        }
         let mut candidates = CandidateVouchers::default();
         for (stored, bound) in self.fiscal.vouchers_with_bank_event_count()? {
             let body = aggountant_wire::decode_voucher_body(&stored.canonical)?;

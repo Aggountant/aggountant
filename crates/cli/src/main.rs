@@ -1117,6 +1117,7 @@ fn classify_ledger_error(error: &aggountant_ledger::LedgerError) -> ErrorClass {
         | MasterDataNotInitialized(_)
         | MasterDataCorrupt(_)
         | ChartVersionChanged(_)
+        | ChartSelectionRequired(_)
         | EmployeeNotFound(_)
         | Claimant(_)
         | FiscalYearConflict(_)
@@ -1887,10 +1888,13 @@ fn run(cli: &Cli) -> Result<Value, CliError> {
             // ALREADY_INITIALIZED); no pre-check, so there is no TOCTOU window.
             let ledger = Ledger::init(&home)?;
             let accounts = ledger.chart_list(None)?;
+            let base = ledger.chart_base_version()?;
             Ok(json!({
                 "home": home.display().to_string(),
                 "masterdata_path": home.join("masterdata").join("reference").display().to_string(),
-                "chart_version": ledger.chart_version()?,
+                "chart_version": base,
+                "base_chart_version": base,
+                "chart_schedule": ledger.chart_schedule(),
                 "account_count": accounts.len(),
             }))
         }
@@ -1904,9 +1908,15 @@ fn run(cli: &Cli) -> Result<Value, CliError> {
                     None => None,
                 };
                 let ledger = open_existing_ledger(cli)?;
-                let accounts = ledger.chart_list(at)?;
+                let (chart_version, accounts) = match at {
+                    Some(date) => ledger.chart_on(date)?,
+                    None => {
+                        let accounts = ledger.chart_list(None)?;
+                        (ledger.chart_base_version()?, accounts)
+                    }
+                };
                 Ok(json!({
-                    "chart_version": ledger.chart_version()?,
+                    "chart_version": chart_version,
                     "accounts": serde_json::to_value(&accounts).expect("accounts serialize"),
                 }))
             }

@@ -281,7 +281,7 @@ fn golden_old_home_survives_upgrade_byte_for_byte() {
 
     let applied = Ledger::upgrade_masterdata(home.path(), true).unwrap();
     assert!(applied.masterdata_check.is_none());
-    assert_eq!(applied.active_chart_version, A_VERSION);
+    assert_eq!(applied.base_chart_version, A_VERSION);
     let after = tree(&reference_root);
     for (path, bytes) in &before_reference {
         assert_eq!(&after[path], bytes, "{} unchanged", path.display());

@@ -79,6 +79,9 @@ pub enum LedgerError {
     /// before the Ledger write boundary.
     #[error("CHART_VERSION_CHANGED: {0}")]
     ChartVersionChanged(String),
+    /// A bare undated chart read reached a home that selects more than one edition.
+    #[error("CHART_SELECTION_REQUIRED: {0}")]
+    ChartSelectionRequired(String),
     /// An employee lookup (get/accumulate) found no record in the PII store (F7).
     /// A fiscal-year definition would change the year of something already
     /// recorded (issue `non-calendar-fiscal-year`).
@@ -137,6 +140,7 @@ impl LedgerError {
             LedgerError::MasterDataNotInitialized(_) => "MASTERDATA_NOT_INITIALIZED",
             LedgerError::MasterDataCorrupt(_) => "MASTERDATA_CORRUPT",
             LedgerError::ChartVersionChanged(_) => "CHART_VERSION_CHANGED",
+            LedgerError::ChartSelectionRequired(_) => "CHART_SELECTION_REQUIRED",
             LedgerError::FiscalYearConflict(_) => "FISCAL_YEAR_CONFLICT",
             LedgerError::ExportRangeSpansFiscalYears(_) => "EXPORT_RANGE_SPANS_FISCAL_YEARS",
             LedgerError::EmployeeNotFound(_) => "EMPLOYEE_NOT_FOUND",

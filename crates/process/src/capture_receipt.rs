@@ -312,7 +312,7 @@ pub fn prepare_structured_receipt(
 
     let shape = receipt_shape(input, &amount)?;
     let policy_set = PolicySet::default();
-    let chart_version = ledger.chart_version()?;
+    let (chart_version, _) = ledger.chart_on(input.proposal.posting_date)?;
     let draft = match &shape {
         ReceiptShape::Single {
             net_account,

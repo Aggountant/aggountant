@@ -135,16 +135,23 @@ impl Ledger {
             fiscal_year: data_year,
             opening_balance,
             vouchers,
+            chart_version: presentation_version,
+            ..
         } = self.fiscal_year_data(fiscal_year.year())?;
         debug_assert_eq!(data_year, fiscal_year);
 
         let eur = crate::eur();
         let mut before: BTreeMap<String, Decimal> = BTreeMap::new();
+        // Each used account keeps the chart edition its original voucher was pinned
+        // to; opening-balance entries use the presentation selection.
+        let mut account_pins: BTreeMap<String, String> = BTreeMap::new();
         if let Some(opening) = &opening_balance {
             for posting in opening.postings() {
-                *before
-                    .entry(posting.account.as_str().to_string())
-                    .or_default() += posting.signed_amount();
+                let account = posting.account.as_str().to_string();
+                account_pins
+                    .entry(account.clone())
+                    .or_insert_with(|| presentation_version.clone());
+                *before.entry(account).or_default() += posting.signed_amount();
             }
         }
 
@@ -174,9 +181,11 @@ impl Ledger {
             if date < from {
                 vouchers_folded += 1;
                 for posting in voucher.postings() {
-                    *before
-                        .entry(posting.account.as_str().to_string())
-                        .or_default() += posting.signed_amount();
+                    let account = posting.account.as_str().to_string();
+                    account_pins
+                        .entry(account.clone())
+                        .or_insert_with(|| voucher.chart_version().to_string());
+                    *before.entry(account).or_default() += posting.signed_amount();
                 }
             } else {
                 wanted.insert(voucher.number());
@@ -206,9 +215,11 @@ impl Ledger {
                 .postings()
                 .iter()
                 .map(|posting| {
-                    used.insert(posting.account.as_str().to_string());
+                    let account = posting.account.as_str().to_string();
+                    used.insert(account.clone());
+                    account_pins.insert(account.clone(), original.chart_version().to_string());
                     JournalPosting {
-                        account: posting.account.as_str().to_string(),
+                        account,
                         amount: posting.signed_amount(),
                         vat_code: posting.vat_code.as_ref().map(|c| c.as_str().to_string()),
                     }
@@ -247,22 +258,28 @@ impl Ledger {
             postings: opening_postings,
         });
 
-        let chart: BTreeMap<String, (String, AccountKind)> = self
-            .chart_list(None)?
-            .into_iter()
-            .map(|account| {
-                (
-                    account.id.as_str().to_string(),
-                    (account.name, account.kind),
-                )
-            })
-            .collect();
+        let mut charts_by_pin: BTreeMap<String, BTreeMap<String, (String, AccountKind)>> =
+            BTreeMap::new();
         let accounts = used
             .into_iter()
             .map(|id| {
-                let (name, kind) = chart.get(&id).cloned().ok_or_else(|| {
+                let pin = account_pins.get(&id).ok_or_else(|| {
+                    LedgerError::Store(format!(
+                        "journal export lost the pinned chart of used account {id}"
+                    ))
+                })?;
+                if !charts_by_pin.contains_key(pin) {
+                    let chart = self.chart_at_version(pin)?.into_iter().map(|account| {
+                        (
+                            account.id.as_str().to_string(),
+                            (account.name, account.kind),
+                        )
+                    }).collect();
+                    charts_by_pin.insert(pin.clone(), chart);
+                }
+                let (name, kind) = charts_by_pin[pin].get(&id).cloned().ok_or_else(|| {
                     LedgerError::AccountNotFound(format!(
-                        "account {id} posted in the export range is absent from the active chart"
+                        "account {id} posted in the export range is absent from its pinned chart_version {pin}"
                     ))
                 })?;
                 Ok(JournalAccount { id, name, kind })
