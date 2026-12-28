@@ -194,7 +194,9 @@ aggountant --json file-wage start --cash --timestamp <sama-aikaleima> < cash.jso
 aggountant --json file-wage approve <ajo> --record-hash-file <hash-tiedosto>
 ```
 
-Syötteen kentät ovat `file-wage preview --help` -ohjeessa. Suojaa laskentasyöte
+Syötteen kentät ovat `file-wage preview --help` -ohjeessa. Tarkista
+ammattiluokka ja eläketiedot esikatselusta ennen `start`-komentoa: avattua
+ilmoitusta ei voi muuttaa, sen voi vain lähettää ja korjata sen jälkeen. Suojaa laskentasyöte
 ja hyväksyntätiedosto, äläkä tallenna niitä gitiin tai lokiin. Ohjelma lukee
 henkilötunnuksen työntekijärekisteristä. Jos jo annetun ilmoituksen summa on
 väärä, korjaa ensin kirjanpito: sinetöi vastakirjaus kuvauksella `Reverse wage

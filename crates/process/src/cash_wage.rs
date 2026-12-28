@@ -90,7 +90,8 @@ impl ProcessEngine {
         let Some((payment, accruals)) = computed.voucher_proposals.split_last() else {
             return Err(refused("CASH_WAGE_VOUCHER_MISMATCH", "the payroll calculation did not produce a payment voucher; resolve its voucher blocker"));
         };
-        let check_seal = |proposal: &hourly_pay::VoucherProposal| match context
+        let check_seal = |proposal: &hourly_pay::VoucherProposal| {
+            match context
             .check_seal(&proposal.draft, &proposal.natural_key)
         {
             Ok(Some(number)) => Ok(number),
@@ -114,6 +115,7 @@ impl ProcessEngine {
                 "CASH_WAGE_VOUCHER_MISMATCH",
                 format!("{}: {error}", proposal.natural_key),
             )),
+        }
         };
         let accrual_voucher = match accruals {
             [accrual]

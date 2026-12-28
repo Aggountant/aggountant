@@ -137,7 +137,12 @@ fn a_labelled_reversal_that_is_not_exact_refuses_the_month_and_the_report() {
             code(e.preview_employer_report(month(&[&run]), at(FEB))),
             "OK"
         );
-        let reversal = reverse(h.path(), number, &format!("{}{suffix}", label(number)), skew);
+        let reversal = reverse(
+            h.path(),
+            number,
+            &format!("{}{suffix}", label(number)),
+            skew,
+        );
         let error = e
             .preview_employer_report(month(&[&run]), at(FEB))
             .err()
@@ -288,10 +293,7 @@ fn a_payment_sealed_without_the_commitment_is_refused_by_name() {
     assert_eq!(error.error_code(), "CASH_WAGE_VOUCHER_MISMATCH");
     assert!(error.to_string().contains("e-service"), "{error}");
     input["calculation"]["report_employee_id"] = json!("emp-2");
-    assert_eq!(
-        code(prepare_cash(&e, &input)),
-        "CASH_WAGE_VOUCHER_MISMATCH"
-    );
+    assert_eq!(code(prepare_cash(&e, &input)), "CASH_WAGE_VOUCHER_MISMATCH");
     assert_eq!(
         code(e.preview_employer_report(none_paid(), at(FEB))),
         "EMPLOYER_REPORT_PAYMENTS_CONFLICT"
@@ -421,7 +423,8 @@ fn a_restored_home_reuses_the_report_reference_and_parks_on_the_duplicate() {
     let p = e.preview_wage(&report, when).unwrap();
     let run = e.start_wage(&report, when).unwrap().run_id;
     assert_eq!(run, first);
-    let (b, sends, _) = super::file_wage::scripted_broker(restored.path(), true, false, Some(false));
+    let (b, sends, _) =
+        super::file_wage::scripted_broker(restored.path(), true, false, Some(false));
     let held = e.approve_wage(&run, &p.record_hash, &b).unwrap();
     assert_eq!(held.status, RunStatus::NeedsAttention);
     assert_eq!(sends.load(std::sync::atomic::Ordering::SeqCst), 1);

@@ -194,7 +194,9 @@ aggountant --json file-wage start --cash --timestamp <same-timestamp> < cash.jso
 aggountant --json file-wage approve <run> --record-hash-file <hash-file>
 ```
 
-See `file-wage preview --help` for the JSON fields. Keep calculation input and
+See `file-wage preview --help` for the JSON fields. Check the occupational
+class and pension details in the preview, before `start`: a started report
+cannot be changed, only sent and then corrected. Keep calculation input and
 the approval file private and out of git and logs. The program reads the
 personal identity code from the employee store. If an amount already reported
 is wrong, first seal an exact reversal with the description `Reverse wage
