@@ -1,0 +1,41 @@
+---
+created: 2026-12-28
+updated: 2026-12-28
+type: bug
+reporter: akonan
+status: in-progress
+priority: high
+related: ['@year-end-blocking-checks']
+---
+
+# Year close refuses correctly kept books whose depreciation the register does not compute
+
+## Description
+
+## Problem
+
+The year close refuses when the fixed-asset register's total book value differs from the projected balance of the fixed-asset accounts (`asset-register-mismatch`, @year-end-blocking-checks). The register can only hold an asset whose depreciation the run computes at its class's maximum rate, so three correctly kept sets of books have no input that passes. Reproduced on the built binary with Esimerkki Oy (1234567-1) and made-up amounts:
+
+1. **Depreciation kept by hand.** Machine 10 000.00 on `1150`, no `assets`, a correction `6000/1160` of 1 000.00: refused, ledger 9 000.00 against register 0.00. This is the path the user guide and the `close-year start` input help tell a company to take when it depreciates less than the maximum or follows another plan.
+2. **A first fiscal year that is not 12 months.** With `assets` the run refuses because rates are annual and tells the user to give the depreciation as a correction and leave `assets` out; doing that is refused with `asset-register-mismatch`. The two refusals point at each other.
+3. **A rejected run that already sealed a wrong depreciation voucher.** Changing the asset class is refused (`CLOSE_YEAR_ADJUSTMENT_CHANGED`), leaving the asset out is refused as a voucher outside the plan, the remedy the message advises (include it all the same and reverse it with a correction) is refused with `asset-register-mismatch`, and `removed_assets` is refused because no earlier register holds the asset.
+
+## Expected
+
+- Each of the three has a stated way through, and the dry run and the real run agree on it.
+- The check keeps its purpose: a register that silently disagrees with the books is still refused, to the cent.
+- A home that passes today gets the same result, and a year sealed by an earlier build is still read.
+- An asset whose depreciation is kept by hand is carried into the next year at its stored book value.
+- A sealed voucher is neither edited nor deleted.
+
+## Not included
+
+Matching the register to the books account by account, new asset classes, and proration of rates for a fiscal year that is not 12 months.
+
+## Acceptance criteria
+
+- [ ] One integration test per case, each including the dry run agreeing with the real run.
+- [ ] A two-year test: an asset kept by hand closes year N and opens year N+1 at the stored book value.
+- [ ] A test of the shape 'equipment in the books, empty register' with its refusal.
+- [ ] New refusals have their own error codes, explained by `aggountant explain` in Finnish and English.
+- [ ] The user guide and the input help describe the path that works.
