@@ -2016,6 +2016,7 @@ pub(crate) struct CreateSpec<'a> {
     pub(crate) replaces: &'a [String],
     pub(crate) closing_authority: Option<&'a ClosingAuthority>,
     pub(crate) evidence_from_entries: &'a [String],
+    pub(crate) extra_evidence: &'a [EvidenceRow],
     pub(crate) retiring_ids: &'a BTreeSet<String>,
 }
 
@@ -2470,11 +2471,41 @@ impl<'a> OpBuilder<'a> {
                 )
                 .map_err(|e| self.reject(e.into(), target.clone()))?;
         }
-        let evidence_rows = self.insert_evidence_copy(
+        let mut evidence_rows = self.insert_evidence_copy(
             entry_id.as_str(),
             document_id.as_str(),
             spec.evidence_from_entries,
         )?;
+        for row in spec.extra_evidence {
+            if evidence_rows
+                .iter()
+                .any(|r| r.evidence_hash == row.evidence_hash && r.reference == row.reference)
+            {
+                continue;
+            }
+            let new_row = EvidenceRow {
+                entry_id: entry_id.as_str().to_string(),
+                document_id: document_id.as_str().to_string(),
+                evidence_hash: row.evidence_hash.clone(),
+                reference: row.reference.clone(),
+                origin_cs: self.cs_seq,
+            };
+            self.tx
+                .execute(
+                    "INSERT OR IGNORE INTO voucher_evidence
+                        (entry_id, document_id, evidence_hash, reference, origin_cs)
+                     VALUES(?1, ?2, ?3, ?4, ?5)",
+                    params![
+                        new_row.entry_id,
+                        new_row.document_id,
+                        new_row.evidence_hash,
+                        new_row.reference,
+                        new_row.origin_cs as i64
+                    ],
+                )
+                .map_err(|e| self.reject(e.into(), target.clone()))?;
+            evidence_rows.push(new_row);
+        }
         let payload = json!({
             "format_version": FORMAT_VERSION,
             "id": entry_id.as_str(),
@@ -3603,6 +3634,7 @@ fn build_command(
                 replaces: &[],
                 closing_authority: *closing_authority,
                 evidence_from_entries: &[],
+                extra_evidence: &[],
                 retiring_ids: &empty_retiring,
             };
             let created = builder.create_entry(&spec)?;
@@ -3622,6 +3654,16 @@ fn build_command(
             ..
         } => {
             let id = snapshot.id().clone();
+            let (_, _, old_body) = read_body_of(builder.tx, id.as_str())
+                .map_err(|e| builder.reject(e, format!("fiscal:voucher:{id}")))?;
+            if **draft == old_body.draft() {
+                return Err(builder.reject(
+                    LedgerError::VoucherStateConflict(format!(
+                        "edit of {id} changes nothing; a byte-equivalent restoration is an undo"
+                    )),
+                    format!("fiscal:voucher:{id}"),
+                ));
+            }
             let reversal_id = generate_reversal_id(builder.tx)
                 .map_err(|e| builder.reject(e, format!("fiscal:voucher:{id}")))?;
             let retired =
@@ -3654,6 +3696,7 @@ fn build_command(
                 replaces: &replaces,
                 closing_authority: *closing_authority,
                 evidence_from_entries: &evidence_sources,
+                extra_evidence: &[],
                 retiring_ids: &retiring,
             };
             let created = builder.create_entry(&spec)?;
@@ -3666,6 +3709,7 @@ fn build_command(
                     created.body.clone(),
                 )),
                 &BTreeSet::new(),
+                &BTreeMap::new(),
                 &mut builder.ops,
             )?;
             let _ = created;
@@ -3732,6 +3776,7 @@ fn build_command(
                     replaces: &replaces,
                     closing_authority: *closing_authority,
                     evidence_from_entries: &evidence_sources,
+                    extra_evidence: &[],
                     retiring_ids: &retiring,
                 };
                 let created = builder.create_entry(&spec)?;
@@ -3757,6 +3802,7 @@ fn build_command(
                     .zip(output_bodies.iter().cloned())
                     .collect::<Vec<_>>(),
                 &BTreeSet::new(),
+                &BTreeMap::new(),
                 &mut builder.ops,
             )?;
         }
@@ -3892,6 +3938,7 @@ fn build_command(
                 replaces: &retired_ids,
                 closing_authority: *closing_authority,
                 evidence_from_entries: &evidence_sources,
+                extra_evidence: &[],
                 retiring_ids: &retiring,
             };
             let created = builder.create_entry(&spec)?;
@@ -3911,6 +3958,7 @@ fn build_command(
                     created.body.clone(),
                 )),
                 &BTreeSet::new(),
+                &BTreeMap::new(),
                 &mut builder.ops,
             )?;
         }
@@ -4189,12 +4237,28 @@ fn build_command(
                 "target_changeset_hash": target_changeset_hash,
             });
             builder.push_op(None, "changeset.undo", undo_op_payload);
-            let mut evidence_sources = output_ids.clone();
-            for id in &prior_ids {
-                if !evidence_sources.contains(id) {
-                    evidence_sources.push(id.clone());
+            let mut prior_evidence_keys: BTreeSet<(String, String)> = BTreeSet::new();
+            let mut prior_evidence_by_id: BTreeMap<String, Vec<EvidenceRow>> = BTreeMap::new();
+            for (id, _, _, _, _, _) in &prior_info {
+                let rows = read_evidence_for_entry(builder.tx, id)
+                    .map_err(|e| builder.reject(e, format!("fiscal:voucher:{id}")))?;
+                for row in &rows {
+                    prior_evidence_keys.insert((row.evidence_hash.clone(), row.reference.clone()));
+                }
+                prior_evidence_by_id.insert(id.clone(), rows);
+            }
+            let mut supplements_by_key: BTreeMap<(String, String), EvidenceRow> = BTreeMap::new();
+            for output_id in &output_ids {
+                let rows = read_evidence_for_entry(builder.tx, output_id)
+                    .map_err(|e| builder.reject(e, format!("fiscal:voucher:{output_id}")))?;
+                for row in rows {
+                    let key = (row.evidence_hash.clone(), row.reference.clone());
+                    if !prior_evidence_keys.contains(&key) {
+                        supplements_by_key.entry(key).or_insert(row);
+                    }
                 }
             }
+            let supplements: Vec<EvidenceRow> = supplements_by_key.into_values().collect();
             for (_out_slot, output_id, continuing) in &output_meta {
                 let snapshot = match read_registry_opt(builder.tx, output_id)
                     .map_err(|e| builder.reject(e, format!("fiscal:voucher:{output_id}")))?
@@ -4242,6 +4306,8 @@ fn build_command(
                     id: content.policy_set.clone(),
                 };
                 let draft = body.draft();
+                let own_sources = vec![id.clone()];
+                let _ = prior_evidence_by_id.get(id);
                 let spec =
                     CreateSpec {
                         change,
@@ -4262,7 +4328,8 @@ fn build_command(
                         create_kind: "undo",
                         replaces: &output_ids,
                         closing_authority: None,
-                        evidence_from_entries: &evidence_sources,
+                        evidence_from_entries: &own_sources,
+                        extra_evidence: &supplements,
                         retiring_ids: &BTreeSet::new(),
                     };
                 let created = builder.create_entry(&spec)?;
@@ -4305,12 +4372,37 @@ fn build_command(
             for (slot_id, entry_id, preferred) in deferred {
                 builder.reserve_slot_number(&slot_id, &entry_id, preferred, "undo_restore")?;
             }
+            let mut restore_origins: BTreeMap<String, u64> = BTreeMap::new();
+            for op in &target.ops {
+                if op.kind != "bank.transfer" {
+                    continue;
+                }
+                let payload: Value = serde_json::from_slice(&op.payload).map_err(|e| {
+                    builder.reject(
+                        LedgerError::Store(format!("bank.transfer payload is not JSON: {e}")),
+                        "fiscal:changeset".to_string(),
+                    )
+                })?;
+                let event_key = payload
+                    .get("event_key")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string();
+                let origin = payload
+                    .get("link_before")
+                    .and_then(|v| v.get("origin_cs"))
+                    .and_then(Value::as_u64);
+                if let Some(origin) = origin {
+                    restore_origins.insert(event_key, origin);
+                }
+            }
             voucher_journal_bank::transfer_links_in_change(
                 builder.tx,
                 cs_seq,
                 &output_ids,
                 &recreated,
                 &BTreeSet::new(),
+                &restore_origins,
                 &mut builder.ops,
             )?;
             header_extra = Some(json!({
@@ -4489,6 +4581,7 @@ fn build_command(
                 || draft.buyer_vat_id() != old_draft.buyer_vat_id()
                 || draft.vat_expansions() != old_draft.vat_expansions()
                 || draft.corrects_vat_period() != old_draft.corrects_vat_period()
+                || draft.corrects() != old_draft.corrects()
             {
                 return Err(builder.reject(
                     LedgerError::VoucherStateConflict(
@@ -4528,6 +4621,7 @@ fn build_command(
                 replaces: &[],
                 closing_authority: None,
                 evidence_from_entries: &evidence_sources,
+                extra_evidence: &[],
                 retiring_ids: &BTreeSet::new(),
             };
             let created = builder.create_entry(&spec)?;
@@ -4714,39 +4808,26 @@ fn build_command(
             };
             let snapshot_matches_contents = registry_content_matches(builder.tx, snapshot)
                 .map_err(|e| builder.reject(e, format!("fiscal:voucher:{}", snapshot.id())))?;
+            let snapshot_belongs = snapshot_belongs_to_slot(builder.tx, &slot.slot_id, snapshot)
+                .map_err(|e| builder.reject(e, format!("fiscal:slot:{slot_id}")))?;
+            let snapshot_in_tenure = snapshot_belongs
+                && snapshot_matches_contents
+                && read_registry_opt(builder.tx, snapshot.id().as_str())
+                    .map_err(|e| builder.reject(e, format!("fiscal:voucher:{}", snapshot.id())))?
+                    .is_some_and(|reg| reg.created_cs >= expected_tenure.reserve_cs);
             let op_idx = builder.next_idx();
             if slot.locked
                 && slot.number == Some(*expected_number)
                 && slot.tenure().as_ref() == Some(expected_tenure)
             {
-                if let Some(current) = &current_live_snapshot {
-                    if &current != snapshot {
-                        return Err(builder.reject(
-                            LedgerError::StaleBaseVersion(format!(
-                                "number lock snapshot {} is not the live entry of slot {slot_id}",
-                                snapshot.id()
-                            )),
-                            format!("fiscal:slot:{slot_id}"),
-                        ));
-                    }
-                } else {
-                    let belongs = snapshot_belongs_to_slot(builder.tx, &slot.slot_id, snapshot)
-                        .map_err(|e| builder.reject(e, format!("fiscal:slot:{slot_id}")))?;
-                    let in_tenure = read_registry_opt(builder.tx, snapshot.id().as_str())
-                        .map_err(|e| {
-                            builder.reject(e, format!("fiscal:voucher:{}", snapshot.id()))
-                        })?
-                        .is_some_and(|reg| reg.created_cs >= expected_tenure.reserve_cs);
-                    if !snapshot_matches_contents || !belongs || !in_tenure {
-                        return Err(builder.reject(
-                            LedgerError::StaleBaseVersion(format!(
-                                "citation snapshot {} does not belong to slot {slot_id}'s \
-                                 locked tenure",
-                                snapshot.id()
-                            )),
-                            format!("fiscal:slot:{slot_id}"),
-                        ));
-                    }
+                if !snapshot_in_tenure {
+                    return Err(builder.reject(
+                        LedgerError::StaleBaseVersion(format!(
+                            "citation snapshot {} does not belong to slot {slot_id}'s locked tenure",
+                            snapshot.id()
+                        )),
+                        format!("fiscal:slot:{slot_id}"),
+                    ));
                 }
                 let report = json!({
                     "slot_id": slot.slot_id,
@@ -4872,7 +4953,8 @@ fn build_command(
             if slot.number == Some(*expected_number)
                 && slot.tenure().as_ref() == Some(expected_tenure)
                 && !slot.locked
-                && current_live_snapshot.as_ref() == Some(snapshot)
+                && current_live_snapshot.is_some()
+                && snapshot_in_tenure
             {
                 let mut after = slot.clone();
                 after.locked = true;

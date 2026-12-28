@@ -63,6 +63,12 @@ fn draft_doc_post(document: &str, posting_date: &str, amount: &str) -> VoucherDr
     .unwrap()
 }
 
+fn draft_with_description(d: &VoucherDraft, description: &str) -> VoucherDraft {
+    let mut value = serde_json::to_value(d).unwrap();
+    value["description"] = serde_json::json!(description);
+    serde_json::from_value(value).unwrap()
+}
+
 fn meta(request_id: &str, reason: &str) -> VoucherChangeMeta {
     VoucherChangeMeta {
         request_id: request_id.into(),
@@ -242,7 +248,11 @@ fn split_and_merge_conserve_net_and_nested_undo() {
         .edit_voucher(&EditVoucherRequest {
             change: meta("r2", "edit to 100.00 confirmed"),
             snapshot: snapshot(&ledger, &v100),
-            draft: draft("100.00", "2026-01-15"),
+            draft: draft_desc(
+                "Synthetic office purchase confirmed",
+                "100.00",
+                "2026-01-15",
+            ),
             policy_set: PolicySet::default(),
         })
         .unwrap();
@@ -846,7 +856,10 @@ fn reversal_cancels_every_account_and_vat_field_for_all_shapes() {
             .edit_voucher(&EditVoucherRequest {
                 change: meta(&format!("req-e-{name}"), "replacement"),
                 snapshot: snapshot(&ledger, &v),
-                draft: body_of(&ledger.journal_voucher(&v).unwrap().unwrap()).draft(),
+                draft: draft_with_description(
+                    &body_of(&ledger.journal_voucher(&v).unwrap().unwrap()).draft(),
+                    "replacement shape",
+                ),
                 policy_set: PolicySet::default(),
             })
             .unwrap();
@@ -1621,7 +1634,10 @@ fn randomized_source_document_sequence_checks_net_reservations_locks_and_lineage
             let pick = next(&mut seed) as usize % live_ids.len();
             let id = live_ids[pick].clone();
             let old = entries[&id].clone();
-            let cents = 1000 + (next(&mut seed) % 20000) as i64;
+            let mut cents = 1000 + (next(&mut seed) % 20000) as i64;
+            if cents == old.cents {
+                cents += 1;
+            }
             let date = if next(&mut seed) % 2 == 0 {
                 "2026-01-15"
             } else {
@@ -1671,6 +1687,9 @@ fn randomized_source_document_sequence_checks_net_reservations_locks_and_lineage
             let pick = next(&mut seed) as usize % live_ids.len();
             let id = live_ids[pick].clone();
             let old = entries[&id].clone();
+            if old.cents <= 100 {
+                continue;
+            }
             let first = 100 + (next(&mut seed) % (old.cents as u64 - 100)) as i64;
             let second = old.cents - first;
             let continuing = (next(&mut seed) % 2) as usize;
@@ -2383,7 +2402,7 @@ fn assert_reversal_cancels(ledger: &Ledger, name: &str, draft: VoucherDraft) {
         .edit_voucher(&EditVoucherRequest {
             change: meta(&format!("corrupt-shape-e-{name}"), "replacement"),
             snapshot: snapshot(ledger, &v),
-            draft: body_of(&old_view).draft(),
+            draft: draft_with_description(&body_of(&old_view).draft(), "replacement shape"),
             policy_set: PolicySet::default(),
         })
         .unwrap();
@@ -3576,4 +3595,193 @@ fn verifier_requires_reserve_release_completeness_and_immutable_locked_tenure() 
             })
             .unwrap()
     }
+}
+
+#[test]
+fn noop_edit_is_refused_and_historical_snapshot_keeps_current_tenure() {
+    let home = tempfile::tempdir().unwrap();
+    let ledger = init_journal(home.path());
+    let a = create(&ledger, "r1", "a", "10.00");
+    let av = ledger.journal_voucher(&a).unwrap().unwrap();
+    let changesets = ledger.verify_journal().unwrap().changeset_count;
+    let err = ledger
+        .edit_voucher(&EditVoucherRequest {
+            change: meta("r2", "no-op edit"),
+            snapshot: snapshot(&ledger, &a),
+            draft: body_of(&av).draft(),
+            policy_set: PolicySet::default(),
+        })
+        .unwrap_err();
+    assert_eq!(err.error_code(), "VOUCHER_STATE_CONFLICT");
+    assert_eq!(ledger.verify_journal().unwrap().changeset_count, changesets);
+
+    // Edit once in the same tenure, then cite the first snapshot for a manual
+    // lock: the historical snapshot belongs to the continuing tenure.
+    let edit = ledger
+        .edit_voucher(&EditVoucherRequest {
+            change: meta("r3", "edit"),
+            snapshot: snapshot(&ledger, &a),
+            draft: draft_with_description(&body_of(&av).draft(), "edited once"),
+            policy_set: PolicySet::default(),
+        })
+        .unwrap();
+    let b = VoucherId::parse(&edit.created[0].id).unwrap();
+    let bv = ledger.journal_voucher(&b).unwrap().unwrap();
+    ledger
+        .lock_number(&LockNumberRequest {
+            change: meta("r4", "historical snapshot citation"),
+            slot_id: SlotId::parse(bv.slot_id.as_deref().unwrap()).unwrap(),
+            snapshot: snapshot(&ledger, &a),
+            expected_number: bv.number.unwrap(),
+            expected_tenure: bv.tenure.clone().unwrap(),
+            reference: "paper-old-snapshot".into(),
+        })
+        .unwrap();
+    assert_eq!(
+        ledger
+            .journal_voucher(&b)
+            .unwrap()
+            .unwrap()
+            .number_status
+            .as_deref(),
+        Some("locked")
+    );
+    assert!(ledger.verify_journal().unwrap().ok);
+}
+
+#[test]
+fn undo_merge_restores_each_inputs_own_evidence_and_document_supplements() {
+    let home = tempfile::tempdir().unwrap();
+    let ledger = init_journal(home.path());
+    let a = create(&ledger, "r1", "a", "40.00");
+    let b = create(&ledger, "r2", "b", "60.00");
+    let av = ledger.journal_voucher(&a).unwrap().unwrap();
+    let bv = ledger.journal_voucher(&b).unwrap().unwrap();
+    let doc_a = DocumentId::parse(&av.document_id).unwrap();
+    let doc_b = DocumentId::parse(&bv.document_id).unwrap();
+    let e_a = Hash::parse_hex(&"aa".repeat(32)).unwrap();
+    let e_b = Hash::parse_hex(&"bb".repeat(32)).unwrap();
+    for (doc, id, ev) in [(&doc_a, &a, e_a), (&doc_b, &b, e_b)] {
+        ledger
+            .attach_evidence(&AttachEvidenceRequest {
+                change: meta(&format!("ev-{}", id.as_str()), "own evidence"),
+                document_id: doc.clone(),
+                entry: snapshot(&ledger, id),
+                evidence_hash: ev,
+                reference: format!("orig-{}", id.as_str()),
+            })
+            .unwrap();
+    }
+    // Merge requires same document, so split a document first instead: create
+    // document with two parts, attach per-part evidence, merge and undo.
+    let home2 = tempfile::tempdir().unwrap();
+    let ledger = init_journal(home2.path());
+    let root = create(&ledger, "s1", "root", "100.00");
+    let root_view = ledger.journal_voucher(&root).unwrap().unwrap();
+    let doc = DocumentId::parse(&root_view.document_id).unwrap();
+    let split = ledger
+        .split_voucher(&SplitVoucherRequest {
+            change: meta("s2", "split for evidence"),
+            snapshot: snapshot(&ledger, &root),
+            drafts: vec![
+                draft_desc("part a", "40.00", "2026-01-15"),
+                draft_desc("part b", "60.00", "2026-01-15"),
+            ],
+            continuing_index: 0,
+            policy_set: PolicySet::default(),
+        })
+        .unwrap();
+    let pa = VoucherId::parse(&split.created[0].id).unwrap();
+    let pb = VoucherId::parse(&split.created[1].id).unwrap();
+    let ev_a = Hash::parse_hex(&"a1".repeat(32)).unwrap();
+    let ev_b = Hash::parse_hex(&"b1".repeat(32)).unwrap();
+    let ev_sup = Hash::parse_hex(&"c1".repeat(32)).unwrap();
+    for (id, ev, reference) in [(&pa, ev_a, "part-a-ev"), (&pb, ev_b, "part-b-ev")] {
+        ledger
+            .attach_evidence(&AttachEvidenceRequest {
+                change: meta(&format!("ev-{}", id.as_str()), "part evidence"),
+                document_id: doc.clone(),
+                entry: snapshot(&ledger, id),
+                evidence_hash: ev,
+                reference: reference.into(),
+            })
+            .unwrap();
+    }
+    let merge = ledger
+        .merge_vouchers(&MergeVoucherRequest {
+            change: meta("s3", "merge parts"),
+            snapshots: vec![snapshot(&ledger, &pa), snapshot(&ledger, &pb)],
+            survivor_entry_id: pa.clone(),
+            draft: draft_desc("merged", "100.00", "2026-01-15"),
+            policy_set: PolicySet::default(),
+        })
+        .unwrap();
+    let merged_id = VoucherId::parse(&merge.created[0].id).unwrap();
+    ledger
+        .attach_evidence(&AttachEvidenceRequest {
+            change: meta("s4", "document supplement after merge"),
+            document_id: doc,
+            entry: snapshot(&ledger, &merged_id),
+            evidence_hash: ev_sup,
+            reference: "supplement-after-merge".into(),
+        })
+        .unwrap();
+    let undo = ledger
+        .undo_changeset(&UndoChangesetRequest {
+            change: meta("s5", "undo merge"),
+            target_changeset_seq: merge.changeset_seq,
+            target_changeset_hash: merge.changeset_hash.clone(),
+        })
+        .unwrap();
+    assert_eq!(undo.created.len(), 2);
+    let new_a = VoucherId::parse(&undo.created[0].id).unwrap();
+    let new_b = VoucherId::parse(&undo.created[1].id).unwrap();
+    let ev_of = |id: &VoucherId| -> Vec<String> {
+        ledger.list_journal_history().unwrap();
+        // read evidence through the document view and filter by entry id
+        let doc_id =
+            DocumentId::parse(&ledger.journal_voucher(id).unwrap().unwrap().document_id).unwrap();
+        ledger
+            .journal_document(&doc_id)
+            .unwrap()
+            .unwrap()
+            .evidence
+            .into_iter()
+            .filter(|e| e.entry_id == id.as_str())
+            .map(|e| e.reference)
+            .collect()
+    };
+    assert_eq!(ev_of(&new_a), vec!["part-a-ev", "supplement-after-merge"]);
+    assert_eq!(ev_of(&new_b), vec!["part-b-ev", "supplement-after-merge"]);
+    assert!(ledger.verify_journal().unwrap().ok);
+    let _ = (ledger, av, bv);
+}
+
+#[test]
+fn rebook_refuses_a_draft_that_adds_a_correction_link() {
+    let home = tempfile::tempdir().unwrap();
+    let ledger = init_journal(home.path());
+    let a = create(&ledger, "r1", "a", "40.00");
+    let target = create(&ledger, "r2", "t", "5.00");
+    ledger
+        .void_voucher(&VoidVoucherRequest {
+            change: meta("r3", "void"),
+            snapshot: snapshot(&ledger, &a),
+        })
+        .unwrap();
+    let bad = draft_doc_post("2026-01-15", "2026-01-16", "40.00")
+        .with_corrects(snapshot(&ledger, &target))
+        .unwrap();
+    let err = ledger
+        .rebook_voucher(&RebookVoucherRequest {
+            change: meta("r4", "rebook with correction link"),
+            retired: snapshot(&ledger, &a),
+            siblings: vec![],
+            draft: bad,
+            missing_amount: Money::parse("40.00", eur()).unwrap(),
+            policy_set: PolicySet::default(),
+        })
+        .unwrap_err();
+    assert_eq!(err.error_code(), "VOUCHER_STATE_CONFLICT");
+    assert!(ledger.verify_journal().unwrap().ok);
 }

@@ -669,24 +669,19 @@ pub(crate) fn verify_numbering(conn: &Connection) -> Result<u64, LedgerError> {
                             cs.seq, op.idx
                         )));
                     }
-                    let expected = smallest_free(&replay.slots);
+                    let free_now = |n: u64| replay.slots.values().all(|s| s.number != Some(n));
+                    let former_free = replay.last_for_slot.get(&slot_id).and_then(
+                        |(_, _, kind, old_number, _, _)| {
+                            (kind == "number.release" && free_now(*old_number))
+                                .then_some(*old_number)
+                        },
+                    );
+                    let expected = former_free.unwrap_or_else(|| smallest_free(&replay.slots));
                     if number != expected {
-                        let reclaimed = payload
-                            .get("reason")
-                            .and_then(Value::as_str)
-                            .is_some_and(|r| r.ends_with(":reclaimed"));
-                        let was_former = replay.last_for_slot.get(&slot_id).is_some_and(
-                            |(_, _, kind, old_number, _, _)| {
-                                kind == "number.release" && *old_number == number
-                            },
-                        );
-                        let free_now = replay.slots.values().all(|s| s.number != Some(number));
-                        if !(reclaimed && was_former && free_now) {
-                            return Err(verify_error(format!(
-                                "changeset {} reserves number {number} for slot {slot_id}, smallest free is {expected}",
-                                cs.seq
-                            )));
-                        }
+                        return Err(verify_error(format!(
+                            "changeset {} reserves number {number} for slot {slot_id}, expected {expected} (former free number or smallest free)",
+                            cs.seq
+                        )));
                     }
                     let slot = replay.slots.get_mut(&slot_id).ok_or_else(|| {
                         verify_error(format!("reserve names missing slot {slot_id}"))
@@ -762,14 +757,19 @@ pub(crate) fn verify_numbering(conn: &Connection) -> Result<u64, LedgerError> {
                     let tenure_cs = expect_u64(payload, "tenure_cs")?;
                     let tenure_idx = expect_u64(payload, "tenure_idx")?;
                     let kind = expect_str(payload, "kind")?;
+                    if !matches!(kind, "close" | "citation" | "manual") {
+                        return Err(verify_error(format!(
+                            "changeset {} has unknown lock kind {kind:?}",
+                            cs.seq
+                        )));
+                    }
                     let snapshot = payload
                         .get("snapshot")
                         .ok_or_else(|| verify_error("number.lock lacks snapshot"))?;
                     let snap_id = expect_str(snapshot, "id")?.to_string();
-                    let snap_version = expect_u64(snapshot, "version")?;
                     let snap_hash =
                         parse_hash(expect_str(snapshot, "content_hash")?, "lock snapshot hash")?;
-                    let slot = replay.slots.get_mut(&slot_id).ok_or_else(|| {
+                    let slot_before = replay.slots.get(&slot_id).cloned().ok_or_else(|| {
                         verify_error(format!("lock names missing slot {slot_id}"))
                     })?;
                     if kind == "close" {
@@ -802,18 +802,12 @@ pub(crate) fn verify_numbering(conn: &Connection) -> Result<u64, LedgerError> {
                         .get("late")
                         .and_then(Value::as_bool)
                         .unwrap_or(false);
-                    if !late
-                        && (slot.locked
-                            || slot.number != Some(number)
-                            || slot.tenure() != Some((tenure_cs, tenure_idx)))
-                    {
-                        return Err(verify_error(format!(
-                            "changeset {} locks slot {slot_id} not holding tenure ({tenure_cs}, {tenure_idx}) number {number}",
-                            cs.seq
-                        )));
-                    }
+                    let mut expected_slot = slot_before.clone();
                     if late {
-                        if slot.current_entry_id.is_some() || slot.number.is_some() {
+                        if slot_before.current_entry_id.is_some()
+                            || slot_before.number.is_some()
+                            || slot_before.locked
+                        {
                             return Err(verify_error(format!(
                                 "changeset {} late-locks slot {slot_id} that is not retired and free",
                                 cs.seq
@@ -863,54 +857,65 @@ pub(crate) fn verify_numbering(conn: &Connection) -> Result<u64, LedgerError> {
                         })?;
                         if entry.slot_id.as_deref() != Some(slot_id.as_str())
                             || entry.content_hash != snap_hash
+                            || entry.created_cs < tenure_cs
+                            || entry.created_cs > last_cs
                         {
                             return Err(verify_error(format!(
-                                "changeset {} late-lock snapshot {snap_id} does not belong to slot {slot_id}",
+                                "changeset {} late-lock snapshot {snap_id} did not belong to slot {slot_id}'s released tenure",
                                 cs.seq
                             )));
                         }
-                        slot.number = Some(number);
-                        slot.tenure_cs = Some(tenure_cs);
-                        slot.tenure_idx = Some(tenure_idx);
+                        expected_slot.number = Some(number);
+                        expected_slot.tenure_cs = Some(tenure_cs);
+                        expected_slot.tenure_idx = Some(tenure_idx);
                     } else {
-                        let current_id = slot.current_entry_id.clone().ok_or_else(|| {
+                        if slot_before.locked
+                            || slot_before.number != Some(number)
+                            || slot_before.tenure() != Some((tenure_cs, tenure_idx))
+                        {
+                            return Err(verify_error(format!(
+                                "changeset {} locks slot {slot_id} not holding tenure ({tenure_cs}, {tenure_idx}) number {number}",
+                                cs.seq
+                            )));
+                        }
+                        let entry = replay.entries.get(&snap_id).ok_or_else(|| {
                             verify_error(format!(
-                                "changeset {} locks slot {slot_id} with no current entry",
+                                "changeset {} lock cites unknown entry {snap_id}",
                                 cs.seq
                             ))
                         })?;
-                        let entry = replay.entries.get(&current_id).ok_or_else(|| {
-                            verify_error(format!("lock names unknown current entry {current_id}"))
-                        })?;
-                        if current_id != snap_id
+                        if entry.slot_id.as_deref() != Some(slot_id.as_str())
                             || entry.content_hash != snap_hash
-                            || entry.version != snap_version
+                            || entry.created_cs < tenure_cs
+                            || entry.created_cs > cs.seq
                         {
                             return Err(verify_error(format!(
-                                "changeset {} lock snapshot does not match the slot's current entry",
+                                "changeset {} lock snapshot {snap_id} does not belong to slot {slot_id}'s current tenure",
                                 cs.seq
                             )));
                         }
                     }
+                    expected_slot.locked = true;
+                    expected_slot.lock_kind = Some(kind.to_string());
+                    expected_slot.lock_ref = payload
+                        .get("reference")
+                        .and_then(Value::as_str)
+                        .or_else(|| payload.get("reference_id").and_then(Value::as_str))
+                        .map(str::to_string);
+                    expected_slot.lock_cs = Some(cs.seq);
+                    expected_slot.lock_idx = Some(op.idx);
                     let after = SlotState::from_value(
                         payload
                             .get("after_slot")
                             .ok_or_else(|| verify_error("number.lock lacks after_slot"))?,
                     )?;
-                    let lock_kind = expect_opt_str(payload, "kind")?.map(str::to_string);
-                    if !after.locked
-                        || after.number != Some(number)
-                        || after.tenure() != Some((tenure_cs, tenure_idx))
-                        || after.lock_kind != lock_kind
-                        || after.lock_cs != Some(cs.seq)
-                        || after.lock_idx != Some(op.idx)
-                    {
+                    if after != expected_slot {
                         return Err(verify_error(format!(
-                            "changeset {} lock after_slot disagrees with the lock op",
+                            "changeset {} lock after_slot disagrees with replayed slot state",
                             cs.seq
                         )));
                     }
-                    replay.slots.insert(slot_id.clone(), after);
+                    replay.slots.insert(slot_id.clone(), expected_slot);
                     replay.last_for_slot.insert(
                         slot_id.clone(),
                         (
@@ -955,11 +960,16 @@ pub(crate) fn verify_numbering(conn: &Connection) -> Result<u64, LedgerError> {
                             cs.seq
                         ))
                     })?;
+                    let tenure_start = slot.tenure_cs.ok_or_else(|| {
+                        verify_error(format!("citation slot {slot_id} has no tenure"))
+                    })?;
                     if entry.content_hash != snap_hash
                         || entry.slot_id.as_deref() != Some(slot_id.as_str())
+                        || entry.created_cs < tenure_start
+                        || entry.created_cs > cs.seq
                     {
                         return Err(verify_error(format!(
-                            "changeset {} citation snapshot {snap_id} does not belong to slot {slot_id}",
+                            "changeset {} citation snapshot {snap_id} does not belong to slot {slot_id}'s tenure",
                             cs.seq
                         )));
                     }

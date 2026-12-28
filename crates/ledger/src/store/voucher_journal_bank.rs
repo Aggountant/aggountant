@@ -800,41 +800,72 @@ fn imported_bank_leg(body: &VoucherBodyV2) -> Option<AccountId> {
         .then(|| first.account.clone())
 }
 
+fn document_entry_ids(tx: &Connection, voucher_id: &str) -> Result<Vec<String>, LedgerError> {
+    let Some(registry) = read_registry_opt(tx, voucher_id)? else {
+        return Ok(vec![voucher_id.to_string()]);
+    };
+    let mut stmt =
+        tx.prepare("SELECT id FROM voucher_registry WHERE document_id = ?1 ORDER BY id")?;
+    let ids = stmt
+        .query_map(params![registry.document_id], |r| r.get::<_, String>(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    if ids.is_empty() {
+        Ok(vec![voucher_id.to_string()])
+    } else {
+        Ok(ids)
+    }
+}
+
+fn document_aliases(tx: &Connection, voucher_id: &str) -> Result<Vec<String>, LedgerError> {
+    let ids = document_entry_ids(tx, voucher_id)?;
+    let mut out = Vec::new();
+    for id in ids {
+        let mut stmt =
+            tx.prepare("SELECT natural_key FROM idempotency WHERE id = ?1 ORDER BY natural_key")?;
+        let keys = stmt
+            .query_map(params![id], |r| r.get::<_, String>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        out.extend(keys);
+    }
+    out.sort();
+    out.dedup();
+    Ok(out)
+}
+
 fn primary_alias_for_voucher(
     tx: &Connection,
     voucher_id: &str,
 ) -> Result<Option<String>, LedgerError> {
-    Ok(tx
-        .query_row(
-            "SELECT natural_key FROM idempotency WHERE id = ?1 ORDER BY natural_key LIMIT 1",
-            params![voucher_id],
-            |r| r.get::<_, String>(0),
-        )
-        .optional()?)
+    Ok(document_aliases(tx, voucher_id)?.into_iter().next())
 }
 
 fn import_created_key(tx: &Connection, voucher_id: &str) -> Result<Option<String>, LedgerError> {
-    let raw: Option<Vec<u8>> = tx
-        .query_row(
-            "SELECT payload FROM changeset_op WHERE id = ?1 AND kind = 'voucher.create' LIMIT 1",
-            params![voucher_id],
-            |r| r.get(0),
-        )
-        .optional()?;
-    let Some(bytes) = raw else {
-        return Ok(None);
-    };
-    let payload: Value = serde_json::from_slice(&bytes)
-        .map_err(|e| LedgerError::Store(format!("create payload is not JSON: {e}")))?;
-    if payload.get("producer").and_then(Value::as_str) != Some("bank-import") {
-        return Ok(None);
+    for id in document_entry_ids(tx, voucher_id)? {
+        let raw: Option<Vec<u8>> = tx
+            .query_row(
+                "SELECT payload FROM changeset_op WHERE id = ?1 AND kind = 'voucher.create' LIMIT 1",
+                params![id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let Some(bytes) = raw else {
+            continue;
+        };
+        let payload: Value = serde_json::from_slice(&bytes)
+            .map_err(|e| LedgerError::Store(format!("create payload is not JSON: {e}")))?;
+        if payload.get("producer").and_then(Value::as_str) != Some("bank-import") {
+            continue;
+        }
+        if let Some(key) = payload
+            .get("natural_keys")
+            .and_then(Value::as_array)
+            .and_then(|a| a.first())
+            .and_then(Value::as_str)
+        {
+            return Ok(Some(key.to_string()));
+        }
     }
-    Ok(payload
-        .get("natural_keys")
-        .and_then(Value::as_array)
-        .and_then(|a| a.first())
-        .and_then(Value::as_str)
-        .map(str::to_string))
+    Ok(None)
 }
 
 fn imported_bank_account(
@@ -1046,8 +1077,14 @@ fn check_import_candidates(
 ) -> Result<Vec<JournalBankConflictItem>, LedgerError> {
     let facts = entry;
     let mut imported_accounts: BTreeMap<AccountId, String> = BTreeMap::new();
-    let mut candidates: Vec<(JournalBankVoucher, VoucherBodyV2, Option<AccountId>, bool)> =
-        Vec::new();
+    type BankCandidate = (
+        JournalBankVoucher,
+        VoucherBodyV2,
+        Option<AccountId>,
+        bool,
+        Vec<String>,
+    );
+    let mut candidates: Vec<BankCandidate> = Vec::new();
     let mut stmt = tx.prepare(
         "SELECT id, state, version, content_seq, document_id, slot_id,
                 created_cs, created_idx, last_cs, origin_cs, producer
@@ -1078,10 +1115,8 @@ fn check_import_candidates(
             ))
         })?;
         let body = read_v2_body(&content)?;
-        let primary_alias = primary_alias_for_voucher(tx, &registry.id)?;
-        let from_import = primary_alias
-            .as_deref()
-            .is_some_and(|key| key.starts_with(req.event_key_prefix));
+        let aliases = document_aliases(tx, &registry.id)?;
+        let from_import = import_created_key(tx, &registry.id)?.is_some();
         let imported_account = if from_import {
             let Some(account) = imported_bank_account(tx, req, &content, &body)? else {
                 continue;
@@ -1092,11 +1127,11 @@ fn check_import_candidates(
             None
         };
         let voucher = JournalBankVoucher::from_rows(registry, content);
-        candidates.push((voucher, body, imported_account, from_import));
+        candidates.push((voucher, body, imported_account, from_import, aliases));
     }
 
     let mut conflicts = Vec::new();
-    for (voucher, body, imported_account, from_import) in candidates {
+    for (voucher, body, imported_account, from_import, aliases) in candidates {
         let suppressed = not_booked.iter().any(|s| s.id().as_str() == voucher.id);
         if suppressed {
             continue;
@@ -1128,10 +1163,14 @@ fn check_import_candidates(
         if from_import {
             continue;
         }
-        let content_natural_key = primary_alias_for_voucher(tx, &voucher.id)?.unwrap_or_default();
+        let content_natural_key = aliases
+            .iter()
+            .find(|key| bank_ref_named_in(&facts.bank_ref, key))
+            .cloned()
+            .unwrap_or_default();
         let body_text = body.description();
-        let named = bank_ref_named_in(&facts.bank_ref, &content_natural_key)
-            || bank_ref_named_in(&facts.bank_ref, body_text);
+        let named =
+            !content_natural_key.is_empty() || bank_ref_named_in(&facts.bank_ref, body_text);
         let matching = facts.leg_matches(&body);
         let used = used_legs_for(
             tx,
@@ -1228,7 +1267,7 @@ fn imported_account_contras_tx(
                 registry.id, registry.content_seq
             ))
         })?;
-        let is_import = primary_alias_for_voucher(tx, &registry.id)?
+        let is_import = import_created_key(tx, &registry.id)?
             .is_some_and(|key| key.starts_with(req.event_key_prefix));
         if !is_import {
             continue;
@@ -2009,6 +2048,7 @@ fn resolve_entry_in_batch(
                 replaces: &[],
                 closing_authority: None,
                 evidence_from_entries: &[],
+                extra_evidence: &[],
                 retiring_ids: &BTreeSet::new(),
             };
             let created = builder.create_entry(&spec).map_err(|r| {
@@ -2997,6 +3037,7 @@ fn build_reinstate_ops(
         replaces: &old_id,
         closing_authority: None,
         evidence_from_entries: &old_id,
+        extra_evidence: &[],
         retiring_ids: &BTreeSet::new(),
     };
     let created = builder
@@ -3085,6 +3126,7 @@ pub(crate) fn transfer_links_in_change(
     retired_ids: &[String],
     created: &[(String, VoucherBodyV2)],
     dismissed: &BTreeSet<String>,
+    restore_origins: &BTreeMap<String, u64>,
     ops: &mut Vec<PendingOp>,
 ) -> Result<(), Reject> {
     if retired_ids.is_empty() {
@@ -3162,7 +3204,10 @@ pub(crate) fn transfer_links_in_change(
         let new_link = BankLinkRow {
             event_key: link.event_key.clone(),
             voucher_id: Some(to_entry.clone()),
-            origin_cs: cs_seq,
+            origin_cs: restore_origins
+                .get(&link.event_key)
+                .copied()
+                .unwrap_or(cs_seq),
         };
         upsert_link(tx, &new_link).map_err(Reject::from)?;
         let payload = json!({

@@ -1145,8 +1145,44 @@ fn undo_maps_bank_transfer_links_to_fresh_ids_and_refuses_later_imports() {
             .as_deref(),
         Some(fresh.as_str())
     );
-    // Undo the edit: the event link maps to the newly recreated prior entry,
-    // never to the retired historical ID.
+    // Edit again, then undo both edits in nested order: each link maps to the
+    // newly recreated prior entry and restores its previous logical origin.
+    let second_draft = VoucherDraft::new(
+        Date::parse("2026-01-15").unwrap(),
+        Date::parse("2026-01-15").unwrap(),
+        "Second reclassification".into(),
+        vec![
+            posting("7500", "20.00", Side::Debit),
+            posting("1910", "20.00", Side::Credit),
+        ],
+        Some(statement0),
+    )
+    .unwrap();
+    let edit_nested = ledger
+        .edit_voucher(&EditVoucherRequest {
+            change: meta("bank-undo-edit-nested"),
+            snapshot: snapshot_of(&ledger, &fresh),
+            draft: second_draft,
+            policy_set: PolicySet::default(),
+        })
+        .unwrap();
+    let undo_nested = ledger
+        .undo_changeset(&UndoChangesetRequest {
+            change: meta("bank-undo-edit-nested-undo"),
+            target_changeset_seq: edit_nested.changeset_seq,
+            target_changeset_hash: edit_nested.changeset_hash.clone(),
+        })
+        .unwrap();
+    let recreated_b = VoucherId::parse(&undo_nested.created[0].id).unwrap();
+    assert_eq!(
+        ledger
+            .journal_bank_event(&key("REF-UNDO"))
+            .unwrap()
+            .unwrap()
+            .voucher_id
+            .as_deref(),
+        Some(recreated_b.as_str())
+    );
     let undo = ledger
         .undo_changeset(&UndoChangesetRequest {
             change: meta("bank-undo-edit-undo"),
@@ -1332,5 +1368,155 @@ fn dismissal_refuses_split_owner_and_transfer_checks_booking_date_gate() {
         })
         .unwrap_err();
     assert_eq!(err.error_code(), "PERIOD_SEALED", "{err}");
+    assert!(ledger.verify_journal().unwrap().ok);
+}
+
+#[test]
+fn editing_a_hand_keyed_voucher_keeps_its_bank_reference_candidate() {
+    let home = tempfile::tempdir().unwrap();
+    let ledger = init_journal(home.path());
+    let statement0 = ledger.attach_artifact(b"<keyed manual/>").unwrap();
+    let keyed = manual_voucher(
+        &ledger,
+        "req-keyed",
+        "manual:REF-123",
+        draft_at("2026-01-15", "20.00", statement0),
+    );
+    let mut value = serde_json::to_value(body_of_test(&ledger, &keyed).draft()).unwrap();
+    value["description"] = serde_json::json!("Keyed payment described again");
+    let new_draft: VoucherDraft = serde_json::from_value(value).unwrap();
+    let edit = ledger
+        .edit_voucher(&EditVoucherRequest {
+            change: meta("req-keyed-edit"),
+            snapshot: snapshot_of(&ledger, &keyed),
+            draft: new_draft,
+            policy_set: PolicySet::default(),
+        })
+        .unwrap();
+    assert_ne!(edit.created[0].id, keyed.as_str());
+    let statement = ledger.attach_artifact(b"<keyed incoming/>").unwrap();
+    let entries = [entry(
+        "REF-123",
+        "fp-keyed",
+        draft_at("2026-01-20", "99.00", statement),
+        Vec::new(),
+    )];
+    let report = ledger
+        .seal_bank_batch(&batch(statement, &entries, &meta("bank-keyed")))
+        .unwrap();
+    assert!(!report.written);
+    assert_eq!(
+        report.conflicts[0].code,
+        BankEventConflictCode::BankEntryPossiblyBooked
+    );
+    assert_eq!(
+        report.conflicts[0].voucher_id.as_deref(),
+        Some(edit.created[0].id.as_str())
+    );
+    assert!(ledger.verify_journal().unwrap().ok);
+}
+
+fn body_of_test(ledger: &Ledger, id: &VoucherId) -> aggountant_model::VoucherBodyV2 {
+    match &ledger.journal_voucher(id).unwrap().unwrap().body {
+        aggountant_ledger::VoucherEntryBodyView::Ordinary(body) => body.clone(),
+        _ => panic!("expected ordinary"),
+    }
+}
+
+#[test]
+fn overlapping_reimport_after_close_and_authority_edit_in_closing_verify() {
+    let home = tempfile::tempdir().unwrap();
+    let ledger = init_journal(home.path());
+    let statement = ledger.attach_artifact(b"<close reimport/>").unwrap();
+    let entries = [entry(
+        "REF-CLOSE-REIMPORT",
+        "fp-close-reimport",
+        draft_at("2026-01-15", "20.00", statement),
+        Vec::new(),
+    )];
+    let report = ledger
+        .seal_bank_batch(&batch(statement, &entries, &meta("bank-close-import")))
+        .unwrap();
+    assert!(report.written);
+    let jan = PeriodId::parse("2026-01").unwrap();
+    let auth = ledger.begin_close(&jan, "run-jan", "closer").unwrap();
+    let approval = ledger.period_close_approval(&jan).unwrap();
+    ledger
+        .seal_period_with_approval(&jan, &auth, &approval, &meta("close-jan"))
+        .unwrap();
+    // Reimporting an overlapping statement after the close is only an
+    // observation; it must remain verifiable and not be gated as a link change.
+    let overlap = ledger
+        .attach_artifact(b"<close reimport overlap/>")
+        .unwrap();
+    let overlap_entries = [entry(
+        "REF-CLOSE-REIMPORT",
+        "fp-close-reimport",
+        draft_at("2026-01-15", "20.00", overlap),
+        Vec::new(),
+    )];
+    let again = ledger
+        .seal_bank_batch(&batch(
+            overlap,
+            &overlap_entries,
+            &meta("bank-close-reimport"),
+        ))
+        .unwrap();
+    assert!(again.written);
+    assert_eq!(
+        again.results[0].outcome,
+        BankEventOutcome::DuplicateSourceObservation
+    );
+    assert!(ledger.verify_journal().unwrap().ok);
+
+    // An owner-authorized edit in a Closing period whose bank event is booked
+    // in an open February must verify: replay of voucher.create carries the
+    // closing authority, while bank.transfer only gates the booking date.
+    let home2 = tempfile::tempdir().unwrap();
+    let ledger = init_journal(home2.path());
+    let statement0 = ledger.attach_artifact(b"<closing manual/>").unwrap();
+    let owner = manual_voucher(
+        &ledger,
+        "closing-manual",
+        "manual:closing",
+        draft_at("2026-01-31", "30.00", statement0),
+    );
+    let statement2 = ledger.attach_artifact(b"<closing bind/>").unwrap();
+    let bound = [bound_entry(
+        "REF-CLOSING",
+        "fp-closing",
+        facts("REF-CLOSING", "1910", Side::Credit, "2026-02-02", "30.00"),
+        snapshot_of(&ledger, &owner),
+    )];
+    assert!(
+        ledger
+            .seal_bank_batch(&batch(statement2, &bound, &meta("closing-bind")))
+            .unwrap()
+            .written
+    );
+    let jan2 = PeriodId::parse("2026-01").unwrap();
+    let auth2 = ledger.begin_close(&jan2, "run-jan-2", "closer").unwrap();
+    let edited_draft = VoucherDraft::new(
+        Date::parse("2026-01-31").unwrap(),
+        Date::parse("2026-01-31").unwrap(),
+        "Corrected during closing".into(),
+        vec![
+            posting("7690", "30.00", Side::Debit),
+            posting("1910", "30.00", Side::Credit),
+        ],
+        Some(statement0),
+    )
+    .unwrap();
+    ledger
+        .edit_voucher_with_authority(
+            &EditVoucherRequest {
+                change: meta("closing-edit"),
+                snapshot: snapshot_of(&ledger, &owner),
+                draft: edited_draft,
+                policy_set: PolicySet::default(),
+            },
+            &auth2,
+        )
+        .unwrap();
     assert!(ledger.verify_journal().unwrap().ok);
 }

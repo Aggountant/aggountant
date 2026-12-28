@@ -596,6 +596,7 @@ struct CreatedLog {
     document_id: String,
     origin_cs: u64,
     content_seq: u64,
+    create_kind: String,
 }
 
 struct ChangeSummary {
@@ -629,6 +630,50 @@ struct Replay {
     rebooked_retired: BTreeSet<String>,
     rebooked_void_changesets: BTreeMap<u64, String>,
     changeset_kinds: BTreeMap<u64, String>,
+}
+
+fn posting_net(
+    content: &Content,
+) -> Result<BTreeMap<(String, String), rust_decimal::Decimal>, LedgerError> {
+    let draft = ordinary_body_draft(content)?;
+    let mut out: BTreeMap<(String, String), rust_decimal::Decimal> = BTreeMap::new();
+    for posting in draft.postings() {
+        *out.entry((
+            posting.account.as_str().to_string(),
+            posting.amount.currency().as_str().to_string(),
+        ))
+        .or_insert(rust_decimal::Decimal::ZERO) += posting.signed_amount();
+    }
+    Ok(out)
+}
+
+fn nets_equal(
+    left: &BTreeMap<(String, String), rust_decimal::Decimal>,
+    right: &BTreeMap<(String, String), rust_decimal::Decimal>,
+) -> bool {
+    let keys: BTreeSet<&(String, String)> = left.keys().chain(right.keys()).collect();
+    keys.into_iter().all(|key| {
+        left.get(key)
+            .copied()
+            .unwrap_or(rust_decimal::Decimal::ZERO)
+            .normalize()
+            == right
+                .get(key)
+                .copied()
+                .unwrap_or(rust_decimal::Decimal::ZERO)
+                .normalize()
+    })
+}
+
+fn add_net(
+    target: &mut BTreeMap<(String, String), rust_decimal::Decimal>,
+    source: &BTreeMap<(String, String), rust_decimal::Decimal>,
+) {
+    for (key, value) in source {
+        *target
+            .entry(key.clone())
+            .or_insert(rust_decimal::Decimal::ZERO) += *value;
+    }
 }
 
 struct ReplayedState {
@@ -1249,6 +1294,7 @@ fn replay_all(
                         document_id: after.document_id.clone(),
                         origin_cs: after.origin_cs,
                         content_seq,
+                        create_kind: create_kind.to_string(),
                     });
                     let early_retiring = payload
                         .get("replaces")
@@ -1783,6 +1829,27 @@ fn replay_all(
                             "rebook must create a fresh slot in the retired entry's document",
                         ));
                     }
+                    let old_content = contents
+                        .get(&retired.row.content_seq)
+                        .ok_or_else(|| verify_error("rebook retired content missing"))?;
+                    let new_content = contents
+                        .get(&created.content_seq)
+                        .ok_or_else(|| verify_error("rebook output content missing"))?;
+                    let old_draft = ordinary_body_draft(old_content)?;
+                    let new_draft = ordinary_body_draft(new_content)?;
+                    if new_draft.document_date() != old_draft.document_date()
+                        || new_draft.description() != old_draft.description()
+                        || new_draft.postings() != old_draft.postings()
+                        || new_draft.attachment_ref() != old_draft.attachment_ref()
+                        || new_draft.buyer_vat_id() != old_draft.buyer_vat_id()
+                        || new_draft.vat_expansions() != old_draft.vat_expansions()
+                        || new_draft.corrects_vat_period() != old_draft.corrects_vat_period()
+                        || new_draft.corrects() != old_draft.corrects()
+                    {
+                        return Err(verify_error(
+                            "rebook output changes fields other than its posting date",
+                        ));
+                    }
                     let mut live_siblings: Vec<Value> = replay
                         .registry
                         .values()
@@ -1989,26 +2056,247 @@ fn replay_all(
                     .iter()
                     .filter(|e| e.entry_id == prior.id)
                     .collect();
-                for evidence in prior_evidence {
-                    let copied = replay.evidence.contains(&Evidence {
-                        entry_id: created.id.clone(),
-                        document_id: evidence.document_id.clone(),
-                        evidence_hash: evidence.evidence_hash.clone(),
-                        reference: evidence.reference.clone(),
-                        origin_cs: cs.seq,
-                    });
-                    if !copied {
-                        return Err(verify_error(format!(
-                            "undo output {} did not copy prior input {}'s evidence",
-                            created.id, prior.id
-                        )));
+                let mut expected: BTreeSet<(String, String, String)> = prior_evidence
+                    .iter()
+                    .map(|e| {
+                        (
+                            e.document_id.clone(),
+                            e.evidence_hash.clone(),
+                            e.reference.clone(),
+                        )
+                    })
+                    .collect();
+                // Supplements attached to the current outputs after the target
+                // (or to the outputs originally) apply to every recreated part;
+                // evidence belonging to another prior input does not.
+                let prior_keys: BTreeSet<(String, String)> = target
+                    .prior
+                    .iter()
+                    .flat_map(|p| {
+                        replay
+                            .evidence
+                            .iter()
+                            .filter(move |e| e.entry_id == p.id)
+                            .map(|e| (e.evidence_hash.clone(), e.reference.clone()))
+                    })
+                    .collect();
+                for retired in &prior_logs {
+                    for evidence in replay.evidence.iter().filter(|e| e.entry_id == retired.id) {
+                        if !prior_keys
+                            .contains(&(evidence.evidence_hash.clone(), evidence.reference.clone()))
+                        {
+                            expected.insert((
+                                evidence.document_id.clone(),
+                                evidence.evidence_hash.clone(),
+                                evidence.reference.clone(),
+                            ));
+                        }
                     }
+                }
+                let actual: BTreeSet<(String, String, String)> = replay
+                    .evidence
+                    .iter()
+                    .filter(|e| e.entry_id == created.id)
+                    .map(|e| {
+                        (
+                            e.document_id.clone(),
+                            e.evidence_hash.clone(),
+                            e.reference.clone(),
+                        )
+                    })
+                    .collect();
+                if actual != expected {
+                    return Err(verify_error(format!(
+                        "undo output {} evidence does not match prior input {}'s own evidence plus post-target supplements",
+                        created.id, prior.id
+                    )));
                 }
             }
             for (id, entry) in &replay.registry {
                 if entry.row.state == "live" && entry.row.origin_cs == target_seq {
                     return Err(verify_error(format!(
                         "changeset {} undo of {target_seq} leaves live entry {id} still originating from the target",
+                        cs.seq
+                    )));
+                }
+            }
+        }
+        // Every create kind must be known, uniform in one changeset, and tied to
+        // the entries it replaces (document, slot, conservation and fields).
+        let kinds: BTreeSet<&str> = created_logs
+            .iter()
+            .map(|c| c.create_kind.as_str())
+            .collect();
+        if kinds.len() > 1 {
+            return Err(verify_error(format!(
+                "changeset {} mixes create kinds {:?}",
+                cs.seq, kinds
+            )));
+        }
+        if let Some(kind) = kinds.into_iter().next() {
+            match kind {
+                "new" => {
+                    if !prior_logs.is_empty() {
+                        return Err(verify_error(format!(
+                            "changeset {} creates a new document while retiring entries",
+                            cs.seq
+                        )));
+                    }
+                }
+                "edit" => {
+                    if prior_logs.len() != 1 || created_logs.len() != 1 {
+                        return Err(verify_error(format!(
+                            "changeset {} edit must retire one entry and create one",
+                            cs.seq
+                        )));
+                    }
+                    let prior = &prior_logs[0];
+                    let created = &created_logs[0];
+                    if created.document_id != prior.document_id || created.slot_id != prior.slot_id
+                    {
+                        return Err(verify_error(format!(
+                            "changeset {} edit must keep the input document and slot",
+                            cs.seq
+                        )));
+                    }
+                    let old = contents
+                        .get(&prior.content_seq)
+                        .ok_or_else(|| verify_error("edit prior content missing"))?;
+                    let new = contents
+                        .get(&created.content_seq)
+                        .ok_or_else(|| verify_error("edit output content missing"))?;
+                    if ordinary_body_draft(old)? == ordinary_body_draft(new)? {
+                        return Err(verify_error(format!(
+                            "changeset {} edit changes nothing",
+                            cs.seq
+                        )));
+                    }
+                }
+                "split" => {
+                    if prior_logs.len() != 1 || created_logs.len() < 2 {
+                        return Err(verify_error(format!(
+                            "changeset {} split must retire one entry and create at least two",
+                            cs.seq
+                        )));
+                    }
+                    let prior = &prior_logs[0];
+                    let mut continuing = 0usize;
+                    let mut created_net: BTreeMap<(String, String), rust_decimal::Decimal> =
+                        BTreeMap::new();
+                    for created in &created_logs {
+                        if created.document_id != prior.document_id {
+                            return Err(verify_error(format!(
+                                "changeset {} split output {} leaves the input document",
+                                cs.seq, created.id
+                            )));
+                        }
+                        if created.slot_id == prior.slot_id {
+                            continuing += 1;
+                        } else if created.slot_id != created.id {
+                            return Err(verify_error(format!(
+                                "changeset {} split non-continuing output {} must use a fresh slot",
+                                cs.seq, created.id
+                            )));
+                        }
+                        let content = contents
+                            .get(&created.content_seq)
+                            .ok_or_else(|| verify_error("split output content missing"))?;
+                        add_net(&mut created_net, &posting_net(content)?);
+                    }
+                    if continuing != 1 {
+                        return Err(verify_error(format!(
+                            "changeset {} split must name exactly one continuing slot",
+                            cs.seq
+                        )));
+                    }
+                    let old = contents
+                        .get(&prior.content_seq)
+                        .ok_or_else(|| verify_error("split prior content missing"))?;
+                    if !nets_equal(&posting_net(old)?, &created_net) {
+                        return Err(verify_error(format!(
+                            "changeset {} split does not conserve account/currency net",
+                            cs.seq
+                        )));
+                    }
+                }
+                "merge" => {
+                    if prior_logs.len() < 2 || created_logs.len() != 1 {
+                        return Err(verify_error(format!(
+                            "changeset {} merge must retire at least two and create one",
+                            cs.seq
+                        )));
+                    }
+                    let created = &created_logs[0];
+                    let mut survivor_slots = 0usize;
+                    let mut prior_net: BTreeMap<(String, String), rust_decimal::Decimal> =
+                        BTreeMap::new();
+                    let mut prior_doc: Option<&str> = None;
+                    for prior in &prior_logs {
+                        if prior.document_id != created.document_id {
+                            return Err(verify_error(format!(
+                                "changeset {} merge output leaves the inputs' document",
+                                cs.seq
+                            )));
+                        }
+                        if prior_doc.is_some_and(|d| d != prior.document_id) {
+                            return Err(verify_error(format!(
+                                "changeset {} merge mixes documents",
+                                cs.seq
+                            )));
+                        }
+                        prior_doc = Some(&prior.document_id);
+                        if created.slot_id == prior.slot_id {
+                            survivor_slots += 1;
+                        }
+                        let content = contents
+                            .get(&prior.content_seq)
+                            .ok_or_else(|| verify_error("merge prior content missing"))?;
+                        add_net(&mut prior_net, &posting_net(content)?);
+                    }
+                    if survivor_slots != 1 {
+                        return Err(verify_error(format!(
+                            "changeset {} merge must name exactly one survivor slot",
+                            cs.seq
+                        )));
+                    }
+                    let new = contents
+                        .get(&created.content_seq)
+                        .ok_or_else(|| verify_error("merge output content missing"))?;
+                    if !nets_equal(&prior_net, &posting_net(new)?) {
+                        return Err(verify_error(format!(
+                            "changeset {} merge does not conserve account/currency net",
+                            cs.seq
+                        )));
+                    }
+                }
+                "rebook" => {
+                    if !prior_logs.is_empty() || created_logs.len() != 1 {
+                        return Err(verify_error(format!(
+                            "changeset {} rebook must create exactly one entry",
+                            cs.seq
+                        )));
+                    }
+                    if created_logs[0].slot_id != created_logs[0].id {
+                        return Err(verify_error(format!(
+                            "changeset {} rebook must create a fresh slot",
+                            cs.seq
+                        )));
+                    }
+                }
+                "bank_restore" => {
+                    if !prior_logs.is_empty() || created_logs.len() != 1 {
+                        return Err(verify_error(format!(
+                            "changeset {} bank restore must create exactly one entry",
+                            cs.seq
+                        )));
+                    }
+                }
+                "undo" => {
+                    // Undo relations were validated above against the target summary.
+                }
+                other => {
+                    return Err(verify_error(format!(
+                        "changeset {} has unknown create_kind {other:?}",
                         cs.seq
                     )));
                 }

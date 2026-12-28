@@ -795,7 +795,16 @@ pub(crate) fn verify_bank_facts(conn: &Connection) -> Result<BankVerifyCounts, L
                                         )));
                                     }
                                 }
-                                if link.voucher_id.is_some() {
+                            }
+                            let link_changed = match replay_before {
+                                None => true,
+                                Some(old) => {
+                                    old.voucher_id != link.voucher_id
+                                        || old.event_key != link.event_key
+                                }
+                            };
+                            if link_changed && link.voucher_id.is_some() {
+                                if let Some(fact) = facts.get(&key) {
                                     gate_state.check_date(
                                         Date::parse(&fact.booking_date)?,
                                         &history,
@@ -813,13 +822,6 @@ pub(crate) fn verify_bank_facts(conn: &Connection) -> Result<BankVerifyCounts, L
                                     }
                                 }
                             }
-                            let link_changed = match replay_before {
-                                None => true,
-                                Some(old) => {
-                                    old.voucher_id != link.voucher_id
-                                        || old.event_key != link.event_key
-                                }
-                            };
                             if link_changed
                                 && (link.origin_cs != cs.seq || link.voucher_id.is_none())
                             {
@@ -861,6 +863,7 @@ pub(crate) fn verify_bank_facts(conn: &Connection) -> Result<BankVerifyCounts, L
                     }
                     let old_owner = before_link
                         .voucher_id
+                        .clone()
                         .ok_or_else(|| fail("bank.transfer source link is dismissed"))?;
                     let new_owner = link
                         .voucher_id
@@ -893,13 +896,43 @@ pub(crate) fn verify_bank_facts(conn: &Connection) -> Result<BankVerifyCounts, L
                         &history,
                         "bank transfer booking date",
                     )?;
-                    gate_state.check_date(
-                        body.posting_date(),
-                        &history,
-                        "bank transfer voucher date",
-                    )?;
-                    if link.origin_cs != cs.seq {
-                        return Err(fail("bank.transfer link origin is not this changeset"));
+                    let expected_origin = if let Some(target_seq) = undo_target_seq {
+                        let Some(target_cs) = changesets.iter().find(|c| c.seq == target_seq)
+                        else {
+                            return Err(fail("undo target changeset is missing"));
+                        };
+                        let mut restored = None;
+                        for target_op in &target_cs.ops {
+                            if target_op.kind != "bank.transfer" {
+                                continue;
+                            }
+                            let lb = target_op
+                                .payload
+                                .get("link_before")
+                                .ok_or_else(|| fail("target bank.transfer lacks link_before"))?;
+                            let la = target_op
+                                .payload
+                                .get("link_after")
+                                .ok_or_else(|| fail("target bank.transfer lacks link_after"))?;
+                            if la.get("event_key").and_then(Value::as_str) == Some(key.as_str()) {
+                                restored = lb.get("origin_cs").and_then(Value::as_u64);
+                                break;
+                            }
+                        }
+                        let Some(origin) = restored else {
+                            return Err(fail(format!(
+                                "changeset {} undo transfer {key:?} has no originating bank.transfer in target {target_seq}",
+                                cs.seq
+                            )));
+                        };
+                        origin
+                    } else {
+                        cs.seq
+                    };
+                    if link.origin_cs != expected_origin {
+                        return Err(fail(
+                            "bank.transfer link origin is not the expected coordinate",
+                        ));
                     }
                     links.insert(key, link);
                 }
