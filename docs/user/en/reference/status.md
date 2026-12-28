@@ -233,6 +233,13 @@ steps are in [Prepare the financial statements](../tasks/year-end.md).
   with the input's depreciation, accruals and corrections included, including
   the result before taxes, taxes, the profit for the year and total assets.
   It writes nothing, and the real run gives the same statements.
+- The financial statements show the previous fiscal year's figure beside every
+  row and subtotal. A sealed previous year's figures are computed from the
+  ledger in the current layout (and reported as reclassified when that year was
+  sealed with an earlier layout); in the first financial statements with
+  aggountant the previous year's adopted rows are given in the input and
+  checked against the opening balances, or the first fiscal year is stated
+  explicitly. The comparison is part of the approved and archived statements.
 - Negative equity and unfiled VAT periods are warnings in the dry run and at
   the gates; they do not stop the close. Only one year-end run may be open
   for a fiscal year, and a new run after a rejected one reuses the posting

@@ -60,6 +60,22 @@ vuodelle saa olla vain yksi avoin ajo: jos sellainen on, käynnistys evätään 
 viesti nimeää ajon ja sen jatkamisen tai hylkäämisen. Käynnistyskään ei vielä
 kirjaa mitään, ja ajon, joka ei ole sinetöinyt mitään, voi hylätä jälkiä jättämättä.
 
+**Edellisen vuoden vertailu.** Tuloslaskelma ja tase näyttävät jokaisen rivin ja
+välisumman vieressä edellisen tilikauden luvun. Jos edellinen vuosi on sinetöity
+aggountantissa, luvut tulevat kirjanpidosta eikä syötteeseen anneta
+`comparison`-tietoa. Jos edellinen vuosi sinetöitiin vanhemmalla rivikaavalla,
+vertailu lasketaan tileittäin nykyiselle kaavalle ja laskelmassa lukee, että se
+on luokiteltu uudelleen; älä muokkaa aiemmin sinetöityjä laskelmia. Kun teet
+ensimmäisen tilinpäätöksesi aggountantilla ja edellinen vuosi on ollut toisessa
+ohjelmassa, anna edellisen vuoden hyväksytyn tilinpäätöksen rivit syötteen
+`comparison`-kohdassa (`kind: "entered"`) nykyisin `row_id`-tunnuksin. Ohjelma
+tarkistaa, että rivit summautuvat, tase täsmää avaaviin saldoihin ja tulos omaan
+pääomaan, ja kieltäytyy nimeämällä rivin. Yrityksen ensimmäisellä tilikaudella
+kerro nimenomaisesti `{"kind": "first_fiscal_year"}`; puuttuvaa
+`comparison`-tietoa ei tulkita ensimmäiseksi tilikaudeksi. Jos edellinen vuosi
+oli eri pituinen, vertailussa näkyvät sen päivämäärät. Vertailu kuuluu
+hyväksyttäviin ja sinetöitäviin laskelmiin: sen muutos vaatii uuden hyväksynnän.
+
 **Poistot.** Ohjelma laskee poiston itse hyödykeluokan enimmäisprosentilla ja
 pyöristää sen alaspäin senttiin, eikä määrää voi antaa. Tasapoiston viimeinen
 suunnitelmavuosi ottaa senttijäännöksen, jotta hyödyke tulee kokonaan
@@ -169,6 +185,10 @@ hyväksyntä sen sitoo; näytä se käyttäjälle, älä omaa yhteenvetoasi muis
    saldo, joka on väärällä puolella eikä sille ole toisella puolella oikeaa
    riviä, evätään; korjaa se oikealle tilille ja puolelle oikaisutositteella.
    Älä korjaa lukua muuttamalla laskelmaa tai edellisen vuoden sinetöityä aineistoa.
+   Tarkista myös edellisen vuoden vertailu jokaiselta riviltä ja välisummalta;
+   ensimmäisen tilinpäätöksen vertailurivit tulevat tekijän hyväksymistä
+   tilinpäätöksestä, ja `STATEMENTS`-virhe nimeää rivin, jos ne eivät täsmää
+   avaaviin saldoihin, summiin tai omaan pääomaan.
 
 ## Hylkäys ei peru sinetöityä
 

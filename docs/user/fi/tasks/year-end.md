@@ -62,6 +62,22 @@ tilitoimiston tai kirjanpitäjän kanssa tai itse.
    `CLOSE_YEAR_ASSET_NOT_DEPRECIATED`. Tarkemmin sivulla
    [Mikä toimii ja mikä ei](../reference/status.md#tilinpäätös).
 
+   Tuloslaskelmassa ja taseessa näkyy jokaisen rivin ja välisumman vieressä
+   edellisen tilikauden luku. Jos edellinen vuosi on sinetöity aggountantissa,
+   sen luvut tulevat kirjanpidosta automaattisesti. Jos se sinetöitiin
+   vanhemmalla rivikaavalla, vertailu lasketaan tileittäin uudelle kaavalle ja
+   laskelmassa lukee, että vertailu on luokiteltu uudelleen; aiemmin sinetöityjä
+   laskelmia ei muuteta. Kun teet ensimmäisen tilinpäätöksesi aggountantilla,
+   anna edellisen vuoden hyväksytyn tilinpäätöksen rivit syötteen
+   `comparison`-kohdassa käyttäen laskelmien `row_id`-tunnuksia. Ohjelma
+   tarkistaa, että rivit summautuvat, tase täsmää avaaviin saldoihin ja tulos
+   omaan pääomaan, ja kieltäytyy nimeämällä rivin, jos jokin ei täsmää.
+   Yrityksen ensimmäisellä tilikaudella kerro nimenomaisesti, että vertailua ei
+   ole (`first_fiscal_year`); puuttuvaa `comparison`-tietoa ei tulkita
+   ensimmäiseksi tilikaudeksi. Jos edellinen tilikausi oli eri pituinen, sen
+   päivämäärät näkyvät vertailussa. Vertailu on osa hyväksyttäviä ja
+   sinetöitäviä laskelmia, joten muuttunut vertailu vaatii uuden hyväksynnän.
+
 5. **Tarkista esikatselu ennen ajoa.**
 
    > Näytä vuoden 2026 esikatselu: kone 2 000,00 euroa koneisiin ja
@@ -70,8 +86,9 @@ tilitoimiston tai kirjanpitäjän kanssa tai itse.
    Agentti näyttää hyödykkeet, menetelmän, prosentin ja poiston sekä
    tuloslaskelman ja taseen sellaisina kuin ne olisivat, kun syötteen poistot,
    jaksotukset ja oikaisut on kirjattu: tuloksen ennen veroja, verot,
-   tilikauden voiton tai tappion ja taseen loppusumman sekä samat
-   huomautukset, esteet ja varoitukset, jotka oikea ajo näyttäisi. Tarkista
+   tilikauden voiton tai tappion, taseen loppusumman ja edellisen vuoden
+   vertailuluvut sekä samat huomautukset, esteet ja varoitukset, jotka oikea
+   ajo näyttäisi. Tarkista
    nämä luvut tekijän kanssa ennen kuin aloitat ajon; oikea ajo samoilla
    kirjoilla ja syötteellä antaa samat laskelmat. Poisto pyöristetään alaspäin
    senttiin, jotta se ei ylitä veron enimmäismäärää, ja tasapoistosuunnitelman
@@ -128,7 +145,11 @@ tilitoimiston tai kirjanpitäjän kanssa tai itse.
    `1800` ja `1810` eivät ole saamisia. Jos sopivaa tiliä ei ole (esimerkiksi
    pitkäaikaisille myyntisaamisille), sovi erittelystä tilinpäätöksen tekijän
    kanssa. Älä siirrä saldoa eri luonteiselle tilille. Uusi kaava ei muuta
-   aiemmin sinetöityjä laskelmia eikä yrityksen käytössä olevaa tilikarttaa.
+   aiemmin sinetöityjä laskelmia eikä yrityksen käytössä olevaa tilikarttaa. Tarkista myös
+   edellisen vuoden vertailu jokaiselta riviltä ja välisummalta. Vertailu
+   kuuluu hyväksymääsi sisältöön, ja se tallentuu arkistoon laskelmien
+   yhteyteen. Jos vertailu on luokiteltu uudelleen, tarkista että luvut
+   vastaavat edellistä tilinpäätöstä.
 
    Hyväksyntä koskee täsmälleen sitä sisältöä, jonka agentti näytti.
    Ensimmäinen hyväksyntä sinetöi poisto- ja jaksotustositteet pysyvästi
@@ -202,6 +223,10 @@ Tarkemmin: [Mitä on valmista ja mitä ei](../reference/status.md#tilinpäätös
 - `ASSET_DEPRECIATION_ACCOUNTS_REQUIRED`: hyödykkeeltä, jolle ajo kirjaa
   poiston, puuttuu kulu- tai kertyneiden poistojen tili. Anna molemmat tai
   jätä luokka pois ja anna vuoden lopun menojäännös sekä poisto oikaisuna.
+- `STATEMENTS`: laskelmia ei voitu laskea tai vertailu ei täsmää. Viesti
+  nimeää rivin tai tilin. Tarkista ensimmäisen tilinpäätöksen
+  `comparison`-rivit, edellisen vuoden tili tai avaavat saldot ja korjaa
+  syöte tai kirjaus ennen hyväksyntää.
 - `CLOSE_YEAR_NEGATIVE_EQUITY`, `CLOSE_YEAR_VAT_UNFILED`,
   `CLOSE_YEAR_ASSET_NOT_DEPRECIATED` ja
   `CLOSE_YEAR_ASSET_OUTSIDE_REGISTER` ovat varoituksia: ne näkyvät kuivassa

@@ -80,6 +80,25 @@ While the version is 0.x, a minor version bump may contain breaking changes.
   default, existing root role files and every report/hash unchanged. A new
   edition is offered only after the build-time proof shows it is a strict,
   meaning-preserving successor. No command selects the new edition yet.
+
+- **Year-end statements show the previous fiscal year's figures beside every
+  row and subtotal.** A new `comparison` member of the statements carries the
+  previous year's income statement and balance sheet, result and totals, and
+  is part of `ApproveStatements` and the year seal, so a changed comparison
+  needs a new approval; it appears in the dry run, at the statements gate and
+  in `archive/<year>/tilinpaatos.json`. When the previous year is sealed in
+  aggountant its figures are recomputed from the ledger; a year sealed with the
+  earlier row layout is reclassified account by account in the current layout
+  with that stated in the comparison, while its sealed statements and archive
+  stay unchanged. In the first financial statements with aggountant the
+  adopted statements' rows are given in the close input (`comparison` of kind
+  `entered`) and checked to add up, to agree with the opening balances and to
+  agree the result with equity, refusing by row; a company's very first fiscal
+  year is stated explicitly as `first_fiscal_year` and missing input is not
+  taken as a first year. A previous year of another length keeps its dates.
+  Statements sealed before this change keep their exact bytes, hashes and
+  layout. No store migration.
+
 - **The year-end dry run shows the financial statements before anything is
   sealed.** `close-year start --dry-run` now includes `statements`: the income
   statement and balance sheet as they would be with the input's depreciation,

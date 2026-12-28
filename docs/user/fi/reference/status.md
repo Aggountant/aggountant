@@ -233,6 +233,13 @@ tilikauden. Sinetöintiä ei voi perua. Vaiheet ovat sivulla
   syötteen poistot, jaksotukset ja oikaisut on kirjattu, mukaan lukien tulos
   ennen veroja, verot, tilikauden tulos ja taseen loppusumma. Se ei kirjaa
   mitään, ja oikea ajo antaa samat laskelmat.
+- Tilinpäätöslaskelmat näyttävät jokaisen rivin ja välisumman vieressä
+  edellisen tilikauden luvun. Aiemmin sinetöidyn vuoden luvut lasketaan
+  kirjanpidosta nykyiselle kaavalle (ja ilmoitetaan uudelleenluokitelluiksi,
+  jos vuosi sinetöitiin vanhemmalla kaavalla); ensimmäisen tilinpäätöksen
+  edellisen vuoden rivit annetaan syötteessä ja tarkistetaan avaaviin
+  saldoihin, tai ensimmäinen tilikausi ilmoitetaan nimenomaisesti. Vertailu
+  kuuluu hyväksyttyihin ja arkistoituihin laskelmiin.
 - Negatiivinen oma pääoma ja ilmoittamattomat ALV-kaudet ovat varoituksia
   kuivassa ajossa ja hyväksynnöissä; ne eivät estä sulkua. Samalle
   tilikaudelle saa olla vain yksi avoin tilinpäätösajo, ja hylätyn ajon

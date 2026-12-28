@@ -66,6 +66,23 @@ with an accounting firm or a bookkeeper, or by yourself.
    `CLOSE_YEAR_ASSET_NOT_DEPRECIATED`. More in
    [What works and what doesn't](../reference/status.md#year-end-financial-statements).
 
+   Every row and subtotal of the income statement and balance sheet shows the
+   previous fiscal year's figure beside it. When the previous year is sealed
+   in aggountant, its figures come from the ledger automatically. If it was
+   sealed with an earlier row layout, the comparison is recomputed account by
+   account in the current layout and the statements say it was reclassified;
+   the earlier sealed statements are not changed. In the first financial
+   statements you do with aggountant, give the adopted financial statements'
+   rows of the previous year in the `comparison` input using the statements'
+   `row_id` codes. The program checks that the rows add up, that the balance
+   sheet agrees with the opening balances and that the result agrees with
+   equity, and refuses naming the row when something does not agree. State
+   explicitly that a company's very first fiscal year has no comparison
+   (`first_fiscal_year`); missing `comparison` input is never taken as a first
+   year. A previous year of another length keeps its dates in the comparison.
+   The comparison is part of the statements you approve and that are sealed,
+   so a changed comparison needs a new approval.
+
 5. **Check the preview before the run.**
 
    > Show the preview for 2026: one machine of 2,000.00 euros in machinery
@@ -74,8 +91,9 @@ with an accounting firm or a bookkeeper, or by yourself.
    The agent shows the assets, the method, the rate and the depreciation, and
    the income statement and balance sheet as they would be with the input's
    depreciation, accruals and corrections included: the result before taxes,
-   taxes, the profit or loss for the year and total assets, with the maturity
-   notice, blockers and warnings that the real run would show. Check these
+   taxes, the profit or loss for the year, total assets and the previous
+   year's comparison figures, with the maturity notice, blockers and warnings
+   that the real run would show. Check these
    figures with the preparer before starting the run; the real run on the same
    books and input gives the same statements. Depreciation is rounded down to
    the cent so it cannot exceed the maximum tax amount, and in the last year of
@@ -135,7 +153,10 @@ with an accounting firm or a bookkeeper, or by yourself.
    If there is no suitable account (for example for long-term trade
    receivables), arrange the separate disclosure with the preparer; do not move
    the balance to an unrelated account. The new layout does not change
-   previously sealed statements or the company's chart.
+   previously sealed statements or the company's chart. Check the previous year's comparison on every row and subtotal. The
+   comparison is part of the content you approve and is written to the archive
+   with the statements. If the comparison was reclassified, check that its
+   figures agree with the previous financial statements.
 
    An approval covers exactly the content the agent showed you. The first
    approval seals the depreciation and accrual vouchers into the books
@@ -213,6 +234,10 @@ More detail: [What is ready and what is not](../reference/status.md#year-end-fin
   depreciation omits its expense or accumulated-depreciation account. Give
   both, or leave the class out and give the book value at the end of the year
   and the depreciation as a correction.
+- `STATEMENTS`: the statements could not be computed or the comparison does
+  not agree. The message names the row or account. Check the first financial
+  statements' `comparison` rows, the previous year's figures or the opening
+  balances, and fix the input or posting before approval.
 - `CLOSE_YEAR_NEGATIVE_EQUITY`, `CLOSE_YEAR_VAT_UNFILED`,
   `CLOSE_YEAR_ASSET_NOT_DEPRECIATED` and
   `CLOSE_YEAR_ASSET_OUTSIDE_REGISTER` are warnings: they appear in the dry run
