@@ -1,0 +1,95 @@
+{
+  "schema_version": 1,
+  "source_review": "issues/voucher-trial-readability/review.md",
+  "head_sha": "433eb9d3",
+  "generated_at": "2026-12-28T19:40:00Z",
+  "findings": [
+    {
+      "id": "F1",
+      "title": "Slot-filtered history misreports splits and merges",
+      "target_file": "crates/cli/src/voucher_change.rs",
+      "claim": "History inferred the operation from the selected slot events alone, so a split appeared as edited #4 (hiding #7) and a merged-away slot appeared as voided.",
+      "suggested_fix": "Attach the complete changeset transitions for each changeset touching the selected slot and render their operation and content in history.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "REGULAR",
+      "readability": "IMPROVES",
+      "architecture": "MINOR",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "applicability": "unclear",
+      "evidence": "Confirmed by reading detail_for_selector and history_human; fixed by CLI-enriched changesets and a split regression test.",
+      "cluster_key": "sha1:e126fab73475fdd3207af394bb9580c86fec1178",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/voucher-trial-readability/review.md",
+          "line": null,
+          "section": "F1",
+          "model": "gpt-6-astra"
+        }
+      ],
+      "target_symbol": null,
+      "drop_rule": null,
+      "write_up": null,
+      "user_override": false
+    },
+    {
+      "id": "F2",
+      "title": "Successful text output still exposes voucher IDs",
+      "target_file": "crates/cli/src/voucher_change.rs",
+      "claim": "voucher show by ID prints the raw ID in the history hint and reversal history headings fall back to the raw selector ID.",
+      "suggested_fix": "Use the resolved voucher number in the history hint; use entry_phrase for reversal headings and omit ID-dependent hints where there is no number.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "REGULAR",
+      "readability": "IMPROVES",
+      "architecture": "MINOR",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "applicability": "clean",
+      "evidence": "Confirmed in show_human and history_human; both paths now use resolved numbers or reversal-of-number text.",
+      "cluster_key": "sha1:3d9193ab89fe52e20f98421009d47f1600a69563",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/voucher-trial-readability/review.md",
+          "line": null,
+          "section": "F2",
+          "model": "gpt-6-astra"
+        }
+      ],
+      "target_symbol": null,
+      "drop_rule": null,
+      "write_up": null,
+      "user_override": false
+    },
+    {
+      "id": "F3",
+      "title": "Split/merge content output hides document-date changes",
+      "target_file": "crates/cli/src/voucher_change.rs",
+      "claim": "The multi-entry content block printed only posting_date, so a split or merge with a changed document_date shows no date change.",
+      "suggested_fix": "Include and label the document date and posting date in content_block whenever they differ.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "OCCASIONAL",
+      "readability": "IMPROVES",
+      "architecture": "MINOR",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "applicability": "clean",
+      "evidence": "Confirmed in content_block/content_change_lines; split with changed document date is now covered by the CLI text regression.",
+      "cluster_key": "sha1:4880da7f0e26bc9738ab8195baa3239096911955",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/voucher-trial-readability/review.md",
+          "line": null,
+          "section": "F3",
+          "model": "gpt-6-astra"
+        }
+      ],
+      "target_symbol": null,
+      "drop_rule": null,
+      "write_up": null,
+      "user_override": false
+    }
+  ]
+}
