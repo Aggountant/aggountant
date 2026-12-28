@@ -385,7 +385,7 @@ THE ASSET REGISTER
   book value at the start of the year. A carried asset given again must repeat
   the carried figures exactly; anything else is refused. To replace a carried
   asset's figures on purpose, name it in `removed_assets` and give it again.
-  The register must match the fixed-asset account balances after this run's
+  The register must match the depreciable fixed-asset account balances after this run's
   planned entries; otherwise the start is refused with
   `asset-register-mismatch`, giving the accounts, ledger balance, register
   value and difference. A company with fixed-asset balances but no register
