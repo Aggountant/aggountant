@@ -1,0 +1,64 @@
+{
+  "table": "fi-income-tax-rules",
+  "version": "2026-12-28",
+  "rounding": {
+    "rule": "round-half-up-to-cent",
+    "status": "assumption",
+    "source": "No rounding rule for a company's taxable income or income tax was found in EVL 360/1968, TVL 1535/1992, VML 1558/1995, the Act on Tax Payment Interest and Late-Payment Interest (1556/1995), the Act on Tax Refunds (11/2018) or the Tax Administration's 6B guidance; the 6B guidance asks for amounts to the cent. Taxable income is kept to the cent and the tax is rounded to the nearest cent, half up.",
+    "verified_on": "2026-12-28",
+    "description": "Taxable income is kept to the cent and the tax is rounded to the nearest cent, half up."
+  },
+  "corporate_rate": [
+    {
+      "tax_year_from": 2026,
+      "tax_year_to": 2026,
+      "percent": "20",
+      "status": "confirmed",
+      "source": "https://www.finlex.fi/fi/lainsaadanto/1992/1535",
+      "reference": "TVL 124 § 2 mom",
+      "verified_on": "2026-12-28"
+    },
+    {
+      "tax_year_from": 2027,
+      "tax_year_to": null,
+      "percent": "18",
+      "status": "confirmed",
+      "source": "https://www.finlex.fi/fi/lainsaadanto/saadoskokoelma/2026/1099",
+      "reference": "TVL 124 § 2 mom, as amended by L 1099/2026 (applied first to tax year 2027)",
+      "issued_on": "2026-11-27",
+      "verified_on": "2026-12-28"
+    }
+  ],
+  "entertainment": [
+    {
+      "tax_year_from": 2026,
+      "tax_year_to": null,
+      "nondeductible_percent": "50",
+      "status": "confirmed",
+      "source": "https://www.finlex.fi/fi/lainsaadanto/1968/360",
+      "reference": "EVL 8 § 1 mom 8 k: 50 % of entertainment expenses is deductible",
+      "verified_on": "2026-12-28"
+    }
+  ],
+  "loss_carryforward": [
+    {
+      "loss_year_from": 2016,
+      "loss_year_to": 2025,
+      "years": 10,
+      "status": "confirmed",
+      "source": "https://www.finlex.fi/fi/lainsaadanto/1992/1535",
+      "reference": "TVL 119 § 1 mom: losses of a company for the ten following tax years",
+      "verified_on": "2026-12-28"
+    },
+    {
+      "loss_year_from": 2026,
+      "loss_year_to": null,
+      "years": 25,
+      "status": "confirmed",
+      "source": "https://www.finlex.fi/fi/lainsaadanto/saadoskokoelma/2026/1099",
+      "reference": "TVL 119 § 1 mom, as amended by L 1099/2026: losses for tax year 2026 and later for the twenty-five following tax years",
+      "issued_on": "2026-11-27",
+      "verified_on": "2026-12-28"
+    }
+  ]
+}

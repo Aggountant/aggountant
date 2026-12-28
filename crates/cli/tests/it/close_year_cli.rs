@@ -118,7 +118,7 @@ fn start_and_answer_name_the_open_gate_and_the_next_command() {
         .stdin
         .take()
         .unwrap()
-        .write_all(br#"{"year": 2024, "comparison": {"kind": "first_fiscal_year"}}"#)
+        .write_all(br#"{"year": 2024, "comparison": {"kind": "first_fiscal_year"}, "income_tax": {"mode": "not_computed"}}"#)
         .unwrap();
     let output = child.wait_with_output().unwrap();
     assert_eq!(
@@ -204,7 +204,7 @@ fn start_dry_run_shows_rates_and_depreciation_without_starting_a_run() {
     let home_dir = tempfile::tempdir().unwrap();
     let home = home_dir.path().to_str().unwrap();
     assert_eq!(invoke(&["--home", home, "init"]).status.code(), Some(0));
-    let input = r#"{"year": 2026, "comparison": {"kind": "first_fiscal_year"}, "assets": [{
+    let input = r#"{"year": 2026, "comparison": {"kind": "first_fiscal_year"}, "income_tax": {"mode": "not_computed"}, "assets": [{
         "asset_id": "machine-1", "asset_class": "koneet-ja-kalusto",
         "expense_account": "6000", "accumulated_account": "1160",
         "acquisition_cost": {"amount": "10000.00", "currency": "EUR"},
@@ -331,7 +331,7 @@ fn start_dry_run_prints_the_projected_statements_without_starting_a_run() {
             .unwrap();
         ledger.seal_period(&period, &auth, "test").unwrap();
     }
-    let input = r#"{"year": 2025, "comparison": {"kind": "first_fiscal_year"}, "accruals": [{
+    let input = r#"{"year": 2025, "comparison": {"kind": "first_fiscal_year"}, "income_tax": {"mode": "not_computed"}, "accruals": [{
         "accrual_id": "electricity",
         "description": "Fictional electricity accrual",
         "debit_account": "7010",
@@ -394,7 +394,7 @@ fn an_asset_without_class_or_stated_book_value_is_refused_with_an_explained_code
     };
     let asset = |extra: &str| {
         format!(
-            r#"{{"year": 2024, "comparison": {{"kind": "first_fiscal_year"}}, "assets": [{{"asset_id": "kone-1", "expense_account": "6000",
+            r#"{{"year": 2024, "comparison": {{"kind": "first_fiscal_year"}}, "income_tax": {{"mode": "not_computed"}}, "assets": [{{"asset_id": "kone-1", "expense_account": "6000",
             "accumulated_account": "1160",
             "acquisition_cost": {{"amount": "10000.00", "currency": "EUR"}},
             "book_value_start": {{"amount": "10000.00", "currency": "EUR"}}{extra}}}]}}"#
@@ -438,7 +438,7 @@ fn an_asset_that_would_book_depreciation_needs_its_accounts_and_the_code_is_expl
     let home = tempfile::tempdir().unwrap();
     let home_str = home.path().to_str().unwrap();
     assert_eq!(invoke(&["--home", home_str, "init"]).status.code(), Some(0));
-    let input = r#"{"year": 2024, "comparison": {"kind": "first_fiscal_year"}, "assets": [{
+    let input = r#"{"year": 2024, "comparison": {"kind": "first_fiscal_year"}, "income_tax": {"mode": "not_computed"}, "assets": [{
         "asset_id": "kone-1", "asset_class": "koneet-ja-kalusto",
         "acquisition_cost": {"amount": "10000.00", "currency": "EUR"},
         "book_value_start": {"amount": "10000.00", "currency": "EUR"}}]}"#;
@@ -623,6 +623,7 @@ fn a_synthetic_year_using_every_new_chart_edition_account_closes_on_the_built_bi
     }
 
     let input = r#"{"year": 2025, "comparison": {"kind": "first_fiscal_year"},
+        "income_tax": {"mode": "not_computed"},
         "assets": [{"asset_id": "kone-1",
             "acquisition_cost": {"amount": "100.00", "currency": "EUR"},
             "book_value_start": {"amount": "100.00", "currency": "EUR"},
@@ -744,4 +745,122 @@ fn a_synthetic_year_using_every_new_chart_edition_account_closes_on_the_built_bi
     assert_eq!(verified.status.code(), Some(0));
     let report: serde_json::Value = serde_json::from_slice(&verified.stdout).unwrap();
     assert_eq!(report["ok"], true);
+}
+
+#[test]
+fn start_dry_run_shows_the_income_tax_computation_line_by_line() {
+    let home_dir = tempfile::tempdir().unwrap();
+    let home = home_dir.path().to_str().unwrap();
+    assert_eq!(invoke(&["--home", home, "init"]).status.code(), Some(0));
+    let ledger = Ledger::open(home_dir.path()).unwrap();
+    let eur = Currency::new("EUR").unwrap();
+    let money = |amount: &str| Money::parse(amount, eur.clone()).unwrap();
+    let seal = |date: &str, debit: &str, credit: &str, amount: &str, key: &str| {
+        let date = Date::parse(date).unwrap();
+        let draft = VoucherDraft::new(
+            date,
+            date,
+            "test voucher".into(),
+            vec![
+                Posting {
+                    account: AccountId::new(debit).unwrap(),
+                    amount: money(amount),
+                    side: Side::Debit,
+                    vat_code: None,
+                },
+                Posting {
+                    account: AccountId::new(credit).unwrap(),
+                    amount: money(amount),
+                    side: Side::Credit,
+                    vat_code: None,
+                },
+            ],
+            None,
+        )
+        .unwrap();
+        ledger
+            .seal(
+                &draft,
+                &SealRequest {
+                    natural_key: key.into(),
+                    actor: "test".into(),
+                    policy_set: PolicySet::default(),
+                },
+            )
+            .unwrap();
+    };
+    ledger
+        .define_fiscal_year(
+            Date::parse("2025-07-01").unwrap(),
+            Date::parse("2026-06-30").unwrap(),
+            "test",
+        )
+        .unwrap();
+    seal("2025-08-02", "1910", "2000", "10000.00", "cap");
+    seal("2026-03-31", "1910", "3020", "10000.00", "sale");
+    for period in ledger.year_close_periods(2026).unwrap() {
+        let auth = ledger
+            .begin_close(&period, &format!("cp-{period}"), "test")
+            .unwrap();
+        ledger.seal_period(&period, &auth, "test").unwrap();
+    }
+    let input = r#"{"year": 2026, "comparison": {"kind": "first_fiscal_year"}}"#;
+    let output = invoke_with_stdin(
+        &["--home", home, "--json", "close-year", "start", "--dry-run"],
+        input,
+    );
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(value["would_start"], true, "{:?}", value["blockers"]);
+    let tax = &value["income_tax"];
+    assert_eq!(tax["kind"], "computed");
+    assert_eq!(tax["tax"], "2000.00");
+    assert_eq!(tax["prepayments"], "0.00");
+    assert_eq!(tax["proposed_entry"]["credit_account"], "2761");
+    assert_eq!(tax["rounding"]["rule"], "round-half-up-to-cent");
+    assert_eq!(tax["rounding"]["status"], "assumption");
+    let lines = tax["lines"].as_array().unwrap();
+    assert!(lines.len() >= 2, "{lines:?}");
+    for line in lines {
+        assert!(
+            line["rule"].as_str().is_some_and(|r| !r.is_empty()),
+            "{line:?}"
+        );
+        let has_accounts = line["accounts"].as_array().is_some_and(|a| !a.is_empty());
+        let has_input = line["input"].as_str().is_some_and(|s| !s.is_empty());
+        assert!(
+            has_accounts || has_input,
+            "line lacks accounts and input: {line:?}"
+        );
+    }
+    assert_eq!(value["statements"]["result"], "8000.00");
+}
+
+#[test]
+fn start_help_explains_income_tax_and_its_limits() {
+    let output = invoke(&["close-year", "start", "--help"]);
+    assert_eq!(output.status.code(), Some(0));
+    let help = String::from_utf8_lossy(&output.stdout);
+    for needle in [
+        "income_tax",
+        "not_computed",
+        "INCOME_TAX_RATE_UNCONFIRMED",
+        "depreciation_difference",
+        "ownership_change",
+        "group contribution",
+        "basket-",
+        "sourced income",
+        "participation exemption",
+        "tax return",
+    ] {
+        assert!(
+            help.contains(needle),
+            "help does not mention {needle}:\n{help}"
+        );
+    }
 }

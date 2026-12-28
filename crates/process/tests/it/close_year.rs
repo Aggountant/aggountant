@@ -9,7 +9,8 @@ use std::path::Path;
 
 use aggountant_domain::{
     accrual_voucher, depreciation_voucher, AccrualInput, AssetInput, AssetRegister, AssetSource,
-    PolicySet,
+    IncomeTaxDifferenceInput, IncomeTaxDifferenceKind, IncomeTaxInput, IncomeTaxLossInput,
+    OwnershipChange, PolicySet, StatementIncomeTax,
 };
 use aggountant_ledger::{FiscalYearState, Ledger, MonthlyReportOptions, SealRequest};
 use aggountant_model::{AccountId, Currency, Date, Money, PeriodId, Posting, Side, VoucherDraft};
@@ -207,6 +208,8 @@ fn base_input(year: i32) -> CloseYearInput {
         }],
         removed_assets: vec![],
         corrections: vec![],
+
+        income_tax: Some(aggountant_domain::IncomeTaxInput::not_computed()),
     }
 }
 
@@ -351,6 +354,8 @@ fn a_dry_run_leaves_books_run_state_and_archive_unchanged() {
         removed_assets: vec![],
         accruals: vec![],
         corrections: vec![],
+
+        income_tax: Some(aggountant_domain::IncomeTaxInput::not_computed()),
     };
     let preview = engine
         .preview_close_year(&input, &PolicySet::default())
@@ -375,6 +380,8 @@ fn a_dry_run_leaves_books_run_state_and_archive_unchanged() {
         removed_assets: vec![],
         accruals: vec![],
         corrections: vec![],
+
+        income_tax: Some(aggountant_domain::IncomeTaxInput::not_computed()),
     };
     let preview = engine
         .preview_close_year(&open_year, &PolicySet::default())
@@ -494,6 +501,8 @@ fn a_statement_refusal_leaves_the_adjustments_gate_open_and_seals_nothing() {
         }],
         removed_assets: vec![],
         corrections: vec![],
+
+        income_tax: Some(aggountant_domain::IncomeTaxInput::not_computed()),
     };
     let run = engine
         .start_close_year(&input, &PolicySet::default())
@@ -1139,6 +1148,8 @@ fn depreciation_in_a_short_fiscal_year_is_refused() {
             credit_account: acct("1160"),
             amount: money("1000.00"),
         }],
+
+        income_tax: Some(aggountant_domain::IncomeTaxInput::not_computed()),
     };
     let started = engine
         .start_close_year(&input, &PolicySet::default())
@@ -1226,6 +1237,8 @@ fn the_sealed_result_includes_depreciation_and_the_next_year_does_not_count_it_a
         accruals: vec![],
         removed_assets: vec![],
         corrections: vec![],
+
+        income_tax: Some(aggountant_domain::IncomeTaxInput::not_computed()),
     };
     let started = engine
         .start_close_year(&input, &PolicySet::default())
@@ -1441,6 +1454,9 @@ fn independent_hash(content: &GateContent) -> String {
             h.update(serde_json::to_vec(&a.accruals).unwrap());
             if let Some(register) = &a.asset_register {
                 h.update(serde_json::to_vec(register).unwrap());
+            }
+            if let Some(income_tax) = &a.income_tax {
+                h.update(serde_json::to_vec(income_tax).unwrap());
             }
             hex::encode(h.finalize())
         }
@@ -1885,6 +1901,8 @@ fn only_asset_input(year: i32) -> CloseYearInput {
         accruals: vec![],
         removed_assets: vec![],
         corrections: vec![],
+
+        income_tax: Some(aggountant_domain::IncomeTaxInput::not_computed()),
     }
 }
 
@@ -2452,6 +2470,8 @@ fn no_assets_input(year: i32) -> CloseYearInput {
         accruals: vec![],
         removed_assets: vec![],
         corrections: vec![],
+
+        income_tax: Some(aggountant_domain::IncomeTaxInput::not_computed()),
     }
 }
 
@@ -2814,6 +2834,8 @@ fn a_disposal_not_named_as_removed_is_refused_before_anything_is_sealed() {
         removed_assets: vec![],
         accruals: vec![],
         corrections: vec![],
+
+        income_tax: Some(aggountant_domain::IncomeTaxInput::not_computed()),
     };
     let started_2025 = engine_2025
         .start_close_year(&input_2025, &PolicySet::default())
@@ -2836,6 +2858,8 @@ fn a_disposal_not_named_as_removed_is_refused_before_anything_is_sealed() {
         removed_assets: vec![],
         accruals: vec![],
         corrections: vec![],
+
+        income_tax: Some(aggountant_domain::IncomeTaxInput::not_computed()),
     };
     let runs_path = home.path().join("process/runs");
     let runs_before = fs::read_dir(&runs_path).unwrap().count();
@@ -2908,6 +2932,8 @@ fn fixed_asset_balances_without_a_register_are_refused_with_guidance() {
         removed_assets: vec![],
         accruals: vec![],
         corrections: vec![],
+
+        income_tax: Some(aggountant_domain::IncomeTaxInput::not_computed()),
     };
     let preview = engine
         .preview_close_year(&input, &PolicySet::default())
@@ -2943,6 +2969,8 @@ fn negative_equity_and_unfiled_vat_periods_are_warnings_not_blockers() {
         removed_assets: vec![],
         accruals: vec![],
         corrections: vec![],
+
+        income_tax: Some(aggountant_domain::IncomeTaxInput::not_computed()),
     };
     let preview = engine
         .preview_close_year(&input, &PolicySet::default())
@@ -3319,6 +3347,8 @@ fn non_depreciable_fixed_assets_do_not_block_the_year_close() {
         removed_assets: vec![],
         accruals: vec![],
         corrections: vec![],
+
+        income_tax: Some(aggountant_domain::IncomeTaxInput::not_computed()),
     };
     let preview = engine
         .preview_close_year(&input, &PolicySet::default())
@@ -3423,6 +3453,8 @@ fn an_already_sealed_straight_line_last_year_without_remainder_is_replayed() {
         removed_assets: vec![],
         accruals: vec![],
         corrections: vec![],
+
+        income_tax: Some(aggountant_domain::IncomeTaxInput::not_computed()),
     };
     let preview = engine
         .preview_close_year(&input, &PolicySet::default())
@@ -3491,6 +3523,8 @@ fn a_legacy_zero_depreciation_can_be_replayed_with_a_stated_closing_value() {
             removed_assets: vec![],
             accruals: vec![],
             corrections: vec![],
+
+            income_tax: Some(aggountant_domain::IncomeTaxInput::not_computed()),
         };
         if reverse {
             input.corrections = vec![correction("peru", "1160", "6000", "0.01")];
@@ -3554,6 +3588,8 @@ fn an_already_sealed_old_rounding_depreciation_is_replayed_unchanged() {
         removed_assets: vec![],
         accruals: vec![],
         corrections: vec![],
+
+        income_tax: Some(aggountant_domain::IncomeTaxInput::not_computed()),
     };
     let started = engine
         .start_close_year(&input, &PolicySet::default())
@@ -3607,6 +3643,8 @@ fn an_old_rounding_depreciation_that_now_truncates_to_zero_is_replayed() {
         removed_assets: vec![],
         accruals: vec![],
         corrections: vec![],
+
+        income_tax: Some(aggountant_domain::IncomeTaxInput::not_computed()),
     };
     let started = engine
         .start_close_year(&input, &PolicySet::default())
@@ -4601,6 +4639,8 @@ fn entered_input(rows: Vec<ComparisonRowInput>) -> CloseYearInput {
         removed_assets: vec![],
         accruals: vec![],
         corrections: vec![],
+
+        income_tax: Some(aggountant_domain::IncomeTaxInput::not_computed()),
     }
 }
 
@@ -4970,6 +5010,8 @@ fn entered_comparison_accepts_a_memo_disclosure_row() {
         removed_assets: vec![],
         accruals: vec![],
         corrections: vec![],
+
+        income_tax: Some(aggountant_domain::IncomeTaxInput::not_computed()),
     };
     let preview = engine
         .preview_close_year(&input, &PolicySet::default())
@@ -5229,6 +5271,8 @@ fn entered_comparison_refuses_by_row_when_it_disagrees() {
         removed_assets: vec![],
         accruals: vec![],
         corrections: vec![],
+
+        income_tax: Some(aggountant_domain::IncomeTaxInput::not_computed()),
     };
     for err in [
         engine
@@ -5255,6 +5299,8 @@ fn entered_comparison_refuses_by_row_when_it_disagrees() {
         removed_assets: vec![],
         accruals: vec![],
         corrections: vec![],
+
+        income_tax: Some(aggountant_domain::IncomeTaxInput::not_computed()),
     };
     assert!(
         engine
@@ -5284,6 +5330,8 @@ fn missing_comparison_is_not_taken_as_a_first_fiscal_year() {
         removed_assets: vec![],
         accruals: vec![],
         corrections: vec![],
+
+        income_tax: Some(aggountant_domain::IncomeTaxInput::not_computed()),
     };
     // The dry run shows every blocker, the warnings and the current year's draft
     // statements without the comparison column, marked as missing it.
@@ -5397,6 +5445,8 @@ fn a_previous_year_sealed_with_the_earlier_layout_is_reclassified_and_still_veri
         removed_assets: vec![],
         accruals: vec![],
         corrections: vec![],
+
+        income_tax: Some(aggountant_domain::IncomeTaxInput::not_computed()),
     };
     let preview = engine
         .preview_close_year(&input, &PolicySet::default())
@@ -5459,6 +5509,8 @@ fn a_previous_year_of_another_length_keeps_its_dates_in_the_comparison() {
         removed_assets: vec![],
         accruals: vec![],
         corrections: vec![],
+
+        income_tax: Some(aggountant_domain::IncomeTaxInput::not_computed()),
     };
     let first = engine
         .start_close_year(&first_input, &PolicySet::default())
@@ -5481,6 +5533,8 @@ fn a_previous_year_of_another_length_keeps_its_dates_in_the_comparison() {
         removed_assets: vec![],
         accruals: vec![],
         corrections: vec![],
+
+        income_tax: Some(aggountant_domain::IncomeTaxInput::not_computed()),
     };
     let preview = engine
         .preview_close_year(&second_input, &PolicySet::default())
@@ -5543,6 +5597,8 @@ fn entered_comparison_dates_must_match_the_defined_previous_year() {
         removed_assets: vec![],
         accruals: vec![],
         corrections: vec![],
+
+        income_tax: Some(aggountant_domain::IncomeTaxInput::not_computed()),
     };
     let err = engine
         .preview_close_year(&wrong, &PolicySet::default())
@@ -5563,6 +5619,8 @@ fn entered_comparison_dates_must_match_the_defined_previous_year() {
         removed_assets: vec![],
         accruals: vec![],
         corrections: vec![],
+
+        income_tax: Some(aggountant_domain::IncomeTaxInput::not_computed()),
     };
     let preview = engine
         .preview_close_year(&right, &PolicySet::default())
@@ -5671,6 +5729,8 @@ fn simple_close_input(year: i32, comparison: Option<ComparisonInput>) -> CloseYe
         accruals: vec![],
         removed_assets: vec![],
         corrections: vec![],
+
+        income_tax: Some(aggountant_domain::IncomeTaxInput::not_computed()),
     }
 }
 
@@ -6864,4 +6924,815 @@ fn sealed_previous_year_with_unprojectable_layout_requires_entered_comparison() 
     .unwrap();
     assert_eq!(archived["statements"]["comparison"]["kind"], "entered");
     assert_eq!(archived["statements"]["comparison"]["result"], "4000.00");
+}
+
+#[test]
+fn income_tax_vector_t1_is_computed_bound_and_booked_on_edition_b_accounts() {
+    let home = init_home();
+    {
+        let ledger = Ledger::open(home.path()).unwrap();
+        seal_voucher(&ledger, "2026-01-02", "1910", "2000", "100000.00", "cap");
+        seal_voucher(&ledger, "2026-03-31", "1910", "3020", "80000.00", "sale");
+        for (index, (account, amount)) in [
+            ("4400", "8000.00"),
+            ("7000", "6000.00"),
+            ("7690", "1800.00"),
+            ("7720", "2400.00"),
+            ("7750", "1200.00"),
+            ("7790", "240.00"),
+            ("8900", "11400.00"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            seal_voucher(
+                &ledger,
+                "2026-12-20",
+                account,
+                "1910",
+                amount,
+                &format!("expense-{index}"),
+            );
+        }
+        seal_quarters(&ledger, 2026);
+    }
+    let engine = open_engine(home.path());
+    let mut input = no_assets_input(2026);
+    input.comparison = Some(ComparisonInput::FirstFiscalYear);
+    input.income_tax = Some(IncomeTaxInput {
+        differences: vec![IncomeTaxDifferenceInput {
+            kind: IncomeTaxDifferenceKind::NonDeductible,
+            amount: money("0.00"),
+            account: Some(acct("7790")),
+            reason: "Bank fees are deductible".into(),
+        }],
+        ..IncomeTaxInput::default()
+    });
+    let preview = engine
+        .preview_close_year(&input, &PolicySet::default())
+        .unwrap();
+    assert!(preview.would_start, "{:?}", preview.blockers);
+    let Some(StatementIncomeTax::Computed(computation)) = &preview.income_tax else {
+        panic!("expected a computed income tax: {:?}", preview.income_tax);
+    };
+    assert_eq!(computation.tax, "12072.00");
+    assert_eq!(computation.taxable_income, "60360.00");
+    assert_eq!(computation.prepayments, "11400.00");
+    let entry = computation.proposed_entry.clone().unwrap();
+    assert_eq!(entry.amount, "672.00");
+    assert_eq!(entry.debit_account, "8900");
+    assert_eq!(entry.credit_account, "2761");
+    let statements = preview.statements.as_ref().unwrap();
+    assert_eq!(statements.result, "48288.00");
+    assert_eq!(statements.income_tax, preview.income_tax);
+
+    let started = engine
+        .start_close_year(&input, &PolicySet::default())
+        .unwrap();
+    let run_id = started.run.run_id.clone();
+    let gate = engine.show_close_year(&run_id).unwrap().open_gate.unwrap();
+    let GateContent::Adjustments(adjustments) = gate.content else {
+        panic!("expected adjustments gate");
+    };
+    assert_eq!(adjustments.income_tax, preview.income_tax);
+    assert_eq!(approve_all(&engine, &run_id).status, RunStatus::Completed);
+
+    let ledger = Ledger::open(home.path()).unwrap();
+    let voucher = ledger
+        .voucher_by_natural_key("closeyear:2026:tax")
+        .unwrap()
+        .expect("tax voucher sealed");
+    let postings: Vec<(&str, String, Side)> = voucher
+        .body
+        .postings()
+        .iter()
+        .map(|p| {
+            (
+                p.account.as_str(),
+                p.amount.amount_str().to_string(),
+                p.side,
+            )
+        })
+        .collect();
+    assert_eq!(
+        postings,
+        vec![
+            ("8900", "672.00".to_string(), Side::Debit),
+            ("2761", "672.00".to_string(), Side::Credit)
+        ]
+    );
+    assert_eq!(
+        ledger
+            .adjustment_attribution(voucher.number)
+            .unwrap()
+            .unwrap()
+            .effective_year,
+        2026
+    );
+    let archived: serde_json::Value = serde_json::from_slice(
+        &fs::read(home.path().join("archive/2026/tilinpaatos.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(archived["statements"]["result"], "48288.00");
+    assert_eq!(archived["statements"]["income_tax"]["kind"], "computed");
+    assert_eq!(archived["statements"]["income_tax"]["tax"], "12072.00");
+    assert_eq!(
+        archived["statements"]["income_tax"]["rounding"]["status"],
+        "assumption"
+    );
+    assert_eq!(
+        archived["statements"]["income_tax"]["proposed_entry"]["credit_account"],
+        "2761"
+    );
+}
+
+#[test]
+fn income_tax_uses_balances_after_accrual_and_correction_in_preview_and_real_run() {
+    let home = init_home();
+    {
+        let ledger = Ledger::open(home.path()).unwrap();
+        seal_voucher(&ledger, "2026-01-02", "1910", "2000", "100000.00", "cap");
+        seal_voucher(&ledger, "2026-03-31", "1910", "3020", "10000.00", "sale");
+        seal_quarters(&ledger, 2026);
+    }
+    let engine = open_engine(home.path());
+    let mut input = no_assets_input(2026);
+    input.comparison = Some(ComparisonInput::FirstFiscalYear);
+    input.income_tax = None;
+    input.accruals = vec![AccrualInput {
+        accrual_id: "rent".into(),
+        description: "Rent accrual".into(),
+        debit_account: acct("7000"),
+        credit_account: acct("2760"),
+        amount: money("1000.00"),
+    }];
+    input.corrections = vec![CorrectionInput {
+        correction_id: "expense".into(),
+        description: "Missing expense".into(),
+        debit_account: acct("4400"),
+        credit_account: acct("2760"),
+        amount: money("1000.00"),
+    }];
+    let preview = engine
+        .preview_close_year(&input, &PolicySet::default())
+        .unwrap();
+    assert!(preview.would_start, "{:?}", preview.blockers);
+    let Some(StatementIncomeTax::Computed(computation)) = &preview.income_tax else {
+        panic!("expected computed tax");
+    };
+    assert_eq!(computation.taxable_income, "8000.00");
+    assert_eq!(computation.tax, "1600.00");
+    assert_eq!(preview.statements.as_ref().unwrap().result, "6400.00");
+
+    let started = engine
+        .start_close_year(&input, &PolicySet::default())
+        .unwrap();
+    let run_id = started.run.run_id.clone();
+    engine
+        .seal_close_year_correction(&run_id, "expense")
+        .unwrap();
+    assert_eq!(approve_all(&engine, &run_id).status, RunStatus::Completed);
+    let archived: serde_json::Value = serde_json::from_slice(
+        &fs::read(home.path().join("archive/2026/tilinpaatos.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(archived["statements"]["result"], "6400.00");
+    assert_eq!(archived["statements"]["income_tax"]["tax"], "1600.00");
+    let ledger = Ledger::open(home.path()).unwrap();
+    let tax = ledger
+        .voucher_by_natural_key("closeyear:2026:tax")
+        .unwrap()
+        .unwrap();
+    assert_eq!(tax.body.postings()[0].amount.amount_str(), "1600.00");
+}
+
+#[test]
+fn a_general_account_is_asked_about_by_name_in_the_dry_run_and_start_refuses() {
+    let home = init_home();
+    {
+        let ledger = Ledger::open(home.path()).unwrap();
+        seal_voucher(&ledger, "2026-01-02", "1910", "2000", "10000.00", "cap");
+        seal_voucher(&ledger, "2026-03-31", "1910", "3020", "1000.00", "sale");
+        seal_voucher(&ledger, "2026-04-30", "7790", "1910", "240.00", "fees");
+        seal_quarters(&ledger, 2026);
+    }
+    let engine = open_engine(home.path());
+    let mut input = no_assets_input(2026);
+    input.comparison = Some(ComparisonInput::FirstFiscalYear);
+    input.income_tax = None;
+    let preview = engine
+        .preview_close_year(&input, &PolicySet::default())
+        .unwrap();
+    assert!(!preview.would_start);
+    let asked: Vec<&String> = preview
+        .blockers
+        .iter()
+        .filter(|blocker| blocker.contains("income-tax-input-required"))
+        .collect();
+    assert_eq!(asked.len(), 1, "{:?}", preview.blockers);
+    assert!(asked[0].contains("7790"), "{}", asked[0]);
+    assert!(asked[0].contains("Muut liikekulut"), "{}", asked[0]);
+    let err = engine
+        .start_close_year(&input, &PolicySet::default())
+        .unwrap_err();
+    assert_eq!(err.error_code(), "CLOSE_YEAR_BLOCKED", "{err}");
+    assert!(err.to_string().contains("7790"), "{err}");
+
+    input.income_tax = Some(IncomeTaxInput {
+        differences: vec![IncomeTaxDifferenceInput {
+            kind: IncomeTaxDifferenceKind::NonDeductible,
+            amount: money("100.00"),
+            account: Some(acct("7790")),
+            reason: "Non-deductible part of general expenses".into(),
+        }],
+        ..IncomeTaxInput::default()
+    });
+    let preview = engine
+        .preview_close_year(&input, &PolicySet::default())
+        .unwrap();
+    assert!(preview.would_start, "{:?}", preview.blockers);
+    let Some(StatementIncomeTax::Computed(computation)) = &preview.income_tax else {
+        panic!("expected computed tax");
+    };
+    assert_eq!(computation.taxable_income, "860.00");
+    assert_eq!(computation.tax, "172.00");
+}
+
+#[test]
+fn a_loss_year_gives_no_tax_and_the_next_year_uses_the_loss_and_lower_rate() {
+    let home = init_home();
+    {
+        let ledger = Ledger::open(home.path()).unwrap();
+        seal_voucher(&ledger, "2026-01-02", "1910", "2000", "50000.00", "cap");
+        seal_voucher(&ledger, "2026-03-31", "1910", "3020", "30000.00", "sale");
+        for (index, (account, amount)) in [
+            ("4400", "20000.00"),
+            ("7000", "6000.00"),
+            ("7690", "4000.00"),
+            ("7720", "2400.00"),
+            ("7750", "1200.00"),
+            ("7400", "400.00"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            seal_voucher(
+                &ledger,
+                "2026-12-20",
+                account,
+                "1910",
+                amount,
+                &format!("loss-expense-{index}"),
+            );
+        }
+        seal_quarters(&ledger, 2026);
+    }
+    let engine = open_engine(home.path());
+    let mut input = no_assets_input(2026);
+    input.comparison = Some(ComparisonInput::FirstFiscalYear);
+    input.income_tax = None;
+    let preview = engine
+        .preview_close_year(&input, &PolicySet::default())
+        .unwrap();
+    assert!(preview.would_start, "{:?}", preview.blockers);
+    let Some(StatementIncomeTax::Computed(computation)) = &preview.income_tax else {
+        panic!("expected computed tax");
+    };
+    assert_eq!(computation.taxable_income, "-3800.00");
+    assert_eq!(computation.tax, "0.00");
+    assert_eq!(computation.new_loss_carryforward, "3800.00");
+    assert_eq!(computation.loss_carryforward_expires_after_year, Some(2051));
+    assert!(computation.proposed_entry.is_none());
+    let started = engine
+        .start_close_year(&input, &PolicySet::default())
+        .unwrap();
+    assert_eq!(
+        approve_all(&engine, &started.run.run_id).status,
+        RunStatus::Completed
+    );
+    let archived: serde_json::Value = serde_json::from_slice(
+        &fs::read(home.path().join("archive/2026/tilinpaatos.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(archived["statements"]["result"], "-4000.00");
+    assert_eq!(
+        archived["statements"]["income_tax"]["new_loss_carryforward"],
+        "3800.00"
+    );
+    let ledger = Ledger::open(home.path()).unwrap();
+    assert!(ledger
+        .voucher_by_natural_key("closeyear:2026:tax")
+        .unwrap()
+        .is_none());
+
+    {
+        let ledger = Ledger::open(home.path()).unwrap();
+        seal_voucher(
+            &ledger,
+            "2027-03-31",
+            "1910",
+            "3020",
+            "60000.00",
+            "sale-2027",
+        );
+        seal_quarters(&ledger, 2027);
+    }
+    let engine = open_engine(home.path());
+    let mut input = no_assets_input(2027);
+    input.comparison = None;
+    input.income_tax = Some(IncomeTaxInput {
+        losses: vec![IncomeTaxLossInput {
+            year: 2026,
+            amount: money("3800.00"),
+        }],
+        ownership_change: Some(OwnershipChange::None),
+        ..IncomeTaxInput::default()
+    });
+    let preview = engine
+        .preview_close_year(&input, &PolicySet::default())
+        .unwrap();
+    assert!(preview.would_start, "{:?}", preview.blockers);
+    let Some(StatementIncomeTax::Computed(computation)) = &preview.income_tax else {
+        panic!("expected computed tax");
+    };
+    assert_eq!(computation.rate_percent, "18");
+    assert_eq!(computation.taxable_income_before_losses, "60000.00");
+    assert_eq!(computation.losses_used, "3800.00");
+    assert_eq!(computation.taxable_income, "56200.00");
+    assert_eq!(computation.tax, "10116.00");
+    assert_eq!(
+        computation.proposed_entry.as_ref().unwrap().amount,
+        "10116.00"
+    );
+    let started = engine
+        .start_close_year(&input, &PolicySet::default())
+        .unwrap();
+    assert_eq!(
+        approve_all(&engine, &started.run.run_id).status,
+        RunStatus::Completed
+    );
+}
+
+#[test]
+fn a_hand_booked_tax_entry_is_compared_and_no_second_tax_voucher_is_booked() {
+    let home = init_home();
+    {
+        let ledger = Ledger::open(home.path()).unwrap();
+        seal_voucher(&ledger, "2026-01-02", "1910", "2000", "100000.00", "cap");
+        seal_voucher(&ledger, "2026-03-31", "1910", "3020", "10000.00", "sale");
+        seal_quarters(&ledger, 2026);
+    }
+    let engine = open_engine(home.path());
+    let mut input = no_assets_input(2026);
+    input.comparison = Some(ComparisonInput::FirstFiscalYear);
+    input.income_tax = None;
+    input.corrections = vec![CorrectionInput {
+        correction_id: "tax-hand".into(),
+        description: "Hand-booked tax accrual".into(),
+        debit_account: acct("8900"),
+        credit_account: acct("2761"),
+        amount: money("1500.00"),
+    }];
+    let preview = engine
+        .preview_close_year(&input, &PolicySet::default())
+        .unwrap();
+    assert!(preview.would_start, "{:?}", preview.blockers);
+    let Some(StatementIncomeTax::Computed(computation)) = &preview.income_tax else {
+        panic!("expected computed comparison");
+    };
+    let hand = computation.hand_booked.clone().unwrap();
+    assert_eq!(hand.booked_tax, "1500.00");
+    assert_eq!(hand.difference, "500.00");
+    assert!(computation.proposed_entry.is_none());
+    let started = engine
+        .start_close_year(&input, &PolicySet::default())
+        .unwrap();
+    let run_id = started.run.run_id.clone();
+    engine
+        .seal_close_year_correction(&run_id, "tax-hand")
+        .unwrap();
+    assert_eq!(approve_all(&engine, &run_id).status, RunStatus::Completed);
+    let ledger = Ledger::open(home.path()).unwrap();
+    assert!(ledger
+        .voucher_by_natural_key("closeyear:2026:tax")
+        .unwrap()
+        .is_none());
+    let archived: serde_json::Value = serde_json::from_slice(
+        &fs::read(home.path().join("archive/2026/tilinpaatos.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        archived["statements"]["income_tax"]["hand_booked"]["difference"],
+        "500.00"
+    );
+    assert_eq!(archived["statements"]["result"], "8500.00");
+}
+
+#[test]
+fn a_manual_tax_choice_and_the_first_chart_edition_say_the_program_did_not_compute_it() {
+    let home = init_home();
+    {
+        let ledger = Ledger::open(home.path()).unwrap();
+        seal_voucher(&ledger, "2026-01-02", "1910", "2000", "10000.00", "cap");
+        seal_voucher(&ledger, "2026-03-31", "1910", "3020", "1000.00", "sale");
+        seal_quarters(&ledger, 2026);
+    }
+    let engine = open_engine(home.path());
+    let mut input = no_assets_input(2026);
+    input.comparison = Some(ComparisonInput::FirstFiscalYear);
+    input.income_tax = Some(IncomeTaxInput::not_computed());
+    let preview = engine
+        .preview_close_year(&input, &PolicySet::default())
+        .unwrap();
+    assert!(preview.would_start, "{:?}", preview.blockers);
+    let Some(StatementIncomeTax::NotComputed { message }) = &preview.income_tax else {
+        panic!("expected not computed: {:?}", preview.income_tax);
+    };
+    assert!(message.contains("did not compute"), "{message}");
+    let started = engine
+        .start_close_year(&input, &PolicySet::default())
+        .unwrap();
+    assert_eq!(
+        approve_all(&engine, &started.run.run_id).status,
+        RunStatus::Completed
+    );
+    let ledger = Ledger::open(home.path()).unwrap();
+    assert!(ledger
+        .voucher_by_natural_key("closeyear:2026:tax")
+        .unwrap()
+        .is_none());
+    let archived: serde_json::Value = serde_json::from_slice(
+        &fs::read(home.path().join("archive/2026/tilinpaatos.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(archived["statements"]["income_tax"]["kind"], "not_computed");
+    assert!(archived["statements"]["income_tax"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("did not compute"));
+
+    let home_a = init_legacy_a_home();
+    {
+        let ledger = Ledger::open(home_a.path()).unwrap();
+        seal_voucher(&ledger, "2026-01-02", "1910", "2000", "10000.00", "cap");
+        seal_voucher(&ledger, "2026-03-31", "1910", "3020", "1000.00", "sale");
+        seal_quarters(&ledger, 2026);
+    }
+    let engine = open_engine(home_a.path());
+    let mut input = no_assets_input(2026);
+    input.comparison = Some(ComparisonInput::FirstFiscalYear);
+    input.income_tax = None;
+    let preview = engine
+        .preview_close_year(&input, &PolicySet::default())
+        .unwrap();
+    assert!(preview.would_start, "{:?}", preview.blockers);
+    let Some(StatementIncomeTax::NotComputed { message }) = &preview.income_tax else {
+        panic!("expected not computed on A: {:?}", preview.income_tax);
+    };
+    assert!(message.contains("did not compute"), "{message}");
+    assert!(message.contains("chart edition"), "{message}");
+    input.income_tax = Some(IncomeTaxInput::default());
+    let err = engine
+        .preview_close_year(&input, &PolicySet::default())
+        .unwrap_err();
+    assert_eq!(err.error_code(), "INCOME_TAX_UNAVAILABLE");
+    assert!(err.to_string().contains("correction"), "{err}");
+    input.income_tax = None;
+    let started = engine
+        .start_close_year(&input, &PolicySet::default())
+        .unwrap();
+    assert_eq!(
+        approve_all(&engine, &started.run.run_id).status,
+        RunStatus::Completed
+    );
+}
+
+#[test]
+fn a_year_without_a_confirmed_rate_is_refused_before_a_run_is_created() {
+    let home = init_home();
+    {
+        let ledger = Ledger::open(home.path()).unwrap();
+        seal_voucher(&ledger, "2025-01-02", "1910", "2000", "10000.00", "cap");
+        seal_voucher(&ledger, "2025-03-31", "1910", "3020", "1000.00", "sale");
+        seal_quarters(&ledger, 2025);
+    }
+    let engine = open_engine(home.path());
+    let mut input = no_assets_input(2025);
+    input.comparison = Some(ComparisonInput::FirstFiscalYear);
+    input.income_tax = None;
+    let preview = engine
+        .preview_close_year(&input, &PolicySet::default())
+        .unwrap_err();
+    assert_eq!(preview.error_code(), "INCOME_TAX_RATE_UNCONFIRMED");
+    let start = engine
+        .start_close_year(&input, &PolicySet::default())
+        .unwrap_err();
+    assert_eq!(start.error_code(), "INCOME_TAX_RATE_UNCONFIRMED");
+    let runs = home.path().join("process/runs");
+    assert_eq!(std::fs::read_dir(runs).map_or(0, |d| d.count()), 0);
+}
+
+#[test]
+fn a_rerun_after_a_rejected_run_reuses_the_same_tax_voucher_and_does_not_book_twice() {
+    let home = init_home();
+    {
+        let ledger = Ledger::open(home.path()).unwrap();
+        seal_voucher(&ledger, "2026-01-02", "1910", "2000", "100000.00", "cap");
+        seal_voucher(&ledger, "2026-03-31", "1910", "3020", "10000.00", "sale");
+        seal_quarters(&ledger, 2026);
+    }
+    let engine = open_engine(home.path());
+    let input = {
+        let mut input = no_assets_input(2026);
+        input.comparison = Some(ComparisonInput::FirstFiscalYear);
+        input.income_tax = None;
+        input
+    };
+    let first = engine
+        .start_close_year(&input, &PolicySet::default())
+        .unwrap();
+    let first_id = first.run.run_id.clone();
+    approve(&engine, &first_id, "ApproveAdjustments");
+    engine
+        .answer_close_year(&first_id, "ApproveTaseErittelyt", "reject")
+        .unwrap();
+    let second = engine
+        .start_close_year(&input, &PolicySet::default())
+        .unwrap();
+    assert_eq!(
+        approve_all(&engine, &second.run.run_id).status,
+        RunStatus::Completed
+    );
+    let ledger = Ledger::open(home.path()).unwrap();
+    let tax_vouchers = ledger
+        .year_vouchers(2026)
+        .unwrap()
+        .into_iter()
+        .filter(|v| {
+            v.postings()
+                .iter()
+                .any(|p| p.account.as_str() == "2761" && p.amount.amount_str() == "2000.00")
+        })
+        .count();
+    assert_eq!(
+        tax_vouchers, 1,
+        "the tax voucher is booked once across runs"
+    );
+    assert!(ledger.verify().unwrap().ok);
+}
+
+#[test]
+fn a_short_fiscal_year_ending_in_2026_uses_tax_year_2026_even_started_in_2025() {
+    let home = init_home();
+    {
+        let ledger = Ledger::open(home.path()).unwrap();
+        ledger
+            .define_fiscal_year(
+                Date::parse("2025-07-01").unwrap(),
+                Date::parse("2026-06-30").unwrap(),
+                "test",
+            )
+            .unwrap();
+        seal_voucher(&ledger, "2025-08-02", "1910", "2000", "10000.00", "cap");
+        seal_voucher(&ledger, "2026-03-31", "1910", "3020", "10000.00", "sale");
+        for period in ledger.year_close_periods(2026).unwrap() {
+            let authority = ledger
+                .begin_close(&period, &format!("cp-{period}"), "test")
+                .unwrap();
+            ledger.seal_period(&period, &authority, "test").unwrap();
+        }
+    }
+    let engine = open_engine(home.path());
+    let mut input = no_assets_input(2026);
+    input.comparison = Some(ComparisonInput::FirstFiscalYear);
+    input.income_tax = None;
+    let preview = engine
+        .preview_close_year(&input, &PolicySet::default())
+        .unwrap();
+    assert!(preview.would_start, "{:?}", preview.blockers);
+    let Some(StatementIncomeTax::Computed(computation)) = &preview.income_tax else {
+        panic!("expected computed tax");
+    };
+    assert_eq!(computation.tax_year, 2026);
+    assert_eq!(computation.rate_percent, "20");
+    assert_eq!(computation.tax, "2000.00");
+    assert_eq!(
+        preview
+            .statements
+            .as_ref()
+            .unwrap()
+            .period
+            .as_ref()
+            .unwrap()
+            .start,
+        Date::parse("2025-07-01").unwrap()
+    );
+}
+
+#[test]
+fn a_rejected_run_keeps_its_sealed_tax_entry_and_closes_with_a_tax_correction() {
+    let home = init_home();
+    {
+        let ledger = Ledger::open(home.path()).unwrap();
+        seal_voucher(&ledger, "2026-01-02", "1910", "2000", "100000.00", "cap");
+        seal_voucher(&ledger, "2026-03-31", "1910", "3020", "10000.00", "sale");
+        seal_quarters(&ledger, 2026);
+    }
+    let engine = open_engine(home.path());
+    let input = {
+        let mut input = no_assets_input(2026);
+        input.comparison = Some(ComparisonInput::FirstFiscalYear);
+        input.income_tax = None;
+        input
+    };
+    let first = engine
+        .start_close_year(&input, &PolicySet::default())
+        .unwrap();
+    let first_id = first.run.run_id.clone();
+    approve(&engine, &first_id, "ApproveAdjustments");
+    engine
+        .answer_close_year(&first_id, "ApproveTaseErittelyt", "reject")
+        .unwrap();
+    {
+        let ledger = Ledger::open(home.path()).unwrap();
+        assert!(ledger
+            .voucher_by_natural_key("closeyear:2026:tax")
+            .unwrap()
+            .is_some());
+    }
+
+    // The new run sees a missing expense (tax 1,800.00 instead of the sealed
+    // 2,000.00) and gives the reversal as a correction; the sealed tax voucher
+    // stays untouched and the computation reports a zero difference.
+    let mut second = input.clone();
+    second.corrections = vec![
+        CorrectionInput {
+            correction_id: "missing-expense".into(),
+            description: "Missing deductible expense".into(),
+            debit_account: acct("7000"),
+            credit_account: acct("2760"),
+            amount: money("1000.00"),
+        },
+        CorrectionInput {
+            correction_id: "tax-reversal".into(),
+            description: "Reverse overbooked tax".into(),
+            debit_account: acct("2761"),
+            credit_account: acct("8900"),
+            amount: money("200.00"),
+        },
+    ];
+    let preview = engine
+        .preview_close_year(&second, &PolicySet::default())
+        .unwrap();
+    assert!(preview.would_start, "{:?}", preview.blockers);
+    let Some(StatementIncomeTax::Computed(computation)) = &preview.income_tax else {
+        panic!("expected computed comparison");
+    };
+    assert_eq!(computation.tax, "1800.00");
+    assert_eq!(computation.prepayments, "0.00");
+    let hand = computation.hand_booked.clone().unwrap();
+    assert_eq!(hand.booked_tax, "1800.00");
+    assert_eq!(hand.difference, "0.00");
+    assert!(computation.proposed_entry.is_none());
+
+    let second_started = engine
+        .start_close_year(&second, &PolicySet::default())
+        .unwrap();
+    let run_id = second_started.run.run_id.clone();
+    engine
+        .seal_close_year_correction(&run_id, "missing-expense")
+        .unwrap();
+    engine
+        .seal_close_year_correction(&run_id, "tax-reversal")
+        .unwrap();
+    assert_eq!(approve_all(&engine, &run_id).status, RunStatus::Completed);
+    let ledger = Ledger::open(home.path()).unwrap();
+    let tax_vouchers = ledger
+        .year_vouchers(2026)
+        .unwrap()
+        .into_iter()
+        .filter(|v| {
+            v.postings()
+                .iter()
+                .any(|p| p.account.as_str() == "2761" && p.amount.amount_str() == "2000.00")
+        })
+        .count();
+    assert_eq!(
+        tax_vouchers, 1,
+        "the original tax voucher stays the only one"
+    );
+    let archived: serde_json::Value = serde_json::from_slice(
+        &fs::read(home.path().join("archive/2026/tilinpaatos.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(archived["statements"]["result"], "7200.00");
+    assert_eq!(
+        archived["statements"]["income_tax"]["hand_booked"]["difference"],
+        "0.00"
+    );
+}
+
+#[test]
+fn books_changed_while_the_adjustments_gate_is_open_refuse_the_stale_tax() {
+    let home = init_home();
+    {
+        let ledger = Ledger::open(home.path()).unwrap();
+        seal_voucher(&ledger, "2026-01-02", "1910", "2000", "100000.00", "cap");
+        seal_voucher(&ledger, "2026-03-31", "1910", "3020", "10000.00", "sale");
+        seal_quarters(&ledger, 2026);
+    }
+    let engine = open_engine(home.path());
+    let mut input = no_assets_input(2026);
+    input.comparison = Some(ComparisonInput::FirstFiscalYear);
+    input.income_tax = None;
+    let started = engine
+        .start_close_year(&input, &PolicySet::default())
+        .unwrap();
+    let run_id = started.run.run_id.clone();
+
+    {
+        let ledger = Ledger::open(home.path()).unwrap();
+        let q4 = PeriodId::new(2026, 4).unwrap();
+        let authority = ledger.acquire_authority(&q4, "cp-2026-4").unwrap();
+        ledger
+            .reopen_period(
+                &q4,
+                &authority,
+                aggountant_ledger::PeriodState::Open,
+                "test",
+            )
+            .unwrap();
+        seal_voucher(
+            &ledger,
+            "2026-11-15",
+            "7000",
+            "2760",
+            "1000.00",
+            "late-expense",
+        );
+        let authority = ledger.begin_close(&q4, "cp2-2026-4", "test").unwrap();
+        ledger.seal_period(&q4, &authority, "test").unwrap();
+    }
+
+    let err = engine
+        .answer_close_year(&run_id, "ApproveAdjustments", "approve")
+        .unwrap_err();
+    assert_eq!(err.error_code(), "CLOSE_YEAR_BLOCKED", "{err}");
+    assert!(err.to_string().contains("income tax calculation"), "{err}");
+    let ledger = Ledger::open(home.path()).unwrap();
+    assert!(ledger
+        .voucher_by_natural_key("closeyear:2026:tax")
+        .unwrap()
+        .is_none());
+}
+
+#[test]
+fn a_mixed_prepayment_voucher_is_not_mistaken_for_a_hand_tax_entry() {
+    let home = init_home();
+    {
+        let ledger = Ledger::open(home.path()).unwrap();
+        seal_voucher(&ledger, "2026-01-02", "1910", "2000", "100000.00", "cap");
+        seal_voucher(&ledger, "2026-03-31", "1910", "3020", "10000.00", "sale");
+        let date = Date::parse("2026-09-30").unwrap();
+        let draft = VoucherDraft::new(
+            date,
+            date,
+            "Mixed prepayment voucher with VAT debit".into(),
+            vec![
+                posting("8900", "1000.00", Side::Debit),
+                posting("2939", "500.00", Side::Debit),
+                posting("1910", "1500.00", Side::Credit),
+            ],
+            None,
+        )
+        .unwrap();
+        ledger
+            .seal(
+                &draft,
+                &SealRequest {
+                    natural_key: "mixed-prepayment".into(),
+                    actor: "test".into(),
+                    policy_set: PolicySet::default(),
+                },
+            )
+            .unwrap();
+        seal_quarters(&ledger, 2026);
+    }
+    let engine = open_engine(home.path());
+    let mut input = no_assets_input(2026);
+    input.comparison = Some(ComparisonInput::FirstFiscalYear);
+    input.income_tax = None;
+    let preview = engine
+        .preview_close_year(&input, &PolicySet::default())
+        .unwrap();
+    assert!(preview.would_start, "{:?}", preview.blockers);
+    let Some(StatementIncomeTax::Computed(computation)) = &preview.income_tax else {
+        panic!("expected computed tax");
+    };
+    assert!(computation.hand_booked.is_none());
+    assert_eq!(computation.prepayments, "1000.00");
+    assert_eq!(computation.tax, "2000.00");
+    let entry = computation.proposed_entry.clone().unwrap();
+    assert_eq!(entry.amount, "1000.00");
+    assert_eq!(entry.credit_account, "2761");
 }

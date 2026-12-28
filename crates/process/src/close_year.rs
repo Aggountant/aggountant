@@ -32,17 +32,21 @@ use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 
 use aggountant_domain::{
-    accrual_voucher, check_entered_comparison_against_opening, compute_depreciation,
-    compute_statements, compute_statements_with_comparison, depreciation_policy_version,
-    depreciation_rate_table, depreciation_voucher, entered_statement_comparison,
-    kpa_policy_for_chart, kpa_policy_version, kpa_policy_version_for_chart,
-    legacy_depreciation_lines, plan_asset_year, retain_approved_zero_rows,
-    statutory_policy_version, tase_erittelyt, AccrualInput, AssetInput, AssetRegister, AssetSource,
-    ComparisonFigures, DepreciationLine, Liitetiedot, PolicySet, StatementComparison,
+    accrual_voucher, chart_account_rules, check_entered_comparison_against_opening,
+    compute_depreciation, compute_income_tax, compute_statements,
+    compute_statements_with_comparison, depreciation_policy_version, depreciation_rate_table,
+    depreciation_voucher, entered_statement_comparison, kpa_policy_for_chart, kpa_policy_version,
+    kpa_policy_version_for_chart, legacy_depreciation_lines, not_computed_message, plan_asset_year,
+    retain_approved_zero_rows, statutory_policy_version, tase_erittelyt,
+    validate_income_tax_input_shape, AccrualInput, AssetInput, AssetRegister, AssetSource,
+    ChartIncomeTaxRules, ComparisonFigures, DepreciationLine, IncomeTaxEntry, IncomeTaxInput,
+    IncomeTaxMode, Liitetiedot, PolicySet, StatementComparison, StatementIncomeTax,
     StatementPeriod, StatementProvenance, Statements, TaseErittelyt,
 };
 use aggountant_ledger::{FiscalYearState, Ledger, PeriodState, VoucherView};
-use aggountant_model::{AccountId, AccountKind, Date, Money, PeriodId, VoucherDraft};
+use aggountant_model::{
+    AccountId, AccountKind, Currency, Date, Money, PeriodId, Posting, Side, VoucherDraft,
+};
 
 use crate::journal::{EventPayload, Journal};
 use crate::{
@@ -105,6 +109,57 @@ fn accrual_natural_key(year: i32, accrual_id: &str) -> String {
 }
 fn correction_natural_key(year: i32, correction_id: &str) -> String {
     format!("{}corr:{correction_id}", close_year_key_prefix(year))
+}
+fn tax_natural_key(year: i32) -> String {
+    format!("{}tax", close_year_key_prefix(year))
+}
+
+fn income_tax_entry(income_tax: Option<&StatementIncomeTax>) -> Option<&IncomeTaxEntry> {
+    match income_tax? {
+        StatementIncomeTax::Computed(computation) => computation.proposed_entry.as_ref(),
+        StatementIncomeTax::NotComputed { .. } => None,
+    }
+}
+
+fn tax_voucher(
+    entry: &IncomeTaxEntry,
+    document_date: Date,
+    posting_date: Date,
+) -> Result<VoucherDraft, ProcessError> {
+    let eur = Currency::new("EUR").expect("EUR is a valid currency");
+    let amount: Decimal = entry.amount.parse().map_err(|_| {
+        ProcessError::JournalCorrupt(format!(
+            "unreadable income tax entry amount {:?}",
+            entry.amount
+        ))
+    })?;
+    let amount = Money::new(amount, eur);
+    let postings = vec![
+        Posting {
+            account: AccountId::new(entry.debit_account.clone()).map_err(|e| {
+                ProcessError::JournalCorrupt(format!("bad income tax debit account: {e}"))
+            })?,
+            amount: amount.clone(),
+            side: Side::Debit,
+            vat_code: None,
+        },
+        Posting {
+            account: AccountId::new(entry.credit_account.clone()).map_err(|e| {
+                ProcessError::JournalCorrupt(format!("bad income tax credit account: {e}"))
+            })?,
+            amount,
+            side: Side::Credit,
+            vat_code: None,
+        },
+    ];
+    VoucherDraft::new(
+        document_date,
+        posting_date,
+        entry.description.clone(),
+        postings,
+        None,
+    )
+    .map_err(|e| ProcessError::from(aggountant_ledger::LedgerError::from(e)))
 }
 
 /// A D7 pre-close reclassification (`voucher correct`): a balanced adjustment sealed
@@ -175,6 +230,12 @@ pub struct CloseYearInput {
     /// D7 pre-close reclassifications, each sealed on its own approval.
     #[serde(default)]
     pub corrections: Vec<CorrectionInput>,
+    /// The income tax computation or the choice to give the tax as a correction.
+    /// Omitted on the second chart edition computes it from the books; omitted on
+    /// an edition without income-tax accrual accounts states that it was not
+    /// computed. Give `{"mode":"not_computed"}` to choose a correction instead.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub income_tax: Option<IncomeTaxInput>,
 }
 
 /// Run-scoped state persisted so answer/resume re-derive the exact drafts + the
@@ -209,6 +270,10 @@ struct CloseYearState {
     /// The liitetiedot built when `ApproveLiitetiedot` opened (as above).
     #[serde(default)]
     liitetiedot: Option<Liitetiedot>,
+    /// The income tax computation bound by `ApproveAdjustments` and carried into
+    /// the statements and the archive, or the statement that it was not computed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    income_tax: Option<StatementIncomeTax>,
 }
 
 /// Read-only close-year facts used by the chart-change preflight.
@@ -240,6 +305,10 @@ pub struct CloseYearStart {
     pub opening_register_year: Option<i32>,
     /// Non-blocking findings about the year's figures or VAT filings.
     pub warnings: Vec<CloseYearWarning>,
+    /// The income tax computation line by line, or the statement that the program
+    /// did not compute it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub income_tax: Option<StatementIncomeTax>,
 }
 
 /// `close-year start --dry-run`: what a start with this input would compute, and
@@ -264,6 +333,10 @@ pub struct CloseYearPreview {
     pub corrections: Vec<CorrectionInput>,
     /// Non-blocking findings about the year's figures or VAT filings.
     pub warnings: Vec<CloseYearWarning>,
+    /// The income tax computation line by line, or the statement that the program
+    /// did not compute it, and the proposed tax entry when one is needed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub income_tax: Option<StatementIncomeTax>,
     /// The next open period the adjustments would be posted in, when there is one.
     pub adjustment_period: Option<String>,
     /// The income statement and balance sheet as they would be with this input's
@@ -360,6 +433,10 @@ pub struct AdjustmentsContent {
     /// close. Absent (and outside the hash) in a Run started before it existed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub asset_register: Option<AssetRegister>,
+    /// The income tax computation and proposed entry, bound by this approval with
+    /// the other adjustments. Absent in a Run started before it existed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub income_tax: Option<StatementIncomeTax>,
 }
 
 impl GateContent {
@@ -367,9 +444,12 @@ impl GateContent {
     /// defined, used both when the gate opens and when its content is shown.
     pub fn snapshot_hash(&self) -> String {
         match self {
-            Self::Adjustments(a) => {
-                adjustments_hash(&a.depreciation, &a.accruals, a.asset_register.as_ref())
-            }
+            Self::Adjustments(a) => adjustments_hash(
+                &a.depreciation,
+                &a.accruals,
+                a.asset_register.as_ref(),
+                a.income_tax.as_ref(),
+            ),
             Self::TaseErittelyt(te) => te.statements_hash(),
             Self::Liitetiedot(lt) => lt.statements_hash(),
             Self::Statements(s) => s.statements_hash(),
@@ -617,12 +697,14 @@ impl ProcessEngine {
     /// natural key: a sealed voucher is immutable, and changing the input would
     /// otherwise fail later when the seal is replayed. A new adjustment is the way
     /// to record a difference.
+    #[allow(clippy::too_many_arguments)]
     fn changed_sealed_adjustment(
         &self,
         ledger: &Ledger,
         fiscal_year: &aggountant_model::FiscalYear,
         input: &CloseYearInput,
         depreciation: &[DepreciationLine],
+        income_tax: Option<&StatementIncomeTax>,
         doc_date: Date,
         existing: &BTreeMap<String, VoucherView>,
     ) -> Result<Option<String>, ProcessError> {
@@ -660,6 +742,16 @@ impl ProcessEngine {
                 }
             }
         }
+        if let Some(entry) = income_tax_entry(income_tax) {
+            let key = tax_natural_key(year);
+            if let Some(view) = existing.get(&key) {
+                let posting = view.body.posting_date();
+                let draft = tax_voucher(entry, doc_date, posting)?;
+                if differs(view, &draft)? {
+                    return Ok(Some(changed_adjustment_message(year, &key, view.number)));
+                }
+            }
+        }
         Ok(None)
     }
 
@@ -679,12 +771,13 @@ impl ProcessEngine {
             &fiscal_year,
             &state.input,
             &depreciation,
+            state.income_tax.as_ref(),
             doc_date,
             &existing,
         )? {
             return Err(ProcessError::CloseYearAdjustmentChanged(message));
         }
-        Ok(())
+        self.assert_income_tax_unchanged(state)
     }
 
     /// The year's accounts after this Run's planned adjustments, from the ledger's
@@ -1145,6 +1238,198 @@ impl ProcessEngine {
         Ok(None)
     }
 
+    /// Plan the year's income tax from the account balances after this Run's
+    /// depreciation, accruals and corrections. `NeedsInput` names a general
+    /// account or ownership question the input has not answered; `Deferred` means
+    /// the previous year is still open, so the opening position cannot be built
+    /// yet (its own blocker stops the close).
+    fn plan_income_tax(
+        &self,
+        ledger: &Ledger,
+        fiscal_year: &aggountant_model::FiscalYear,
+        input: &CloseYearInput,
+        depreciation: &[DepreciationLine],
+        doc_date: Date,
+        posting_date: Date,
+        ignore_program_tax_voucher: bool,
+    ) -> Result<TaxPlanOutcome, ProcessError> {
+        let year = fiscal_year.year();
+        let (chart_version, chart) = ledger.chart_for_year(year)?;
+        let rules = chart_account_rules(&chart_version);
+        let explicit = input.income_tax.as_ref();
+        let mode = match explicit.map(|i| i.mode) {
+            Some(mode) => mode,
+            None => {
+                if rules.is_some_and(|r| r.supports_computed_entry()) {
+                    IncomeTaxMode::Computed
+                } else {
+                    IncomeTaxMode::NotComputed
+                }
+            }
+        };
+        if mode == IncomeTaxMode::NotComputed {
+            let supports = rules.is_some_and(|r| r.supports_computed_entry());
+            return Ok(TaxPlanOutcome::Resolved(StatementIncomeTax::NotComputed {
+                message: not_computed_message(&chart_version, supports),
+            }));
+        }
+        let Some(rules) = rules else {
+            return Err(ProcessError::Ledger(
+                aggountant_ledger::LedgerError::from(
+                    aggountant_domain::DomainError::IncomeTaxUnavailable(format!(
+                        "chart edition {chart_version} has no income-tax account rules; give the tax as a correction"
+                    )),
+                ),
+            ));
+        };
+        let input_tax = explicit.cloned().unwrap_or_default();
+        validate_income_tax_input_shape(&input_tax)
+            .map_err(|error| ProcessError::Ledger(aggountant_ledger::LedgerError::from(error)))?;
+        let data = match ledger.fiscal_year_data(year) {
+            Ok(data) => data,
+            Err(aggountant_ledger::LedgerError::PeriodNotSealed(_)) => {
+                return Ok(TaxPlanOutcome::Deferred)
+            }
+            Err(error) => return Err(error.into()),
+        };
+        let Some(mut signed) = self.projected_signed_balances(
+            ledger,
+            year,
+            input,
+            depreciation,
+            doc_date,
+            posting_date,
+        )?
+        else {
+            return Ok(TaxPlanOutcome::Deferred);
+        };
+        // A tax voucher sealed by an earlier run for this year is either removed
+        // (when verifying this run's own fresh computation after it was sealed)
+        // or treated as an already-booked tax entry to compare against, never
+        // as a prepayment and never as a second entry.
+        let tax_key = tax_natural_key(year);
+        let mut program_tax_numbers = BTreeSet::new();
+        let mut program_tax_contribution = Decimal::ZERO;
+        for attribution in ledger.adjustment_attributions_for_year(year)? {
+            let view = ledger.voucher(attribution.voucher_number)?;
+            if view.provenance.natural_key == tax_key {
+                program_tax_numbers.insert(attribution.voucher_number);
+                for posting in view.body.postings() {
+                    if posting.account.as_str() == rules.tax_expense_account {
+                        program_tax_contribution += posting.signed_amount();
+                    }
+                }
+            }
+        }
+        if ignore_program_tax_voucher {
+            for number in &program_tax_numbers {
+                if let Ok(view) = ledger.voucher(*number) {
+                    for posting in view.body.postings() {
+                        *signed
+                            .entry(posting.account.as_str().to_string())
+                            .or_default() -= posting.signed_amount();
+                    }
+                }
+            }
+        }
+        let attributed = self.attributed_natural_keys(year)?;
+        let mut manual_tax: Option<Decimal> =
+            if !ignore_program_tax_voucher && !program_tax_contribution.is_zero() {
+                Some(program_tax_contribution)
+            } else {
+                None
+            };
+        for body in &data.vouchers {
+            if program_tax_numbers.contains(&body.number()) {
+                continue;
+            }
+            inspect_manual_tax_postings(body.postings(), rules, &mut manual_tax);
+        }
+        for line in depreciation {
+            let key = depreciation_natural_key(year, &line.asset_id);
+            if attributed.contains(&key) {
+                continue;
+            }
+            let draft = depreciation_voucher(line, doc_date, posting_date).map_err(map_domain)?;
+            inspect_manual_tax_postings(draft.postings(), rules, &mut manual_tax);
+        }
+        for accrual in &input.accruals {
+            let key = accrual_natural_key(year, &accrual.accrual_id);
+            if attributed.contains(&key) {
+                continue;
+            }
+            let draft = accrual_voucher(accrual, doc_date, posting_date).map_err(map_domain)?;
+            inspect_manual_tax_postings(draft.postings(), rules, &mut manual_tax);
+        }
+        for correction in &input.corrections {
+            let key = correction_natural_key(year, &correction.correction_id);
+            if attributed.contains(&key) {
+                continue;
+            }
+            let draft = build_correction_draft(correction, doc_date, posting_date)?;
+            inspect_manual_tax_postings(draft.postings(), rules, &mut manual_tax);
+        }
+        match compute_income_tax(
+            fiscal_year.end().year(),
+            &chart_version,
+            &chart,
+            &signed,
+            &input_tax,
+            manual_tax,
+        ) {
+            Ok(computation) => Ok(TaxPlanOutcome::Resolved(StatementIncomeTax::Computed(
+                Box::new(computation),
+            ))),
+            Err(aggountant_domain::DomainError::IncomeTaxInputRequired(message)) => Ok(
+                TaxPlanOutcome::NeedsInput(format!("income-tax-input-required: {message}")),
+            ),
+            Err(error) => Err(ProcessError::Ledger(aggountant_ledger::LedgerError::from(
+                error,
+            ))),
+        }
+    }
+
+    /// Recompute the income tax from the current books and require it to equal
+    /// the calculation the adjustments gate showed. A book change while the gate
+    /// was open (for example a reopened period with a new expense) must not leave
+    /// a stale tax figure to be sealed. Verification of a fresh run's own sealed
+    /// tax voucher ignores that voucher, because the state's calculation was made
+    /// before it was sealed; an earlier run's voucher stays part of the books.
+    fn assert_income_tax_unchanged(&self, state: &CloseYearState) -> Result<(), ProcessError> {
+        let Some(expected) = state.income_tax.as_ref() else {
+            return Ok(());
+        };
+        let ledger = Ledger::open(&self.home)?;
+        let fiscal_year = ledger.fiscal_year(state.year)?;
+        let depreciation = self.depreciation_lines(state)?;
+        let doc_date = parse_date(&state.doc_date)?;
+        let posting_date = parse_date(&state.posting_date)?;
+        let ignore_program_tax_voucher = matches!(
+            expected,
+            StatementIncomeTax::Computed(computation) if computation.proposed_entry.is_some()
+        );
+        let changed = || {
+            ProcessError::CloseYearBlocked(format!(
+                "close-year for {} is blocked: the income tax calculation no longer matches                  the books it was approved on (the books changed after the adjustments gate                  opened) — reject the open gate and start a new close-year run",
+                state.year
+            ))
+        };
+        match self.plan_income_tax(
+            &ledger,
+            &fiscal_year,
+            &state.input,
+            &depreciation,
+            doc_date,
+            posting_date,
+            ignore_program_tax_voucher,
+        )? {
+            TaxPlanOutcome::Resolved(current) if &current == expected => Ok(()),
+            TaxPlanOutcome::Resolved(_)
+            | TaxPlanOutcome::NeedsInput(_)
+            | TaxPlanOutcome::Deferred => Err(changed()),
+        }
+    }
+
     /// Start a `close-year` Run: check preconditions (all subperiods `Sealed`,
     /// must-seal, D7 keys), compute the poistot/jaksotukset, persist the plan, and
     /// park on the `ApproveAdjustments` gate.
@@ -1198,16 +1483,6 @@ impl ProcessEngine {
         let doc_date = fiscal_year.end();
         let existing = self.existing_close_year_vouchers(&ledger, year)?;
         self.reconcile_existing_depreciation(&ledger, &fiscal_year, input, &existing, &mut assets)?;
-        if let Some(message) = self.changed_sealed_adjustment(
-            &ledger,
-            &fiscal_year,
-            input,
-            &assets.depreciation,
-            doc_date,
-            &existing,
-        )? {
-            return Err(ProcessError::CloseYearAdjustmentChanged(message));
-        }
         let next_open_result = adjustment_period(&ledger, &fiscal_year, &subperiods);
         let placeholder_posting = match &next_open_result {
             Ok(period) => first_day_of_period(period)?,
@@ -1223,6 +1498,36 @@ impl ProcessEngine {
         };
         if let Some(blocker) = self.asset_register_blocker(&ledger, &plan, &assets.register)? {
             blockers.push(blocker);
+        }
+        let mut planned_income_tax = None;
+        match self.plan_income_tax(
+            &ledger,
+            &fiscal_year,
+            input,
+            &assets.depreciation,
+            doc_date,
+            placeholder_posting,
+            false,
+        )? {
+            TaxPlanOutcome::Resolved(tax) => planned_income_tax = Some(tax),
+            TaxPlanOutcome::NeedsInput(blocker) => {
+                blockers.push(blocker);
+                planned_income_tax = Some(StatementIncomeTax::NotComputed {
+                    message: "The program did not compute the income tax: give the answer the blocker names, or give the tax as a correction.".into(),
+                });
+            }
+            TaxPlanOutcome::Deferred => {}
+        }
+        if let Some(message) = self.changed_sealed_adjustment(
+            &ledger,
+            &fiscal_year,
+            input,
+            &assets.depreciation,
+            planned_income_tax.as_ref(),
+            doc_date,
+            &existing,
+        )? {
+            return Err(ProcessError::CloseYearAdjustmentChanged(message));
         }
         let next_open = match next_open_result {
             Ok(period) => Some(period),
@@ -1241,6 +1546,7 @@ impl ProcessEngine {
                 &subperiods,
                 next_open,
                 &assets,
+                planned_income_tax.clone(),
             )?;
             if let Err(error) = self.assert_no_unplanned_close_year_vouchers(&state) {
                 blockers.push(blocked_message(error)?);
@@ -1330,6 +1636,7 @@ impl ProcessEngine {
                 depreciation: depreciation.clone(),
                 accruals: input.accruals.clone(),
                 asset_register: Some(register.clone()),
+                income_tax: state.income_tax.clone(),
             })
             .snapshot_hash(),
         })?;
@@ -1341,6 +1648,7 @@ impl ProcessEngine {
             asset_register: register,
             opening_register_year,
             warnings,
+            income_tax: state.income_tax.clone(),
         })
     }
 
@@ -1402,16 +1710,6 @@ impl ProcessEngine {
         let doc_date = fiscal_year.end();
         let existing = self.existing_close_year_vouchers(&ledger, year)?;
         self.reconcile_existing_depreciation(&ledger, &fiscal_year, input, &existing, &mut assets)?;
-        if let Some(message) = self.changed_sealed_adjustment(
-            &ledger,
-            &fiscal_year,
-            input,
-            &assets.depreciation,
-            doc_date,
-            &existing,
-        )? {
-            blockers.push(format!("sealed-adjustment-changed: {message}"));
-        }
         let next_open_result = adjustment_period(&ledger, &fiscal_year, &subperiods);
         let placeholder_posting = match &next_open_result {
             Ok(period) => first_day_of_period(period)?,
@@ -1427,6 +1725,36 @@ impl ProcessEngine {
         if let Some(blocker) = self.asset_register_blocker(&ledger, &plan, &assets.register)? {
             blockers.push(blocker);
         }
+        let mut planned_income_tax = None;
+        match self.plan_income_tax(
+            &ledger,
+            &fiscal_year,
+            input,
+            &assets.depreciation,
+            doc_date,
+            placeholder_posting,
+            false,
+        )? {
+            TaxPlanOutcome::Resolved(tax) => planned_income_tax = Some(tax),
+            TaxPlanOutcome::NeedsInput(blocker) => {
+                blockers.push(blocker);
+                planned_income_tax = Some(StatementIncomeTax::NotComputed {
+                    message: "The program did not compute the income tax: give the answer the blocker names, or give the tax as a correction.".into(),
+                });
+            }
+            TaxPlanOutcome::Deferred => {}
+        }
+        if let Some(message) = self.changed_sealed_adjustment(
+            &ledger,
+            &fiscal_year,
+            input,
+            &assets.depreciation,
+            planned_income_tax.as_ref(),
+            doc_date,
+            &existing,
+        )? {
+            blockers.push(format!("sealed-adjustment-changed: {message}"));
+        }
         // The remaining checks need the period the adjustments would be posted in.
         let mut adjustment_period_id = None;
         let mut checked_state = None;
@@ -1439,6 +1767,7 @@ impl ProcessEngine {
                     &subperiods,
                     &next_open,
                     &assets,
+                    planned_income_tax.clone(),
                 )?;
                 if let Err(error) = self.assert_no_unplanned_close_year_vouchers(&state) {
                     blockers.push(blocked_message(error)?);
@@ -1466,6 +1795,7 @@ impl ProcessEngine {
             statements: None,
             tase_erittelyt: None,
             liitetiedot: None,
+            income_tax: planned_income_tax.clone(),
         });
         let mut maturity_notice = None;
         let statements = match self.project_year_statements(&state, true, comparison_missing) {
@@ -1517,6 +1847,7 @@ impl ProcessEngine {
             accruals: input.accruals.clone(),
             corrections: input.corrections.clone(),
             warnings,
+            income_tax: state.income_tax.clone(),
             adjustment_period: adjustment_period_id,
             statements,
             maturity_notice,
@@ -2085,6 +2416,7 @@ impl ProcessEngine {
         // check, and a Run started before the depreciation was persisted recomputes it.
         self.gate_view(run_id, &f, GATE_APPROVE_ADJ)?;
         let mut state = self.read_close_year_state(run_id)?;
+        self.assert_income_tax_unchanged(&state)?;
         let doc_date = parse_date(&state.doc_date)?;
         let ledger = Ledger::open(&self.home)?;
         let existing = self.existing_close_year_vouchers(&ledger, state.year)?;
@@ -2136,6 +2468,28 @@ impl ProcessEngine {
             }
             planned.push((natural_key, draft));
         }
+        if let Some(entry) = income_tax_entry(state.income_tax.as_ref()) {
+            let natural_key = tax_natural_key(state.year);
+            let existing_voucher = existing.get(&natural_key);
+            let posting_date = match existing_voucher {
+                Some(view) => view.body.posting_date(),
+                None => posting_for_new(&state, &ledger, &mut current)?,
+            };
+            let draft = tax_voucher(entry, doc_date, posting_date)?;
+            if let Some(view) = existing_voucher {
+                if ledger.draft_request_hash(&draft)? != view.provenance.request_hash {
+                    return Err(ProcessError::CloseYearAdjustmentChanged(
+                        changed_adjustment_message(state.year, &natural_key, view.number),
+                    ));
+                }
+            }
+            planned.push((natural_key, draft));
+        }
+        let existing_tax = if income_tax_entry(state.income_tax.as_ref()).is_none() {
+            existing.get(&tax_natural_key(state.year))
+        } else {
+            None
+        };
         if let Some((period, posting_date)) = current {
             let period_text = period.to_string();
             let date_text = posting_date.to_string();
@@ -2150,6 +2504,10 @@ impl ProcessEngine {
         })?;
         for (natural_key, draft) in &planned {
             seal_attributed(&ledger, draft, natural_key.clone(), &state, run_id)?;
+        }
+        if let Some(view) = existing_tax {
+            assert_year_open(&ledger, state.year)?;
+            ledger.attribute_adjustment(view.number, state.year, run_id, ACTOR)?;
         }
         journal.append(EventPayload::EffectSucceeded {
             effect_key: EFFECT_SEAL_ADJ.to_string(),
@@ -2288,6 +2646,7 @@ impl ProcessEngine {
             .ok_or_else(|| ProcessError::GateNotOpen(format!("gate {gate_id} not open")))?;
         let state = self.read_close_year_state(run_id)?;
         self.assert_run_vouchers_attributed(&state)?;
+        self.assert_income_tax_unchanged(&state)?;
         let persisted = state
             .statements
             .as_ref()
@@ -2459,7 +2818,7 @@ impl ProcessEngine {
         state: &CloseYearState,
     ) -> Result<std::collections::BTreeSet<String>, ProcessError> {
         let year = state.year;
-        Ok(self
+        let mut keys: std::collections::BTreeSet<String> = self
             .depreciation_lines(state)?
             .iter()
             .map(|line| depreciation_natural_key(year, &line.asset_id))
@@ -2477,7 +2836,19 @@ impl ProcessEngine {
                     .iter()
                     .map(|c| correction_natural_key(year, &c.correction_id)),
             )
-            .collect())
+            .collect();
+        let tax_key = tax_natural_key(year);
+        let existing_tax_voucher = if income_tax_entry(state.income_tax.as_ref()).is_some() {
+            true
+        } else {
+            let ledger = Ledger::open(&self.home)?;
+            self.existing_close_year_vouchers(&ledger, year)?
+                .contains_key(&tax_key)
+        };
+        if existing_tax_voucher {
+            keys.insert(tax_key);
+        }
+        Ok(keys)
     }
 
     /// The natural keys of the vouchers attributed to `year` (only close-year Runs
@@ -2569,6 +2940,9 @@ impl ProcessEngine {
                     build_correction_draft(correction, date, date),
                 )?;
             }
+            if let Some(entry) = income_tax_entry(state.income_tax.as_ref()) {
+                append(tax_natural_key(state.year), tax_voucher(entry, date, date))?;
+            }
         }
         let comparison = if allow_missing_comparison {
             None
@@ -2582,7 +2956,7 @@ impl ProcessEngine {
                 &state.policy_set,
             )?)
         };
-        compute_statements_with_comparison(
+        let mut statements = compute_statements_with_comparison(
             &data.fiscal_year,
             data.opening_balance.as_ref(),
             &data.vouchers,
@@ -2591,7 +2965,9 @@ impl ProcessEngine {
             provenance,
             comparison,
         )
-        .map_err(|error| ProcessError::from(aggountant_ledger::LedgerError::from(error)))
+        .map_err(|error| ProcessError::from(aggountant_ledger::LedgerError::from(error)))?;
+        statements.income_tax = state.income_tax.clone();
+        Ok(statements)
     }
 
     /// Build the year's tase-erittelyt from the sealed chain (the one construction;
@@ -2704,6 +3080,7 @@ impl ProcessEngine {
                         depreciation: self.depreciation_lines(&state)?,
                         accruals: state.input.accruals.clone(),
                         asset_register: state.asset_register.clone(),
+                        income_tax: state.income_tax.clone(),
                     }),
                     state.depreciation.is_some(),
                 )
@@ -2894,6 +3271,42 @@ fn gate_approval(gate_id: &str, year: i32) -> String {
              recorded in {year} afterwards, and this cannot be undone."
         ),
         other => format!("Gate {other} is not a close-year gate."),
+    }
+}
+
+/// What planning the income tax produced for a start or dry run.
+enum TaxPlanOutcome {
+    Resolved(StatementIncomeTax),
+    NeedsInput(String),
+    Deferred,
+}
+
+/// Record the tax expense already booked by hand in one voucher or draft. A
+/// prepayment is booked against a payment account; an entry against a liability
+/// or a non-bank asset (for example the tax accrual or refund receivable) is a
+/// hand-kept tax entry.
+fn inspect_manual_tax_postings(
+    postings: &[Posting],
+    rules: &ChartIncomeTaxRules,
+    manual_tax: &mut Option<Decimal>,
+) {
+    let mut tax_expense = Decimal::ZERO;
+    let mut touches_tax = false;
+    let mut manual_counterpart = false;
+    for posting in postings {
+        let account = posting.account.as_str();
+        if account == rules.tax_expense_account {
+            touches_tax = true;
+            tax_expense += posting.signed_amount();
+        } else {
+            manual_counterpart |= rules
+                .manual_tax_counterpart_accounts
+                .iter()
+                .any(|candidate| candidate == account);
+        }
+    }
+    if touches_tax && manual_counterpart && !tax_expense.is_zero() {
+        *manual_tax = Some(manual_tax.unwrap_or(Decimal::ZERO) + tax_expense);
     }
 }
 
@@ -3119,6 +3532,7 @@ fn build_state(
     subperiods: &[PeriodId],
     next_open: &PeriodId,
     assets: &AssetPlan,
+    income_tax: Option<StatementIncomeTax>,
 ) -> Result<CloseYearState, ProcessError> {
     let doc_date = fiscal_year.end();
     let posting_date = Date::from_ymd(next_open.year(), u32::from(next_open.month_bounds().0), 1)
@@ -3131,6 +3545,9 @@ fn build_state(
     }
     for c in &input.corrections {
         build_correction_draft(c, doc_date, posting_date)?;
+    }
+    if let Some(entry) = income_tax_entry(income_tax.as_ref()) {
+        tax_voucher(entry, doc_date, posting_date)?;
     }
     Ok(CloseYearState {
         year: input.year,
@@ -3145,6 +3562,7 @@ fn build_state(
         statements: None,
         tase_erittelyt: None,
         liitetiedot: None,
+        income_tax,
     })
 }
 
@@ -3943,6 +4361,7 @@ fn adjustments_hash(
     depreciation: &[DepreciationLine],
     accruals: &[AccrualInput],
     asset_register: Option<&AssetRegister>,
+    income_tax: Option<&StatementIncomeTax>,
 ) -> String {
     use sha2::{Digest, Sha256};
     let mut h = Sha256::new();
@@ -3951,6 +4370,9 @@ fn adjustments_hash(
     // Only when present, so a gate opened before the register existed keeps its hash.
     if let Some(register) = asset_register {
         h.update(serde_json::to_vec(register).unwrap_or_default());
+    }
+    if let Some(income_tax) = income_tax {
+        h.update(serde_json::to_vec(income_tax).unwrap_or_default());
     }
     hex::encode(h.finalize())
 }

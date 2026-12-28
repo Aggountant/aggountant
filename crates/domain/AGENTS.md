@@ -57,6 +57,32 @@ sealed voucher and can only be undone by a correction voucher.
   still applies. Never fall back to the prior year’s figures: if no confirmed
   edition covers the payment date, refuse the calculation.
 
+## Income tax (`income_tax`)
+
+- **Rates and year rules are dated data with a source and status.** Corporate
+  rate, entertainment deductibility and loss carryforward years live in
+  `data/income-tax-rules.json`; the tax year is the calendar year in which the
+  fiscal year ends. A year without a confirmed rate or rule is refused, never
+  continued from the previous year. The one rounding rule is marked as an
+  assumption in the data and shown in the computation, because the statutes do
+  not state one.
+- **Account treatment is data by exact chart version, never account numbers in
+  code.** `data/income-tax-account-rules.json` names each edition's tax expense
+  account, accrual liability and receivable accounts, non-deductible and
+  half-deductible accounts, tax-free accounts and general accounts asked about
+  by name. Nothing in the bundled charts is certainly tax-free as an account,
+  so tax-free income is answered through the general accounts and input
+  differences; do not guess it from a name or a number. The first chart edition
+  has no accrual accounts and keeps the correction path.
+- **The computation uses balances after the other year-end entries and never
+  decides what is left to a person.** Taxable income starts from the year's
+  result, adds the accounts the data marks non-deductible, adds the
+  entertainment share from the year's rule, deducts tax-free income and applies
+  the reasoned input differences and confirmed losses oldest first. A general
+  account answer and the ownership-change answer for losses are asked once;
+  group contribution, basket-sourced income, participation exemption and the tax
+  return stay outside the program and are documented as such.
+
 ## Year-end statements
 
 - **A statement layout is independent of the chart edition and immutable once

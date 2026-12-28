@@ -234,6 +234,21 @@ steps are in [Prepare the financial statements](../tasks/year-end.md).
   with the input's depreciation, accruals and corrections included, including
   the result before taxes, taxes, the profit for the year and total assets.
   It writes nothing, and the real run gives the same statements.
+- On the second chart edition the run computes the corporate income tax from
+  the books after the other year-end entries and proposes the tax entry with
+  the first approval. Rates and rules ship as dated data with their source,
+  and a year without a confirmed rate is refused; the tax year is the calendar
+  year in which the fiscal year ends. Accounts the chart data marks as
+  non-deductible or half-deductible and tax-free income are taken into account,
+  and a general account's balance is asked about by account name. Rounding to
+  the cent half up is a named assumption because the law states none.
+  Prepayments are the balance on `8900`, and the proposed entry uses the second
+  chart edition's accounts `2761` and `1751`. A tax entry booked by hand is not
+  booked a second time; the run compares and reports the difference. On the
+  first chart edition, or with `not_computed`, the tax can be given as a
+  correction and the statements say the program did not compute it. The
+  program does not decide group contribution, basket-sourced income,
+  participation exemption, or the tax return itself.
 - The financial statements show the previous fiscal year's figure beside every
   row and subtotal. A sealed previous year's figures are computed from the
   ledger in the current layout (and reported as reclassified when that year was

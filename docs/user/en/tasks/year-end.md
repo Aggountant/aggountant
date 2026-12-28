@@ -102,13 +102,44 @@ with an accounting firm or a bookkeeper, or by yourself.
    statements you approve and that are sealed, so a changed comparison needs a
    new approval.
 
+   **Income tax.** On the second chart edition the run computes the corporate
+   income tax from the books after the other year-end entries and proposes the
+   tax entry with the first approval. Tax expense accounts are added back,
+   accounts the chart data marks as non-deductible are added back, half of
+   entertainment expenses is added back, and tax-free income is deducted. The
+   rate and rules ship as dated data with their source: 20 % for tax year 2026
+   and 18 % from tax year 2027; the tax year is the calendar year in which the
+   fiscal year ends, also for a fiscal year of another length. A year without a
+   confirmed rate is refused. A non-zero balance on a general account that may
+   hold such items (for example `7790` other operating expenses) is asked about
+   by the account's name once: give the amount and reason in
+   `income_tax.differences` with the account number. Other differences the books
+   do not show are given there with a reason: non-deductible items inside a
+   general account, tax-free income, and a depreciation difference between
+   accounting and taxation. Confirmed losses of earlier years are given with
+   their year and amount (`income_tax.losses`); when losses are given the run
+   asks whether ownership changed by more than half and does not decide whether
+   the losses are forfeited. A loss for the year gives no tax and shows the loss
+   to carry forward. The tax is rounded to the cent half up as one named
+   assumption, because the law does not state a rounding rule. Prepayments are
+   the balance booked on `8900`; the proposed entry books the tax and, against
+   the prepayments, the rest on the second chart edition's accrual liability
+   `2761` or receivable `1751`. If a tax entry is already booked by hand, the
+   program does not book a second one; it compares its computation with the
+   booked entry and reports the difference. On the first chart edition, or when
+   you choose `{"mode":"not_computed"}`, you can still give the tax as a
+   correction (`corrections`); the statements then say the program did not
+   compute it. The program does not decide group contribution, basket-sourced
+   income, participation exemption, or the tax return itself.
+
 5. **Check the preview before the run.**
 
    > Show the preview for 2026: one machine of 2,000.00 euros in machinery
    > and equipment.
 
-   The agent shows the assets, the method, the rate and the depreciation, and
-   the income statement and balance sheet as they would be with the input's
+   The agent shows the assets, the method, the rate and the depreciation, the
+   income tax computation line by line with its accounts or input and its rule,
+   and the income statement and balance sheet as they would be with the input's
    depreciation, accruals and corrections included: the result before taxes,
    taxes, the profit or loss for the year, total assets and the previous
    year's comparison figures, with the maturity notice, blockers and warnings
@@ -315,6 +346,16 @@ More detail: [What is ready and what is not](../reference/status.md#year-end-fin
   the sealed year's, the run refuses.
 - If writing `tilinpaatos.json` fails, the agent tells you and writes the
   file again by continuing the run. The books are correct either way.
+- `INCOME_TAX_INPUT_REQUIRED` with the blocker `income-tax-input-required`: a
+  general account has a balance whose tax treatment has not been given, or
+  losses were given without an answer about a change in ownership. Give the
+  amount and reason in `income_tax.differences` or answer `ownership_change`;
+  you can also give the tax as a correction with `{"mode":"not_computed"}`.
+- `INCOME_TAX_RATE_UNCONFIRMED`, `INCOME_TAX_RULE_UNCONFIRMED`,
+  `INCOME_TAX_INVALID` and `INCOME_TAX_UNAVAILABLE`: the tax year or loss year
+  has no confirmed rate or rule, the input contradicts the chart or rules, a
+  loss has expired, or the chart edition has no tax accrual accounts. Read the
+  message; give the tax as a correction in `not_computed` mode if needed.
 - `PERIOD_NOT_SEALED`: the monthly report for the next fiscal year's months
   is refused until this year is sealed, because its balance sheet starts
   from this year's closing balances. Recording, closing months and filing

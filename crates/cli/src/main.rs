@@ -475,13 +475,13 @@ enum CamtCmd {
 
 #[derive(Subcommand, Debug)]
 enum CloseYearCmd {
-    /// Start a year-end close from stdin JSON (year, comparison, assets, accruals, corrections).
+    /// Start a year-end close from stdin JSON (year, comparison, income_tax, assets, accruals, corrections).
     /// Puts nothing in the books: it computes the depreciation and stops at the first
     /// gate, `ApproveAdjustments`. Assets of the previous sealed year are carried
     /// from its register at their closing book value. The fiscal year must have ended,
     /// the fixed-asset register must match the fixed-asset account balances, and only
     /// one close-year run may be open for a year. `--dry-run` shows the same
-    /// computation, statements, blockers and warnings without starting a run.
+    /// computation, income tax, statements, blockers and warnings without starting a run.
     #[command(after_help = input_help::CLOSE_YEAR_START)]
     Start {
         /// Compute and show the assets, their depreciation method, rate and amount,
@@ -538,7 +538,8 @@ enum CloseYearCmd {
         run_id: String,
     },
     /// Show the run and the content of its open gate (a read; drives nothing):
-    /// depreciation and accruals, tase-erittelyt, liitetiedot or the statements,
+    /// depreciation, accruals and the income tax computation, tase-erittelyt,
+    /// liitetiedot or the statements,
     /// exactly as the gate's `snapshot_hash` binds them, with any non-blocking
     /// warnings. New year-end statements use PMA 1753/2015 Annexes I and V and
     /// carry the previous year's figures beside every row and subtotal in

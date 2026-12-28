@@ -25,6 +25,35 @@ While the version is 0.x, a minor version bump may contain breaking changes.
   are unavailable, `balance_sheet.opening_note` says the sign check was not
   made. Guide: "Sulje kuukausi" / "Close the month"; the `capture-receipt`
   skill describes the notices. No store migration.
+- **The year close computes the corporate income tax and proposes its entry.**
+  On the second chart edition `close-year` computes taxable income from the
+  account balances after the other year-end adjustments, accruals and
+  corrections, line by line with each line's accounts or input and rule:
+  non-deductible accounts and half of entertainment expenses are added back,
+  tax-free income is deducted, input differences (tax-free income,
+  non-deductible items in a general account, depreciation differences) carry
+  their reason, and confirmed earlier losses are used oldest first. Rates and
+  rules ship as dated data with source and status (20 % for 2026, 18 % from
+  2027; the tax year is the calendar year in which the fiscal year ends); a
+  year without a confirmed rate is refused. The chart-edition data names the
+  non-deductible, half-deductible and tax-free accounts and the general
+  accounts that are asked about by name once. A loss year gives no tax and
+  shows the loss and its last deductible year; an ownership change that may
+  forfeit losses is asked, not decided. The proposed entry books the tax against
+  prepayments on `8900` to the second edition's accrual liability `2761` or
+  receivable `1751`, and is approved with the other adjustments; rounding to
+  the cent half up is a named assumption. A tax entry already booked by hand is
+  compared and reported, not booked again. The first chart edition, or the
+  explicit `{"mode":"not_computed"}` choice, may still give the tax as a
+  correction, and the statements then say the program did not compute it. New
+  error codes `INCOME_TAX_RATE_UNCONFIRMED`, `INCOME_TAX_RULE_UNCONFIRMED`,
+  `INCOME_TAX_INPUT_REQUIRED`, `INCOME_TAX_INVALID` and
+  `INCOME_TAX_UNAVAILABLE`. The guide, help, error catalogue and the
+  `close-year` skill say what the program does not decide: group contribution,
+  basket-sourced income, participation exemption, and the tax return itself.
+  Statements sealed before this change keep their bytes; a rerun after a
+  rejected run reuses the tax voucher by natural key.
+
 - **Compute an hourly wage.** `payroll compute` calculates one TyEL-insured
   employee's hourly cash wage for 2026 and 2027 from confirmed rates: the
   deductions, the net pay, the employer's contributions, the report lines with

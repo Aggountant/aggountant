@@ -98,6 +98,31 @@ oli eri pituinen, vertailussa näkyvät sen päivämäärät. Rivi, jota toinen 
 ei näytä, on siltä vuodelta nolla. Vertailu kuuluu hyväksyttäviin ja
 sinetöitäviin laskelmiin: sen muutos vaatii uuden hyväksynnän.
 
+**Tulovero.** Toisella tilikarttaversiolla ajo laskee yhteisöveron kirjanpidosta
+muiden vuoden lopun kirjausten jälkeen ja ehdottaa verokirjauksen ensimmäiseen
+hyväksyntään (`income_tax`-kenttä). Verokanta ja säännöt ovat vuosittain
+lähdetietoineen: 20 % verovuodelle 2026 ja 18 % verovuodesta 2027 alkaen;
+verovuosi on tilikauden päättymisen kalenterivuosi. Vuotta ilman vahvistettua
+kantaa ei lasketa (`INCOME_TAX_RATE_UNCONFIRMED`). Karttatietoon merkityt
+vähennyskelvottomat kulut ja edustuskulujen puolikas lisätään ja verovapaat
+tuotot vähennetään. Yleisen tilin saldoa, joka voi sisältää tällaisia eriä,
+ohjelma kysyy tilin nimellä kerran: anna summa ja perustelu
+`income_tax.differences`-kohdassa tilin numerolla. Anna samassa kohdassa myös
+kirjanpidon ulkopuoliset verovapaat tuotot, yleisen tilin vähennyskelvottomat
+erät ja verotuksen poistoero perusteluineen. Aiempien vuosien vahvistetut
+tappiot annetaan vuosineen ja summineen (`income_tax.losses`); kun tappioita
+on, `ownership_change`-vastaus vaaditaan (`none`, `forfeited` tai
+`permission_granted`), eikä ohjelma päätä tappioiden menettämistä. Tappiovuodelta
+vero on nolla ja siirrettävä tappio näytetään. Pyöristys senttiin puolikkaat
+ylöspäin on nimetty oletus, koska lakia ei ole. Ennakot luetaan tililtä `8900`
+ja ehdotettu kirjaus käyttää tilejä `2761` (velka) tai `1751` (saaminen); käsin
+kirjattua verotusta ohjelma ei kirjaa toiseen kertaan vaan vertaa ja raportoi
+erotuksen. Ensimmäisellä tilikarttaversiolla tai valitsemalla
+`{"mode":"not_computed"}` voit antaa veron oikaisuna (`corrections`); laskelmat
+sanovat silloin, ettei ohjelma laskenut veroa. Ohjelma ei ratkaise
+konserniavustusta, koriperusteista tuloa, osakkeiden omistajayhteisön
+verovapautta eikä tee veroilmoitusta.
+
 **Poistot.** Ohjelma laskee poiston itse hyödykeluokan enimmäisprosentilla ja
 pyöristää sen alaspäin senttiin, eikä määrää voi antaa. Tasapoiston viimeinen
 suunnitelmavuosi ottaa senttijäännöksen, jotta hyödyke tulee kokonaan

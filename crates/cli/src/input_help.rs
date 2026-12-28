@@ -372,6 +372,52 @@ pub(crate) const CLOSE_YEAR_START: &str = r#"INPUT (JSON on stdin)
                sealed on its own approval (`close-year seal-correction`) before
                ApproveAdjustments is approved. Each requires
                correction_id, description, debit_account, credit_account, amount.
+  income_tax   optional; the corporate income tax computation, or the choice to
+               give the tax as a correction. Omitted on the second chart edition
+               computes it from the balances after the other adjustments,
+               accruals and corrections. On the first chart edition, which has no
+               income-tax accrual accounts, omitted means the program does not
+               compute it; give the tax in `corrections`. `{"mode":
+               "not_computed"}` chooses the same correction path on either
+               edition. The statements then say the program did not compute the
+               tax. The tax year is the calendar year in which the fiscal year
+               ends (also for a year of another length). The corporate rate and
+               the rules are data by tax year with source and status: 20 % for
+               2026, 18 % from 2027; a year without a confirmed rate is refused
+               (INCOME_TAX_RATE_UNCONFIRMED).
+               The chart edition data names accounts that are fully
+               non-deductible, half-deductible (entertainment) or tax-free, and
+               general accounts that may hold such items. A non-zero general
+               account is asked about by name once: give its amount and reason in
+               `differences` with its `account`. Differences the books do not
+               show are given as:
+                 {"kind": "non_deductible", "amount": MONEY, "account": "7790",
+                  "reason": "..."}
+                 {"kind": "tax_free_income", "amount": MONEY, "reason": "..."}
+                 {"kind": "depreciation_difference", "amount": MONEY,
+                  "reason": "..."}
+               `account` is required for a general account and absent for
+               depreciation differences; a positive depreciation difference adds
+               to taxable income and a negative one deducts. A reason is required
+               for every difference, and an account may be answered once.
+                 "losses": [{"year": 2024, "amount": MONEY}]
+               gives confirmed earlier losses, oldest first, with their year and
+               amount. When losses are given, `ownership_change` is required:
+               `none` (no change over half), `forfeited` (a change forfeited the
+               losses, not deducted) or `permission_granted` (the Tax
+               Administration granted permission, deducted); the program asks and
+               does not decide whether a change forfeits them. A loss for the
+               year gives no tax and shows the loss and the last year it can be
+               deducted. Prepayments are the balance booked on the tax expense
+               account; the proposed entry books the difference against the
+               second edition's accrual liability 2761 or receivable 1751, and a
+               person approves it with the other adjustments. If a tax entry is
+               already booked by hand, no second entry is booked: the computation
+               compares it with the calculated tax and reports the difference.
+               Rounding is the one named rule shown as an assumption: taxable
+               income stays to the cent and the tax is rounded half up to the
+               cent. The program does not decide group contribution, basket-
+               sourced income, participation exemption, or the tax return itself.
   comparison   the previous fiscal year's figures beside this year's statements.
                Omit it when the previous year is sealed in aggountant: its
                figures are recomputed from the ledger and, if it was sealed
@@ -543,6 +589,10 @@ DRY RUN
   `entered`. The real start still refuses that input before creating a run,
   and a comparison that is given but wrong is refused by row in the dry run
   too. No statements without a comparison can be approved or sealed.
+  `income_tax` shows the tax computation line by line (each line with its
+  accounts or input and the rule it follows), the rounding assumption, the
+  prepayments, the proposed entry or the comparison with a hand-booked entry, or
+  `not_computed` with the plain statement that the program did not compute it.
   `statements` is the income statement and balance sheet as they would be with
   this input's depreciation, accruals and corrections included, through the
   same projection the real run uses after sealing them: its `income` and

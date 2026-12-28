@@ -369,6 +369,11 @@ pub struct Statements {
     /// statements sealed before comparisons existed, preserving their exact bytes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub comparison: Option<StatementComparison>,
+    /// The income tax computation, or the explicit statement that the program did
+    /// not compute it. Absent on statements sealed before the computation existed,
+    /// preserving their exact bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub income_tax: Option<crate::income_tax::StatementIncomeTax>,
 }
 
 /// The first and last day of a non-calendar fiscal year.
@@ -912,6 +917,7 @@ pub fn compute_statements(
         provenance,
         maturity_notice: None,
         comparison: None,
+        income_tax: None,
     })
 }
 
