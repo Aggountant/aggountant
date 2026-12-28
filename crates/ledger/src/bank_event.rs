@@ -45,8 +45,8 @@ use aggountant_model::{
 };
 
 use crate::store::voucher_journal::voucher_journal_bank::{
-    BankExceptionRequest, JournalBankBatchRequest, JournalBankBatchResult, JournalBankBooking,
-    JournalBankEntry, JournalBankResolution, JournalBankVoucher,
+    BankExceptionRequest, JournalBankBatchRequest, JournalBankBooking, JournalBankEntry,
+    JournalBankResolution, JournalBankVoucher,
 };
 use crate::store::voucher_journal::VoucherChangeMeta;
 
@@ -663,27 +663,14 @@ impl Ledger {
             entries,
             write,
         };
-        let outcome = match crate::store::voucher_journal::voucher_journal_bank::apply_bank_batch(
+        let outcome = crate::store::voucher_journal::voucher_journal_bank::apply_bank_batch(
             &self.fiscal,
             &request,
-        )? {
-            JournalBankBatchResult::Refused { error, rejection } => {
-                if write {
-                    return Err(self.record_refusal(error, &rejection));
-                }
-                return Err(error);
-            }
-            JournalBankBatchResult::Resolved(outcome) => outcome,
-        };
+        )?;
         let mut results = Vec::new();
         let mut conflicts = Vec::new();
         let mut conflict_hashes = Vec::new();
-        for (index, (entry, resolution)) in batch
-            .entries
-            .iter()
-            .zip(outcome.entries.into_iter())
-            .enumerate()
-        {
+        for (index, (entry, resolution)) in batch.entries.iter().zip(outcome.entries).enumerate() {
             let entry_warnings = warnings.get(index).cloned().unwrap_or_default();
             match resolution {
                 JournalBankResolution::Conflict {

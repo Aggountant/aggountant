@@ -3,9 +3,10 @@
 
 use aggountant_domain::PolicySet;
 use aggountant_ledger::{
-    CreateVoucherRequest, EditableVouchersGate, JournalRange, Ledger, MonthlyReportOptions,
-    RestoreVoucherRequest, ReviseVoucherRequest, VoidVoucherRequest, VoucherChangeActor,
-    VoucherChangeMeta,
+    BankBatch, BankEntryFacts, BankEventBooking, BankEventEntry, BankEventOutcome,
+    BankExceptionRequest, CreateVoucherRequest, EditableVouchersGate, JournalRange, Ledger,
+    MonthlyReportOptions, RestoreVoucherRequest, ReviseVoucherRequest, VoidVoucherRequest,
+    VoucherChangeActor, VoucherChangeMeta,
 };
 use aggountant_model::{
     AccountId, Currency, Date, Hash, Money, PeriodId, Posting, Side, VoucherDraft, VoucherId,
@@ -923,6 +924,329 @@ fn randomized_long_sequence_matches_a_source_document_model() {
         .export_journal(&JournalRange::FiscalYear(2026))
         .unwrap();
     assert_eq!(export.transactions.len(), expected_live);
+
+    // The same source-document oracle extended with bank facts, snapshots,
+    // dismissals, reinstatements and reimports.
+    #[derive(Clone)]
+    struct BankRecord {
+        event_key: String,
+        bank_ref: String,
+        fingerprint: String,
+        statement: Hash,
+        description: String,
+        cents: i64,
+        live: bool,
+        voucher: VoucherId,
+        version: u64,
+    }
+    let bank_prefix = "bank-import:rand:";
+    let bank_key = |bank_ref: &str| format!("{bank_prefix}holvi:FI2112345600000785:{bank_ref}");
+    let bank_facts = |bank_ref: &str, cents: i64| BankEntryFacts {
+        bank_ref: bank_ref.to_string(),
+        bank_account: AccountId::new("1910").unwrap(),
+        amount: Money::parse(&amount(cents), eur()).unwrap(),
+        bank_side: Side::Credit,
+        booking_date: Date::parse("2026-01-15").unwrap(),
+        value_date: None,
+    };
+    let snapshot_of = |id: &VoucherId| -> VoucherSnapshot {
+        let view = ledger.journal_voucher(id).unwrap().unwrap();
+        VoucherSnapshot::new(
+            VoucherId::parse(&view.id).unwrap(),
+            view.version,
+            Hash::parse_hex(&view.content_hash).unwrap(),
+        )
+        .unwrap()
+    };
+    let human = |request_id: &str, reason: &str| VoucherChangeMeta {
+        request_id: request_id.into(),
+        actor: VoucherChangeActor {
+            kind: "human".into(),
+            id: "fictional-person".into(),
+        },
+        principal: "Esimerkki Oy".into(),
+        reason: reason.into(),
+    };
+    let mut bank_records: Vec<BankRecord> = Vec::new();
+    let mut bound_invoices: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    let mut bank_counter = 0u64;
+    for bank_step in 0..60 {
+        request_counter += 1;
+        let request_id = format!("bank-req-{request_counter}");
+        let live_bank: Vec<usize> = bank_records
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| r.live)
+            .map(|(i, _)| i)
+            .collect();
+        let dismissed_bank: Vec<usize> = bank_records
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| !r.live)
+            .map(|(i, _)| i)
+            .collect();
+        let bindable_invoices: Vec<usize> = model
+            .iter()
+            .enumerate()
+            .filter(|(_, inv)| inv.live && !bound_invoices.contains(&inv.id.to_string()))
+            .map(|(i, _)| i)
+            .collect();
+        let mut op = next(&mut seed) % 5;
+        if op == 2 && live_bank.is_empty() {
+            op = 0;
+        }
+        if op == 3 && dismissed_bank.is_empty() {
+            op = if live_bank.is_empty() { 0 } else { 4 };
+        }
+        if op == 4 && bank_records.is_empty() {
+            op = 0;
+        }
+        if op == 1 && bindable_invoices.is_empty() {
+            op = 0;
+        }
+        match op {
+            0 => {
+                bank_counter += 1;
+                let bank_ref = format!("REF-RAND-{bank_counter}");
+                let event_key = bank_key(&bank_ref);
+                let fingerprint = format!("fp-rand-{bank_counter}");
+                let statement = ledger
+                    .attach_artifact(format!("<rand statement {bank_counter}/>").as_bytes())
+                    .unwrap();
+                let cents = 1000 + (next(&mut seed) % 5000) as i64;
+                let description = format!("Bank import {bank_counter}");
+                let d = draft(&description, &amount(cents), "2026-01-15");
+                let d = VoucherDraft::new(
+                    d.document_date(),
+                    d.posting_date(),
+                    d.description().to_string(),
+                    d.postings().to_vec(),
+                    Some(statement),
+                )
+                .unwrap();
+                let entry = BankEventEntry {
+                    event_key: event_key.clone(),
+                    source_fingerprint: fingerprint.clone(),
+                    facts: bank_facts(&bank_ref, cents),
+                    booking: BankEventBooking::New {
+                        draft: d,
+                        not_booked_by: Vec::new(),
+                        not_booked_by_snapshots: Vec::new(),
+                        not_imported_bank_accounts: Vec::new(),
+                    },
+                };
+                let entries = [entry];
+                let change = meta(&request_id, "bank import from randomized source document");
+                let report = ledger
+                    .seal_bank_batch(&BankBatch {
+                        artifact: statement,
+                        entries: &entries,
+                        unbooked: &[],
+                        backfill: &[],
+                        actor: &change.actor.id,
+                        policy_set: "fi.core.2026-01@stub",
+                        event_key_prefix: bank_prefix,
+                        change: Some(&change),
+                    })
+                    .unwrap();
+                assert!(
+                    report.written,
+                    "bank step {bank_step}: {:?}",
+                    report.conflicts
+                );
+                let voucher = report.results[0].voucher.as_ref().unwrap();
+                let id = VoucherId::parse(voucher.voucher_id.as_ref().unwrap()).unwrap();
+                bank_records.push(BankRecord {
+                    event_key,
+                    bank_ref,
+                    fingerprint,
+                    statement,
+                    description,
+                    cents,
+                    live: true,
+                    voucher: id,
+                    version: 1,
+                });
+            }
+            1 => {
+                let pick = (next(&mut seed) as usize) % bindable_invoices.len();
+                let invoice_index = bindable_invoices[pick];
+                let invoice = &model[invoice_index];
+                bank_counter += 1;
+                let bank_ref = format!("REF-RAND-{bank_counter}");
+                let event_key = bank_key(&bank_ref);
+                let fingerprint = format!("fp-rand-{bank_counter}");
+                let statement = ledger
+                    .attach_artifact(format!("<rand bind {bank_counter}/>").as_bytes())
+                    .unwrap();
+                let snapshot = snapshot_of(&invoice.id);
+                let entry = BankEventEntry {
+                    event_key: event_key.clone(),
+                    source_fingerprint: fingerprint.clone(),
+                    facts: bank_facts(&bank_ref, invoice.cents),
+                    booking: BankEventBooking::ExistingSnapshot { snapshot },
+                };
+                let entries = [entry];
+                let change = meta(&request_id, "bind existing invoice snapshot");
+                let report = ledger
+                    .seal_bank_batch(&BankBatch {
+                        artifact: statement,
+                        entries: &entries,
+                        unbooked: &[],
+                        backfill: &[],
+                        actor: &change.actor.id,
+                        policy_set: "fi.core.2026-01@stub",
+                        event_key_prefix: bank_prefix,
+                        change: Some(&change),
+                    })
+                    .unwrap();
+                assert!(
+                    report.written,
+                    "bank step {bank_step}: {:?}",
+                    report.conflicts
+                );
+                assert_eq!(
+                    report.results[0].outcome,
+                    BankEventOutcome::BoundExistingVoucher
+                );
+                bound_invoices.insert(invoice.id.to_string());
+                bank_records.push(BankRecord {
+                    event_key,
+                    bank_ref,
+                    fingerprint,
+                    statement,
+                    description: format!("Invoice {}", invoice.key),
+                    cents: invoice.cents,
+                    live: true,
+                    voucher: invoice.id.clone(),
+                    version: invoice.version,
+                });
+            }
+            2 => {
+                let pick = (next(&mut seed) as usize) % live_bank.len();
+                let index = live_bank[pick];
+                let record = bank_records[index].clone();
+                let snapshot = snapshot_of(&record.voucher);
+                let dismissed = ledger
+                    .dismiss_bank_event(&BankExceptionRequest {
+                        change: human(&request_id, "randomized human dismissal"),
+                        event_key: record.event_key.clone(),
+                        voucher: snapshot,
+                    })
+                    .unwrap();
+                assert_eq!(dismissed.event.voucher_id, None);
+                bank_records[index].live = false;
+                bank_records[index].version += 1;
+            }
+            3 => {
+                let pick = (next(&mut seed) as usize) % dismissed_bank.len();
+                let index = dismissed_bank[pick];
+                let record = bank_records[index].clone();
+                let snapshot = snapshot_of(&record.voucher);
+                let reinstated = ledger
+                    .reinstate_bank_event(&BankExceptionRequest {
+                        change: human(&request_id, "randomized human reinstatement"),
+                        event_key: record.event_key.clone(),
+                        voucher: snapshot,
+                    })
+                    .unwrap();
+                assert_eq!(
+                    reinstated.event.voucher_id.as_deref(),
+                    Some(record.voucher.as_str())
+                );
+                bank_records[index].live = true;
+                bank_records[index].version += 1;
+            }
+            _ => {
+                let pick = (next(&mut seed) as usize) % bank_records.len();
+                let record = bank_records[pick].clone();
+                let d = draft(&record.description, &amount(record.cents), "2026-01-15");
+                let d = VoucherDraft::new(
+                    d.document_date(),
+                    d.posting_date(),
+                    d.description().to_string(),
+                    d.postings().to_vec(),
+                    Some(record.statement),
+                )
+                .unwrap();
+                let entry = BankEventEntry {
+                    event_key: record.event_key.clone(),
+                    source_fingerprint: record.fingerprint.clone(),
+                    facts: bank_facts(&record.bank_ref, record.cents),
+                    booking: BankEventBooking::New {
+                        draft: d,
+                        not_booked_by: Vec::new(),
+                        not_booked_by_snapshots: Vec::new(),
+                        not_imported_bank_accounts: Vec::new(),
+                    },
+                };
+                let entries = [entry];
+                let change = meta(&request_id, "reimport randomized statement");
+                let report = ledger
+                    .seal_bank_batch(&BankBatch {
+                        artifact: record.statement,
+                        entries: &entries,
+                        unbooked: &[],
+                        backfill: &[],
+                        actor: &change.actor.id,
+                        policy_set: "fi.core.2026-01@stub",
+                        event_key_prefix: bank_prefix,
+                        change: Some(&change),
+                    })
+                    .unwrap();
+                assert!(
+                    report.written,
+                    "bank step {bank_step}: {:?}",
+                    report.conflicts
+                );
+                if record.live {
+                    assert_eq!(
+                        report.results[0].outcome,
+                        BankEventOutcome::DuplicateSourceObservation
+                    );
+                    assert_eq!(
+                        report.results[0]
+                            .voucher
+                            .as_ref()
+                            .unwrap()
+                            .voucher_id
+                            .as_deref(),
+                        Some(record.voucher.as_str())
+                    );
+                } else {
+                    assert_eq!(report.results[0].outcome, BankEventOutcome::Dismissed);
+                }
+            }
+        }
+        assert!(ledger.verify_journal().unwrap().ok, "bank step {bank_step}");
+        for record in &bank_records {
+            let event = ledger
+                .journal_bank_event(&record.event_key)
+                .unwrap()
+                .unwrap();
+            if record.live {
+                assert_eq!(
+                    event.voucher_id.as_deref(),
+                    Some(record.voucher.as_str()),
+                    "bank step {bank_step}"
+                );
+                let view = ledger.journal_voucher(&record.voucher).unwrap().unwrap();
+                assert_eq!(view.state, "live", "bank step {bank_step}");
+                assert_eq!(view.version, record.version, "bank step {bank_step}");
+            } else {
+                assert_eq!(event.voucher_id, None, "bank step {bank_step}");
+                let view = ledger.journal_voucher(&record.voucher).unwrap().unwrap();
+                assert_eq!(view.state, "void", "bank step {bank_step}");
+                assert_eq!(view.version, record.version, "bank step {bank_step}");
+            }
+        }
+    }
+    let bank_verify = ledger.verify_journal().unwrap();
+    assert_eq!(bank_verify.bank_event_count as usize, bank_records.len());
+    assert_eq!(
+        bank_verify.dismissed_count as usize,
+        bank_records.iter().filter(|r| !r.live).count()
+    );
 }
 
 /// Measurement used for the R2 cost record; run explicitly with `--ignored`.

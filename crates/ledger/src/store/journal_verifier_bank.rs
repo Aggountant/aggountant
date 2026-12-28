@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use rusqlite::{Connection, OptionalExtension};
+use rusqlite::Connection;
 use serde_json::Value;
 
 use aggountant_model::{
@@ -1144,7 +1144,7 @@ fn replay_bank_record(
             let booking_date = Date::parse(&fact.booking_date)?;
             gate_state.check_date(booking_date, history, "bank link booking date")?;
             gate_state.check_date(body.posting_date(), history, "bank link voucher date")?;
-        } else if state.facts.get(key).is_some() && old_link.is_none() {
+        } else if state.facts.contains_key(key) && old_link.is_none() {
             return Err(fail(format!(
                 "changeset {cs} bank.record creates a dismissed link for new event {key:?}"
             )));
@@ -1489,10 +1489,4 @@ fn replay_bank_reinstate(
         "bank reinstatement voucher date",
     )?;
     Ok(())
-}
-
-// Keep `OptionalExtension` in use for sqlite optional reads in this module.
-#[allow(dead_code)]
-fn _optional_marker(conn: &Connection) -> Result<Option<i64>, LedgerError> {
-    Ok(conn.query_row("SELECT 1", [], |r| r.get(0)).optional()?)
 }

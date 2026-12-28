@@ -645,14 +645,6 @@ pub(crate) struct JournalBankBatchOutcome {
     pub request_hashes: Vec<String>,
 }
 
-pub(crate) enum JournalBankBatchResult {
-    Resolved(JournalBankBatchOutcome),
-    Refused {
-        error: LedgerError,
-        rejection: RejectionRecord,
-    },
-}
-
 fn batch_intent_value(req: &JournalBankBatchRequest<'_>) -> Result<Value, LedgerError> {
     let change = req.change;
     let entries = req
@@ -1194,6 +1186,7 @@ struct PendingOp {
     payload: Value,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn record_ops_and_changeset(
     tx: &Connection,
     _store_path: &Path,
@@ -1276,20 +1269,6 @@ fn bank_reject(error: LedgerError, target: String) -> Reject {
     Reject { error, target }
 }
 
-fn rejection_record(
-    meta: &VoucherChangeMeta,
-    intent_digest: &str,
-    rejection: &Reject,
-) -> RejectionRecord {
-    RejectionRecord {
-        reason_code: rejection.error.error_code().to_string(),
-        request_hash: intent_digest.to_string(),
-        actor: meta.actor.id.clone(),
-        target: rejection.target.clone(),
-        note: rejection.error.to_string(),
-    }
-}
-
 fn resolve_store_path(store: &SqliteFiscalStore) -> Result<PathBuf, LedgerError> {
     store.require_journal_path()
 }
@@ -1297,7 +1276,7 @@ fn resolve_store_path(store: &SqliteFiscalStore) -> Result<PathBuf, LedgerError>
 pub(crate) fn apply_bank_batch(
     store: &SqliteFiscalStore,
     req: &JournalBankBatchRequest<'_>,
-) -> Result<JournalBankBatchResult, LedgerError> {
+) -> Result<JournalBankBatchOutcome, LedgerError> {
     let meta = req.change;
     validate_meta(meta)?;
     let mut seen_keys = BTreeSet::new();
@@ -1346,7 +1325,7 @@ pub(crate) fn apply_bank_batch(
         if stored == intent_digest {
             let outcome = replay_batch_changeset(&tx, &existing, req, true)?;
             tx.commit()?;
-            return Ok(JournalBankBatchResult::Resolved(outcome));
+            return Ok(outcome);
         }
         let rejection = Reject {
             error: LedgerError::IdempotencyKeyReuse(format!(
@@ -1425,11 +1404,10 @@ pub(crate) fn apply_bank_batch(
         if !req.write {
             return Err(reject.error);
         }
-        let rec = rejection_record(meta, &intent_digest, &reject);
-        return Ok(JournalBankBatchResult::Refused {
-            error: reject.error,
-            rejection: rec,
-        });
+        match refuse_bank_with_rejection(tx, &store_path, meta, &intent_digest, reject) {
+            Ok(()) => unreachable!("refuse_bank_with_rejection always returns Err"),
+            Err(error) => return Err(error),
+        }
     }
 
     let committed = req.write && !any_conflict;
@@ -1444,7 +1422,7 @@ pub(crate) fn apply_bank_batch(
             request_hashes,
         };
         tx.commit()?;
-        return Ok(JournalBankBatchResult::Resolved(outcome));
+        return Ok(outcome);
     }
 
     let cs_hash = record_ops_and_changeset(
@@ -1468,13 +1446,13 @@ pub(crate) fn apply_bank_batch(
     promote_checkpoint(&store_path)?;
     crash_at(34)?;
     let _ = cs_hash;
-    Ok(JournalBankBatchResult::Resolved(JournalBankBatchOutcome {
+    Ok(JournalBankBatchOutcome {
         entries: resolutions,
         committed: true,
         replayed: false,
         backfilled: 0,
         request_hashes,
-    }))
+    })
 }
 
 fn replayed_or_preview_has_no_changes(ops: &[PendingOp]) -> bool {
@@ -1911,6 +1889,7 @@ fn policy_set_from_id(id: &str) -> PolicySet {
     set
 }
 
+#[allow(clippy::too_many_arguments)]
 fn record_op(
     key: &str,
     cs_seq: u64,
@@ -2369,11 +2348,10 @@ fn build_reinstate_ops(
                 format!("fiscal:bank:{key}"),
             )
         })?;
-    if link.voucher_id.is_some() {
+    if let Some(owner_id) = &link.voucher_id {
         return Err(bank_reject(
             LedgerError::BankLinkConflict(format!(
-                "bank event {key:?} is already linked to voucher {}",
-                link.voucher_id.unwrap()
+                "bank event {key:?} is already linked to voucher {owner_id}"
             )),
             format!("fiscal:bank:{key}"),
         ));
@@ -2620,4 +2598,211 @@ pub(crate) fn vouchers_without_bank_event(
     // Fresh journal homes have no vouchers sealed before bank-event identity;
     // legacy v9 rows are handled by the explicit R8 cutover.
     Ok(Vec::new())
+}
+
+#[cfg(test)]
+mod bank_crash_tests {
+    use super::*;
+    use crate::{
+        BankBatch, BankEntryFacts, BankEventBooking, BankEventEntry, CreateVoucherRequest,
+        EditableVouchersGate, Ledger, ReviseVoucherRequest,
+    };
+    use aggountant_domain::PolicySet;
+    use aggountant_model::{AccountId, Currency, Date, Money, Posting, Side, VoucherId};
+
+    const PREFIX: &str = "bank-import:crash:";
+
+    fn eur() -> Currency {
+        Currency::new("EUR").unwrap()
+    }
+
+    fn draft(date: &str, amount: &str, statement: Hash) -> VoucherDraft {
+        let d = Date::parse(date).unwrap();
+        VoucherDraft::new(
+            d,
+            d,
+            format!("Crash bank payment {amount}"),
+            vec![
+                Posting {
+                    account: AccountId::new("7690").unwrap(),
+                    amount: Money::parse(amount, eur()).unwrap(),
+                    side: Side::Debit,
+                    vat_code: None,
+                },
+                Posting {
+                    account: AccountId::new("1910").unwrap(),
+                    amount: Money::parse(amount, eur()).unwrap(),
+                    side: Side::Credit,
+                    vat_code: None,
+                },
+            ],
+            Some(statement),
+        )
+        .unwrap()
+    }
+
+    fn meta(id: &str, kind: &str) -> VoucherChangeMeta {
+        VoucherChangeMeta {
+            request_id: id.into(),
+            actor: VoucherChangeActor {
+                kind: kind.into(),
+                id: "test".into(),
+            },
+            principal: "Esimerkki Oy".into(),
+            reason: "crash boundary test".into(),
+        }
+    }
+
+    fn snapshot_of(ledger: &Ledger, id: &VoucherId) -> VoucherSnapshot {
+        let view = ledger.journal_voucher(id).unwrap().unwrap();
+        VoucherSnapshot::new(
+            VoucherId::parse(&view.id).unwrap(),
+            view.version,
+            Hash::parse_hex(&view.content_hash).unwrap(),
+        )
+        .unwrap()
+    }
+
+    fn bank_key(bank_ref: &str) -> String {
+        format!("{PREFIX}holvi:FI2112345600000785:{bank_ref}")
+    }
+
+    fn entry(
+        bank_ref: &str,
+        _statement: Hash,
+        draft: VoucherDraft,
+        stale: Vec<VoucherSnapshot>,
+    ) -> BankEventEntry {
+        BankEventEntry {
+            event_key: bank_key(bank_ref),
+            source_fingerprint: format!("fp-{bank_ref}"),
+            facts: BankEntryFacts {
+                bank_ref: bank_ref.into(),
+                bank_account: AccountId::new("1910").unwrap(),
+                amount: Money::parse("20.00", eur()).unwrap(),
+                bank_side: Side::Credit,
+                booking_date: Date::parse("2026-01-15").unwrap(),
+                value_date: None,
+            },
+            booking: BankEventBooking::New {
+                draft,
+                not_booked_by: Vec::new(),
+                not_booked_by_snapshots: stale,
+                not_imported_bank_accounts: Vec::new(),
+            },
+        }
+    }
+
+    fn seal(
+        ledger: &Ledger,
+        statement: Hash,
+        entries: &[BankEventEntry],
+        change: &VoucherChangeMeta,
+    ) -> Result<crate::BankBatchReport, LedgerError> {
+        ledger.seal_bank_batch(&BankBatch {
+            artifact: statement,
+            entries,
+            unbooked: &[],
+            backfill: &[],
+            actor: &change.actor.id,
+            policy_set: "fi.core.2026-01@stub",
+            event_key_prefix: PREFIX,
+            change: Some(change),
+        })
+    }
+
+    fn accepted_home(point: u8, after_crash: impl FnOnce(&Ledger)) {
+        let home = tempfile::tempdir().unwrap();
+        let ledger = Ledger::init_with_gate(home.path(), EditableVouchersGate::Enabled).unwrap();
+        let statement = ledger.attach_artifact(b"<crash statement/>").unwrap();
+        let entries = [entry(
+            "REF-CRASH",
+            statement,
+            draft("2026-01-15", "20.00", statement),
+            Vec::new(),
+        )];
+        let change = meta("crash-bank-accepted", "agent");
+        set_crash_point(point);
+        let result = seal(&ledger, statement, &entries, &change);
+        set_crash_point(0);
+        assert!(result.is_err(), "point {point} did not crash");
+        drop(ledger);
+        let reopened = Ledger::open_with_gate(home.path(), EditableVouchersGate::Enabled).unwrap();
+        after_crash(&reopened);
+    }
+
+    #[test]
+    fn crash_at_every_bank_write_boundary_is_all_or_nothing() {
+        for point in [31u8, 32] {
+            accepted_home(point, |ledger| {
+                let report = ledger.verify_journal().unwrap();
+                assert!(report.ok, "point {point}");
+                assert_eq!(report.changeset_count, 0, "point {point}");
+                assert_eq!(report.bank_event_count, 0, "point {point}");
+                assert!(ledger.list_journal_history().unwrap().is_empty());
+            });
+        }
+        for point in [33u8, 34] {
+            accepted_home(point, |ledger| {
+                let report = ledger.verify_journal().unwrap();
+                assert!(report.ok, "point {point}");
+                assert_eq!(report.changeset_count, 1, "point {point}");
+                assert_eq!(report.bank_event_count, 1, "point {point}");
+                assert_eq!(ledger.list_journal_history().unwrap().len(), 1);
+            });
+        }
+    }
+
+    #[test]
+    fn crash_at_every_bank_refusal_boundary_changes_only_the_rejection_log() {
+        for point in [41u8, 42, 43, 44] {
+            let home = tempfile::tempdir().unwrap();
+            let ledger =
+                Ledger::init_with_gate(home.path(), EditableVouchersGate::Enabled).unwrap();
+            let statement0 = ledger.attach_artifact(b"<manual crash/>").unwrap();
+            let manual = ledger
+                .create_voucher(&CreateVoucherRequest {
+                    change: meta("crash-manual", "agent"),
+                    draft: draft("2026-01-15", "20.00", statement0),
+                    natural_keys: vec!["manual:crash".into()],
+                    producer: "voucher".into(),
+                    policy_set: PolicySet::default(),
+                    source_fingerprint: None,
+                })
+                .unwrap();
+            let id = VoucherId::parse(&manual.vouchers[0].id).unwrap();
+            let stale = snapshot_of(&ledger, &id);
+            let revised_draft = draft("2026-01-15", "20.00", statement0);
+            ledger
+                .revise_voucher(&ReviseVoucherRequest {
+                    change: meta("crash-revise", "agent"),
+                    id: id.clone(),
+                    base_version: 1,
+                    draft: revised_draft,
+                    policy_set: PolicySet::default(),
+                })
+                .unwrap();
+            let statement = ledger.attach_artifact(b"<crash stale/>").unwrap();
+            let entries = [entry(
+                "REF-STALE",
+                statement,
+                draft("2026-01-15", "20.00", statement),
+                vec![stale],
+            )];
+            let change = meta("crash-bank-refused", "agent");
+            set_crash_point(point);
+            let result = seal(&ledger, statement, &entries, &change);
+            set_crash_point(0);
+            assert!(result.is_err(), "point {point} did not crash/refuse");
+            drop(ledger);
+            let reopened =
+                Ledger::open_with_gate(home.path(), EditableVouchersGate::Enabled).unwrap();
+            let report = reopened.verify_journal().unwrap();
+            assert!(report.ok, "point {point}");
+            assert_eq!(report.changeset_count, 2, "point {point}");
+            assert_eq!(report.bank_event_count, 0, "point {point}");
+            let expected_rejections = if point <= 42 { 0 } else { 1 };
+            assert_eq!(report.rejection_count, expected_rejections, "point {point}");
+        }
+    }
 }

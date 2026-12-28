@@ -755,3 +755,99 @@ fn a_failed_batch_writes_nothing_but_appends_rejections() {
     assert_eq!(ledger.rejection_count().unwrap(), rejections + 1);
     assert!(verify.ok);
 }
+
+fn copy_tree(from: &std::path::Path, to: &std::path::Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_tree(&entry.path(), &target);
+        } else {
+            std::fs::copy(entry.path(), target).unwrap();
+        }
+    }
+}
+
+#[test]
+fn verifier_reports_tampered_bank_link_fact_observation_and_missing_op() {
+    let base = tempfile::tempdir().unwrap();
+    let ledger = init_journal(base.path());
+    let statement = ledger.attach_artifact(b"<statement verifier/>").unwrap();
+    let entries = [entry(
+        "REF-V",
+        "fp-v",
+        draft_at("2026-01-15", "20.00", statement),
+        Vec::new(),
+    )];
+    let report = ledger
+        .seal_bank_batch(&batch(statement, &entries, &meta("bank-verify-1")))
+        .unwrap();
+    assert!(report.written);
+    assert!(ledger.verify_journal().unwrap().ok);
+    drop(ledger);
+
+    type Mutation = Box<dyn Fn(&rusqlite::Connection)>;
+    let cases: Vec<(&str, Mutation)> = vec![
+        (
+            "tampered link",
+            Box::new(|conn| {
+                conn.execute(
+                    "UPDATE bank_link SET voucher_id = NULL WHERE event_key = ?1",
+                    [key("REF-V")],
+                )
+                .unwrap();
+            }),
+        ),
+        (
+            "tampered fact",
+            Box::new(|conn| {
+                conn.execute_batch(
+                    "DROP TRIGGER bank_event_no_update;
+                     UPDATE bank_event SET source_fingerprint = 'tampered' WHERE event_key = (SELECT event_key FROM bank_event LIMIT 1);",
+                )
+                .unwrap();
+            }),
+        ),
+        (
+            "missing observation",
+            Box::new(|conn| {
+                conn.execute_batch(
+                    "DROP TRIGGER bank_observation_no_delete;
+                     DELETE FROM bank_observation;",
+                )
+                .unwrap();
+            }),
+        ),
+        (
+            "missing bank operation",
+            Box::new(|conn| {
+                conn.execute_batch(
+                    "DROP TRIGGER changeset_op_no_delete;
+                     DELETE FROM changeset_op WHERE kind = 'bank.record';",
+                )
+                .unwrap();
+            }),
+        ),
+    ];
+    for (label, mutate) in cases {
+        let dir = tempfile::tempdir().unwrap();
+        copy_tree(base.path(), dir.path());
+        let conn = rusqlite::Connection::open(dir.path().join("fiscal.sqlite")).unwrap();
+        conn.execute_batch("PRAGMA foreign_keys=OFF;").unwrap();
+        mutate(&conn);
+        drop(conn);
+        let opened = Ledger::open_with_gate(dir.path(), EditableVouchersGate::Enabled);
+        match opened {
+            Ok(ledger) => {
+                let err = ledger.verify_journal().unwrap_err();
+                assert_eq!(err.error_code(), "HASH_CHAIN_BROKEN", "{label}: {err}");
+            }
+            Err(error) => assert_eq!(
+                error.error_code(),
+                "HASH_CHAIN_BROKEN",
+                "{label}: open refusal {error}"
+            ),
+        }
+    }
+}
