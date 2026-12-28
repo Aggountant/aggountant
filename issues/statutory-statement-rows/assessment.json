@@ -1,0 +1,66 @@
+{
+  "schema_version": 1,
+  "source_review": "issues/statutory-statement-rows/review.md",
+  "head_sha": "b87bcc0",
+  "generated_at": "2026-12-28T10:28:59Z",
+  "findings": [
+    {
+      "id": "F1",
+      "cluster_key": "sha1:5f77ec357ebd80f2e89ebab88b9f628e33f8a465",
+      "title": "Generic impairment understated operating profit",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/statutory-statement-rows/review.md",
+          "line": 5,
+          "section": null,
+          "model": "gpt-6-astra"
+        }
+      ],
+      "target_file": "crates/domain/data/pma-rows.json",
+      "target_symbol": "IS-7b",
+      "claim": "The generic chart account 6100 could contain a financial impairment but was placed under operating expenses.",
+      "suggested_fix": "Refuse nonzero 6100 by name.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "OCCASIONAL",
+      "readability": "IMPROVES",
+      "architecture": "NONE",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "clean",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "The securities-impairment regression exercises the refusal; chart account 6100 did not identify asset nature."
+    },
+    {
+      "id": "F2",
+      "cluster_key": "sha1:e0a5941e217ade40b5c7053fbd5b76e5e0536a0e",
+      "title": "Maturity omitted without enough information",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/statutory-statement-rows/review.md",
+          "line": 9,
+          "section": null,
+          "model": "gpt-6-astra"
+        }
+      ],
+      "target_file": "crates/domain/src/statements/pma.rs",
+      "target_symbol": "project",
+      "claim": "The chart does not establish maturity for all receivables and debts; showing a generic account as all current can omit a required long-term portion.",
+      "suggested_fix": "Allow a bound maturity input; disclose assumed current balances meanwhile.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "OCCASIONAL",
+      "readability": "IMPROVES",
+      "architecture": "MAJOR",
+      "confidence": "HIGH",
+      "recommendation": "SPIN_OFF",
+      "drop_rule": null,
+      "applicability": null,
+      "write_up": "- **When:** A company has an outstanding receivable or payable and part or all of it is contractually due more than one year after fiscal year-end.\n- **What the user sees:** The notice lists accounts presented as current. It cannot say which due dates are later without being told. With an explicit split, the preparer can confirm which amount belongs in the long-term disclosure.\n- **Why it matters:** The economic category and the maturity answer different questions. Filing a trade receivable under investments would change its nature, and showing no long-term portion can overstate liquidity.\n- **Why it needs its own design:** The split is a new close input and must be checked against post-adjustment balances, encoded in the approved figures, and invalidate stale plans without changing earlier seals.\n- **Until then:** Reclassify only when the chart has a suitable long-term account of the same nature; otherwise arrange the separate presentation with the preparer. Do not book a receivable into an unrelated category to clear a notice.",
+      "user_override": false,
+      "evidence": "Annex V separates long-term amounts. The full fix is @year-end-maturity-input. The scope decision requires a named approval and preview notice now."
+    }
+  ]
+}
