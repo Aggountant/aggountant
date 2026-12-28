@@ -410,11 +410,19 @@ DRY RUN
   `close-year start --dry-run` takes the same input and writes nothing. It
   shows `asset_register` (per asset: source carried|input, book_value_start,
   depreciation, book_value_end), `depreciation` (method and rate_percent per
-  asset), `opening_register_year` (the sealed year the carried assets come
-  from, null when there is none), `blockers`, `warnings` and `would_start`.
-  If statement balances can be projected, `maturity_notice` lists receivables
-  and debt presented as due within one year. `{"year": N}` alone shows what
-  the register carries into year N. Depreciation is rounded down to the cent.
+  asset), `accruals`, `corrections`, `opening_register_year` (the sealed year
+  the carried assets come from, null when there is none), `statements`,
+  `warnings`, `blockers` and `would_start`.
+  `statements` is the income statement and balance sheet as they would be with
+  this input's depreciation, accruals and corrections included, through the
+  same projection the real run uses after sealing them: its `income` and
+  `balance` rows, `result` (profit for the year), `assets_total`, `balanced`
+  and `maturity_notice`. It is absent when the previous year is still open.
+  A figure the statement layout cannot classify is listed in `blockers` as
+  `statements-refused`, naming the account, as the first approval would refuse
+  it. `maturity_notice` (also inside `statements`) lists receivables and debt
+  presented as due within one year. `{"year": N}` alone shows what the register
+  carries into year N. Depreciation is rounded down to the cent.
 
 Run it:
   aggountant --home ./accounting --json close-year start --dry-run < close-year.json

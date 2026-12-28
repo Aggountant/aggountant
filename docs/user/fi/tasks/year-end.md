@@ -49,18 +49,23 @@ tilitoimiston tai kirjanpitäjän kanssa tai itse.
    niistä. Silloin annat vain uudet hankinnat ja kerrot, mitkä hyödykkeet on
    myyty tai poistettu käytöstä.
 
-5. **Tarkista poistolaskelma ennen ajoa.**
+5. **Tarkista esikatselu ennen ajoa.**
 
-   > Näytä vuoden 2026 poistolaskelma: kone 2 000,00 euroa koneisiin ja
+   > Näytä vuoden 2026 esikatselu: kone 2 000,00 euroa koneisiin ja
    > kalustoon.
 
-   Agentti näyttää hyödykkeet, menetelmän, prosentin ja poiston. Poisto
-   pyöristetään alaspäin senttiin, jotta se ei ylitä veron enimmäismäärää.
-   Kuiva ajo näyttää myös esteet ja varoitukset: negatiivinen oma pääoma ja
-   ilmoittamattomat ALV-kaudet varoitetaan, mutta ne eivät estä sinetöintiä.
-   Mitään ei vielä kirjata. Hyödykerekisterin pitää täsmätä poistokelpoisten
-   hyödykkeiden tilien saldoihin (maa-alueet ja ennakkomaksut eivät kuulu
-   siihen); jos myyty tai romutettu hyödyke puuttuu
+   Agentti näyttää hyödykkeet, menetelmän, prosentin ja poiston sekä
+   tuloslaskelman ja taseen sellaisina kuin ne olisivat, kun syötteen poistot,
+   jaksotukset ja oikaisut on kirjattu: tuloksen ennen veroja, verot,
+   tilikauden voiton tai tappion ja taseen loppusumman sekä samat
+   huomautukset, esteet ja varoitukset, jotka oikea ajo näyttäisi. Tarkista
+   nämä luvut tekijän kanssa ennen kuin aloitat ajon; oikea ajo samoilla
+   kirjoilla ja syötteellä antaa samat laskelmat. Poisto pyöristetään alaspäin
+   senttiin, jotta se ei ylitä veron enimmäismäärää. Kuiva ajo ei kirjaa
+   mitään. Negatiivinen oma pääoma ja ilmoittamattomat ALV-kaudet varoitetaan,
+   mutta ne eivät estä sinetöintiä. Hyödykerekisterin pitää täsmätä
+   poistokelpoisten hyödykkeiden tilien saldoihin (maa-alueet ja
+   ennakkomaksut eivät kuulu siihen); jos myyty tai romutettu hyödyke puuttuu
    `removed_assets`-luettelosta, ajo kieltäytyy ja kertoo tilin, kirjanpidon
    saldon, rekisterin arvon ja erotuksen.
 

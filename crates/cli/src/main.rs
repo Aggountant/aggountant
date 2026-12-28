@@ -463,11 +463,12 @@ enum CloseYearCmd {
     /// from its register at their closing book value. The fiscal year must have ended,
     /// the fixed-asset register must match the fixed-asset account balances, and only
     /// one close-year run may be open for a year. `--dry-run` shows the same
-    /// computation, blockers and warnings without starting a run.
+    /// computation, statements, blockers and warnings without starting a run.
     #[command(after_help = input_help::CLOSE_YEAR_START)]
     Start {
         /// Compute and show the assets, their depreciation method, rate and amount,
-        /// the blockers and the non-blocking warnings (negative equity, unfiled VAT
+        /// the projected income statement and balance sheet (`statements`), the
+        /// blockers and the non-blocking warnings (negative equity, unfiled VAT
         /// periods), without creating a run or writing anything. Takes the same stdin
         /// JSON; `{"year": N}` alone shows the carried assets.
         #[arg(long)]

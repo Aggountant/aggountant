@@ -217,6 +217,10 @@ tilikauden. Sinetöintiä ei voi perua. Vaiheet ovat sivulla
   vuonna.
 - Hyödykkeen myyntiä tai romutusta ajo ei kirjaa. Kirjaa se itse ja merkitse
   hyödyke poistuneeksi.
+- Kuiva ajo näyttää tuloslaskelman ja taseen sellaisina kuin ne olisivat, kun
+  syötteen poistot, jaksotukset ja oikaisut on kirjattu, mukaan lukien tulos
+  ennen veroja, verot, tilikauden tulos ja taseen loppusumma. Se ei kirjaa
+  mitään, ja oikea ajo antaa samat laskelmat.
 - Negatiivinen oma pääoma ja ilmoittamattomat ALV-kaudet ovat varoituksia
   kuivassa ajossa ja hyväksynnöissä; ne eivät estä sulkua. Samalle
   tilikaudelle saa olla vain yksi avoin tilinpäätösajo, ja hylätyn ajon
