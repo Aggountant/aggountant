@@ -2836,7 +2836,7 @@ fn first_day_of_period(period: &PeriodId) -> Result<Date, ProcessError> {
 
 fn is_fixed_asset_prefix(id: &str) -> bool {
     let bytes = id.as_bytes();
-    bytes.len() >= 2 && bytes[0] == b'1' && matches!(bytes[1], b'0' | b'1' | b'2' | b'3')
+    bytes.len() >= 2 && bytes[0] == b'1' && matches!(bytes[1], b'0'..=b'3')
 }
 
 fn is_fixed_asset_account(id: &str) -> bool {
