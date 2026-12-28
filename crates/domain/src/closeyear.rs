@@ -192,10 +192,9 @@ fn resolve_edition<'a>(
         })
 }
 
-/// Round down to the EUR cent, pinned to 2 dp. Depreciation is a tax maximum, so
-/// a half cent is dropped rather than rounded up past it.
-fn round_eur(mut d: Decimal) -> Decimal {
-    d = d.round_dp_with_strategy(2, RoundingStrategy::ToZero);
+/// Round to the EUR cent, pinned to 2 dp.
+fn round_eur(mut d: Decimal, strategy: RoundingStrategy) -> Decimal {
+    d = d.round_dp_with_strategy(2, strategy);
     d.rescale(2);
     d
 }
@@ -235,6 +234,32 @@ pub fn compute_depreciation(
     assets: &[AssetInput],
     table: &DepreciationRateTable,
 ) -> Result<Vec<DepreciationLine>, DomainError> {
+    compute_depreciation_with_rounding(fiscal_year, assets, table, RoundingStrategy::ToZero)
+}
+
+/// The depreciation an older build computed for one asset under half-up
+/// rounding. Used only to recognise an already sealed voucher when replaying a
+/// rejected close; new depreciation always rounds down.
+pub fn legacy_depreciation_line(
+    fiscal_year: &FiscalYear,
+    asset: &AssetInput,
+    table: &DepreciationRateTable,
+) -> Result<Option<DepreciationLine>, DomainError> {
+    Ok(compute_depreciation_with_rounding(
+        fiscal_year,
+        std::slice::from_ref(asset),
+        table,
+        RoundingStrategy::MidpointAwayFromZero,
+    )?
+    .pop())
+}
+
+fn compute_depreciation_with_rounding(
+    fiscal_year: &FiscalYear,
+    assets: &[AssetInput],
+    table: &DepreciationRateTable,
+    rounding: RoundingStrategy,
+) -> Result<Vec<DepreciationLine>, DomainError> {
     if !assets.is_empty() && fiscal_year.months() != 12 {
         return Err(DomainError::Depreciation(format!(
             "fiscal year {} ({}..{}) is {} months; depreciation rates are annual and are not \
@@ -264,7 +289,7 @@ pub fn compute_depreciation(
         };
         // The depreciation may not exceed the remaining book value (you cannot
         // depreciate below zero) — clamp the computed figure to the book value.
-        let computed = round_eur(base * rate / Decimal::from(100));
+        let computed = round_eur(base * rate / Decimal::from(100), rounding);
         let amount = computed.min(asset.book_value_start.amount());
         // A fully depreciated asset (book value already 0) yields a 0.00 line — skip
         // it rather than emitting an un-bookable voucher that would fail the close.
@@ -518,7 +543,7 @@ pub fn plan_asset_year(
         other => other,
     })?;
 
-    let zero = Money::new(round_eur(Decimal::ZERO), eur());
+    let zero = Money::new(round_eur(Decimal::ZERO, RoundingStrategy::ToZero), eur());
     let register = AssetRegister {
         assets: effective
             .into_iter()
