@@ -76,87 +76,88 @@ fn seal(home: &Path, key: &str, date: &str, description: &str, postings: &[Strin
 fn esimerkki_home() -> (tempfile::TempDir, Vec<u64>) {
     let home = common::initialized_home();
     let h = home.path();
-    let mut numbers = Vec::new();
-    numbers.push(seal(
-        h,
-        "opening-2025",
-        "2025-12-31",
-        "Avaavat saldot edellisestä ohjelmasta",
-        &[
-            posting("1910", "debit", "5000.00", None),
-            posting("2000", "credit", "2500.00", None),
-            posting("2250", "credit", "2500.00", None),
-        ],
-    ));
-    numbers.push(seal(
-        h,
-        "purchase-2026-01",
-        "2026-01-15",
-        "Ohjelmistolisenssi, Fiktiivinen Ohjelmisto",
-        &[
-            posting(
-                "7690",
-                "debit",
-                "100.00",
-                Some("purchase-domestic-standard"),
-            ),
-            posting("1763", "debit", "25.50", None),
-            posting("1910", "credit", "125.50", None),
-        ],
-    ));
-    numbers.push(seal(
-        h,
-        "sale-1001",
-        "2026-02-03",
-        "Myyntilasku 1001; konsultointi\nhelmikuu",
-        &[
-            posting("1700", "debit", "1255.00", None),
-            posting("3000", "credit", "1000.00", Some("sales-domestic-standard")),
-            posting("2939", "credit", "255.00", None),
-        ],
-    ));
-    numbers.push(seal(
-        h,
-        "payment-1001",
-        "2026-02-20",
-        "Maksu laskulle 1001",
-        &[
-            posting("1910", "debit", "1255.00", None),
-            posting("1700", "credit", "1255.00", None),
-        ],
-    ));
-    numbers.push(seal(
-        h,
-        "credit-1002",
-        "2026-03-05",
-        "Hyvityslasku 1002 laskulle 1001",
-        &[
-            posting("3000", "debit", "200.00", Some("sales-domestic-standard")),
-            posting("2939", "debit", "51.00", None),
-            posting("1700", "credit", "251.00", None),
-        ],
-    ));
-    numbers.push(seal(
-        h,
-        "export-1003",
-        "2026-03-12",
-        "Vientimyynti 1003",
-        &[
-            posting("1700", "debit", "480.00", None),
-            posting("3300", "credit", "480.00", Some("sales-export-goods")),
-        ],
-    ));
-    numbers.push(seal(
-        h,
-        "sale-1004",
-        "2026-04-02",
-        "Myyntilasku 1004",
-        &[
-            posting("1700", "debit", "627.50", None),
-            posting("3000", "credit", "500.00", Some("sales-domestic-standard")),
-            posting("2939", "credit", "127.50", None),
-        ],
-    ));
+    let numbers = vec![
+        seal(
+            h,
+            "opening-2025",
+            "2025-12-31",
+            "Avaavat saldot edellisestä ohjelmasta",
+            &[
+                posting("1910", "debit", "5000.00", None),
+                posting("2000", "credit", "2500.00", None),
+                posting("2250", "credit", "2500.00", None),
+            ],
+        ),
+        seal(
+            h,
+            "purchase-2026-01",
+            "2026-01-15",
+            "Ohjelmistolisenssi, Fiktiivinen Ohjelmisto",
+            &[
+                posting(
+                    "7690",
+                    "debit",
+                    "100.00",
+                    Some("purchase-domestic-standard"),
+                ),
+                posting("1763", "debit", "25.50", None),
+                posting("1910", "credit", "125.50", None),
+            ],
+        ),
+        seal(
+            h,
+            "sale-1001",
+            "2026-02-03",
+            "Myyntilasku 1001; konsultointi\nhelmikuu",
+            &[
+                posting("1700", "debit", "1255.00", None),
+                posting("3000", "credit", "1000.00", Some("sales-domestic-standard")),
+                posting("2939", "credit", "255.00", None),
+            ],
+        ),
+        seal(
+            h,
+            "payment-1001",
+            "2026-02-20",
+            "Maksu laskulle 1001",
+            &[
+                posting("1910", "debit", "1255.00", None),
+                posting("1700", "credit", "1255.00", None),
+            ],
+        ),
+        seal(
+            h,
+            "credit-1002",
+            "2026-03-05",
+            "Hyvityslasku 1002 laskulle 1001",
+            &[
+                posting("3000", "debit", "200.00", Some("sales-domestic-standard")),
+                posting("2939", "debit", "51.00", None),
+                posting("1700", "credit", "251.00", None),
+            ],
+        ),
+        seal(
+            h,
+            "export-1003",
+            "2026-03-12",
+            "Vientimyynti 1003",
+            &[
+                posting("1700", "debit", "480.00", None),
+                posting("3300", "credit", "480.00", Some("sales-export-goods")),
+            ],
+        ),
+        seal(
+            h,
+            "sale-1004",
+            "2026-04-02",
+            "Myyntilasku 1004",
+            &[
+                posting("1700", "debit", "627.50", None),
+                posting("3000", "credit", "500.00", Some("sales-domestic-standard")),
+                posting("2939", "credit", "127.50", None),
+            ],
+        ),
+    ];
     (home, numbers)
 }
 
