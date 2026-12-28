@@ -39,3 +39,21 @@ Matching the register to the books account by account, new asset classes, and pr
 - [ ] A test of the shape 'equipment in the books, empty register' with its refusal.
 - [ ] New refusals have their own error codes, explained by `aggountant explain` in Finnish and English.
 - [ ] The user guide and the input help describe the path that works.
+
+## Agent Runs
+
+### 2026-12-28T13:25:35Z · @agent
+
+Proposal for the author of the year-close pull request, on branch `proposal/asset-register-way-through`; not reviewed and not merged. Implemented as `plan.md` describes.
+
+Verified on the built binary with Esimerkki Oy homes and made-up amounts (machine 10 000.00 on `1150`):
+
+- Case 1, fiscal 2025: asset without class, `book_value_end` 9 000.00, correction `6000/1160` 1 000.00. Before: `asset-register-mismatch` (ledger 9 000.00, register 0.00). After: the dry run and the start give the same register, the year seals, `voucher verify` ok.
+- Case 2, first fiscal year 2025-03-01..2025-12-31: before, a classed asset and the advised correction each refused. After: asset without class at 8 000.00 with a correction of 2 000.00 seals the year; a classed asset is still refused and the refusal names this input.
+- Case 3, a rejected run that sealed 2 500.00: before, every input refused. After: the same classed asset with `book_value_end` 9 000.00, a reversal of 2 500.00 and a correction of 1 000.00 seals the year; the sealed depreciation voucher is byte-identical before and after and is booked once.
+- Carry-forward: 2024 closed with the asset at 9 000.00; 2025 opens it at 9 000.00 with nothing computed, refuses a correction of 1 000.00 that the register is not told about, and seals at 8 000.00 when the asset is restated with that value.
+- A home whose 2024 was sealed by the `main` build (register with `asset_class`): the 2025 dry run is byte-identical before and after this change, and 2025 seals from the carried 7 500.00.
+
+Gates: `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `scripts/check-user-guide.sh` and `cargo test --workspace` pass.
+
+Open for whoever judges it: a carried asset without a class closes a later year with no depreciation and no warning when nothing is booked for it; an asset without a class still has to name an expense and an accumulated-depreciation account; a build older than this change cannot read a register that holds an asset without a class. No review report or assessment is beside the issue yet.
