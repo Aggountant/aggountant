@@ -1,0 +1,66 @@
+{
+  "schema_version": 1,
+  "source_review": "issues/voucher-change-commands/review.md",
+  "head_sha": "9e7e67789b3979eec9f4f3e7369574c9003d6a75",
+  "generated_at": "2026-12-28T16:15:19Z",
+  "findings": [
+    {
+      "id": "F1",
+      "cluster_key": "sha1:63baf67d8508d5e156aa88470c3cd1d4b9414e99",
+      "title": "Approval does not bind the previewed book state",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/voucher-change-commands/review.md",
+          "line": null,
+          "section": "F1",
+          "model": "gpt-6-astra"
+        }
+      ],
+      "target_file": "crates/cli/src/voucher_change.rs",
+      "target_symbol": null,
+      "claim": "Apply can succeed with different before/after, VAT and month figures than the approved preview when the journal moves after the dry run.",
+      "suggested_fix": "Bind the approved hash to the input and the journal changeset head, recheck it under lock in apply, keep request identity separate, and replay an already recorded request before rejecting drift.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "REGULAR",
+      "readability": "IMPROVES",
+      "architecture": "MODERATE",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "unclear",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "Confirmed against crates/cli/src/voucher_change.rs: change_hash covers only parsed input, apply checks only that hash, and journal_change_impact runs without a replayed branch. Both affect what the user sees after approval."
+    },
+    {
+      "id": "F2",
+      "cluster_key": "sha1:645c154e927fb001c10b31319680dc2d875ec028",
+      "title": "Replayed dry runs calculate a fictitious financial change",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/voucher-change-commands/review.md",
+          "line": null,
+          "section": "F2",
+          "model": "gpt-6-astra"
+        }
+      ],
+      "target_file": "crates/cli/src/voucher_change.rs",
+      "target_symbol": "JournalChangeImpact",
+      "claim": "A repeated request with replayed=true still computes historical impact against today's live books, showing VAT/month changes that applying the request would not make.",
+      "suggested_fix": "Short-circuit replay in the dry-run output: after equals before and no VAT/month effect is reported.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "REGULAR",
+      "readability": "IMPROVES",
+      "architecture": "MODERATE",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "unclear",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "Confirmed against crates/cli/src/voucher_change.rs: change_hash covers only parsed input, apply checks only that hash, and journal_change_impact runs without a replayed branch. Both affect what the user sees after approval."
+    }
+  ]
+}

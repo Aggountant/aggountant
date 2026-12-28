@@ -80,7 +80,7 @@ pub use store::voucher_journal::{
     AttachEvidenceRequest, CreateVoucherRequest, EditVoucherRequest, EditableVouchersGate,
     JournalChangeResult, JournalChangesetChange, JournalChangesetOpView, JournalChangesetSummary,
     JournalChangesetView, JournalCorrectionTarget, JournalDocumentView, JournalEntryState,
-    JournalEvidenceView, JournalHistoryEvent, JournalReversalInfo, JournalSlotView,
+    JournalEvidenceView, JournalHistoryEvent, JournalReversalInfo, JournalSlotView, JournalState,
     JournalVoucherDetail, JournalVoucherEvent, JournalVoucherHistoryView, JournalVoucherView,
     MergeVoucherRequest, RebookVoucherRequest, SplitVoucherRequest, UndoChangesetRequest,
     VoidVoucherRequest, VoucherChangeActor, VoucherChangeMeta, VoucherEntryBodyView,
@@ -149,6 +149,36 @@ pub struct JournalMonthImpact {
 pub struct JournalChangeImpact {
     pub vat: Vec<JournalVatImpact>,
     pub months: Vec<JournalMonthImpact>,
+}
+
+/// A guarded journal change request used by the trial CLI: the apply checks
+/// the approved state head inside the writer lock after validating the target.
+pub enum JournalChangeRequest<'a> {
+    Edit {
+        request: &'a EditVoucherRequest,
+        dependencies: &'a DependencyDisposition,
+    },
+    Split {
+        request: &'a SplitVoucherRequest,
+        dependencies: &'a DependencyDisposition,
+    },
+    Merge {
+        request: &'a MergeVoucherRequest,
+        dependencies: &'a DependencyDisposition,
+    },
+    Void {
+        request: &'a VoidVoucherRequest,
+        dependencies: &'a DependencyDisposition,
+    },
+    Undo {
+        request: &'a UndoChangesetRequest,
+    },
+    Rebook {
+        request: &'a RebookVoucherRequest,
+    },
+    AttachEvidence {
+        request: &'a AttachEvidenceRequest,
+    },
 }
 
 const STATEMENT_ACCOUNT_ROLES_JSON: &str = include_str!("../data/statement-account-roles.json");
@@ -1823,6 +1853,145 @@ impl Ledger {
             net_vat: filing.net_vat.amount_str(),
             return_fields: filing.fields.rows(),
         })
+    }
+
+    /// The journal's current append-only state head.
+    pub fn journal_state(&self) -> Result<JournalState, LedgerError> {
+        self.require_journal()?;
+        store::voucher_journal::read_journal_state(&self.fiscal)
+    }
+
+    /// Whether a changeset with this request id is already recorded.
+    pub fn journal_request_exists(&self, request_id: &str) -> Result<bool, LedgerError> {
+        self.require_journal()?;
+        store::voucher_journal::journal_request_exists(&self.fiscal, request_id)
+    }
+
+    /// Apply a journal change with an optional approved state head. The head is
+    /// checked inside the writer lock after target validation so a stale target
+    /// keeps its specific refusal; an already recorded request replays first.
+    pub fn apply_journal_change_guarded(
+        &self,
+        request: JournalChangeRequest<'_>,
+        expected_state: Option<&JournalState>,
+    ) -> Result<JournalChangeResult, LedgerError> {
+        self.require_journal()?;
+        let chart_version = self.masterdata.chart_version()?;
+        let validate =
+            |draft: &VoucherDraft, policy: &str, chart: &str| -> Result<(), LedgerError> {
+                if self.masterdata.chart_version()? != chart {
+                    return Err(LedgerError::ChartVersionChanged(format!(
+                    "active chart version changed from {chart:?} while preparing the journal write"
+                )));
+                }
+                self.check_seal_content(draft, policy, chart, None)
+            };
+        let no_validate = |_draft: &VoucherDraft, _policy: &str, _chart: &str| Ok(());
+        let (change, validates) = match request {
+            JournalChangeRequest::Edit {
+                request,
+                dependencies,
+            } => (
+                store::voucher_journal::JournalInternalChange::Edit {
+                    change: &request.change,
+                    snapshot: &request.snapshot,
+                    draft: &request.draft,
+                    policy_set: &request.policy_set,
+                    chart_version: &chart_version,
+                    closing_authority: None,
+                    dependencies,
+                },
+                true,
+            ),
+            JournalChangeRequest::Split {
+                request,
+                dependencies,
+            } => (
+                store::voucher_journal::JournalInternalChange::Split {
+                    change: &request.change,
+                    snapshot: &request.snapshot,
+                    drafts: &request.drafts,
+                    continuing_index: request.continuing_index,
+                    policy_set: &request.policy_set,
+                    chart_version: &chart_version,
+                    closing_authority: None,
+                    dependencies,
+                },
+                true,
+            ),
+            JournalChangeRequest::Merge {
+                request,
+                dependencies,
+            } => (
+                store::voucher_journal::JournalInternalChange::Merge {
+                    change: &request.change,
+                    snapshots: &request.snapshots,
+                    survivor_entry_id: &request.survivor_entry_id,
+                    draft: &request.draft,
+                    policy_set: &request.policy_set,
+                    chart_version: &chart_version,
+                    closing_authority: None,
+                    dependencies,
+                },
+                true,
+            ),
+            JournalChangeRequest::Void {
+                request,
+                dependencies,
+            } => (
+                store::voucher_journal::JournalInternalChange::Void {
+                    change: &request.change,
+                    snapshot: &request.snapshot,
+                    dependencies,
+                },
+                false,
+            ),
+            JournalChangeRequest::Undo { request } => (
+                store::voucher_journal::JournalInternalChange::Undo {
+                    change: &request.change,
+                    target_changeset_seq: request.target_changeset_seq,
+                    target_changeset_hash: &request.target_changeset_hash,
+                },
+                false,
+            ),
+            JournalChangeRequest::Rebook { request } => (
+                store::voucher_journal::JournalInternalChange::Rebook {
+                    change: &request.change,
+                    retired: &request.retired,
+                    siblings: &request.siblings,
+                    draft: &request.draft,
+                    missing_amount: &request.missing_amount,
+                    policy_set: &request.policy_set,
+                    chart_version: &chart_version,
+                },
+                true,
+            ),
+            JournalChangeRequest::AttachEvidence { request } => (
+                store::voucher_journal::JournalInternalChange::AttachEvidence {
+                    change: &request.change,
+                    document_id: &request.document_id,
+                    entry: &request.entry,
+                    evidence_hash: &request.evidence_hash,
+                    reference: &request.reference,
+                },
+                false,
+            ),
+        };
+        if validates {
+            store::voucher_journal::apply_change_guarded(
+                &self.fiscal,
+                change,
+                &validate,
+                expected_state,
+            )
+        } else {
+            store::voucher_journal::apply_change_guarded(
+                &self.fiscal,
+                change,
+                &no_validate,
+                expected_state,
+            )
+        }
     }
 
     /// Read every changeset (optionally the latest `limit`) as summaries.

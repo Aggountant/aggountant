@@ -129,6 +129,10 @@ pub enum LedgerError {
     /// allow that operation (for example restoring a voucher not voided standalone).
     #[error("VOUCHER_STATE_CONFLICT: {0}")]
     VoucherStateConflict(String),
+    /// A journal change was approved from an older journal state, or its input
+    /// changed after the dry run.
+    #[error("CHANGE_PREPARATION_CHANGED: {0}")]
+    ChangePreparationChanged(String),
     /// A structured correction named a target that is not currently live at the
     /// exact snapshot the correction bound.
     #[error("STALE_CORRECTION_TARGET: {0}")]
@@ -215,6 +219,7 @@ impl LedgerError {
             LedgerError::InvalidChangeRequest(_) => "INVALID_CHANGE_REQUEST",
             LedgerError::StaleBaseVersion(_) => "STALE_BASE_VERSION",
             LedgerError::VoucherStateConflict(_) => "VOUCHER_STATE_CONFLICT",
+            LedgerError::ChangePreparationChanged(_) => "CHANGE_PREPARATION_CHANGED",
             LedgerError::StaleCorrectionTarget(_) => "STALE_CORRECTION_TARGET",
             LedgerError::CorrectionTargetProtected(_) => "CORRECTION_TARGET_PROTECTED",
             LedgerError::DependencyProtected(_) => "DEPENDENCY_PROTECTED",

@@ -1178,6 +1178,7 @@ fn classify_ledger_error(error: &aggountant_ledger::LedgerError) -> ErrorClass {
         | InvalidChangeRequest(_)
         | StaleBaseVersion(_)
         | VoucherStateConflict(_)
+        | ChangePreparationChanged(_)
         | StaleCorrectionTarget(_)
         | CorrectionTargetProtected(_)
         | DependencyProtected(_)

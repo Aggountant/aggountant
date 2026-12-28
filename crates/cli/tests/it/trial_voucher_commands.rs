@@ -193,6 +193,16 @@ fn dry_run_apply_stale_and_repeated_request_on_the_built_binary() {
     let (code, _) = err(home, &["voucher", "change"], &change.to_string());
     assert_eq!(code, "APPROVAL_REQUIRED");
 
+    // A different input under the same approved hash is refused before writing.
+    let mut altered = change.clone();
+    altered["reason"] = json!("another reason");
+    let (code, _) = err(
+        home,
+        &["voucher", "change", "--approved-change-hash", &hash],
+        &altered.to_string(),
+    );
+    assert_eq!(code, "CHANGE_PREPARATION_CHANGED");
+
     let applied = ok(
         home,
         &["voucher", "change", "--approved-change-hash", &hash],
@@ -207,16 +217,6 @@ fn dry_run_apply_stale_and_repeated_request_on_the_built_binary() {
     );
     assert_eq!(repeated["replayed"], true);
     assert_eq!(repeated["changeset_seq"], seq);
-
-    // A different input under the same approved hash is refused before writing.
-    let mut altered = change.clone();
-    altered["reason"] = json!("another reason");
-    let (code, _) = err(
-        home,
-        &["voucher", "change", "--approved-change-hash", &hash],
-        &altered.to_string(),
-    );
-    assert_eq!(code, "CHANGE_PREPARATION_CHANGED");
 
     // Prepare a change from the current view, move the voucher meanwhile, then
     // apply the old dry run: it is refused and names what is current.
@@ -976,4 +976,86 @@ fn trial_runs_ordinary_work_and_asks_for_an_obligation_statement() {
     );
     assert_eq!(preview["dry_run"], true);
     assert_eq!(preview["year"], 2026);
+}
+
+#[test]
+fn state_drift_and_replayed_dry_runs_do_not_mislead_or_apply() {
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    init_trial(home);
+    seal(
+        home,
+        "invoice-drift",
+        "Fictional invoice",
+        "2026-03-11",
+        "100.00",
+    );
+
+    // Preview an edit of #1, then record another voucher while #1 is unchanged.
+    let shown = show(home, "1");
+    let mut draft = shown["draft"].clone();
+    draft["description"] = json!("Fictional invoice corrected");
+    let change = json!({
+        "action":"edit","reason":"state drift test","actor":"agent",
+        "voucher": snapshot(&shown), "draft": draft,
+    });
+    let dry = ok(
+        home,
+        &["voucher", "change", "--dry-run"],
+        &change.to_string(),
+    );
+    let hash = dry["change_hash"].as_str().unwrap().to_string();
+    let dry_repeated = ok(
+        home,
+        &["voucher", "change", "--dry-run"],
+        &change.to_string(),
+    );
+    assert_eq!(dry_repeated["change_hash"], hash);
+    seal(
+        home,
+        "invoice-drift-2",
+        "Fictional invoice two",
+        "2026-03-12",
+        "50.00",
+    );
+    let (code, message) = err(
+        home,
+        &["voucher", "change", "--approved-change-hash", &hash],
+        &change.to_string(),
+    );
+    assert_eq!(code, "CHANGE_PREPARATION_CHANGED");
+    assert!(message.contains("changeset"), "{message}");
+    assert_eq!(
+        show(home, "1")["entry"]["body"]["body"]["description"],
+        "Fictional invoice"
+    );
+
+    // Dry-running an already applied request after its undo reports no change.
+    let current = show(home, "1");
+    let void = json!({
+        "action":"void","reason":"duplicate invoice","actor":"agent",
+        "voucher": snapshot(&current),
+    });
+    let void_applied = dry_apply(home, &void);
+    let void_seq = void_applied["changeset_seq"].as_u64().unwrap();
+    let undo = json!({
+        "action":"undo","reason":"undo the void","actor":"agent",
+        "changeset": void_seq,
+    });
+    dry_apply(home, &undo);
+    let replay = ok(home, &["voucher", "change", "--dry-run"], &void.to_string());
+    assert_eq!(replay["replayed"], true);
+    assert_eq!(replay["before"], replay["after"]);
+    assert_eq!(replay["vat"], json!([]));
+    assert_eq!(replay["months"], json!([]));
+    let replay_hash = replay["change_hash"].as_str().unwrap();
+    let replayed = ok(
+        home,
+        &["voucher", "change", "--approved-change-hash", replay_hash],
+        &void.to_string(),
+    );
+    assert_eq!(replayed["replayed"], true);
+    assert_eq!(replayed["changeset_seq"], void_seq);
+    let still = show(home, "1");
+    assert_eq!(still["entry"]["state"], "live");
 }

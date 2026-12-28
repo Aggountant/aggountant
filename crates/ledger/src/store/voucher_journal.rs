@@ -727,6 +727,15 @@ pub struct JournalVoucherEvent {
     pub time: String,
 }
 
+/// The journal's append-only state head, used to bind a preview approval to
+/// the exact books state the user saw.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct JournalState {
+    pub changeset_seq: u64,
+    pub changeset_head: String,
+}
+
 /// One entry's exact state as recorded before or after a changeset operation.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct JournalEntryState {
@@ -5109,6 +5118,15 @@ pub(crate) fn apply_change(
     change: JournalInternalChange<'_>,
     validate: &dyn Fn(&VoucherDraft, &str, &str) -> Result<(), LedgerError>,
 ) -> Result<JournalChangeResult, LedgerError> {
+    apply_change_guarded(store, change, validate, None)
+}
+
+pub(crate) fn apply_change_guarded(
+    store: &SqliteFiscalStore,
+    change: JournalInternalChange<'_>,
+    validate: &dyn Fn(&VoucherDraft, &str, &str) -> Result<(), LedgerError>,
+    expected_state: Option<&JournalState>,
+) -> Result<JournalChangeResult, LedgerError> {
     let meta = change.change();
     validate_meta(meta)?;
     let intent_digest = change.intent_digest()?;
@@ -5477,6 +5495,28 @@ pub(crate) fn apply_change(
             return refuse_with_rejection(tx, &store_path, meta, &intent_digest, rejection);
         }
     };
+    if let Some(expected) = expected_state {
+        if prev_cs_seq != expected.changeset_seq || prev_cs_hash.to_hex() != expected.changeset_head
+        {
+            savepoint.rollback()?;
+            drop(savepoint);
+            return refuse_with_rejection(
+                tx,
+                &store_path,
+                meta,
+                &intent_digest,
+                Reject {
+                    error: LedgerError::ChangePreparationChanged(format!(
+                        "the journal moved from changeset {} ({}) to changeset {prev_cs_seq} ({}); run --dry-run again and approve the new change_hash",
+                        expected.changeset_seq,
+                        expected.changeset_head,
+                        prev_cs_hash.to_hex()
+                    )),
+                    target: "fiscal:changeset".into(),
+                },
+            );
+        }
+    }
     let ops = built.ops;
     let mut digests = Vec::with_capacity(ops.len());
     for (idx, op) in ops.iter().enumerate() {
@@ -6299,6 +6339,29 @@ pub(crate) fn read_voucher_history_detail(
         document,
         events: history,
     })
+}
+
+pub(crate) fn read_journal_state(store: &SqliteFiscalStore) -> Result<JournalState, LedgerError> {
+    let path = store.require_journal_path()?;
+    let _file_lock = JournalLock::acquire(&path)?;
+    let guard = store.conn.lock().unwrap();
+    recover_checkpoint(&guard, &path)?;
+    let (changeset_seq, hash) = changeset_head(&guard)?;
+    Ok(JournalState {
+        changeset_seq,
+        changeset_head: hash.to_hex(),
+    })
+}
+
+pub(crate) fn journal_request_exists(
+    store: &SqliteFiscalStore,
+    request_id: &str,
+) -> Result<bool, LedgerError> {
+    let path = store.require_journal_path()?;
+    let _file_lock = JournalLock::acquire(&path)?;
+    let guard = store.conn.lock().unwrap();
+    recover_checkpoint(&guard, &path)?;
+    Ok(read_changeset_by_request_id(&guard, request_id)?.is_some())
 }
 
 pub(crate) fn preview_change(

@@ -9,10 +9,10 @@ use serde_json::{json, Value};
 
 use aggountant_domain::PolicySet;
 use aggountant_ledger::{
-    AttachEvidenceRequest, DependencyDisposition, EditVoucherRequest, JournalChangeResult,
-    JournalVoucherView, Ledger, MatchedReceiptDisposition, MergeVoucherRequest,
-    ObligationDisposition, RebookVoucherRequest, SplitVoucherRequest, VoidVoucherRequest,
-    VoucherChangeActor, VoucherChangeMeta, VoucherEntryBodyView,
+    AttachEvidenceRequest, DependencyDisposition, EditVoucherRequest, JournalChangeRequest,
+    JournalChangeResult, JournalState, JournalVoucherView, Ledger, MatchedReceiptDisposition,
+    MergeVoucherRequest, ObligationDisposition, RebookVoucherRequest, SplitVoucherRequest,
+    VoidVoucherRequest, VoucherChangeActor, VoucherChangeMeta, VoucherEntryBodyView,
 };
 use aggountant_model::{DocumentId, Hash, Money, VoucherDraft, VoucherId, VoucherSnapshot};
 use aggountant_process::{prepare_structured_receipt, StructuredReceiptInput};
@@ -304,6 +304,7 @@ fn execute_change(
     input: &ChangeInput,
     meta: VoucherChangeMeta,
     dry_run: bool,
+    expected_state: Option<&JournalState>,
 ) -> Result<JournalChangeResult, CliError> {
     let deps = dispositions(input);
     let policy_set = PolicySet::default();
@@ -333,7 +334,13 @@ fn execute_change(
             if dry_run {
                 Ok(ledger.preview_edit_voucher(&req, &deps)?)
             } else {
-                Ok(ledger.edit_voucher_with_dependencies(&req, &deps)?)
+                Ok(ledger.apply_journal_change_guarded(
+                    JournalChangeRequest::Edit {
+                        request: &req,
+                        dependencies: &deps,
+                    },
+                    expected_state,
+                )?)
             }
         }
         "split" => {
@@ -354,7 +361,13 @@ fn execute_change(
             if dry_run {
                 Ok(ledger.preview_split_voucher(&req, &deps)?)
             } else {
-                Ok(ledger.split_voucher_with_dependencies(&req, &deps)?)
+                Ok(ledger.apply_journal_change_guarded(
+                    JournalChangeRequest::Split {
+                        request: &req,
+                        dependencies: &deps,
+                    },
+                    expected_state,
+                )?)
             }
         }
         "merge" => {
@@ -379,7 +392,13 @@ fn execute_change(
             if dry_run {
                 Ok(ledger.preview_merge_vouchers(&req, &deps)?)
             } else {
-                Ok(ledger.merge_vouchers_with_dependencies(&req, &deps)?)
+                Ok(ledger.apply_journal_change_guarded(
+                    JournalChangeRequest::Merge {
+                        request: &req,
+                        dependencies: &deps,
+                    },
+                    expected_state,
+                )?)
             }
         }
         "void" => {
@@ -391,7 +410,13 @@ fn execute_change(
             if dry_run {
                 Ok(ledger.preview_void_voucher(&req, &deps)?)
             } else {
-                Ok(ledger.void_voucher_with_dependencies(&req, &deps)?)
+                Ok(ledger.apply_journal_change_guarded(
+                    JournalChangeRequest::Void {
+                        request: &req,
+                        dependencies: &deps,
+                    },
+                    expected_state,
+                )?)
             }
         }
         "undo" => {
@@ -416,7 +441,10 @@ fn execute_change(
             if dry_run {
                 Ok(ledger.preview_undo_changeset(&req)?)
             } else {
-                Ok(ledger.undo_changeset(&req)?)
+                Ok(ledger.apply_journal_change_guarded(
+                    JournalChangeRequest::Undo { request: &req },
+                    expected_state,
+                )?)
             }
         }
         "rebook" => {
@@ -436,7 +464,10 @@ fn execute_change(
             if dry_run {
                 Ok(ledger.preview_rebook_voucher(&req)?)
             } else {
-                Ok(ledger.rebook_voucher(&req)?)
+                Ok(ledger.apply_journal_change_guarded(
+                    JournalChangeRequest::Rebook { request: &req },
+                    expected_state,
+                )?)
             }
         }
         "evidence" => {
@@ -476,7 +507,10 @@ fn execute_change(
             if dry_run {
                 Ok(ledger.preview_attach_evidence(&req)?)
             } else {
-                Ok(ledger.attach_evidence(&req)?)
+                Ok(ledger.apply_journal_change_guarded(
+                    JournalChangeRequest::AttachEvidence { request: &req },
+                    expected_state,
+                )?)
             }
         }
         other => Err(CliError::user(
@@ -484,6 +518,15 @@ fn execute_change(
             format!("unknown voucher change action {other:?}; expected edit, split, merge, void, undo, rebook or evidence"),
         )),
     }
+}
+
+fn approval_hash(raw: &Value, state: &JournalState) -> Result<String, CliError> {
+    let envelope = json!({
+        "format_version": 1,
+        "change": raw,
+        "preview_state": state,
+    });
+    Ok(aggountant_ledger::journal_request_digest(&envelope)?)
 }
 
 pub(crate) fn account_names_for_views(ledger: &Ledger, views: &[Value]) -> Result<Value, CliError> {
@@ -567,41 +610,27 @@ pub(crate) fn run_change(
             "voucher change requires a non-blank \"reason\"",
         ));
     }
-    let change_hash = aggountant_ledger::journal_request_digest(&raw)?;
+    let input_digest = aggountant_ledger::journal_request_digest(&raw)?;
     if dry_run && approved_change_hash.is_some() {
         return Err(CliError::user(
             "INVALID_INPUT",
             "--dry-run and --approved-change-hash cannot be combined",
         ));
     }
-    if !dry_run {
-        let approved = approved_change_hash.ok_or_else(|| {
-            CliError::user(
-                "APPROVAL_REQUIRED",
-                "voucher change requires --dry-run first, then --approved-change-hash from that preview; nothing was written",
-            )
-        })?;
-        if approved != change_hash {
-            return Err(CliError::user(
-                "CHANGE_PREPARATION_CHANGED",
-                format!(
-                    "approved change hash {approved:?} does not match this input's change_hash {change_hash}; the input changed after the dry run — run --dry-run again and approve the new change_hash"
-                ),
-            ));
-        }
-    }
     let request_id = input
         .request_id
         .clone()
         .filter(|id| !id.trim().is_empty())
-        .unwrap_or_else(|| format!("voucher-change-{}", &change_hash[..32]));
+        .unwrap_or_else(|| format!("voucher-change-{}", &input_digest[..32]));
     let target_seq = input.changeset.or(input.changeset_seq);
     let before = before_views_for(&ledger, &input, target_seq)?;
     let open_dependencies = dependencies_for_views(&ledger, &before)?;
     let meta = change_meta(&input, request_id.clone());
 
     if dry_run {
-        let preview = match execute_change(&ledger, &input, meta.clone(), true) {
+        let state = ledger.journal_state()?;
+        let change_hash = approval_hash(&raw, &state)?;
+        let preview = match execute_change(&ledger, &input, meta.clone(), true, None) {
             Ok(result) => result,
             Err(error) if error.code == "DEPENDENCY_PROTECTED" => {
                 let mut value = json!({
@@ -611,6 +640,7 @@ pub(crate) fn run_change(
                     "action": input.action,
                     "reason": input.reason,
                     "request_id": request_id,
+                    "preview_state": state,
                     "before": before.iter().map(view_summary).collect::<Vec<_>>(),
                     "after": [],
                     "dependencies": {
@@ -633,12 +663,30 @@ pub(crate) fn run_change(
             }
             Err(error) => return Err(error),
         };
-        let impact = ledger.journal_change_impact(&preview)?;
-        let mut after: Vec<Value> = preview.created.iter().map(view_summary).collect();
-        if input.action == "evidence" && after.is_empty() {
-            after = before.iter().map(view_summary).collect();
-        }
-        let retired: Vec<Value> = preview.retired.iter().map(view_summary).collect();
+        let (impact, after, retired, reversals) = if preview.replayed {
+            let after: Vec<Value> = before.iter().map(view_summary).collect();
+            (
+                aggountant_ledger::JournalChangeImpact {
+                    vat: Vec::new(),
+                    months: Vec::new(),
+                },
+                after,
+                Vec::new(),
+                Vec::new(),
+            )
+        } else {
+            let impact = ledger.journal_change_impact(&preview)?;
+            let mut after: Vec<Value> = preview.created.iter().map(view_summary).collect();
+            if input.action == "evidence" && after.is_empty() {
+                after = before.iter().map(view_summary).collect();
+            }
+            (
+                impact,
+                after,
+                preview.retired.iter().map(view_summary).collect(),
+                preview.reversals.iter().map(view_summary).collect(),
+            )
+        };
         let mut value = json!({
             "schema_version": 1,
             "dry_run": true,
@@ -647,13 +695,14 @@ pub(crate) fn run_change(
             "reason": input.reason,
             "change_hash": change_hash,
             "request_id": request_id,
+            "preview_state": state,
             "replayed": preview.replayed,
             "changeset_seq": preview.replayed.then_some(preview.changeset_seq),
             "changeset_hash": (!preview.changeset_hash.is_empty()).then_some(preview.changeset_hash),
             "before": before.iter().map(view_summary).collect::<Vec<_>>(),
             "after": after,
             "retired": retired,
-            "reversals": preview.reversals.iter().map(view_summary).collect::<Vec<_>>(),
+            "reversals": reversals,
             "dependencies": {
                 "open": open_dependencies,
                 "stated": stated_dependencies(&input),
@@ -678,13 +727,40 @@ pub(crate) fn run_change(
         return Ok(value);
     }
 
-    let applied = execute_change(&ledger, &input, meta, false)?;
+    let approved = approved_change_hash.ok_or_else(|| {
+        CliError::user(
+            "APPROVAL_REQUIRED",
+            "voucher change requires --dry-run first, then --approved-change-hash from that preview; nothing was written",
+        )
+    })?;
+    let recorded = ledger.journal_request_exists(&request_id)?;
+    let applied = if recorded {
+        execute_change(&ledger, &input, meta.clone(), false, None)?
+    } else {
+        let state = ledger.journal_state()?;
+        let expected_hash = approval_hash(&raw, &state)?;
+        if approved != expected_hash {
+            // If the target itself is stale, keep its specific refusal naming
+            // what is current; otherwise the approval itself is stale.
+            return match execute_change(&ledger, &input, meta.clone(), true, None) {
+                Err(error) => Err(error),
+                Ok(_) => Err(CliError::user(
+                    "CHANGE_PREPARATION_CHANGED",
+                    format!(
+                        "approved change hash {approved:?} does not match this input and the current books at changeset {} ({}); the input or books changed after the dry run — run --dry-run again and approve the new change_hash",
+                        state.changeset_seq, state.changeset_head
+                    ),
+                )),
+            };
+        }
+        execute_change(&ledger, &input, meta.clone(), false, Some(&state))?
+    };
     let mut value = json!({
         "schema_version": 1,
         "dry_run": false,
         "action": input.action,
         "reason": input.reason,
-        "change_hash": change_hash,
+        "change_hash": approved,
         "request_id": request_id,
         "replayed": applied.replayed,
         "changeset_seq": applied.changeset_seq,
@@ -916,6 +992,9 @@ pub(crate) fn change_human(value: &Value) -> String {
         }
         for view in &after {
             out.push_str(&format!("\n{}", describe_view(view, names).join("\n")));
+        }
+        if value["replayed"].as_bool() == Some(true) {
+            out.push_str("\nVAT and month result: unchanged (the request was already applied)");
         }
         for vat in value["vat"].as_array().into_iter().flatten() {
             let period = vat["period"].as_str().unwrap_or("?");
