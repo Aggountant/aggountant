@@ -13,6 +13,7 @@ use sha2::{Digest, Sha256};
 use aggountant_ledger::{
     ChartChangeAction, ChartChangeError, ChartChangeLedgerPlan, Ledger, PeriodState,
 };
+use aggountant_model::PeriodId;
 
 use crate::{ProcessEngine, ProcessError, RunStatus};
 
@@ -168,6 +169,21 @@ fn filing_next_action(run_id: &str, period: &str, gate: Option<&str>) -> String 
     }
 }
 
+fn effect_outcome_unknown(workflow: &str, code: &str) -> bool {
+    match workflow {
+        "file-vat" => crate::file_vat::filing_outcome_may_be_accepted(code),
+        "file-wage" => code == crate::file_wage::UNKNOWN_CODE,
+        "file-wage-correction" => code == crate::file_wage_correction::UNKNOWN_CODE,
+        "file-employer-report" => code == crate::file_employer_report::UNKNOWN_CODE,
+        _ => {
+            code == "OUTCOME_UNKNOWN"
+                || code.starts_with("OUTCOME_UNKNOWN")
+                || code.starts_with("MALFORMED")
+                || code.starts_with("HTTP_2")
+        }
+    }
+}
+
 impl ProcessEngine {
     /// Read-only journal/state fold for the chart-change preflight. Uses the same
     /// run status fold as `run list` and the same close-year state read as
@@ -247,7 +263,15 @@ impl ProcessEngine {
                         let affected = info.year >= from_year || posting_year >= from_year;
                         let pending_archive =
                             info.archive_missing && status == RunStatus::Completed;
-                        if (!terminal || pending_archive) && affected {
+                        let superseded_dead = status == RunStatus::NeedsAttention
+                            && gate.is_none()
+                            && fold.effects.iter().any(|effect| {
+                                effect.status == crate::EffectStatus::Rejected
+                                    && fold.error_codes.get(&effect.key).map(String::as_str)
+                                        == Some("SUPERSEDED_BY_ANOTHER_CLOSE")
+                            });
+                        let live_close_year = !terminal && !superseded_dead;
+                        if (live_close_year || pending_archive) && affected {
                             if pending_archive && terminal {
                                 blockers.push(blocker(
                                     "close-year-archive-pending",
@@ -258,7 +282,7 @@ impl ProcessEngine {
                                     ),
                                     close_year_next_action(&run_id, gate.as_deref(), status, true),
                                 ));
-                            } else if !terminal {
+                            } else if live_close_year {
                                 blockers.push(blocker(
                                     "close-year-pending",
                                     Some(run_id.clone()),
@@ -292,39 +316,99 @@ impl ProcessEngine {
                 }
             }
 
-            if !terminal {
+            if !terminal && workflow != "close-year" {
+                let live_status = matches!(status, RunStatus::Running | RunStatus::Waiting);
+                let mut live = gate.is_some() || live_status;
                 match workflow.as_str() {
-                    "close-period" => blockers.push(blocker(
-                        "close-period-pending",
-                        Some(run_id.clone()),
-                        format!(
-                            "close-period run {run_id} is unfinished ({}) for period {period}",
-                            status_name(status)
-                        ),
-                        close_period_next_action(&run_id, gate.as_deref()),
-                    )),
-                    "file-vat" => blockers.push(blocker(
-                        "filing-unresolved",
-                        Some(run_id.clone()),
-                        format!(
-                            "file-vat run {run_id} is unfinished ({}) for period {period}",
-                            status_name(status)
-                        ),
-                        filing_next_action(&run_id, &period, gate.as_deref()),
-                    )),
-                    "close-year" => {}
-                    other => blockers.push(blocker(
-                        "run-pending",
-                        Some(run_id.clone()),
-                        format!(
-                            "run {run_id} ({other}, {}) is unfinished",
-                            status_name(status)
-                        ),
-                        format!(
-                            "inspect with `{}` and finish or reject it with its own commands before changing the chart edition",
-                            show_run_command(&run_id)
-                        ),
-                    )),
+                    "close-period" => {
+                        // A duplicate close whose transition was refused has no gate
+                        // and no path to a terminal status; an actual Closing period
+                        // is reported by the period check below.
+                        if live {
+                            blockers.push(blocker(
+                                "close-period-pending",
+                                Some(run_id.clone()),
+                                format!(
+                                    "close-period run {run_id} is unfinished ({}) for period {period}",
+                                    status_name(status)
+                                ),
+                                close_period_next_action(&run_id, gate.as_deref()),
+                            ));
+                        }
+                    }
+                    "file-vat" => {
+                        let mut unresolved_run = None;
+                        if !live && status == RunStatus::NeedsAttention {
+                            let parsed = PeriodId::parse(&period).map_err(|error| {
+                                ProcessError::ChartChange(ChartChangeError {
+                                    code: "CHART_CHANGE_BLOCKED",
+                                    offending_id: Some(run_id.clone()),
+                                    reason: format!(
+                                        "file-vat run {run_id} has an unreadable period {period:?}: {error}"
+                                    ),
+                                    next_action: format!(
+                                        "inspect with `aggountant run show --run-id {run_id}` and restore the run state"
+                                    ),
+                                })
+                            })?;
+                            unresolved_run = self
+                                .unresolved_filing_run_with_ledger(&parsed, ledger)
+                                .map_err(|error| match error {
+                                    ProcessError::Ledger(error) => map_plan_error(error),
+                                    other => other,
+                                })?;
+                            if unresolved_run.is_some() {
+                                live = true;
+                            }
+                        }
+                        if live {
+                            let offending = unresolved_run.unwrap_or_else(|| run_id.clone());
+                            blockers.push(blocker(
+                                "filing-unresolved",
+                                Some(offending.clone()),
+                                format!(
+                                    "file-vat run {offending} has an unresolved filing operation for period {period}"
+                                ),
+                                filing_next_action(
+                                    &offending,
+                                    &period,
+                                    if offending == run_id { gate.as_deref() } else { None },
+                                ),
+                            ));
+                        }
+                    }
+                    other => {
+                        if !live && status == RunStatus::NeedsAttention {
+                            let unknown_outcome = fold.effects.iter().any(|effect| {
+                                effect.status == crate::EffectStatus::Rejected
+                                    && fold
+                                        .error_codes
+                                        .get(&effect.key)
+                                        .is_some_and(|code| effect_outcome_unknown(&workflow, code))
+                            });
+                            let in_flight = fold.effects.iter().any(|effect| {
+                                matches!(
+                                    effect.status,
+                                    crate::EffectStatus::Executing | crate::EffectStatus::Waiting
+                                )
+                            });
+                            live = unknown_outcome || in_flight;
+                        }
+                        if live {
+                            blockers.push(blocker(
+                                "run-pending",
+                                Some(run_id.clone()),
+                                format!(
+                                    "run {run_id} ({other}, {}) is unfinished",
+                                    status_name(status)
+                                ),
+                                format!(
+                                    "inspect with `{}` and finish or reject it with its own commands before changing the chart edition",
+                                    show_run_command(&run_id)
+                                ),
+                            ));
+                        }
+                    }
                 }
             }
             runs.push(entry);

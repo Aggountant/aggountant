@@ -346,6 +346,55 @@ fn exact_achieved_activation_stays_eligible_and_succeeds_during_a_blocking_run()
 }
 
 #[test]
+fn a_duplicate_close_that_cannot_proceed_does_not_block_chart_changes() {
+    let home = tempfile::tempdir().unwrap();
+    Ledger::init(home.path()).unwrap();
+    let engine = open_engine(home.path());
+    let period = PeriodId::parse("2026-01").unwrap();
+    let first = engine
+        .start_close_period(&period, &PolicySet::default())
+        .unwrap();
+    engine
+        .answer(&first.run_id, "ApproveClose", "approve")
+        .unwrap();
+    // A second start on the already sealed period leaves a NeedsAttention run
+    // with no open gate and no command that ends it; it is dead work, not a
+    // live close, and must not block every future chart change.
+    assert!(engine
+        .start_close_period(&period, &PolicySet::default())
+        .is_err());
+    let dry = engine
+        .chart_activate(2027, B_VERSION, ChartChangeMode::DryRun, None)
+        .unwrap();
+    assert_eq!(dry["would_change"], true);
+    assert!(dry["blockers"].as_array().unwrap().is_empty());
+}
+
+#[test]
+fn read_only_chart_planning_refuses_a_newer_fiscal_schema_without_changing_it() {
+    let home = tempfile::tempdir().unwrap();
+    Ledger::init(home.path()).unwrap();
+    {
+        let conn = rusqlite::Connection::open(home.path().join("fiscal.sqlite")).unwrap();
+        conn.execute_batch("PRAGMA user_version = 999;").unwrap();
+    }
+    let engine = open_engine(home.path());
+    let err = engine
+        .chart_activate(2027, B_VERSION, ChartChangeMode::DryRun, None)
+        .unwrap_err();
+    let message = err.to_string();
+    assert!(
+        message.contains("newer aggountant") && message.contains("nothing was changed"),
+        "{message}"
+    );
+    let conn = rusqlite::Connection::open(home.path().join("fiscal.sqlite")).unwrap();
+    let version: i32 = conn
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(version, 999);
+}
+
+#[test]
 fn completed_close_year_with_missing_archive_counts_as_pending_archive() {
     let home = tempfile::tempdir().unwrap();
     {

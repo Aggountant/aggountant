@@ -473,6 +473,12 @@ fn validate_proposed_state(
         let Ok(fy) = calendar.year(*year) else {
             continue;
         };
+        // The cut-over predicate requires nothing further back: any voucher in
+        // an earlier posting year makes this a kept year, not an opening-only
+        // source.
+        if by_posting_year.keys().any(|other| other < year) {
+            continue;
+        }
         let all_opening_only = vouchers.iter().all(|(stored, body)| {
             !attributed.contains(&stored.number)
                 && body.posting_date() == fy.end()

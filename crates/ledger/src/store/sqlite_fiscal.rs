@@ -349,22 +349,19 @@ impl SqliteFiscalStore {
             )));
         }
         let wal = Path::new(&format!("{}-wal", path.display())).to_path_buf();
-        let has_wal = wal.metadata().is_ok_and(|meta| meta.len() > 0);
+        if wal.metadata().is_ok_and(|meta| meta.len() > 0) {
+            return Err(LedgerError::Store(format!(
+                "fiscal database {} has an uncheckpointed write-ahead log; a read-only chart plan will not open it in a way that could create shared-memory files. Close other aggountant processes (or open the home once with a normal command to checkpoint it) and retry; nothing was changed",
+                path.display()
+            )));
+        }
         let escaped = path
             .to_string_lossy()
             .replace('%', "%25")
             .replace('?', "%3F")
             .replace('#', "%23")
             .replace(' ', "%20");
-        // With no uncheckpointed WAL, immutable read-only is completely
-        // side-effect free. When another connection holds a non-empty WAL, read
-        // it through ordinary read-only mode instead of ignoring its content;
-        // the existing WAL is already part of that active home.
-        let uri = if has_wal {
-            format!("file:{escaped}?mode=ro")
-        } else {
-            format!("file:{escaped}?mode=ro&immutable=1")
-        };
+        let uri = format!("file:{escaped}?mode=ro&immutable=1");
         let conn = Connection::open_with_flags(
             &uri,
             OpenFlags::SQLITE_OPEN_READ_ONLY
@@ -373,6 +370,13 @@ impl SqliteFiscalStore {
         )?;
         conn.busy_timeout(std::time::Duration::from_millis(5000))?;
         conn.execute_batch("PRAGMA query_only=ON;")?;
+        let current: i32 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+        migrations::check_version_range("fiscal", current, SCHEMA_VERSION)?;
+        if current != SCHEMA_VERSION {
+            return Err(LedgerError::Store(format!(
+                "fiscal database schema is v{current} but this read-only chart plan speaks v{SCHEMA_VERSION}; open the home once with a normal command (for example `aggountant voucher verify`) to migrate it first, nothing was changed"
+            )));
+        }
         Ok(SqliteFiscalStore {
             conn: Mutex::new(conn),
         })

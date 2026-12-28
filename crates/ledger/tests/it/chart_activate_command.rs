@@ -116,6 +116,7 @@ fn activation_plans_applies_republishes_and_rolls_back_before_use() {
     );
     assert_eq!(tree(home.path()), before_tree, "planning writes nothing");
 
+    drop(ledger);
     let published = Ledger::publish_chart_change(home.path(), &plan).unwrap();
     assert_eq!(published.new_schedule, plan.new_schedule);
     let doc = selector_json(home.path());
@@ -157,6 +158,7 @@ fn activation_plans_applies_republishes_and_rolls_back_before_use() {
         .as_deref()
         .unwrap()
         .contains("git checkout"));
+    drop(reopened);
     Ledger::publish_chart_change(home.path(), &rollback).unwrap();
     let doc = selector_json(home.path());
     assert_eq!(doc["schema_version"], 2);
@@ -207,6 +209,7 @@ fn activation_refuses_wrong_target_sealed_year_and_stale_approval() {
     let plan = ledger
         .plan_chart_change(ChartChangeAction::Activate, 2027, B_VERSION)
         .unwrap();
+    drop(ledger);
     Ledger::publish_chart_change(home.path(), &plan).unwrap();
     let reopened = Ledger::open(home.path()).unwrap();
     // Moving the same selection to a later year is a repeat, not a successor.
@@ -261,6 +264,7 @@ fn activation_refuses_wrong_target_sealed_year_and_stale_approval() {
         "10.00",
         "moved-evidence",
     );
+    drop(ledger);
     let err = Ledger::publish_chart_change(stale_home.path(), &plan).unwrap_err();
     assert_eq!(err.error_code(), "CHART_APPROVAL_STALE");
     assert_eq!(
@@ -280,6 +284,7 @@ fn activate_after_a_legacy_unexplained_pin_refuses_by_voucher_and_keeps_reads() 
     let plan = ledger
         .plan_chart_change(ChartChangeAction::Activate, 2027, B_VERSION)
         .unwrap();
+    drop(ledger);
     Ledger::publish_chart_change(home.path(), &plan).unwrap();
     let scheduled = Ledger::open(home.path()).unwrap();
     let b = seal(
@@ -328,6 +333,7 @@ fn activation_extension_keeps_january_pins_and_preserves_rollback_baseline() {
     let plan = ledger
         .plan_chart_change(ChartChangeAction::Activate, 2027, B_VERSION)
         .unwrap();
+    drop(ledger);
     Ledger::publish_chart_change(home.path(), &plan).unwrap();
     let scheduled = Ledger::open(home.path()).unwrap();
     let january = seal(&scheduled, "2027-01-10", "1910", "8020", "50.00", "b-jan");
@@ -350,6 +356,7 @@ fn activation_extension_keeps_january_pins_and_preserves_rollback_baseline() {
         preserved.is_some(),
         "old interval baseline preserved on extension"
     );
+    drop(scheduled);
     Ledger::publish_chart_change(home.path(), &ext).unwrap();
     let reopened = Ledger::open(home.path()).unwrap();
     assert_eq!(
@@ -379,6 +386,7 @@ fn rollback_refuses_changed_period_filing_evidence_and_sealed_year() {
     let plan = ledger
         .plan_chart_change(ChartChangeAction::Activate, 2026, B_VERSION)
         .unwrap();
+    drop(ledger);
     assert_eq!(
         plan.new_schedule.changes[0]
             .period_heads
@@ -423,6 +431,7 @@ fn rollback_refuses_changed_period_filing_evidence_and_sealed_year() {
         .plan_chart_change(ChartChangeAction::Activate, 2026, B_VERSION)
         .unwrap();
     assert_eq!(plan.new_schedule.changes[0].filed_periods, vec!["2026-Q1"]);
+    drop(ledger);
     Ledger::publish_chart_change(filed.path(), &plan).unwrap();
     let reopened = Ledger::open(filed.path()).unwrap();
     // Unchanged filed evidence allows rollback.
@@ -473,6 +482,7 @@ fn rollback_refuses_changed_period_filing_evidence_and_sealed_year() {
     let plan = ledger
         .plan_chart_change(ChartChangeAction::Activate, 2027, B_VERSION)
         .unwrap();
+    drop(ledger);
     Ledger::publish_chart_change(sealed.path(), &plan).unwrap();
     let reopened = Ledger::open(sealed.path()).unwrap();
     for quarter in 1..=4 {
@@ -503,6 +513,7 @@ fn rollback_never_pops_a_different_edge() {
     let plan = ledger
         .plan_chart_change(ChartChangeAction::Activate, 2026, B_VERSION)
         .unwrap();
+    drop(ledger);
     Ledger::publish_chart_change(home.path(), &plan).unwrap();
     let reopened = Ledger::open(home.path()).unwrap();
     // Requesting rollback at a later year than the actual boundary is not the
@@ -541,6 +552,7 @@ fn activation_does_not_reselect_an_opening_only_source_year_but_can_target_the_n
         .plan_chart_change(ChartChangeAction::Activate, 2027, B_VERSION)
         .unwrap();
     assert_eq!(plan.new_schedule.changes[0].year, 2027);
+    drop(ledger);
     Ledger::publish_chart_change(home.path(), &plan).unwrap();
     let reopened = Ledger::open(home.path()).unwrap();
     let opening = reopened
@@ -562,6 +574,30 @@ fn activation_does_not_reselect_an_opening_only_source_year_but_can_target_the_n
 }
 
 #[test]
+fn an_earlier_year_with_ordinary_activity_is_not_an_opening_only_source() {
+    let home = tempfile::tempdir().unwrap();
+    {
+        let ledger = Ledger::init(home.path()).unwrap();
+        // Ordinary 2025 activity means the later 2026-12-31 balance-only entry
+        // is not a company cut-over; activating 2026 must not be blocked.
+        seal(&ledger, "2025-03-31", "1910", "3000", "100.00", "sale-2025");
+        seal(
+            &ledger,
+            "2026-12-31",
+            "1910",
+            "2000",
+            "2500.00",
+            "capital-2026",
+        );
+    }
+    let ledger = Ledger::open(home.path()).unwrap();
+    let plan = ledger
+        .plan_chart_change(ChartChangeAction::Activate, 2026, B_VERSION)
+        .unwrap();
+    assert_eq!(plan.new_schedule.changes[0].year, 2026);
+}
+
+#[test]
 fn injected_publication_stops_leave_only_old_or_new_and_retry_converges() {
     let seams = [
         (ChartPublishSeam::BeforeTempWrite, false),
@@ -580,6 +616,7 @@ fn injected_publication_stops_leave_only_old_or_new_and_retry_converges() {
             .plan_chart_change(ChartChangeAction::Activate, 2027, B_VERSION)
             .unwrap();
         let old_raw = fs::read(reference(home.path()).join("chart_version")).unwrap();
+        drop(ledger);
         let stopped = Ledger::publish_chart_change_seam(home.path(), &plan, seam);
         assert!(stopped.is_err(), "{seam:?} should stop");
 
@@ -626,6 +663,7 @@ fn injected_publication_stops_leave_only_old_or_new_and_retry_converges() {
         if new_visible {
             assert!(retry_plan.already_achieved, "{seam:?}");
         }
+        drop(fresh_ledger);
         Ledger::publish_chart_change(home.path(), &retry_plan).unwrap();
         let final_ledger = Ledger::open(home.path()).unwrap();
         assert_eq!(final_ledger.chart_for_year(2027).unwrap().0, B_VERSION);
