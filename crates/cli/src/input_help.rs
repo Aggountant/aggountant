@@ -555,13 +555,14 @@ pub(crate) const PAYROLL_COMPUTE: &str = concat!(
   in hours all hours the weekly wage is paid for, including paid absence during
   the week such as a midweek public holiday, paid sick leave or annual leave;
   giving only hours actually worked underpays. The program does not decide
-  agreed hours. Count a week as whole if all its agreed hours were worked in
-  this earnings month, even if a day off is in another month. If the week's
-  hours are worked across two months, enter it as a partial week in each month
-  with that month's hours; it is not a whole week in either. Include only the
-  weeks earned in the earnings period. Weekly lines do not calculate
-  Sunday/holiday premiums or overtime. A wage may contain both kinds on
-  separate lines.
+  agreed hours. Count a week as whole if all its agreed hours, including paid
+  absence, fall in this earnings month, even if a day off is in another month.
+  If the week's agreed hours, including paid absence, fall across two months,
+  enter it as a partial week in each month with that month's hours; absence
+  hours belong to the month containing the absence dates, and it is not a whole
+  week in either. Include only the weeks earned in the earnings period. Weekly
+  lines do not calculate Sunday/holiday premiums or overtime. A wage may
+  contain both kinds on separate lines.
 
   Viikkopalkka: käytä yllä olevaa viikkoriviä, kun palkka on sovittu viikolta.
   Anna täydet viikot kentässä weeks ("0", jos on vain vajaita viikkoja) ilman
@@ -573,11 +574,13 @@ pub(crate) const PAYROLL_COMPUTE: &str = concat!(
   viikkopalkka maksetaan, myös palkallinen poissaolo kuten keskellä viikkoa
   oleva juhlapäivä, sairausloma ja vuosiloma; pelkät todella tehdyt tunnit
   alimaksavat. Ohjelma ei päätä sovittuja tunteja. Viikko on täysi, jos kaikki
-  sovitut tunnit on tehty samassa ansaintakuussa, vaikka vapaapäivä osuisi
-  toiseen kuukauteen. Jos viikon sovitut tunnit tehdään kahdessa kuussa,
+  sovitut tunnit, myös palkallinen poissaolo, kohdistuvat samaan
+  ansaintakuukauteen, vaikka vapaapäivä osuisi toiseen kuukauteen. Jos viikon
+  sovitut tunnit, myös palkallinen poissaolo, kohdistuvat kahteen kuukauteen,
   merkitse viikko vajaaksi viikoksi kumpaankin kuukauteen sen kuukauden
-  tunneilla; se ei ole täysi viikko kummassakaan. Ilmoita vain ansaintajakson
-  viikot. Jätä partial_weeks pois, jos viikot ovat täysiä. Tunti- ja
+  tunneilla; poissaolotunnit kuuluvat sen kuukauden mukaan, johon
+  poissaolopäivät osuvat, eikä viikko ole täysi kummassakaan. Ilmoita vain
+  ansaintajakson viikot. Jätä partial_weeks pois, jos viikot ovat täysiä. Tunti- ja
   viikkopalkkaa voi yhdistää eri riveillä, mutta rivin kenttiä ei saa
   sekoittaa. Viikkoriville ei anneta sunnuntai-kenttää. Viikkorivi ei laske
   sunnuntai- tai pyhätyökorotuksia eikä ylityötä.
