@@ -85,8 +85,9 @@ pub struct ClosePeriodContent {
     /// The monthly report with the same figures and their vouchers (months only).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub report_command: Option<String>,
-    /// Conditional permanent-number preview on the gated journal store. Absent
-    /// on legacy homes, so their content and gate hashes stay byte-identical.
+    /// Live membership and newly locked slot subset preview for closing on the
+    /// gated journal store. Absent on legacy homes, so their content and gate
+    /// hashes stay byte-identical.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub numbering: Option<PeriodClosePreview>,
 }

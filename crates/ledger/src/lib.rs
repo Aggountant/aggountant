@@ -77,13 +77,17 @@ pub use store::voucher_journal::voucher_journal_bank::{
     BankExceptionRequest, JournalBankChangeResult, JournalBankEventView, JournalBankObservationView,
 };
 pub use store::voucher_journal::{
-    CreateVoucherRequest, EditableVouchersGate, JournalChangeResult, JournalCorrectionTarget,
-    JournalVoucherEvent, JournalVoucherView, RestoreVoucherRequest, ReviseVoucherRequest,
+    AttachEvidenceRequest, CreateVoucherRequest, EditVoucherRequest, EditableVouchersGate,
+    JournalChangeResult, JournalCorrectionTarget, JournalDocumentView, JournalEvidenceView,
+    JournalReversalInfo, JournalSlotView, JournalVoucherEvent, JournalVoucherView, VoucherEntryBodyView,
+    LockNumberForArtifactRequest, LockNumberRequest, LockNumbersForArtifactRequest,
+    MergeVoucherRequest, NumberChange, NumberCitation, NumberTenure, RebookVoucherRequest,
+    SplitVoucherRequest, UndoChangesetRequest,
     VoidVoucherRequest, VoucherChangeActor, VoucherChangeMeta,
 };
 pub use store::voucher_numbering::{
-    JournalPeriodChangeResult, NumberAssignment, PeriodCloseApproval, PeriodCloseMember,
-    PeriodClosePreview, PeriodClosePreviewMember, VoucherNumberPreview,
+    JournalNumberEvent, JournalNumberSeriesEntry, JournalPeriodChangeResult, NumberLock,
+    PeriodCloseApproval, PeriodCloseMember, PeriodClosePreview, PeriodClosePreviewMember,
 };
 pub use voucher_read::{
     VoucherListQuery, VoucherListView, VoucherProvenanceView, VoucherSummary, VoucherView,
@@ -826,8 +830,9 @@ impl Ledger {
         }
     }
 
-    /// Create a voucher through the one journal writer. The ID is generated
-    /// inside the writer lock; no final number is assigned before a period close.
+    /// Create a voucher (document + slot) through the one journal writer. The
+    /// entry ID and document ID are generated inside the writer lock and the
+    /// slot reserves its number at posting.
     pub fn create_voucher(
         &self,
         req: &CreateVoucherRequest,
@@ -835,9 +840,7 @@ impl Ledger {
         self.create_voucher_inner(req, None)
     }
 
-    /// Create a voucher in a `Closing` period on behalf of the close owner that
-    /// holds its `ClosingAuthority`. The authority is recorded in the journal op
-    /// and replayed by the verifier against the historical period owner.
+    /// Create a voucher in a `Closing` period on behalf of the close owner.
     pub fn create_voucher_with_authority(
         &self,
         req: &CreateVoucherRequest,
@@ -853,14 +856,13 @@ impl Ledger {
     ) -> Result<JournalChangeResult, LedgerError> {
         self.require_journal()?;
         let chart_version = self.masterdata.chart_version()?;
-        let policy_id = req.policy_set.id.clone();
-        let validate = |draft: &VoucherDraft, chart: &str| -> Result<(), LedgerError> {
+        let validate = |draft: &VoucherDraft, policy: &str, chart: &str| -> Result<(), LedgerError> {
             if self.masterdata.chart_version()? != chart {
                 return Err(LedgerError::ChartVersionChanged(format!(
                     "active chart version changed from {chart:?} while preparing the journal write"
                 )));
             }
-            self.check_seal_content(draft, &policy_id, chart, None)
+            self.check_seal_content(draft, policy, chart, None)
         };
         let change = store::voucher_journal::JournalInternalChange::Create {
             change: &req.change,
@@ -875,43 +877,41 @@ impl Ledger {
         store::voucher_journal::apply_change(&self.fiscal, change, &validate)
     }
 
-    /// Revise a live voucher by appending a new content version.
-    pub fn revise_voucher(
+    /// Edit a live entry 1→1: reverse the old entry and post a fresh entry in
+    /// the same slot, document and number.
+    pub fn edit_voucher(
         &self,
-        req: &ReviseVoucherRequest,
+        req: &EditVoucherRequest,
     ) -> Result<JournalChangeResult, LedgerError> {
-        self.revise_voucher_inner(req, None)
+        self.edit_voucher_inner(req, None)
     }
 
-    /// Revise a live voucher in a `Closing` period on behalf of its owner.
-    pub fn revise_voucher_with_authority(
+    pub fn edit_voucher_with_authority(
         &self,
-        req: &ReviseVoucherRequest,
+        req: &EditVoucherRequest,
         authority: &ClosingAuthority,
     ) -> Result<JournalChangeResult, LedgerError> {
-        self.revise_voucher_inner(req, Some(authority))
+        self.edit_voucher_inner(req, Some(authority))
     }
 
-    fn revise_voucher_inner(
+    fn edit_voucher_inner(
         &self,
-        req: &ReviseVoucherRequest,
+        req: &EditVoucherRequest,
         authority: Option<&ClosingAuthority>,
     ) -> Result<JournalChangeResult, LedgerError> {
         self.require_journal()?;
         let chart_version = self.masterdata.chart_version()?;
-        let policy_id = req.policy_set.id.clone();
-        let validate = |draft: &VoucherDraft, chart: &str| -> Result<(), LedgerError> {
+        let validate = |draft: &VoucherDraft, policy: &str, chart: &str| -> Result<(), LedgerError> {
             if self.masterdata.chart_version()? != chart {
                 return Err(LedgerError::ChartVersionChanged(format!(
                     "active chart version changed from {chart:?} while preparing the journal write"
                 )));
             }
-            self.check_seal_content(draft, &policy_id, chart, None)
+            self.check_seal_content(draft, policy, chart, None)
         };
-        let change = store::voucher_journal::JournalInternalChange::Revise {
+        let change = store::voucher_journal::JournalInternalChange::Edit {
             change: &req.change,
-            id: &req.id,
-            base_version: req.base_version,
+            snapshot: &req.snapshot,
             draft: &req.draft,
             policy_set: &req.policy_set,
             chart_version: &chart_version,
@@ -920,37 +920,225 @@ impl Ledger {
         store::voucher_journal::apply_change(&self.fiscal, change, &validate)
     }
 
-    /// Void a live voucher (removes it from the live view only).
+    /// Split a live entry into several fresh entries in the same document; the
+    /// draft at `continuing_index` stays in the old slot and keeps its number.
+    pub fn split_voucher(
+        &self,
+        req: &SplitVoucherRequest,
+    ) -> Result<JournalChangeResult, LedgerError> {
+        self.split_voucher_inner(req, None)
+    }
+
+    pub fn split_voucher_with_authority(
+        &self,
+        req: &SplitVoucherRequest,
+        authority: &ClosingAuthority,
+    ) -> Result<JournalChangeResult, LedgerError> {
+        self.split_voucher_inner(req, Some(authority))
+    }
+
+    fn split_voucher_inner(
+        &self,
+        req: &SplitVoucherRequest,
+        authority: Option<&ClosingAuthority>,
+    ) -> Result<JournalChangeResult, LedgerError> {
+        self.require_journal()?;
+        let chart_version = self.masterdata.chart_version()?;
+        let validate = |draft: &VoucherDraft, policy: &str, chart: &str| -> Result<(), LedgerError> {
+            if self.masterdata.chart_version()? != chart {
+                return Err(LedgerError::ChartVersionChanged(format!(
+                    "active chart version changed from {chart:?} while preparing the journal write"
+                )));
+            }
+            self.check_seal_content(draft, policy, chart, None)
+        };
+        let change = store::voucher_journal::JournalInternalChange::Split {
+            change: &req.change,
+            snapshot: &req.snapshot,
+            drafts: &req.drafts,
+            continuing_index: req.continuing_index,
+            policy_set: &req.policy_set,
+            chart_version: &chart_version,
+            closing_authority: authority,
+        };
+        store::voucher_journal::apply_change(&self.fiscal, change, &validate)
+    }
+
+    /// Merge several live entries of one document into one fresh entry in the
+    /// explicitly named survivor slot.
+    pub fn merge_vouchers(
+        &self,
+        req: &MergeVoucherRequest,
+    ) -> Result<JournalChangeResult, LedgerError> {
+        self.merge_vouchers_inner(req, None)
+    }
+
+    pub fn merge_vouchers_with_authority(
+        &self,
+        req: &MergeVoucherRequest,
+        authority: &ClosingAuthority,
+    ) -> Result<JournalChangeResult, LedgerError> {
+        self.merge_vouchers_inner(req, Some(authority))
+    }
+
+    fn merge_vouchers_inner(
+        &self,
+        req: &MergeVoucherRequest,
+        authority: Option<&ClosingAuthority>,
+    ) -> Result<JournalChangeResult, LedgerError> {
+        self.require_journal()?;
+        let chart_version = self.masterdata.chart_version()?;
+        let validate = |draft: &VoucherDraft, policy: &str, chart: &str| -> Result<(), LedgerError> {
+            if self.masterdata.chart_version()? != chart {
+                return Err(LedgerError::ChartVersionChanged(format!(
+                    "active chart version changed from {chart:?} while preparing the journal write"
+                )));
+            }
+            self.check_seal_content(draft, policy, chart, None)
+        };
+        let change = store::voucher_journal::JournalInternalChange::Merge {
+            change: &req.change,
+            snapshots: &req.snapshots,
+            survivor_entry_id: &req.survivor_entry_id,
+            draft: &req.draft,
+            policy_set: &req.policy_set,
+            chart_version: &chart_version,
+            closing_authority: authority,
+        };
+        store::voucher_journal::apply_change(&self.fiscal, change, &validate)
+    }
+
+    /// Void a live entry 1→0: reverse it and retire its slot.
     pub fn void_voucher(
         &self,
         req: &VoidVoucherRequest,
     ) -> Result<JournalChangeResult, LedgerError> {
         self.require_journal()?;
-        let validate = |_draft: &VoucherDraft, _chart: &str| Ok(());
+        let validate = |_draft: &VoucherDraft, _policy: &str, _chart: &str| Ok(());
         let change = store::voucher_journal::JournalInternalChange::Void {
             change: &req.change,
-            id: &req.id,
-            base_version: req.base_version,
+            snapshot: &req.snapshot,
         };
         store::voucher_journal::apply_change(&self.fiscal, change, &validate)
     }
 
-    /// Restore a voucher whose latest operation was a standalone void.
-    pub fn restore_voucher(
+    /// Undo a voucher changeset by reversing its current outputs and recreating
+    /// every prior input as a fresh entry.
+    pub fn undo_changeset(
         &self,
-        req: &RestoreVoucherRequest,
+        req: &UndoChangesetRequest,
     ) -> Result<JournalChangeResult, LedgerError> {
         self.require_journal()?;
-        let validate = |_draft: &VoucherDraft, _chart: &str| Ok(());
-        let change = store::voucher_journal::JournalInternalChange::Restore {
+        let validate = |_draft: &VoucherDraft, _policy: &str, _chart: &str| Ok(());
+        let change = store::voucher_journal::JournalInternalChange::Undo {
             change: &req.change,
-            id: &req.id,
-            base_version: req.base_version,
+            target_changeset_seq: req.target_changeset_seq,
+            target_changeset_hash: &req.target_changeset_hash,
         };
         store::voucher_journal::apply_change(&self.fiscal, change, &validate)
     }
 
-    /// Read one voucher (live or void) by full ID.
+    /// Rebook a still-effective stand-alone void's missing part in an eligible
+    /// open period, against the unchanged document and approved siblings.
+    pub fn rebook_voucher(
+        &self,
+        req: &RebookVoucherRequest,
+    ) -> Result<JournalChangeResult, LedgerError> {
+        self.require_journal()?;
+        let chart_version = self.masterdata.chart_version()?;
+        let validate = |draft: &VoucherDraft, policy: &str, chart: &str| -> Result<(), LedgerError> {
+            if self.masterdata.chart_version()? != chart {
+                return Err(LedgerError::ChartVersionChanged(format!(
+                    "active chart version changed from {chart:?} while preparing the journal write"
+                )));
+            }
+            self.check_seal_content(draft, policy, chart, None)
+        };
+        let change = store::voucher_journal::JournalInternalChange::Rebook {
+            change: &req.change,
+            retired: &req.retired,
+            siblings: &req.siblings,
+            draft: &req.draft,
+            missing_amount: &req.missing_amount,
+            policy_set: &req.policy_set,
+            chart_version: &chart_version,
+        };
+        store::voucher_journal::apply_change(&self.fiscal, change, &validate)
+    }
+
+    /// Append later supporting evidence against an exact document and entry
+    /// snapshot without changing amounts, versions or original evidence.
+    pub fn attach_evidence(
+        &self,
+        req: &AttachEvidenceRequest,
+    ) -> Result<JournalChangeResult, LedgerError> {
+        self.require_journal()?;
+        let validate = |_draft: &VoucherDraft, _policy: &str, _chart: &str| Ok(());
+        let change = store::voucher_journal::JournalInternalChange::AttachEvidence {
+            change: &req.change,
+            document_id: &req.document_id,
+            entry: &req.entry,
+            evidence_hash: &req.evidence_hash,
+            reference: &req.reference,
+        };
+        store::voucher_journal::apply_change(&self.fiscal, change, &validate)
+    }
+
+    /// Lock a slot's current or latest released tenure manually with a
+    /// reference (for user or agent numbering before paper or other use).
+    pub fn lock_number(&self, req: &LockNumberRequest) -> Result<JournalChangeResult, LedgerError> {
+        self.require_journal()?;
+        let validate = |_draft: &VoucherDraft, _policy: &str, _chart: &str| Ok(());
+        let change = store::voucher_journal::JournalInternalChange::LockNumber {
+            change: &req.change,
+            slot_id: &req.slot_id,
+            snapshot: &req.snapshot,
+            expected_number: req.expected_number,
+            expected_tenure: &req.expected_tenure,
+            reference: &req.reference,
+        };
+        store::voucher_journal::apply_change(&self.fiscal, change, &validate)
+    }
+
+    /// Stage the durable citation lock for an artifact before any bytes leave:
+    /// lock all cited current tenures and record artifact digest, reference and
+    /// pending delivery together. An already locked tenure adds evidence only.
+    pub fn lock_numbers_for_artifact(
+        &self,
+        req: &LockNumbersForArtifactRequest,
+    ) -> Result<JournalChangeResult, LedgerError> {
+        self.require_journal()?;
+        let validate = |_draft: &VoucherDraft, _policy: &str, _chart: &str| Ok(());
+        let change = store::voucher_journal::JournalInternalChange::LockNumbersForArtifact {
+            change: &req.change,
+            citations: &req.citations,
+            artifact_digest: &req.artifact_digest,
+            reference_id: &req.reference_id,
+            pending_delivery: &req.pending_delivery,
+        };
+        store::voucher_journal::apply_change(&self.fiscal, change, &validate)
+    }
+
+    /// Single-citation convenience for [`Self::lock_numbers_for_artifact`].
+    pub fn lock_number_for_artifact(
+        &self,
+        req: &LockNumberForArtifactRequest,
+    ) -> Result<JournalChangeResult, LedgerError> {
+        self.lock_numbers_for_artifact(&LockNumbersForArtifactRequest {
+            change: req.change.clone(),
+            citations: vec![NumberCitation {
+                slot_id: req.slot_id.clone(),
+                snapshot: req.snapshot.clone(),
+                expected_number: req.expected_number,
+                expected_tenure: req.expected_tenure.clone(),
+            }],
+            artifact_digest: req.artifact_digest,
+            reference_id: req.reference_id.clone(),
+            pending_delivery: req.pending_delivery.clone(),
+        })
+    }
+
+    /// Read one entry (live, void or reversal) by full ID.
     pub fn journal_voucher(
         &self,
         id: &aggountant_model::VoucherId,
@@ -959,19 +1147,19 @@ impl Ledger {
         store::voucher_journal::read_voucher_by_id(&self.fiscal, id)
     }
 
-    /// All live vouchers in the journal store, in creation order.
+    /// All live entries in the journal store, in creation order.
     pub fn list_journal_live(&self) -> Result<Vec<JournalVoucherView>, LedgerError> {
         self.require_journal()?;
         store::voucher_journal::list_vouchers(&self.fiscal, true)
     }
 
-    /// All vouchers including void tombstones, in creation order.
+    /// All entries including void and reversal history, in creation order.
     pub fn list_journal_history(&self) -> Result<Vec<JournalVoucherView>, LedgerError> {
         self.require_journal()?;
         store::voucher_journal::list_vouchers(&self.fiscal, false)
     }
 
-    /// One voucher's change history in changeset order.
+    /// One entry's change history in changeset order.
     pub fn journal_history(
         &self,
         id: &aggountant_model::VoucherId,
@@ -980,7 +1168,43 @@ impl Ledger {
         store::voucher_journal::voucher_history(&self.fiscal, id)
     }
 
-    /// Conditional number preview for one posting period on a journal home.
+    /// All current entries and evidence of one permanent document.
+    pub fn journal_document(
+        &self,
+        document_id: &aggountant_model::DocumentId,
+    ) -> Result<Option<JournalDocumentView>, LedgerError> {
+        self.require_journal()?;
+        store::voucher_journal::read_document(&self.fiscal, document_id)
+    }
+
+    /// Current slot view by slot ID.
+    pub fn journal_slot(
+        &self,
+        slot_id: &aggountant_model::SlotId,
+    ) -> Result<Option<JournalSlotView>, LedgerError> {
+        self.require_journal()?;
+        store::voucher_journal::read_slot_view(&self.fiscal, slot_id)
+    }
+
+    pub fn journal_slot_number_history(
+        &self,
+        slot_id: &aggountant_model::SlotId,
+    ) -> Result<Vec<JournalNumberEvent>, LedgerError> {
+        self.require_journal()?;
+        store::voucher_numbering::slot_number_history(&self.fiscal, slot_id.as_str())
+    }
+
+    pub fn journal_number_history(&self, number: u64) -> Result<Vec<JournalNumberEvent>, LedgerError> {
+        self.require_journal()?;
+        store::voucher_numbering::number_history(&self.fiscal, number)
+    }
+
+    pub fn journal_number_series(&self) -> Result<Vec<JournalNumberSeriesEntry>, LedgerError> {
+        self.require_journal()?;
+        store::voucher_numbering::number_series(&self.fiscal)
+    }
+
+    /// Live membership and newly-locked subset preview for closing one period.
     pub fn period_close_preview(
         &self,
         period: &PeriodId,
@@ -989,8 +1213,35 @@ impl Ledger {
         store::voucher_numbering::period_close_preview(&self.fiscal, period)
     }
 
-    /// Approval binding for a `Closing → Sealed` close: period predecessor, old
-    /// maximum H and ordered live membership (including numbered members).
+    /// Complete signed effect stream over every accepted journal entry
+    /// (ordinary live/void and reversals) plus the live originals alone. A
+    /// consumer adding all stream rows gets the live net; returns, field
+    /// presence and source lists use `live` alone.
+    pub fn journal_signed_effects(
+        &self,
+    ) -> Result<aggountant_domain::SignedEffectStream, LedgerError> {
+        self.require_journal()?;
+        store::voucher_journal::collect_signed_effects(
+            &self.fiscal,
+            self.masterdata.vat_roles(),
+            false,
+        )
+    }
+
+    /// Signed effects of live ordinary originals alone.
+    pub fn journal_live_signed_effects(
+        &self,
+    ) -> Result<aggountant_domain::SignedEffectStream, LedgerError> {
+        self.require_journal()?;
+        store::voucher_journal::collect_signed_effects(
+            &self.fiscal,
+            self.masterdata.vat_roles(),
+            true,
+        )
+    }
+
+    /// Approval binding for a `Closing → Sealed` close: period predecessor and
+    /// ordered live `(slot, entry snapshot, number, tenure)`.
     pub fn period_close_approval(
         &self,
         period: &PeriodId,
@@ -999,10 +1250,9 @@ impl Ledger {
         store::voucher_numbering::period_close_approval(&self.fiscal, period)
     }
 
-    /// Seal a Closing period on a journal home with the caller's preview-bound
-    /// approval. A stale approval or changed membership refuses without writing a
-    /// transition or any number; an exact request-ID retry returns the recorded
-    /// transition and assignments.
+    /// Seal a Closing period on a journal home with the caller's approval. The
+    /// close locks the exact newly locked subset atomically; no number is
+    /// allocated or moved.
     pub fn seal_period_with_approval(
         &self,
         period: &PeriodId,

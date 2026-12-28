@@ -1,4 +1,4 @@
-//! Independent verifier for the editable-voucher journal store (v10).
+//! Independent verifier for the editable-voucher journal store (schema v11).
 //!
 //! This module deliberately does not call the writer's replay, apply, decode or
 //! framing helpers. It reads the SQLite tables itself, implements its own
@@ -41,6 +41,7 @@ pub struct JournalVerifyReport {
     pub voucher_count: u64,
     pub live_count: u64,
     pub void_count: u64,
+    pub reversal_count: u64,
     pub idempotency_count: u64,
     pub link_count: u64,
     pub bank_event_count: u64,
@@ -254,37 +255,6 @@ struct Content {
     cs: u64,
 }
 
-#[derive(Debug, Clone)]
-struct Registry {
-    id: String,
-    final_no: Option<u64>,
-    state: String,
-    version: u64,
-    content_seq: u64,
-    created_cs: u64,
-    created_idx: u64,
-    last_cs: u64,
-    origin_cs: u64,
-    producer: String,
-}
-
-impl Registry {
-    fn to_value(&self) -> Value {
-        serde_json::json!({
-            "id": self.id,
-            "final_no": self.final_no,
-            "state": self.state,
-            "version": self.version,
-            "content_seq": self.content_seq,
-            "created_cs": self.created_cs,
-            "created_idx": self.created_idx,
-            "last_cs": self.last_cs,
-            "origin_cs": self.origin_cs,
-            "producer": self.producer,
-        })
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Link {
     correcting_id: String,
@@ -432,24 +402,99 @@ fn read_changesets(conn: &Connection) -> Result<Vec<Changeset>, LedgerError> {
     Ok(out)
 }
 
+// --- new schema types and readers -------------------------------------------
+
+#[derive(Debug, Clone)]
+struct Registry {
+    id: String,
+    state: String,
+    version: u64,
+    content_seq: u64,
+    document_id: String,
+    slot_id: Option<String>,
+    created_cs: u64,
+    created_idx: u64,
+    last_cs: u64,
+    origin_cs: u64,
+    producer: String,
+}
+
+impl Registry {
+    fn from_value(v: &Value) -> Result<Self, LedgerError> {
+        Ok(Registry {
+            id: expect_str(v, "id")?.to_string(),
+            state: expect_str(v, "state")?.to_string(),
+            version: expect_u64(v, "version")?,
+            content_seq: expect_u64(v, "content_seq")?,
+            document_id: expect_str(v, "document_id")?.to_string(),
+            slot_id: expect_opt_str(v, "slot_id")?.map(str::to_string),
+            created_cs: expect_u64(v, "created_cs")?,
+            created_idx: expect_u64(v, "created_idx")?,
+            last_cs: expect_u64(v, "last_cs")?,
+            origin_cs: expect_u64(v, "origin_cs")?,
+            producer: expect_str(v, "producer")?.to_string(),
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ReversalOf {
+    reversal_id: String,
+    target_id: String,
+    target_version: u64,
+    target_hash: Hash,
+    target_seq: u64,
+    origin_cs: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct Evidence {
+    entry_id: String,
+    document_id: String,
+    evidence_hash: String,
+    reference: String,
+    origin_cs: u64,
+}
+
+fn expect_u64(v: &Value, key: &str) -> Result<u64, LedgerError> {
+    v.get(key)
+        .and_then(Value::as_u64)
+        .ok_or_else(|| verify_error(format!("payload lacks integer {key}")))
+}
+
+fn expect_str<'a>(v: &'a Value, key: &str) -> Result<&'a str, LedgerError> {
+    v.get(key)
+        .and_then(Value::as_str)
+        .ok_or_else(|| verify_error(format!("payload lacks string {key}")))
+}
+
+fn expect_opt_str<'a>(v: &'a Value, key: &str) -> Result<Option<&'a str>, LedgerError> {
+    match v.get(key) {
+        Some(Value::Null) | None => Ok(None),
+        Some(Value::String(s)) => Ok(Some(s)),
+        _ => Err(verify_error(format!("payload {key} is not a string or null"))),
+    }
+}
+
 fn read_registry(conn: &Connection) -> Result<BTreeMap<String, Registry>, LedgerError> {
     let mut stmt = conn.prepare(
-        "SELECT id, final_no, state, version, content_seq, created_cs, created_idx,
-                last_cs, origin_cs, producer
+        "SELECT id, state, version, content_seq, document_id, slot_id,
+                created_cs, created_idx, last_cs, origin_cs, producer
          FROM voucher_registry ORDER BY id",
     )?;
     let rows = stmt.query_map([], |r| {
         Ok(Registry {
             id: r.get(0)?,
-            final_no: r.get(1)?,
-            state: r.get(2)?,
-            version: r.get::<_, i64>(3)? as u64,
-            content_seq: r.get::<_, i64>(4)? as u64,
-            created_cs: r.get::<_, i64>(5)? as u64,
-            created_idx: r.get::<_, i64>(6)? as u64,
-            last_cs: r.get::<_, i64>(7)? as u64,
-            origin_cs: r.get::<_, i64>(8)? as u64,
-            producer: r.get(9)?,
+            state: r.get(1)?,
+            version: r.get::<_, i64>(2)? as u64,
+            content_seq: r.get::<_, i64>(3)? as u64,
+            document_id: r.get(4)?,
+            slot_id: r.get(5)?,
+            created_cs: r.get::<_, i64>(6)? as u64,
+            created_idx: r.get::<_, i64>(7)? as u64,
+            last_cs: r.get::<_, i64>(8)? as u64,
+            origin_cs: r.get::<_, i64>(9)? as u64,
+            producer: r.get(10)?,
         })
     })?;
     let mut out = BTreeMap::new();
@@ -460,6 +505,1717 @@ fn read_registry(conn: &Connection) -> Result<BTreeMap<String, Registry>, Ledger
     Ok(out)
 }
 
+fn read_reversal_of(conn: &Connection) -> Result<BTreeMap<String, ReversalOf>, LedgerError> {
+    let mut stmt = conn.prepare(
+        "SELECT reversal_id, target_id, target_version, target_hash, target_seq, origin_cs
+         FROM reversal_of ORDER BY reversal_id",
+    )?;
+    let rows = stmt
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, i64>(2)? as u64,
+                r.get::<_, Vec<u8>>(3)?,
+                r.get::<_, i64>(4)? as u64,
+                r.get::<_, i64>(5)? as u64,
+            ))
+        })?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| verify_error(e.to_string()))?;
+    let mut out = BTreeMap::new();
+    for (reversal_id, target_id, target_version, hash, target_seq, origin_cs) in rows {
+        out.insert(
+            reversal_id.clone(),
+            ReversalOf {
+                reversal_id,
+                target_id,
+                target_version,
+                target_hash: blob_hash(&hash, "reversal target hash")?,
+                target_seq,
+                origin_cs,
+            },
+        );
+    }
+    Ok(out)
+}
+
+fn read_evidence(conn: &Connection) -> Result<BTreeSet<Evidence>, LedgerError> {
+    let mut stmt = conn.prepare(
+        "SELECT entry_id, document_id, evidence_hash, reference, origin_cs
+         FROM voucher_evidence ORDER BY entry_id, evidence_hash, reference",
+    )?;
+    let rows = stmt
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, i64>(4)? as u64,
+            ))
+        })?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| verify_error(e.to_string()))?;
+    let mut out = BTreeSet::new();
+    for (entry_id, document_id, evidence_hash, reference, origin_cs) in rows {
+        out.insert(Evidence {
+            entry_id,
+            document_id,
+            evidence_hash,
+            reference,
+            origin_cs,
+        });
+    }
+    Ok(out)
+}
+
+// --- independent replay -----------------------------------------------------
+
+#[derive(Clone)]
+struct ExpectedRegistry {
+    row: Registry,
+    content_hash: Hash,
+}
+
+#[derive(Clone)]
+struct PriorLog {
+    id: String,
+    slot_id: String,
+    document_id: String,
+    origin_cs: u64,
+    content_seq: u64,
+}
+
+#[derive(Clone)]
+struct CreatedLog {
+    id: String,
+    slot_id: String,
+    document_id: String,
+    origin_cs: u64,
+    content_seq: u64,
+}
+
+struct ChangeSummary {
+    touched_slots: BTreeSet<String>,
+    prior: Vec<PriorLog>,
+    created: Vec<CreatedLog>,
+}
+
+fn ordinary_body_draft(content: &Content) -> Result<aggountant_model::VoucherDraft, LedgerError> {
+    let owner = VoucherId::parse(&content.id)?;
+    match aggountant_wire::verify_voucher_entry(
+        &content.canonical,
+        &owner,
+        &content.prev_hash,
+        &content.hash,
+    )? {
+        aggountant_model::VoucherEntryBody::Ordinary(body) => Ok(body.draft()),
+        aggountant_model::VoucherEntryBody::Reversal(_) => Err(verify_error(
+            "a reversal cannot be a prior input of voucher changes",
+        )),
+    }
+}
+
+struct Replay {
+    registry: BTreeMap<String, ExpectedRegistry>,
+    idempotency: BTreeMap<String, (String, String)>,
+    links: BTreeMap<String, Link>,
+    reversals: BTreeMap<String, ReversalOf>,
+    evidence: BTreeSet<Evidence>,
+    content_claimed: BTreeSet<u64>,
+    undo_targets: BTreeSet<u64>,
+    rebooked_retired: BTreeSet<String>,
+    changeset_kinds: BTreeMap<u64, String>,
+}
+
+struct ReplayedState {
+    registry: BTreeMap<String, Registry>,
+    idempotency: BTreeMap<String, (String, String)>,
+    links: BTreeMap<String, Link>,
+    reversals: BTreeMap<String, ReversalOf>,
+    evidence: BTreeSet<Evidence>,
+}
+
+fn check_not_protected_target(replay: &Replay, id: &str, cs: u64) -> Result<(), LedgerError> {
+    for (correcting, link) in &replay.links {
+        if link.target_id == id && correcting != id {
+            let live = replay
+                .registry
+                .get(correcting)
+                .is_some_and(|r| r.row.state == "live");
+            if live {
+                return Err(verify_error(format!(
+                    "changeset {cs} changes voucher {id}, which live correction {correcting} names \
+                     as its target"
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn check_content_fields_entry(
+    content: &Content,
+    payload: &Value,
+    cs: u64,
+    id: &str,
+    body: &aggountant_model::VoucherEntryBody,
+) -> Result<(), LedgerError> {
+    if content.seq != expect_u64(payload, "content_seq")? {
+        return Err(verify_error(format!("content seq {} not bound by op", content.seq)));
+    }
+    if content.id != id {
+        return Err(verify_error(format!(
+            "content row {} belongs to {}, op names {id}",
+            content.seq, content.id
+        )));
+    }
+    if content.cs != cs {
+        return Err(verify_error(format!(
+            "content row {} claims changeset {}, verifier is replaying changeset {cs}",
+            content.seq, content.cs
+        )));
+    }
+    for (key, actual) in [
+        ("chart_version", Some(content.chart_version.as_str())),
+        ("sealed_at", Some(content.sealed_at.as_str())),
+        ("actor", Some(content.actor.as_str())),
+        ("natural_key", Some(content.natural_key.as_str())),
+        ("request_hash", Some(content.request_hash.as_str())),
+        ("source_fingerprint", content.source_fingerprint.as_deref()),
+        ("policy_set", Some(content.policy_set.as_str())),
+        ("software_version", Some(content.software_version.as_str())),
+        ("sent_hash", content.sent_hash.as_deref()),
+    ] {
+        let logged = expect_opt_str(payload, key)?;
+        if logged != actual {
+            return Err(verify_error(format!(
+                "content row {} metadata {key} is {:?}, op logged {:?}",
+                content.seq, actual, logged
+            )));
+        }
+    }
+    match body {
+        aggountant_model::VoucherEntryBody::Ordinary(body) => {
+            if content.chart_version != body.chart_version() {
+                return Err(verify_error(format!(
+                    "content row {} chart_version disagrees with body",
+                    content.seq
+                )));
+            }
+            let expected_key = format!("internal:entry:{id}");
+            if content.natural_key != expected_key {
+                return Err(verify_error(format!(
+                    "content row {} natural_key is not the reserved internal entry key",
+                    content.seq
+                )));
+            }
+        }
+        aggountant_model::VoucherEntryBody::Reversal(_) => {
+            if content.chart_version != "internal:reversal"
+                || content.policy_set != "internal:reversal"
+                || content.natural_key != format!("internal:reversal:{id}")
+                || content.source_fingerprint.is_some()
+                || content.sent_hash.is_some()
+            {
+                return Err(verify_error(format!(
+                    "reversal content row {} is not reserved internal provenance",
+                    content.seq
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn derive_link(
+    replay: &Replay,
+    body: &VoucherBodyV2,
+    id: &str,
+    cs: u64,
+) -> Result<Option<Link>, LedgerError> {
+    let Some(snapshot) = body.corrects() else {
+        return Ok(None);
+    };
+    if snapshot.id().as_str() == id {
+        return Err(verify_error(format!("voucher {id} corrects itself")));
+    }
+    let Some(target) = replay.registry.get(snapshot.id().as_str()) else {
+        return Err(verify_error(format!(
+            "correction target {} is not in the replayed registry",
+            snapshot.id()
+        )));
+    };
+    if target.row.state != "live" {
+        return Err(verify_error(format!(
+            "correction target {} is {} when {} corrects it",
+            snapshot.id(),
+            target.row.state,
+            id
+        )));
+    }
+    if target.row.version != snapshot.version()
+        || target.content_hash != snapshot.content_hash()
+    {
+        return Err(verify_error(format!(
+            "correction target {} snapshot does not match the live voucher",
+            snapshot.id()
+        )));
+    }
+    Ok(Some(Link {
+        correcting_id: id.to_string(),
+        target_id: snapshot.id().as_str().to_string(),
+        target_version: snapshot.version(),
+        target_hash: snapshot.content_hash(),
+        origin_cs: cs,
+    }))
+}
+
+fn check_closing_authority(
+    payload: &Value,
+    id: &str,
+    cs: u64,
+    body: &VoucherBodyV2,
+    period_states: &BTreeMap<String, (String, bool, Option<String>)>,
+    year_states: &BTreeMap<i32, String>,
+    calendar: &FiscalCalendar,
+) -> Result<(), LedgerError> {
+    let authority = payload.get("closing_authority").and_then(|v| {
+        if v.is_null() {
+            None
+        } else {
+            v.get("run_id").and_then(Value::as_str).map(str::to_string)
+        }
+    });
+    check_historical_posting_gate(
+        id,
+        cs,
+        body,
+        period_states,
+        year_states,
+        calendar,
+        authority.as_deref(),
+    )
+}
+
+fn replay_all(
+    conn: &Connection,
+    changesets: &[Changeset],
+    contents: &BTreeMap<u64, Content>,
+    rejections: &[Rejection],
+    history: &GateHistory,
+) -> Result<ReplayedState, LedgerError> {
+    let mut replay = Replay {
+        registry: BTreeMap::new(),
+        idempotency: BTreeMap::new(),
+        links: BTreeMap::new(),
+        reversals: BTreeMap::new(),
+        evidence: BTreeSet::new(),
+        content_claimed: BTreeSet::new(),
+        undo_targets: BTreeSet::new(),
+        rebooked_retired: BTreeSet::new(),
+        changeset_kinds: BTreeMap::new(),
+    };
+    let rejection_by_seq: BTreeMap<u64, &Rejection> =
+        rejections.iter().map(|r| (r.seq, r)).collect();
+    let mut prev_rej_seq = 0u64;
+    let mut prev_period_seq = 0u64;
+    let mut prev_year_seq = 0u64;
+    let mut prev_attr_seq = 0u64;
+    let mut next_content_seq = 1u64;
+    let mut content_head = Hash::zero();
+    let mut expected_cs_prev = Hash::zero();
+    let mut period_states: BTreeMap<String, (String, bool, Option<String>)> = BTreeMap::new();
+    let mut year_states: BTreeMap<i32, String> = BTreeMap::new();
+    let mut period_cursor = 0usize;
+    let mut year_cursor = 0usize;
+    let mut summaries: BTreeMap<u64, ChangeSummary> = BTreeMap::new();
+
+    for (expected_cs_seq, cs) in (1u64..).zip(changesets.iter()) {
+        if cs.seq != expected_cs_seq {
+            return Err(verify_error(format!(
+                "changeset sequence gap: expected {expected_cs_seq}, got {}",
+                cs.seq
+            )));
+        }
+        if cs.prev_hash != expected_cs_prev {
+            return Err(verify_error(format!("changeset {} prev_hash does not chain", cs.seq)));
+        }
+        expected_cs_prev = cs.hash;
+        if cs.ops.is_empty() {
+            return Err(verify_error(format!("changeset {} has no operations", cs.seq)));
+        }
+        let header_value: Value = serde_json::from_slice(&cs.header)
+            .map_err(|e| verify_error(format!("changeset {} header is not JSON: {e}", cs.seq)))?;
+        if canonical_json(&header_value)? != cs.header {
+            return Err(verify_error(format!(
+                "changeset {} header is not canonical JSON",
+                cs.seq
+            )));
+        }
+        if expect_u64(&header_value, "format_version")? != FORMAT_VERSION {
+            return Err(verify_error(format!(
+                "changeset {} header has wrong format version",
+                cs.seq
+            )));
+        }
+        let header_kind = expect_str(&header_value, "kind")?.to_string();
+        if !matches!(
+            header_kind.as_str(),
+            "voucher_change"
+                | "period_change"
+                | "changeset_undo"
+                | "number_lock"
+                | "evidence_attachment"
+        ) {
+            return Err(verify_error(format!(
+                "changeset {} header has wrong kind {header_kind:?}",
+                cs.seq
+            )));
+        }
+        replay.changeset_kinds.insert(cs.seq, header_kind.clone());
+        if expect_str(&header_value, "request_id")? != cs.request_id {
+            return Err(verify_error(format!(
+                "changeset {} request_id disagrees with header",
+                cs.seq
+            )));
+        }
+        for key in [
+            "actor_kind",
+            "actor_id",
+            "principal",
+            "reason",
+            "time",
+            "software",
+        ] {
+            if expect_str(&header_value, key)?.trim().is_empty() {
+                return Err(verify_error(format!(
+                    "changeset {} header has blank {key}",
+                    cs.seq
+                )));
+            }
+        }
+        let request_digest = expect_str(&header_value, "request_digest")?.to_string();
+        let header_actor_id = expect_str(&header_value, "actor_id")?.to_string();
+        let header_software = expect_str(&header_value, "software")?.to_string();
+        parse_hex_hash(&request_digest, "request_digest")?;
+        if request_digest.len() != 64 {
+            return Err(verify_error(format!(
+                "changeset {} has malformed request_digest",
+                cs.seq
+            )));
+        }
+        for (key, prev_seq, table) in [
+            ("rejection_head", &mut prev_rej_seq, "rejections"),
+            ("period_head", &mut prev_period_seq, "period"),
+            ("year_head", &mut prev_year_seq, "year"),
+            ("attribution_head", &mut prev_attr_seq, "attribution"),
+        ] {
+            let head = header_value
+                .get(key)
+                .ok_or_else(|| verify_error(format!("changeset {} header lacks {key}", cs.seq)))?;
+            let seq = expect_u64(head, "seq")?;
+            let hash_text = expect_str(head, "hash")?;
+            let hash = parse_hex_hash(hash_text, key)?;
+            if seq < *prev_seq {
+                return Err(verify_error(format!(
+                    "changeset {} {key} sequence went backwards",
+                    cs.seq
+                )));
+            }
+            *prev_seq = seq;
+            match table {
+                "rejections" => {
+                    if seq == 0 {
+                        if hash != Hash::zero() {
+                            return Err(verify_error(format!(
+                                "changeset {} rejection_head is non-zero at seq 0",
+                                cs.seq
+                            )));
+                        }
+                    } else {
+                        let row = rejection_by_seq.get(&seq).ok_or_else(|| {
+                            verify_error(format!(
+                                "changeset {} binds missing rejection seq {seq}",
+                                cs.seq
+                            ))
+                        })?;
+                        if row.hash != hash {
+                            return Err(verify_error(format!(
+                                "changeset {} rejection_head hash disagrees with log",
+                                cs.seq
+                            )));
+                        }
+                    }
+                }
+                "period" | "year" | "attribution" => {
+                    check_foreign_head(conn, table, key, seq, &hash)?
+                }
+                _ => {}
+            }
+        }
+        // Advance historical period/year state to the header-bound verified prefixes.
+        let period_prefix_seq = header_value
+            .get("period_head")
+            .and_then(|h| h.get("seq"))
+            .and_then(Value::as_u64)
+            .ok_or_else(|| verify_error("header lacks period_head.seq"))?
+            as i64;
+        while period_cursor < history.period_events.len()
+            && history.period_events[period_cursor].0 <= period_prefix_seq
+        {
+            let (_, period_id, to_state, owner) = &history.period_events[period_cursor];
+            let entry = period_states
+                .entry(period_id.clone())
+                .or_insert_with(|| ("Open".into(), false, None));
+            if entry.0 == "Sealed" && to_state == "Sealed" {
+                entry.1 = true;
+            }
+            entry.0 = to_state.clone();
+            entry.2 = owner.clone();
+            period_cursor += 1;
+        }
+        let year_prefix_seq = header_value
+            .get("year_head")
+            .and_then(|h| h.get("seq"))
+            .and_then(Value::as_u64)
+            .ok_or_else(|| verify_error("header lacks year_head.seq"))?
+            as i64;
+        while year_cursor < history.year_events.len()
+            && history.year_events[year_cursor].0 <= year_prefix_seq
+        {
+            let (_, year, to_state) = &history.year_events[year_cursor];
+            year_states.insert(*year, to_state.clone());
+            year_cursor += 1;
+        }
+        // Recompute op digests and changeset hash.
+        let mut digests = Vec::with_capacity(cs.ops.len());
+        for (op_position, op) in cs.ops.iter().enumerate() {
+            let expected_idx = op_position as u64;
+            if op.idx != expected_idx {
+                return Err(verify_error(format!(
+                    "changeset {} op index gap: expected {expected_idx}, got {}",
+                    cs.seq, op.idx
+                )));
+            }
+            let payload_value: Value = serde_json::from_slice(&op.payload).map_err(|e| {
+                verify_error(format!(
+                    "changeset {} op {} payload is not JSON: {e}",
+                    cs.seq, op.idx
+                ))
+            })?;
+            if canonical_json(&payload_value)? != op.payload {
+                return Err(verify_error(format!(
+                    "changeset {} op {} payload is not canonical JSON",
+                    cs.seq, op.idx
+                )));
+            }
+            if expect_u64(&payload_value, "format_version")? != FORMAT_VERSION {
+                return Err(verify_error(format!(
+                    "changeset {} op {} has wrong format version",
+                    cs.seq, op.idx
+                )));
+            }
+            if let Ok(logged_id) = expect_str(&payload_value, "id") {
+                if op.id.as_deref() != Some(logged_id) {
+                    return Err(verify_error(format!(
+                        "changeset {} op {} id column disagrees with payload",
+                        cs.seq, op.idx
+                    )));
+                }
+            }
+            digests.push(op_digest(&op.kind, op.id.as_deref(), &op.payload));
+        }
+        let recomputed = changeset_digest(&cs.prev_hash, cs.seq, &cs.header, &digests);
+        if recomputed != cs.hash {
+            return Err(verify_error(format!(
+                "changeset {} hash mismatch (log tampered or an operation was removed/added)",
+                cs.seq
+            )));
+        }
+
+        let mut retires: BTreeMap<String, String> = BTreeMap::new();
+        let mut reverses: BTreeMap<String, String> = BTreeMap::new();
+        let mut touched_slots: BTreeSet<String> = BTreeSet::new();
+        let mut prior_logs: Vec<PriorLog> = Vec::new();
+        let mut created_logs: Vec<CreatedLog> = Vec::new();
+        let mut undo_target: Option<u64> = None;
+        for op in &cs.ops {
+            let payload: Value =
+                serde_json::from_slice(&op.payload).map_err(|e| verify_error(e.to_string()))?;
+            match op.kind.as_str() {
+                "voucher.create" => {
+                    let id = op.id.clone().ok_or_else(|| {
+                        verify_error(format!("changeset {} create lacks id", cs.seq))
+                    })?;
+                    if replay.registry.contains_key(&id) {
+                        return Err(verify_error(format!(
+                            "changeset {} creates voucher {id} a second time",
+                            cs.seq
+                        )));
+                    }
+                    let producer = expect_str(&payload, "producer")?;
+                    if producer.trim().is_empty() {
+                        return Err(verify_error(format!(
+                            "changeset {} creates {id} with blank producer",
+                            cs.seq
+                        )));
+                    }
+                    let create_kind = payload
+                        .get("create_kind")
+                        .and_then(Value::as_str)
+                        .unwrap_or("new");
+                    let keys = payload
+                        .get("natural_keys")
+                        .and_then(Value::as_array)
+                        .cloned()
+                        .unwrap_or_default();
+                    if create_kind == "new" && keys.is_empty() {
+                        return Err(verify_error("new document create has no natural keys"));
+                    }
+                    if create_kind != "new" && !keys.is_empty() {
+                        return Err(verify_error("non-new create carries external natural keys"));
+                    }
+                    let mut seen_keys = BTreeSet::new();
+                    for key in &keys {
+                        let key = key
+                            .as_str()
+                            .ok_or_else(|| verify_error("natural key is not a string"))?;
+                        if !seen_keys.insert(key.to_string()) {
+                            return Err(verify_error("duplicate natural key in create op"));
+                        }
+                        if replay.idempotency.contains_key(key) {
+                            return Err(verify_error(format!(
+                                "changeset {} rebinds natural key {key:?}",
+                                cs.seq
+                            )));
+                        }
+                        replay
+                            .idempotency
+                            .insert(key.to_string(), (id.clone(), request_digest.clone()));
+                    }
+                    let content_seq = expect_u64(&payload, "content_seq")?;
+                    let content = contents.get(&content_seq).ok_or_else(|| {
+                        verify_error(format!(
+                            "changeset {} create {id} names missing content seq {content_seq}",
+                            cs.seq
+                        ))
+                    })?;
+                    let prev_hash = parse_hex_hash(expect_str(&payload, "prev_hash")?, "prev_hash")?;
+                    let hash = parse_hex_hash(expect_str(&payload, "hash")?, "hash")?;
+                    if content_seq != next_content_seq {
+                        return Err(verify_error(format!(
+                            "changeset {} appends content seq {content_seq}, expected {next_content_seq}",
+                            cs.seq
+                        )));
+                    }
+                    if prev_hash != content_head {
+                        return Err(verify_error(format!(
+                            "content seq {content_seq} prev_hash does not chain"
+                        )));
+                    }
+                    if content.prev_hash != prev_hash || content.hash != hash {
+                        return Err(verify_error(format!(
+                            "content seq {content_seq} row hash/prev_hash disagrees with op"
+                        )));
+                    }
+                    if content_hash(&prev_hash, &content.canonical) != hash {
+                        return Err(verify_error(format!(
+                            "content seq {content_seq} hash does not bind its canonical bytes"
+                        )));
+                    }
+                    if !replay.content_claimed.insert(content_seq) {
+                        return Err(verify_error(format!(
+                            "content seq {content_seq} claimed twice"
+                        )));
+                    }
+                    next_content_seq += 1;
+                    content_head = hash;
+                    let owner = VoucherId::parse(&content.id)?;
+                    let body = aggountant_wire::verify_voucher_entry(
+                        &content.canonical,
+                        &owner,
+                        &content.prev_hash,
+                        &content.hash,
+                    )?;
+                    let body = match body {
+                        aggountant_model::VoucherEntryBody::Ordinary(body) => body,
+                        aggountant_model::VoucherEntryBody::Reversal(_) => {
+                            return Err(verify_error(format!(
+                                "voucher.create {id} carries a reversal body"
+                            )))
+                        }
+                    };
+                    check_content_fields_entry(
+                        content,
+                        &payload,
+                        cs.seq,
+                        &id,
+                        &aggountant_model::VoucherEntryBody::Ordinary(body.clone()),
+                    )?;
+                    let first_key = keys.first().and_then(Value::as_str).unwrap_or("");
+                    let _ = first_key;
+                    if content.actor != header_actor_id
+                        || content.request_hash != request_digest
+                        || content.software_version != header_software
+                    {
+                        return Err(verify_error(format!(
+                            "create {id} provenance disagrees with the changeset header"
+                        )));
+                    }
+                    let after = payload
+                        .get("after")
+                        .ok_or_else(|| verify_error("voucher.create lacks after"))?;
+                    let after = Registry::from_value(after)?;
+                    let slot_id = after.slot_id.clone().ok_or_else(|| {
+                        verify_error(format!("create {id} has no slot ownership"))
+                    })?;
+                    if after.id != id
+                        || after.state != "live"
+                        || after.version != 1
+                        || after.content_seq != content_seq
+                        || after.created_cs != cs.seq
+                        || after.created_idx != op.idx
+                        || after.last_cs != cs.seq
+                        || after.origin_cs > cs.seq
+                        || after.document_id.trim().is_empty()
+                    {
+                        return Err(verify_error(format!(
+                            "changeset {} create {id} after registry state is illegal",
+                            cs.seq
+                        )));
+                    }
+                    if !payload.get("before").is_none_or(Value::is_null) {
+                        return Err(verify_error(format!("create {id} has a non-null before state")));
+                    }
+                    let slot_after = payload
+                        .get("slot_after")
+                        .ok_or_else(|| verify_error("voucher.create lacks slot_after"))?;
+                    if expect_str(slot_after, "slot_id")? != slot_id
+                        || expect_str(slot_after, "document_id")? != after.document_id
+                        || expect_opt_str(slot_after, "current_entry_id")? != Some(id.as_str())
+                    {
+                        return Err(verify_error(format!(
+                            "create {id} slot_after disagrees with its registry row"
+                        )));
+                    }
+                    let create_kind = payload
+                        .get("create_kind")
+                        .and_then(Value::as_str)
+                        .unwrap_or("new");
+                    if slot_after.get("origin_cs").and_then(Value::as_u64)
+                        != Some(after.origin_cs)
+                    {
+                        return Err(verify_error(format!(
+                            "create {id} slot_after origin disagrees with its registry origin"
+                        )));
+                    }
+                    if create_kind == "undo" {
+                        if after.origin_cs >= cs.seq {
+                            return Err(verify_error(format!(
+                                "undo create {id} does not restore an earlier logical origin"
+                            )));
+                        }
+                    } else if after.origin_cs != cs.seq {
+                        return Err(verify_error(format!(
+                            "create {id} kind {create_kind:?} has origin {} instead of {}",
+                            after.origin_cs, cs.seq
+                        )));
+                    }
+                    if create_kind == "new" && !payload.get("slot_before").is_none_or(Value::is_null)
+                    {
+                        return Err(verify_error(format!(
+                            "new document create {id} unexpectedly uses an existing slot"
+                        )));
+                    }
+                    touched_slots.insert(slot_id.clone());
+                    created_logs.push(CreatedLog {
+                        id: id.clone(),
+                        slot_id: slot_id.clone(),
+                        document_id: after.document_id.clone(),
+                        origin_cs: after.origin_cs,
+                        content_seq,
+                    });
+                    let early_retiring = payload
+                        .get("replaces")
+                        .and_then(Value::as_array)
+                        .cloned()
+                        .unwrap_or_default();
+                    let _ = early_retiring;
+                    // Correction links are derived from the body and validated against live state.
+                    let link = derive_link(&replay, &body, &id, cs.seq)?;
+                    let logged_link = payload.get("link_after").cloned().unwrap_or(Value::Null);
+                    if logged_link.is_null() != link.is_none() {
+                        return Err(verify_error(format!(
+                            "create {id} link_after presence disagrees with body"
+                        )));
+                    }
+                    if let Some(link) = &link {
+                        if expect_str(&logged_link, "target_id")? != link.target_id
+                            || expect_u64(&logged_link, "target_version")? != link.target_version
+                            || parse_hex_hash(expect_str(&logged_link, "target_hash")?, "link hash")?
+                                != link.target_hash
+                        {
+                            return Err(verify_error(format!(
+                                "create {id} link_after disagrees with the derived correction link"
+                            )));
+                        }
+                        replay.links.insert(id.clone(), link.clone());
+                    }
+                    check_closing_authority(
+                        &payload,
+                        &id,
+                        cs.seq,
+                        &body,
+                        &period_states,
+                        &year_states,
+                        &history.calendar,
+                    )?;
+                    for row in payload
+                        .get("evidence_attached")
+                        .and_then(Value::as_array)
+                        .cloned()
+                        .unwrap_or_default()
+                    {
+                        let evidence = Evidence {
+                            entry_id: expect_str(&row, "entry_id")?.to_string(),
+                            document_id: expect_str(&row, "document_id")?.to_string(),
+                            evidence_hash: expect_str(&row, "evidence_hash")?.to_string(),
+                            reference: expect_str(&row, "reference")?.to_string(),
+                            origin_cs: expect_u64(&row, "origin_cs")?,
+                        };
+                        if evidence.entry_id != id || evidence.origin_cs != cs.seq {
+                            return Err(verify_error(format!(
+                                "create {id} evidence row is not bound to the new entry and changeset"
+                            )));
+                        }
+                        replay.evidence.insert(evidence);
+                    }
+                    replay.registry.insert(
+                        id.clone(),
+                        ExpectedRegistry {
+                            row: after,
+                            content_hash: hash,
+                        },
+                    );
+                }
+                "voucher.retire" => {
+                    let id = op.id.clone().ok_or_else(|| {
+                        verify_error(format!("changeset {} retire lacks id", cs.seq))
+                    })?;
+                    let reversal_id = expect_str(&payload, "reversal_id")?.to_string();
+                    let existing = replay.registry.get(&id).cloned().ok_or_else(|| {
+                        verify_error(format!("changeset {} retires unknown entry {id}", cs.seq))
+                    })?;
+                    if existing.row.state != "live" || existing.row.version != 1 {
+                        return Err(verify_error(format!(
+                            "changeset {} retires {id} which is {} version {}",
+                            cs.seq, existing.row.state, existing.row.version
+                        )));
+                    }
+                    let target = payload
+                        .get("target_snapshot")
+                        .ok_or_else(|| verify_error("voucher.retire lacks target_snapshot"))?;
+                    if expect_str(target, "id")? != id
+                        || expect_u64(target, "version")? != existing.row.version
+                        || parse_hex_hash(expect_str(target, "content_hash")?, "retire target")?
+                            != existing.content_hash
+                        || expect_u64(&payload, "target_seq")? != existing.row.content_seq
+                    {
+                        return Err(verify_error(format!(
+                            "changeset {} retire target snapshot for {id} disagrees with live state",
+                            cs.seq
+                        )));
+                    }
+                    let after = Registry::from_value(
+                        payload
+                            .get("after")
+                            .ok_or_else(|| verify_error("voucher.retire lacks after"))?,
+                    )?;
+                    if after.state != "void"
+                        || after.version != existing.row.version + 1
+                        || after.content_seq != existing.row.content_seq
+                        || after.document_id != existing.row.document_id
+                        || after.slot_id != existing.row.slot_id
+                        || after.created_cs != existing.row.created_cs
+                        || after.created_idx != existing.row.created_idx
+                        || after.last_cs != cs.seq
+                        || after.origin_cs != existing.row.origin_cs
+                        || after.producer != existing.row.producer
+                    {
+                        return Err(verify_error(format!(
+                            "changeset {} retire after state for {id} is illegal",
+                            cs.seq
+                        )));
+                    }
+                    if replay.links.contains_key(&id) {
+                        return Err(verify_error(format!(
+                            "changeset {} retires structured correction {id}",
+                            cs.seq
+                        )));
+                    }
+                    check_not_protected_target(&replay, &id, cs.seq)?;
+                    let content = contents.get(&existing.row.content_seq).ok_or_else(|| {
+                        verify_error(format!("retire names missing content for {id}"))
+                    })?;
+                    let owner = VoucherId::parse(&content.id)?;
+                    let body = match aggountant_wire::verify_voucher_entry(
+                        &content.canonical,
+                        &owner,
+                        &content.prev_hash,
+                        &content.hash,
+                    )? {
+                        aggountant_model::VoucherEntryBody::Ordinary(body) => body,
+                        aggountant_model::VoucherEntryBody::Reversal(_) => {
+                            return Err(verify_error(format!(
+                                "voucher.retire {id} names a reversal entry"
+                            )))
+                        }
+                    };
+                    if body.corrects_vat_period().is_some() {
+                        return Err(verify_error(format!(
+                            "changeset {} retires VAT correction {id}",
+                            cs.seq
+                        )));
+                    }
+                    check_closing_authority(
+                        &payload,
+                        &id,
+                        cs.seq,
+                        &body,
+                        &period_states,
+                        &year_states,
+                        &history.calendar,
+                    )?;
+                    let slot_before = payload
+                        .get("slot_before")
+                        .ok_or_else(|| verify_error("voucher.retire lacks slot_before"))?;
+                    let slot_after = payload
+                        .get("slot_after")
+                        .ok_or_else(|| verify_error("voucher.retire lacks slot_after"))?;
+                    if expect_str(slot_before, "slot_id")? != expect_str(slot_after, "slot_id")?
+                        || expect_opt_str(slot_after, "current_entry_id")?.is_some()
+                    {
+                        return Err(verify_error(format!(
+                            "retire {id} slot_after does not clear its current entry"
+                        )));
+                    }
+                    if retires.insert(id.clone(), reversal_id.clone()).is_some() {
+                        return Err(verify_error(format!(
+                            "changeset {} retires {id} more than once",
+                            cs.seq
+                        )));
+                    }
+                    let retire_slot_id = expect_str(slot_before, "slot_id")?.to_string();
+                    touched_slots.insert(retire_slot_id.clone());
+                    prior_logs.push(PriorLog {
+                        id: id.clone(),
+                        slot_id: retire_slot_id,
+                        document_id: existing.row.document_id.clone(),
+                        origin_cs: existing.row.origin_cs,
+                        content_seq: existing.row.content_seq,
+                    });
+                    replay.registry.insert(
+                        id,
+                        ExpectedRegistry {
+                            row: after,
+                            content_hash: existing.content_hash,
+                        },
+                    );
+                }
+                "voucher.reverse" => {
+                    let id = op.id.clone().ok_or_else(|| {
+                        verify_error(format!("changeset {} reverse lacks id", cs.seq))
+                    })?;
+                    if replay.registry.contains_key(&id) {
+                        return Err(verify_error(format!(
+                            "changeset {} creates reversal {id} a second time",
+                            cs.seq
+                        )));
+                    }
+                    let content_seq = expect_u64(&payload, "content_seq")?;
+                    let content = contents.get(&content_seq).ok_or_else(|| {
+                        verify_error(format!(
+                            "changeset {} reverse {id} names missing content {content_seq}",
+                            cs.seq
+                        ))
+                    })?;
+                    let prev_hash = parse_hex_hash(expect_str(&payload, "prev_hash")?, "prev_hash")?;
+                    let hash = parse_hex_hash(expect_str(&payload, "hash")?, "hash")?;
+                    if content_seq != next_content_seq
+                        || prev_hash != content_head
+                        || content.prev_hash != prev_hash
+                        || content.hash != hash
+                        || content_hash(&prev_hash, &content.canonical) != hash
+                    {
+                        return Err(verify_error(format!(
+                            "reversal {id} content row does not continue the content chain"
+                        )));
+                    }
+                    if !replay.content_claimed.insert(content_seq) {
+                        return Err(verify_error(format!("content seq {content_seq} claimed twice")));
+                    }
+                    next_content_seq += 1;
+                    content_head = hash;
+                    let owner = VoucherId::parse(&content.id)?;
+                    let body = aggountant_wire::verify_voucher_entry(
+                        &content.canonical,
+                        &owner,
+                        &content.prev_hash,
+                        &content.hash,
+                    )?;
+                    let reversal = match body {
+                        aggountant_model::VoucherEntryBody::Reversal(body) => body,
+                        aggountant_model::VoucherEntryBody::Ordinary(_) => {
+                            return Err(verify_error(format!(
+                                "voucher.reverse {id} carries an ordinary body"
+                            )))
+                        }
+                    };
+                    check_content_fields_entry(
+                        content,
+                        &payload,
+                        cs.seq,
+                        &id,
+                        &aggountant_model::VoucherEntryBody::Reversal(reversal.clone()),
+                    )?;
+                    if content.actor != header_actor_id
+                        || content.request_hash != request_digest
+                        || content.software_version != header_software
+                    {
+                        return Err(verify_error(format!(
+                            "reversal {id} provenance disagrees with changeset header"
+                        )));
+                    }
+                    let logged_target = payload
+                        .get("target_snapshot")
+                        .ok_or_else(|| verify_error("voucher.reverse lacks target_snapshot"))?;
+                    let body_target = reversal.target();
+                    if expect_str(logged_target, "id")? != body_target.id().as_str()
+                        || expect_u64(logged_target, "version")? != body_target.version()
+                        || parse_hex_hash(
+                            expect_str(logged_target, "content_hash")?,
+                            "reverse target hash",
+                        )? != body_target.content_hash()
+                        || expect_u64(&payload, "target_seq")? != reversal.target_seq()
+                    {
+                        return Err(verify_error(format!(
+                            "voucher.reverse {id} payload disagrees with its reversal body"
+                        )));
+                    }
+                    if let Some(replayed_target) = replay.registry.get(body_target.id().as_str()) {
+                        if replayed_target.row.state != "void"
+                            || replayed_target.row.version != body_target.version() + 1
+                            || replayed_target.content_hash != body_target.content_hash()
+                        {
+                            return Err(verify_error(format!(
+                                "changeset {} reversal {id} target {} is not retired in this set",
+                                cs.seq,
+                                body_target.id()
+                            )));
+                        }
+                    } else {
+                        return Err(verify_error(format!(
+                            "changeset {} reversal {id} targets unknown entry {}",
+                            cs.seq,
+                            body_target.id()
+                        )));
+                    }
+                    if replay
+                        .reversals
+                        .values()
+                        .any(|r| r.target_id == body_target.id().as_str())
+                    {
+                        return Err(verify_error(format!(
+                            "entry {} is reversed twice",
+                            body_target.id()
+                        )));
+                    }
+                    let after = Registry::from_value(
+                        payload
+                            .get("after")
+                            .ok_or_else(|| verify_error("voucher.reverse lacks after"))?,
+                    )?;
+                    let target_doc = replay
+                        .registry
+                        .get(body_target.id().as_str())
+                        .map(|r| r.row.document_id.clone())
+                        .unwrap_or_default();
+                    if after.id != id
+                        || after.state != "reversal"
+                        || after.version != 1
+                        || after.content_seq != content_seq
+                        || after.slot_id.is_some()
+                        || after.document_id != target_doc
+                        || after.created_cs != cs.seq
+                        || after.created_idx != op.idx
+                        || after.last_cs != cs.seq
+                        || after.origin_cs != cs.seq
+                        || after.producer != "internal:reversal"
+                    {
+                        return Err(verify_error(format!(
+                            "changeset {} reversal {id} registry state is illegal",
+                            cs.seq
+                        )));
+                    }
+                    let reversal_of = ReversalOf {
+                        reversal_id: id.clone(),
+                        target_id: body_target.id().as_str().to_string(),
+                        target_version: body_target.version(),
+                        target_hash: body_target.content_hash(),
+                        target_seq: reversal.target_seq(),
+                        origin_cs: cs.seq,
+                    };
+                    let logged = payload
+                        .get("reversal_of")
+                        .ok_or_else(|| verify_error("voucher.reverse lacks reversal_of"))?;
+                    if expect_str(logged, "target_id")? != reversal_of.target_id
+                        || expect_u64(logged, "target_version")? != reversal_of.target_version
+                        || parse_hex_hash(expect_str(logged, "target_hash")?, "reversal_of hash")?
+                            != reversal_of.target_hash
+                        || expect_u64(logged, "target_seq")? != reversal_of.target_seq
+                    {
+                        return Err(verify_error(format!(
+                            "reversal {id} reversal_of payload disagrees with body"
+                        )));
+                    }
+                    replay.reversals.insert(id.clone(), reversal_of);
+                    if let Some(reversal_id) = retires.get(body_target.id().as_str()) {
+                        if reversal_id != &id {
+                            return Err(verify_error(format!(
+                                "changeset {} retirement of {} names reversal {reversal_id}, not {id}",
+                                cs.seq,
+                                body_target.id()
+                            )));
+                        }
+                        reverses.insert(body_target.id().as_str().to_string(), id.clone());
+                    }
+                    replay.registry.insert(
+                        id,
+                        ExpectedRegistry {
+                            row: after,
+                            content_hash: hash,
+                        },
+                    );
+                }
+                "changeset.undo" => {
+                    if op.id.is_some() {
+                        return Err(verify_error("changeset.undo has a target id"));
+                    }
+                    let target_seq = expect_u64(&payload, "target_changeset_seq")?;
+                    let target_hash = expect_str(&payload, "target_changeset_hash")?;
+                    if header_kind != "changeset_undo"
+                        || expect_u64(&header_value, "undo_of")? != target_seq
+                        || expect_str(&header_value, "undo_of_hash")? != target_hash
+                    {
+                        return Err(verify_error(format!(
+                            "changeset {} undo payload disagrees with header",
+                            cs.seq
+                        )));
+                    }
+                    let Some(target) = changesets.get((target_seq.saturating_sub(1)) as usize) else {
+                        return Err(verify_error(format!(
+                            "changeset {} undoes missing changeset {target_seq}",
+                            cs.seq
+                        )));
+                    };
+                    if target.seq != target_seq || target.hash.to_hex() != target_hash {
+                        return Err(verify_error(format!(
+                            "changeset {} undo target hash disagrees",
+                            cs.seq
+                        )));
+                    }
+                    if replay
+                        .changeset_kinds
+                        .get(&target_seq)
+                        .is_some_and(|k| k == "changeset_undo")
+                    {
+                        return Err(verify_error(format!(
+                            "changeset {} undoes an undo changeset",
+                            cs.seq
+                        )));
+                    }
+                    if !replay.undo_targets.insert(target_seq) {
+                        return Err(verify_error(format!(
+                            "changeset {target_seq} is undone twice"
+                        )));
+                    }
+                    undo_target = Some(target_seq);
+                }
+                "rebook.claimed" => {
+                    if op.id.is_some() {
+                        return Err(verify_error("rebook.claimed has a target id"));
+                    }
+                    let retired_id = expect_str(&payload, "retired_entry_id")?.to_string();
+                    if !replay.rebooked_retired.insert(retired_id.clone()) {
+                        return Err(verify_error(format!(
+                            "void entry {retired_id} is rebooked twice"
+                        )));
+                    }
+                    let retired = replay.registry.get(&retired_id).cloned().ok_or_else(|| {
+                        verify_error(format!("rebook names unknown retired entry {retired_id}"))
+                    })?;
+                    if retired.row.state != "void" {
+                        return Err(verify_error(format!(
+                            "rebook names {retired_id} which is {}",
+                            retired.row.state
+                        )));
+                    }
+                    let snapshot = payload
+                        .get("retired_snapshot")
+                        .ok_or_else(|| verify_error("rebook.claimed lacks retired_snapshot"))?;
+                    if expect_str(snapshot, "id")? != retired_id
+                        || expect_u64(snapshot, "version")? != retired.row.version
+                        || parse_hex_hash(expect_str(snapshot, "content_hash")?, "rebook snapshot")?
+                            != retired.content_hash
+                    {
+                        return Err(verify_error(
+                            "rebook retired_snapshot does not match the void entry",
+                        ));
+                    }
+                    let output_id = expect_str(&payload, "output_entry_id")?.to_string();
+                    let Some(created) = created_logs.iter().find(|c| c.id == output_id) else {
+                        return Err(verify_error(format!(
+                            "rebook output {output_id} was not created in the same changeset"
+                        )));
+                    };
+                    if created.slot_id != output_id
+                        || created.document_id != retired.row.document_id
+                    {
+                        return Err(verify_error(
+                            "rebook must create a fresh slot in the retired entry's document",
+                        ));
+                    }
+                    let mut live_siblings: Vec<Value> = replay
+                        .registry
+                        .values()
+                        .filter(|r| {
+                            r.row.document_id == retired.row.document_id
+                                && r.row.state == "live"
+                                && r.row.id != output_id
+                        })
+                        .map(|r| {
+                            serde_json::json!({
+                                "id": r.row.id,
+                                "version": r.row.version,
+                                "content_hash": r.content_hash.to_hex(),
+                            })
+                        })
+                        .collect();
+                    live_siblings.sort_by(|a, b| {
+                        a.get("id")
+                            .and_then(Value::as_str)
+                            .cmp(&b.get("id").and_then(Value::as_str))
+                    });
+                    let mut logged_siblings = payload
+                        .get("siblings")
+                        .and_then(Value::as_array)
+                        .cloned()
+                        .unwrap_or_default();
+                    logged_siblings.sort_by(|a, b| {
+                        a.get("id")
+                            .and_then(Value::as_str)
+                            .cmp(&b.get("id").and_then(Value::as_str))
+                    });
+                    if logged_siblings != live_siblings {
+                        return Err(verify_error(
+                            "rebook sibling snapshots are not the exact current live document entries",
+                        ));
+                    }
+                }
+                "evidence.attached" => {
+                    if op.id.is_some() {
+                        return Err(verify_error("evidence.attached has a target id"));
+                    }
+                    let entry = payload
+                        .get("entry_snapshot")
+                        .ok_or_else(|| verify_error("evidence.attached lacks entry_snapshot"))?;
+                    let id = expect_str(entry, "id")?.to_string();
+                    let version = expect_u64(entry, "version")?;
+                    let hash = parse_hex_hash(expect_str(entry, "content_hash")?, "evidence hash")?;
+                    let current = replay.registry.get(&id).ok_or_else(|| {
+                        verify_error(format!("evidence names unknown entry {id}"))
+                    })?;
+                    if current.row.version != version || current.content_hash != hash {
+                        return Err(verify_error(format!(
+                            "evidence snapshot of {id} is not its exact current state"
+                        )));
+                    }
+                    let row = payload
+                        .get("evidence")
+                        .ok_or_else(|| verify_error("evidence.attached lacks evidence row"))?;
+                    let evidence = Evidence {
+                        entry_id: expect_str(row, "entry_id")?.to_string(),
+                        document_id: expect_str(row, "document_id")?.to_string(),
+                        evidence_hash: expect_str(row, "evidence_hash")?.to_string(),
+                        reference: expect_str(row, "reference")?.to_string(),
+                        origin_cs: expect_u64(row, "origin_cs")?,
+                    };
+                    if evidence.entry_id != id
+                        || evidence.document_id != current.row.document_id
+                        || evidence.origin_cs != cs.seq
+                    {
+                        return Err(verify_error(format!(
+                            "evidence attachment does not match entry {id}'s document"
+                        )));
+                    }
+                    if !replay.evidence.insert(evidence) {
+                        return Err(verify_error("evidence attached twice"));
+                    }
+                }
+                "period.transition"
+                | "number.reserve"
+                | "number.release"
+                | "number.lock"
+                | "number.citation"
+                | "bank.record"
+                | "bank.dismiss"
+                | "bank.reinstate"
+                | "bank.transfer" => {
+                    if matches!(
+                        op.kind.as_str(),
+                        "period.transition"
+                            | "number.reserve"
+                            | "number.release"
+                            | "number.lock"
+                            | "number.citation"
+                            | "bank.transfer"
+                    ) && op.id.is_some()
+                    {
+                        return Err(verify_error(format!(
+                            "changeset {} {} has an entry id",
+                            cs.seq, op.kind
+                        )));
+                    }
+                    if op.kind == "bank.record" {
+                        if let Some(alias) = payload.get("idempotency_added") {
+                            if !alias.is_null() {
+                                let key = expect_str(alias, "natural_key")?.to_string();
+                                let id = expect_str(alias, "id")?.to_string();
+                                let hash = expect_str(alias, "original_request_hash")?.to_string();
+                                if hash != request_digest {
+                                    return Err(verify_error(format!(
+                                        "changeset {} bank.record alias request hash disagrees with header",
+                                        cs.seq
+                                    )));
+                                }
+                                if replay.idempotency.contains_key(&key) {
+                                    return Err(verify_error(format!(
+                                        "changeset {} bank.record rebinds alias {key:?}",
+                                        cs.seq
+                                    )));
+                                }
+                                replay.idempotency.insert(key, (id, hash));
+                            }
+                        }
+                    }
+                }
+                other => {
+                    return Err(verify_error(format!(
+                        "changeset {} has unknown journal operation kind {other}",
+                        cs.seq
+                    )));
+                }
+            }
+        }
+        // Exact retirement/reversal pairing within this changeset set.
+        if retires.len() != reverses.len() {
+            return Err(verify_error(format!(
+                "changeset {} retires {} entries but adds {} reversals",
+                cs.seq,
+                retires.len(),
+                reverses.len()
+            )));
+        }
+        for (target, reversal_id) in &retires {
+            if reverses.get(target) != Some(reversal_id) {
+                return Err(verify_error(format!(
+                    "changeset {} retires {target} without its paired reversal {reversal_id}",
+                    cs.seq
+                )));
+            }
+        }
+        for (target, reversal_id) in &reverses {
+            if retires.get(target) != Some(reversal_id) {
+                return Err(verify_error(format!(
+                    "changeset {} reversal {reversal_id} does not pair with a retirement of {target}",
+                    cs.seq
+                )));
+            }
+        }
+        if let Some(target_seq) = undo_target {
+            let target = summaries.get(&target_seq).ok_or_else(|| {
+                verify_error(format!(
+                    "changeset {} undoes a changeset with no replay summary",
+                    cs.seq
+                ))
+            })?;
+            for log in &prior_logs {
+                if log.origin_cs != target_seq {
+                    return Err(verify_error(format!(
+                        "undo of {target_seq} retires {} whose logical origin is {}, not the target",
+                        log.id, log.origin_cs
+                    )));
+                }
+                if !target.touched_slots.contains(&log.slot_id) {
+                    return Err(verify_error(format!(
+                        "undo of {target_seq} retires {} in untouched slot {}",
+                        log.id, log.slot_id
+                    )));
+                }
+            }
+            if created_logs.len() != target.prior.len() {
+                return Err(verify_error(format!(
+                    "undo of {target_seq} creates {} entries but the target retired {} prior inputs",
+                    created_logs.len(),
+                    target.prior.len()
+                )));
+            }
+            for (created, prior) in created_logs.iter().zip(target.prior.iter()) {
+                if created.slot_id != prior.slot_id
+                    || created.document_id != prior.document_id
+                    || created.origin_cs != prior.origin_cs
+                {
+                    return Err(verify_error(format!(
+                        "undo output {} does not restore prior input {}'s slot, document and logical origin",
+                        created.id, prior.id
+                    )));
+                }
+                let old_content = contents.get(&prior.content_seq).ok_or_else(|| {
+                    verify_error("undo prior input content is missing")
+                })?;
+                let new_content = contents.get(&created.content_seq).ok_or_else(|| {
+                    verify_error("undo output content is missing")
+                })?;
+                if ordinary_body_draft(old_content)? != ordinary_body_draft(new_content)? {
+                    return Err(verify_error(format!(
+                        "undo output {} does not carry prior input {}'s original fields and evidence",
+                        created.id, prior.id
+                    )));
+                }
+                let prior_evidence: Vec<&Evidence> = replay
+                    .evidence
+                    .iter()
+                    .filter(|e| e.entry_id == prior.id)
+                    .collect();
+                for evidence in prior_evidence {
+                    let copied = replay.evidence.contains(&Evidence {
+                        entry_id: created.id.clone(),
+                        document_id: evidence.document_id.clone(),
+                        evidence_hash: evidence.evidence_hash.clone(),
+                        reference: evidence.reference.clone(),
+                        origin_cs: cs.seq,
+                    });
+                    if !copied {
+                        return Err(verify_error(format!(
+                            "undo output {} did not copy prior input {}'s evidence",
+                            created.id, prior.id
+                        )));
+                    }
+                }
+            }
+            for (id, entry) in &replay.registry {
+                if entry.row.state == "live" && entry.row.origin_cs == target_seq {
+                    return Err(verify_error(format!(
+                        "changeset {} undo of {target_seq} leaves live entry {id} still originating from the target",
+                        cs.seq
+                    )));
+                }
+            }
+        }
+        summaries.insert(
+            cs.seq,
+            ChangeSummary {
+                touched_slots,
+                prior: prior_logs,
+                created: created_logs,
+            },
+        );
+    }
+    for target in &replay.undo_targets {
+        if let Some(cs) = changesets.get((target.saturating_sub(1)) as usize) {
+            if cs.seq != *target {
+                return Err(verify_error(format!("undo target changeset {target} missing")));
+            }
+        }
+    }
+    Ok(ReplayedState {
+        registry: replay.registry.into_iter().map(|(k, v)| (k, v.row)).collect(),
+        idempotency: replay.idempotency,
+        links: replay.links,
+        reversals: replay.reversals,
+        evidence: replay.evidence,
+    })
+}
+
+pub(crate) fn verify_journal(
+    conn: &Connection,
+    store_path: Option<&Path>,
+) -> Result<JournalVerifyReport, LedgerError> {
+    // --- content chain ---
+    let contents = read_contents(conn)?;
+    let mut content_by_seq = BTreeMap::new();
+    let mut prev_content = Hash::zero();
+    for (index, content) in contents.iter().enumerate() {
+        let expected_seq = (index as u64) + 1;
+        if content.seq != expected_seq {
+            return Err(verify_error(format!(
+                "voucher_content sequence gap: expected {expected_seq}, got {}",
+                content.seq
+            )));
+        }
+        if content.prev_hash != prev_content {
+            return Err(verify_error(format!(
+                "voucher_content seq {} prev_hash does not chain",
+                content.seq
+            )));
+        }
+        if content_hash(&content.prev_hash, &content.canonical) != content.hash {
+            return Err(verify_error(format!(
+                "voucher_content seq {} hash does not bind its canonical bytes",
+                content.seq
+            )));
+        }
+        let value: Value = serde_json::from_slice(&content.canonical).map_err(|e| {
+            verify_error(format!(
+                "voucher_content seq {} is not canonical JSON: {e}",
+                content.seq
+            ))
+        })?;
+        if canonical_json(&value)? != content.canonical {
+            return Err(verify_error(format!(
+                "voucher_content seq {} bytes are not canonical JSON",
+                content.seq
+            )));
+        }
+        let owner = VoucherId::parse(&content.id)?;
+        aggountant_wire::verify_voucher_entry(
+            &content.canonical,
+            &owner,
+            &content.prev_hash,
+            &content.hash,
+        )?;
+        prev_content = content.hash;
+        content_by_seq.insert(content.seq, content.clone());
+    }
+    let (head_hash_blob, head_seq): (Vec<u8>, i64) = conn
+        .query_row(
+            "SELECT head_hash, head_seq FROM chain_head WHERE series = 'main'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?
+        .ok_or_else(|| verify_error("chain_head has no main row"))?;
+    let head_hash = blob_hash(&head_hash_blob, "chain_head hash")?;
+    if head_seq as u64 != contents.len() as u64 {
+        return Err(verify_error(format!(
+            "chain_head seq {head_seq} differs from content count {}",
+            contents.len()
+        )));
+    }
+    if head_hash != prev_content {
+        return Err(verify_error(
+            "chain_head hash does not match the last content row",
+        ));
+    }
+    // --- rejection chain ---
+    let rejections = read_rejections(conn)?;
+    let mut prev_rej = Hash::zero();
+    for (index, rej) in rejections.iter().enumerate() {
+        let expected_seq = (index as u64) + 1;
+        if rej.seq != expected_seq {
+            return Err(verify_error(format!(
+                "rejection sequence gap: expected {expected_seq}, got {}",
+                rej.seq
+            )));
+        }
+        if rej.prev != prev_rej {
+            return Err(verify_error(format!(
+                "rejection seq {} prev_hash does not chain",
+                rej.seq
+            )));
+        }
+        let recomputed = rejection_hash(
+            &prev_rej,
+            &rej.reason,
+            &rej.request,
+            &rej.actor,
+            &rej.target,
+            &rej.note,
+            &rej.ts,
+        );
+        if recomputed != rej.hash {
+            return Err(verify_error(format!(
+                "rejection seq {} hash mismatch (log tampered)",
+                rej.seq
+            )));
+        }
+        prev_rej = rej.hash;
+    }
+    // --- changeset chain and replay ---
+    let changesets = read_changesets(conn)?;
+    let history = load_gate_history(conn)?;
+    let expected = replay_all(conn, &changesets, &content_by_seq, &rejections, &history)?;
+
+    crate::store::journal_numbering_verifier::verify_numbering(conn)?;
+
+    // Every content row must be claimed exactly once.
+    if content_by_seq.len() != expected.registry.len() {
+        // content count equals create+reverse count; claimed set is checked in replay.
+    }
+    let mut claimed = BTreeSet::new();
+    for cs in &changesets {
+        for op in &cs.ops {
+            if matches!(op.kind.as_str(), "voucher.create" | "voucher.reverse") {
+                let payload: Value =
+                    serde_json::from_slice(&op.payload).map_err(|e| verify_error(e.to_string()))?;
+                claimed.insert(expect_u64(&payload, "content_seq")?);
+            }
+        }
+    }
+    for seq in content_by_seq.keys() {
+        if !claimed.contains(seq) {
+            return Err(verify_error(format!(
+                "voucher_content seq {seq} is an orphan with no changeset operation"
+            )));
+        }
+    }
+    if claimed.len() != content_by_seq.len() {
+        return Err(verify_error(
+            "changeset log claims a content sequence that does not exist",
+        ));
+    }
+
+    // Exact derived-state equality (both ways, every column).
+    let actual_registry = read_registry(conn)?;
+    if actual_registry.len() != expected.registry.len() {
+        return Err(verify_error(format!(
+            "voucher_registry count {} differs from replayed count {}",
+            actual_registry.len(),
+            expected.registry.len()
+        )));
+    }
+    for (id, expected_row) in &expected.registry {
+        let Some(actual) = actual_registry.get(id) else {
+            return Err(verify_error(format!(
+                "voucher_registry is missing replayed voucher {id}"
+            )));
+        };
+        if actual.id != expected_row.id
+            || actual.state != expected_row.state
+            || actual.version != expected_row.version
+            || actual.content_seq != expected_row.content_seq
+            || actual.document_id != expected_row.document_id
+            || actual.slot_id != expected_row.slot_id
+            || actual.created_cs != expected_row.created_cs
+            || actual.created_idx != expected_row.created_idx
+            || actual.last_cs != expected_row.last_cs
+            || actual.origin_cs != expected_row.origin_cs
+            || actual.producer != expected_row.producer
+        {
+            return Err(verify_error(format!(
+                "voucher_registry row {id} disagrees with the replayed change log"
+            )));
+        }
+        let content = content_by_seq.get(&actual.content_seq).ok_or_else(|| {
+            verify_error(format!(
+                "voucher_registry {id} points at missing content seq {}",
+                actual.content_seq
+            ))
+        })?;
+        if content.id != *id {
+            return Err(verify_error(format!(
+                "voucher_registry {id} points at content {} owned by {}",
+                actual.content_seq, content.id
+            )));
+        }
+    }
+    for id in actual_registry.keys() {
+        if !expected.registry.contains_key(id) {
+            return Err(verify_error(format!(
+                "voucher_registry has a row {id} not produced by the change log"
+            )));
+        }
+    }
+    if read_idempotency(conn)? != expected.idempotency {
+        return Err(verify_error(
+            "idempotency table disagrees with the replayed change log",
+        ));
+    }
+    if read_links(conn)? != expected.links {
+        return Err(verify_error(
+            "voucher_link table disagrees with the replayed change log",
+        ));
+    }
+    if read_reversal_of(conn)? != expected.reversals {
+        return Err(verify_error(
+            "reversal_of table disagrees with the replayed change log",
+        ));
+    }
+    if read_evidence(conn)? != expected.evidence {
+        return Err(verify_error(
+            "voucher_evidence table disagrees with the replayed change log",
+        ));
+    }
+
+    let bank_counts = journal_verifier_bank::verify_bank_facts(conn)?;
+
+    // --- existing period, fiscal-year and attribution chains still hold ---
+    let period_count = verify_period_chains(conn)?;
+    let fiscal_year_count = verify_fiscal_year_chains(conn)?;
+    let attribution_count = verify_attribution_chains(conn)?;
+
+    let cs_head = match changesets.last() {
+        Some(cs) => (cs.seq, cs.hash.to_hex()),
+        None => (0, Hash::zero().to_hex()),
+    };
+    let rej_head = match rejections.last() {
+        Some(r) => (r.seq, r.hash.to_hex()),
+        None => (0, Hash::zero().to_hex()),
+    };
+    if let Some(store_path) = store_path {
+        verify_checkpoint(store_path, cs_head.0, &cs_head.1, rej_head.0, &rej_head.1)?;
+    }
+
+    let live_count = actual_registry
+        .values()
+        .filter(|r| r.state == "live")
+        .count() as u64;
+    let void_count = actual_registry
+        .values()
+        .filter(|r| r.state == "void")
+        .count() as u64;
+    let reversal_count = actual_registry
+        .values()
+        .filter(|r| r.state == "reversal")
+        .count() as u64;
+    Ok(JournalVerifyReport {
+        ok: true,
+        changeset_count: changesets.len() as u64,
+        changeset_head: cs_head.1,
+        changeset_seq: cs_head.0,
+        content_count: contents.len() as u64,
+        content_head: prev_content.to_hex(),
+        voucher_count: actual_registry.len() as u64,
+        live_count,
+        void_count,
+        reversal_count,
+        idempotency_count: expected.idempotency.len() as u64,
+        link_count: expected.links.len() as u64,
+        bank_event_count: bank_counts.event_count,
+        bank_link_count: bank_counts.link_count,
+        dismissed_count: bank_counts.dismissed_count,
+        bank_observation_count: bank_counts.observation_count,
+        rejection_count: rejections.len() as u64,
+        rejection_head: rej_head.1,
+        rejection_seq: rej_head.0,
+        period_count,
+        fiscal_year_count,
+        attribution_count,
+        checkpoint_verified: store_path.is_some(),
+    })
+}
 fn read_links(conn: &Connection) -> Result<BTreeMap<String, Link>, LedgerError> {
     let mut stmt = conn.prepare(
         "SELECT correcting_id, target_id, target_version, target_hash, origin_cs
@@ -673,187 +2429,6 @@ fn verify_checkpoint(
 
 // --- the independent replay -------------------------------------------------
 
-struct ExpectedRegistry {
-    row: Registry,
-    content_hash: Hash,
-}
-
-struct Replay {
-    registry: BTreeMap<String, ExpectedRegistry>,
-    idempotency: BTreeMap<String, (String, String)>,
-    links: BTreeMap<String, Link>,
-    last_op: BTreeMap<String, String>,
-    content_claimed: BTreeSet<u64>,
-}
-
-fn expect_u64(v: &Value, key: &str) -> Result<u64, LedgerError> {
-    v.get(key)
-        .and_then(Value::as_u64)
-        .ok_or_else(|| verify_error(format!("op payload lacks integer {key}")))
-}
-
-fn expect_str<'a>(v: &'a Value, key: &str) -> Result<&'a str, LedgerError> {
-    v.get(key)
-        .and_then(Value::as_str)
-        .ok_or_else(|| verify_error(format!("op payload lacks string {key}")))
-}
-
-fn expect_opt_str<'a>(v: &'a Value, key: &str) -> Result<Option<&'a str>, LedgerError> {
-    match v.get(key) {
-        Some(Value::Null) | None => Ok(None),
-        Some(Value::String(s)) => Ok(Some(s)),
-        _ => Err(verify_error(format!(
-            "op payload {key} is not string or null"
-        ))),
-    }
-}
-
-fn value_matches(actual: &Value, expected: &Value, what: &str) -> Result<(), LedgerError> {
-    if actual != expected {
-        return Err(verify_error(format!(
-            "{what} disagrees with the change log: store {}, log {}",
-            actual, expected
-        )));
-    }
-    Ok(())
-}
-
-fn parse_link_value(v: &Value) -> Result<Option<Link>, LedgerError> {
-    if v.is_null() {
-        return Ok(None);
-    }
-    Ok(Some(Link {
-        correcting_id: expect_str(v, "correcting_id")?.to_string(),
-        target_id: expect_str(v, "target_id")?.to_string(),
-        target_version: expect_u64(v, "target_version")?,
-        target_hash: parse_hex_hash(expect_str(v, "target_hash")?, "link target_hash")?,
-        origin_cs: expect_u64(v, "origin_cs")?,
-    }))
-}
-
-fn check_not_protected_target(replay: &Replay, id: &str, cs: u64) -> Result<(), LedgerError> {
-    for (correcting, link) in &replay.links {
-        if link.target_id == id && correcting != id {
-            let live = replay
-                .registry
-                .get(correcting)
-                .is_some_and(|r| r.row.state == "live");
-            if live {
-                return Err(verify_error(format!(
-                    "changeset {cs} changes voucher {id}, which live correction {correcting} names \
-                     as its target"
-                )));
-            }
-        }
-    }
-    Ok(())
-}
-
-fn derive_link(
-    replay: &Replay,
-    body: &VoucherBodyV2,
-    id: &str,
-    cs: u64,
-) -> Result<Option<Link>, LedgerError> {
-    let Some(snapshot) = body.corrects() else {
-        return Ok(None);
-    };
-    if snapshot.id().as_str() == id {
-        return Err(verify_error(format!("voucher {id} corrects itself")));
-    }
-    let Some(target) = replay.registry.get(snapshot.id().as_str()) else {
-        return Err(verify_error(format!(
-            "correction target {} is not in the replayed registry",
-            snapshot.id()
-        )));
-    };
-    if target.row.state != "live" {
-        return Err(verify_error(format!(
-            "correction target {} is {} when {} corrects it",
-            snapshot.id(),
-            target.row.state,
-            id
-        )));
-    }
-    if target.row.version != snapshot.version() || target.content_hash != snapshot.content_hash() {
-        return Err(verify_error(format!(
-            "correction target {} snapshot version {} hash {} does not match live version {}              hash {}",
-            snapshot.id(),
-            snapshot.version(),
-            snapshot.content_hash(),
-            target.row.version,
-            target.content_hash
-        )));
-    }
-    Ok(Some(Link {
-        correcting_id: id.to_string(),
-        target_id: snapshot.id().as_str().to_string(),
-        target_version: snapshot.version(),
-        target_hash: snapshot.content_hash(),
-        origin_cs: cs,
-    }))
-}
-
-fn check_content_fields(
-    content: &Content,
-    payload: &Value,
-    cs: u64,
-    id: &str,
-    actual_body: &VoucherBodyV2,
-) -> Result<(), LedgerError> {
-    if content.seq != expect_u64(payload, "content_seq")? {
-        return Err(verify_error(format!(
-            "content seq {} not bound by op",
-            content.seq
-        )));
-    }
-    if content.id != id {
-        return Err(verify_error(format!(
-            "content row {} belongs to {}, op names {id}",
-            content.seq, content.id
-        )));
-    }
-    if content.cs != cs {
-        return Err(verify_error(format!(
-            "content row {} claims changeset {}, verifier is replaying changeset {cs}",
-            content.seq, content.cs
-        )));
-    }
-    if actual_body.id().as_str() != id {
-        return Err(verify_error(format!(
-            "content row {} body id {} does not match {id}",
-            content.seq,
-            actual_body.id()
-        )));
-    }
-    for (key, actual) in [
-        ("chart_version", Some(content.chart_version.as_str())),
-        ("sealed_at", Some(content.sealed_at.as_str())),
-        ("actor", Some(content.actor.as_str())),
-        ("natural_key", Some(content.natural_key.as_str())),
-        ("request_hash", Some(content.request_hash.as_str())),
-        ("source_fingerprint", content.source_fingerprint.as_deref()),
-        ("policy_set", Some(content.policy_set.as_str())),
-        ("software_version", Some(content.software_version.as_str())),
-        ("sent_hash", content.sent_hash.as_deref()),
-    ] {
-        let logged = expect_opt_str(payload, key)?;
-        if logged != actual {
-            return Err(verify_error(format!(
-                "content row {} metadata {key} is {:?}, op logged {:?}",
-                content.seq, actual, logged
-            )));
-        }
-    }
-    if content.chart_version != actual_body.chart_version() {
-        return Err(verify_error(format!(
-            "content row {} chart_version disagrees with body",
-            content.seq
-        )));
-    }
-    Ok(())
-}
-
 fn check_foreign_head(
     conn: &Connection,
     table: &str,
@@ -1032,923 +2607,6 @@ fn check_historical_posting_gate(
         }
     }
     Ok(())
-}
-
-type ReplayedState = (
-    BTreeMap<String, Registry>,
-    BTreeMap<String, (String, String)>,
-    BTreeMap<String, Link>,
-);
-
-fn replay_all(
-    conn: &Connection,
-    changesets: &[Changeset],
-    contents: &BTreeMap<u64, Content>,
-    rejections: &[Rejection],
-    history: &GateHistory,
-) -> Result<ReplayedState, LedgerError> {
-    let mut replay = Replay {
-        registry: BTreeMap::new(),
-        idempotency: BTreeMap::new(),
-        links: BTreeMap::new(),
-        last_op: BTreeMap::new(),
-        content_claimed: BTreeSet::new(),
-    };
-    let rejection_by_seq: BTreeMap<u64, &Rejection> =
-        rejections.iter().map(|r| (r.seq, r)).collect();
-    let mut prev_rej_seq = 0u64;
-    let mut prev_period_seq = 0u64;
-    let mut prev_year_seq = 0u64;
-    let mut prev_attr_seq = 0u64;
-    let mut next_content_seq = 1u64;
-    let mut content_head = Hash::zero();
-    let mut expected_cs_prev = Hash::zero();
-    let mut period_states: BTreeMap<String, (String, bool, Option<String>)> = BTreeMap::new();
-    let mut year_states: BTreeMap<i32, String> = BTreeMap::new();
-    let mut period_cursor = 0usize;
-    let mut year_cursor = 0usize;
-
-    for (expected_cs_seq, cs) in (1u64..).zip(changesets.iter()) {
-        if cs.seq != expected_cs_seq {
-            return Err(verify_error(format!(
-                "changeset sequence gap: expected {expected_cs_seq}, got {}",
-                cs.seq
-            )));
-        }
-        if cs.prev_hash != expected_cs_prev {
-            return Err(verify_error(format!(
-                "changeset {} prev_hash does not chain",
-                cs.seq
-            )));
-        }
-        expected_cs_prev = cs.hash;
-        if cs.ops.is_empty() {
-            return Err(verify_error(format!(
-                "changeset {} has no operations",
-                cs.seq
-            )));
-        }
-        // Header canonical, parsed, and request id bound.
-        let header_value: Value = serde_json::from_slice(&cs.header)
-            .map_err(|e| verify_error(format!("changeset {} header is not JSON: {e}", cs.seq)))?;
-        if canonical_json(&header_value)? != cs.header {
-            return Err(verify_error(format!(
-                "changeset {} header is not canonical JSON",
-                cs.seq
-            )));
-        }
-        if expect_u64(&header_value, "format_version")? != FORMAT_VERSION {
-            return Err(verify_error(format!(
-                "changeset {} header has wrong format version",
-                cs.seq
-            )));
-        }
-        let header_kind = expect_str(&header_value, "kind")?;
-        if header_kind != "voucher_change" && header_kind != "period_change" {
-            return Err(verify_error(format!(
-                "changeset {} header has wrong kind",
-                cs.seq
-            )));
-        }
-        if expect_str(&header_value, "request_id")? != cs.request_id {
-            return Err(verify_error(format!(
-                "changeset {} request_id disagrees with header",
-                cs.seq
-            )));
-        }
-        for key in [
-            "actor_kind",
-            "actor_id",
-            "principal",
-            "reason",
-            "time",
-            "software",
-        ] {
-            if expect_str(&header_value, key)?.trim().is_empty() {
-                return Err(verify_error(format!(
-                    "changeset {} header has blank {key}",
-                    cs.seq
-                )));
-            }
-        }
-        let request_digest = expect_str(&header_value, "request_digest")?.to_string();
-        let header_actor_id = expect_str(&header_value, "actor_id")?.to_string();
-        let header_software = expect_str(&header_value, "software")?.to_string();
-        parse_hex_hash(&request_digest, "request_digest")?;
-        if request_digest.len() != 64 {
-            return Err(verify_error(format!(
-                "changeset {} has malformed request_digest",
-                cs.seq
-            )));
-        }
-        // Header head bindings must exist and be monotone.
-        for (key, prev_seq, table) in [
-            ("rejection_head", &mut prev_rej_seq, "rejections"),
-            ("period_head", &mut prev_period_seq, "period"),
-            ("year_head", &mut prev_year_seq, "year"),
-            ("attribution_head", &mut prev_attr_seq, "attribution"),
-        ] {
-            let head = header_value
-                .get(key)
-                .ok_or_else(|| verify_error(format!("changeset {} header lacks {key}", cs.seq)))?;
-            let seq = expect_u64(head, "seq")?;
-            let hash_text = expect_str(head, "hash")?;
-            let hash = parse_hex_hash(hash_text, key)?;
-            if seq < *prev_seq {
-                return Err(verify_error(format!(
-                    "changeset {} {key} sequence went backwards",
-                    cs.seq
-                )));
-            }
-            if *prev_seq == 0 && cs.seq > 1 && seq < *prev_seq {
-                return Err(verify_error("journal head regression"));
-            }
-            *prev_seq = seq;
-            match table {
-                "rejections" => {
-                    if seq == 0 {
-                        if hash != Hash::zero() {
-                            return Err(verify_error(format!(
-                                "changeset {} rejection_head is non-zero at seq 0",
-                                cs.seq
-                            )));
-                        }
-                    } else {
-                        let row = rejection_by_seq.get(&seq).ok_or_else(|| {
-                            verify_error(format!(
-                                "changeset {} binds missing rejection seq {seq}",
-                                cs.seq
-                            ))
-                        })?;
-                        if row.hash != hash {
-                            return Err(verify_error(format!(
-                                "changeset {} rejection_head hash disagrees with log",
-                                cs.seq
-                            )));
-                        }
-                    }
-                }
-                "period" | "year" | "attribution" => {
-                    check_foreign_head(conn, table, key, seq, &hash)?
-                }
-                _ => {}
-            }
-        }
-
-        // Advance the historical period and fiscal-year states to the
-        // header-bound verified prefixes before replaying this changeset's ops.
-        let period_prefix_seq = header_value
-            .get("period_head")
-            .and_then(|h| h.get("seq"))
-            .and_then(Value::as_u64)
-            .ok_or_else(|| verify_error("header lacks period_head.seq"))?
-            as i64;
-        while period_cursor < history.period_events.len()
-            && history.period_events[period_cursor].0 <= period_prefix_seq
-        {
-            let (_, period_id, to_state, owner) = &history.period_events[period_cursor];
-            let entry = period_states
-                .entry(period_id.clone())
-                .or_insert_with(|| ("Open".into(), false, None));
-            if entry.0 == "Sealed" && to_state == "Sealed" {
-                entry.1 = true;
-            }
-            entry.0 = to_state.clone();
-            entry.2 = owner.clone();
-            period_cursor += 1;
-        }
-        let year_prefix_seq = header_value
-            .get("year_head")
-            .and_then(|h| h.get("seq"))
-            .and_then(Value::as_u64)
-            .ok_or_else(|| verify_error("header lacks year_head.seq"))?
-            as i64;
-        while year_cursor < history.year_events.len()
-            && history.year_events[year_cursor].0 <= year_prefix_seq
-        {
-            let (_, year, to_state) = &history.year_events[year_cursor];
-            year_states.insert(*year, to_state.clone());
-            year_cursor += 1;
-        }
-
-        // Recompute op digests and changeset hash from the stored ops.
-        let mut digests = Vec::with_capacity(cs.ops.len());
-        for (op_position, op) in cs.ops.iter().enumerate() {
-            let expected_idx = op_position as u64;
-            if op.idx != expected_idx {
-                return Err(verify_error(format!(
-                    "changeset {} op index gap: expected {expected_idx}, got {}",
-                    cs.seq, op.idx
-                )));
-            }
-            let payload_value: Value = serde_json::from_slice(&op.payload).map_err(|e| {
-                verify_error(format!(
-                    "changeset {} op {} payload is not JSON: {e}",
-                    cs.seq, op.idx
-                ))
-            })?;
-            if canonical_json(&payload_value)? != op.payload {
-                return Err(verify_error(format!(
-                    "changeset {} op {} payload is not canonical JSON",
-                    cs.seq, op.idx
-                )));
-            }
-            if expect_u64(&payload_value, "format_version")? != FORMAT_VERSION {
-                return Err(verify_error(format!(
-                    "changeset {} op {} has wrong format version",
-                    cs.seq, op.idx
-                )));
-            }
-            if let Ok(logged_id) = expect_str(&payload_value, "id") {
-                if op.id.as_deref() != Some(logged_id) {
-                    return Err(verify_error(format!(
-                        "changeset {} op {} id column disagrees with payload",
-                        cs.seq, op.idx
-                    )));
-                }
-            }
-            digests.push(op_digest(&op.kind, op.id.as_deref(), &op.payload));
-        }
-        let recomputed = changeset_digest(&cs.prev_hash, cs.seq, &cs.header, &digests);
-        if recomputed != cs.hash {
-            return Err(verify_error(format!(
-                "changeset {} hash mismatch (log tampered or an operation was removed/added)",
-                cs.seq
-            )));
-        }
-
-        let mut seen_targets = BTreeSet::new();
-        for op in &cs.ops {
-            let payload: Value =
-                serde_json::from_slice(&op.payload).map_err(|e| verify_error(e.to_string()))?;
-            if op.kind == "period.transition" {
-                if op.id.is_some() {
-                    return Err(verify_error(format!(
-                        "changeset {} period.transition has a target voucher id",
-                        cs.seq
-                    )));
-                }
-                continue;
-            }
-            let id = op.id.clone().ok_or_else(|| {
-                verify_error(format!(
-                    "changeset {} op {} has no target id",
-                    cs.seq, op.idx
-                ))
-            })?;
-            if !seen_targets.insert(id.clone()) {
-                return Err(verify_error(format!(
-                    "changeset {} changes voucher {id} more than once",
-                    cs.seq
-                )));
-            }
-            match op.kind.as_str() {
-                "voucher.create" => {
-                    if replay.registry.contains_key(&id) {
-                        return Err(verify_error(format!(
-                            "changeset {} creates voucher {id} a second time",
-                            cs.seq
-                        )));
-                    }
-                    let producer = expect_str(&payload, "producer")?;
-                    if producer.trim().is_empty() {
-                        return Err(verify_error(format!(
-                            "changeset {} creates {id} with blank producer",
-                            cs.seq
-                        )));
-                    }
-                    let keys = payload
-                        .get("natural_keys")
-                        .and_then(Value::as_array)
-                        .ok_or_else(|| verify_error("create op lacks natural_keys"))?;
-                    if keys.is_empty() {
-                        return Err(verify_error("create op has no natural keys"));
-                    }
-                    let mut seen_keys = BTreeSet::new();
-                    for key in keys {
-                        let key = key
-                            .as_str()
-                            .ok_or_else(|| verify_error("natural key is not a string"))?;
-                        if !seen_keys.insert(key.to_string()) {
-                            return Err(verify_error("duplicate natural key in create op"));
-                        }
-                        if replay.idempotency.contains_key(key) {
-                            return Err(verify_error(format!(
-                                "changeset {} rebinds natural key {key:?}",
-                                cs.seq
-                            )));
-                        }
-                        replay
-                            .idempotency
-                            .insert(key.to_string(), (id.clone(), request_digest.clone()));
-                    }
-                    let content_seq = expect_u64(&payload, "content_seq")?;
-                    let content = contents.get(&content_seq).ok_or_else(|| {
-                        verify_error(format!(
-                            "changeset {} create {id} names missing content seq {content_seq}",
-                            cs.seq
-                        ))
-                    })?;
-                    let prev_hash =
-                        parse_hex_hash(expect_str(&payload, "prev_hash")?, "prev_hash")?;
-                    let hash = parse_hex_hash(expect_str(&payload, "hash")?, "hash")?;
-                    if content_seq != next_content_seq {
-                        return Err(verify_error(format!(
-                            "changeset {} appends content seq {content_seq}, expected {next_content_seq}",
-                            cs.seq
-                        )));
-                    }
-                    if prev_hash != content_head {
-                        return Err(verify_error(format!(
-                            "content seq {content_seq} prev_hash does not chain"
-                        )));
-                    }
-                    if content.prev_hash != prev_hash || content.hash != hash {
-                        return Err(verify_error(format!(
-                            "content seq {content_seq} row hash/prev_hash disagrees with op"
-                        )));
-                    }
-                    if content_hash(&prev_hash, &content.canonical) != hash {
-                        return Err(verify_error(format!(
-                            "content seq {content_seq} hash does not bind its canonical bytes"
-                        )));
-                    }
-                    if canonical_json(
-                        &serde_json::from_slice::<Value>(&content.canonical)
-                            .map_err(|e| verify_error(format!("content body is not JSON: {e}")))?,
-                    )? != content.canonical
-                    {
-                        return Err(verify_error(format!(
-                            "content seq {content_seq} is not canonical JSON"
-                        )));
-                    }
-                    let owner = VoucherId::parse(&content.id)?;
-                    let body = aggountant_wire::verify_voucher_body_v2(
-                        &content.canonical,
-                        &owner,
-                        &content.prev_hash,
-                        &content.hash,
-                    )?;
-                    check_content_fields(content, &payload, cs.seq, &id, &body)?;
-                    let first_key = keys
-                        .first()
-                        .and_then(Value::as_str)
-                        .ok_or_else(|| verify_error("create op has non-string natural key"))?;
-                    if content.actor != header_actor_id
-                        || content.request_hash != request_digest
-                        || content.software_version != header_software
-                        || content.natural_key != first_key
-                    {
-                        return Err(verify_error(format!(
-                            "create {id} provenance disagrees with the changeset header or keys"
-                        )));
-                    }
-                    let closing_authority = expect_opt_str(&payload, "closing_authority")?;
-                    check_historical_posting_gate(
-                        &id,
-                        cs.seq,
-                        &body,
-                        &period_states,
-                        &year_states,
-                        &history.calendar,
-                        closing_authority,
-                    )?;
-                    let before = payload.get("before").cloned().unwrap_or(Value::Null);
-                    if !before.is_null() {
-                        return Err(verify_error(format!(
-                            "create {id} has a non-null before state"
-                        )));
-                    }
-                    let link_before = payload.get("link_before").cloned().unwrap_or(Value::Null);
-                    if !link_before.is_null() {
-                        return Err(verify_error(format!(
-                            "create {id} has a non-null link_before"
-                        )));
-                    }
-                    let expected_link = derive_link(&replay, &body, &id, cs.seq)?;
-                    let logged_link =
-                        parse_link_value(payload.get("link_after").unwrap_or(&Value::Null))?;
-                    if expected_link != logged_link {
-                        return Err(verify_error(format!(
-                            "create {id} link_after disagrees with correction snapshot"
-                        )));
-                    }
-                    if let Some(link) = &expected_link {
-                        replay.links.insert(id.clone(), link.clone());
-                    }
-                    let row = Registry {
-                        id: id.clone(),
-                        final_no: None,
-                        state: "live".into(),
-                        version: 1,
-                        content_seq,
-                        created_cs: cs.seq,
-                        created_idx: op.idx,
-                        last_cs: cs.seq,
-                        origin_cs: cs.seq,
-                        producer: producer.to_string(),
-                    };
-                    value_matches(
-                        payload.get("after").unwrap_or(&Value::Null),
-                        &row.to_value(),
-                        &format!("create {id} after state"),
-                    )?;
-                    replay.registry.insert(
-                        id.clone(),
-                        ExpectedRegistry {
-                            row,
-                            content_hash: hash,
-                        },
-                    );
-                    replay.last_op.insert(id.clone(), op.kind.clone());
-                    replay.content_claimed.insert(content_seq);
-                    next_content_seq += 1;
-                    content_head = hash;
-                }
-                "voucher.revise" => {
-                    let current = replay
-                        .registry
-                        .get(&id)
-                        .ok_or_else(|| {
-                            verify_error(format!(
-                                "changeset {} revises unknown voucher {id}",
-                                cs.seq
-                            ))
-                        })?
-                        .row
-                        .clone();
-                    if current.state != "live" {
-                        return Err(verify_error(format!(
-                            "changeset {} revises {} voucher {id}",
-                            cs.seq, current.state
-                        )));
-                    }
-                    check_not_protected_target(&replay, &id, cs.seq)?;
-                    value_matches(
-                        payload.get("before").unwrap_or(&Value::Null),
-                        &current.to_value(),
-                        &format!("revise {id} before state"),
-                    )?;
-                    let content_seq = expect_u64(&payload, "content_seq")?;
-                    let content = contents.get(&content_seq).ok_or_else(|| {
-                        verify_error(format!(
-                            "changeset {} revise {id} names missing content seq {content_seq}",
-                            cs.seq
-                        ))
-                    })?;
-                    let prev_hash =
-                        parse_hex_hash(expect_str(&payload, "prev_hash")?, "prev_hash")?;
-                    let hash = parse_hex_hash(expect_str(&payload, "hash")?, "hash")?;
-                    if content_seq != next_content_seq {
-                        return Err(verify_error(format!(
-                            "changeset {} appends content seq {content_seq}, expected {next_content_seq}",
-                            cs.seq
-                        )));
-                    }
-                    if prev_hash != content_head {
-                        return Err(verify_error(format!(
-                            "content seq {content_seq} prev_hash does not chain"
-                        )));
-                    }
-                    if content.prev_hash != prev_hash || content.hash != hash {
-                        return Err(verify_error(format!(
-                            "content seq {content_seq} row hash/prev_hash disagrees with op"
-                        )));
-                    }
-                    if content_hash(&prev_hash, &content.canonical) != hash {
-                        return Err(verify_error(format!(
-                            "content seq {content_seq} hash does not bind its canonical bytes"
-                        )));
-                    }
-                    if canonical_json(
-                        &serde_json::from_slice::<Value>(&content.canonical)
-                            .map_err(|e| verify_error(format!("content body is not JSON: {e}")))?,
-                    )? != content.canonical
-                    {
-                        return Err(verify_error(format!(
-                            "content seq {content_seq} is not canonical JSON"
-                        )));
-                    }
-                    let owner = VoucherId::parse(&content.id)?;
-                    let body = aggountant_wire::verify_voucher_body_v2(
-                        &content.canonical,
-                        &owner,
-                        &content.prev_hash,
-                        &content.hash,
-                    )?;
-                    if body.corrects_vat_period().is_some() {
-                        return Err(verify_error(format!(
-                            "changeset {} revises {id} as a VAT correction; the creation-only \
-                             correction exception forbids mutation",
-                            cs.seq
-                        )));
-                    }
-                    let old_content = contents.get(&current.content_seq).ok_or_else(|| {
-                        verify_error(format!(
-                            "revise {id} has missing previous content {}",
-                            current.content_seq
-                        ))
-                    })?;
-                    let old_body = aggountant_wire::verify_voucher_body_v2(
-                        &old_content.canonical,
-                        &VoucherId::parse(&old_content.id)?,
-                        &old_content.prev_hash,
-                        &old_content.hash,
-                    )?;
-                    if old_body.corrects_vat_period().is_some() {
-                        return Err(verify_error(format!(
-                            "changeset {} revises VAT correction {id}; the creation-only \
-                             correction exception forbids mutation",
-                            cs.seq
-                        )));
-                    }
-                    check_content_fields(content, &payload, cs.seq, &id, &body)?;
-                    if content.actor != header_actor_id
-                        || content.request_hash != request_digest
-                        || content.software_version != header_software
-                        || content.natural_key != old_content.natural_key
-                    {
-                        return Err(verify_error(format!(
-                            "revise {id} provenance disagrees with the changeset header or \
-                             previous content"
-                        )));
-                    }
-                    let closing_authority = expect_opt_str(&payload, "closing_authority")?;
-                    check_historical_posting_gate(
-                        &id,
-                        cs.seq,
-                        &old_body,
-                        &period_states,
-                        &year_states,
-                        &history.calendar,
-                        closing_authority,
-                    )?;
-                    check_historical_posting_gate(
-                        &id,
-                        cs.seq,
-                        &body,
-                        &period_states,
-                        &year_states,
-                        &history.calendar,
-                        closing_authority,
-                    )?;
-                    let old_link = replay.links.get(&id).cloned();
-                    let logged_before_link =
-                        parse_link_value(payload.get("link_before").unwrap_or(&Value::Null))?;
-                    if old_link != logged_before_link {
-                        return Err(verify_error(format!(
-                            "revise {id} link_before disagrees with replayed link"
-                        )));
-                    }
-                    let new_link = derive_link(&replay, &body, &id, cs.seq)?;
-                    let logged_after_link =
-                        parse_link_value(payload.get("link_after").unwrap_or(&Value::Null))?;
-                    if new_link != logged_after_link {
-                        return Err(verify_error(format!(
-                            "revise {id} link_after disagrees with correction snapshot"
-                        )));
-                    }
-                    match &new_link {
-                        Some(link) => {
-                            replay.links.insert(id.clone(), link.clone());
-                        }
-                        None => {
-                            replay.links.remove(&id);
-                        }
-                    }
-                    let row = Registry {
-                        id: id.clone(),
-                        final_no: current.final_no,
-                        state: "live".into(),
-                        version: current.version + 1,
-                        content_seq,
-                        created_cs: current.created_cs,
-                        created_idx: current.created_idx,
-                        last_cs: cs.seq,
-                        origin_cs: cs.seq,
-                        producer: current.producer.clone(),
-                    };
-                    value_matches(
-                        payload.get("after").unwrap_or(&Value::Null),
-                        &row.to_value(),
-                        &format!("revise {id} after state"),
-                    )?;
-                    if payload
-                        .get("before")
-                        .and_then(|b| b.get("version"))
-                        .and_then(Value::as_u64)
-                        != Some(current.version)
-                    {
-                        return Err(verify_error(format!("revise {id} base version mismatch")));
-                    }
-                    replay.registry.insert(
-                        id.clone(),
-                        ExpectedRegistry {
-                            row,
-                            content_hash: hash,
-                        },
-                    );
-                    replay.last_op.insert(id.clone(), op.kind.clone());
-                    replay.content_claimed.insert(content_seq);
-                    next_content_seq += 1;
-                    content_head = hash;
-                }
-                "voucher.void" => {
-                    let current = replay
-                        .registry
-                        .get(&id)
-                        .ok_or_else(|| {
-                            verify_error(format!("changeset {} voids unknown voucher {id}", cs.seq))
-                        })?
-                        .row
-                        .clone();
-                    if current.state != "live" {
-                        return Err(verify_error(format!(
-                            "changeset {} voids {} voucher {id}",
-                            cs.seq, current.state
-                        )));
-                    }
-                    check_not_protected_target(&replay, &id, cs.seq)?;
-                    value_matches(
-                        payload.get("before").unwrap_or(&Value::Null),
-                        &current.to_value(),
-                        &format!("void {id} before state"),
-                    )?;
-                    let content = contents.get(&current.content_seq).ok_or_else(|| {
-                        verify_error(format!(
-                            "void {id} names missing content {}",
-                            current.content_seq
-                        ))
-                    })?;
-                    let void_body = aggountant_wire::verify_voucher_body_v2(
-                        &content.canonical,
-                        &VoucherId::parse(&content.id)?,
-                        &content.prev_hash,
-                        &content.hash,
-                    )?;
-                    if void_body.corrects_vat_period().is_some() {
-                        return Err(verify_error(format!(
-                            "changeset {} voids VAT correction {id}; the creation-only \
-                             correction exception forbids mutation",
-                            cs.seq
-                        )));
-                    }
-                    check_historical_posting_gate(
-                        &id,
-                        cs.seq,
-                        &void_body,
-                        &period_states,
-                        &year_states,
-                        &history.calendar,
-                        None,
-                    )?;
-                    let old_link = replay.links.get(&id).cloned();
-                    if old_link
-                        != parse_link_value(payload.get("link_before").unwrap_or(&Value::Null))?
-                    {
-                        return Err(verify_error(format!(
-                            "void {id} link_before disagrees with replayed link"
-                        )));
-                    }
-                    if old_link
-                        != parse_link_value(payload.get("link_after").unwrap_or(&Value::Null))?
-                    {
-                        return Err(verify_error(format!(
-                            "void {id} link_after disagrees with replayed link"
-                        )));
-                    }
-                    let current_hash = replay
-                        .registry
-                        .get(&id)
-                        .map(|e| e.content_hash)
-                        .ok_or_else(|| {
-                            verify_error(format!("void {id} has no replayed content hash"))
-                        })?;
-                    let row = Registry {
-                        id: id.clone(),
-                        final_no: current.final_no,
-                        state: "void".into(),
-                        version: current.version + 1,
-                        content_seq: current.content_seq,
-                        created_cs: current.created_cs,
-                        created_idx: current.created_idx,
-                        last_cs: cs.seq,
-                        origin_cs: cs.seq,
-                        producer: current.producer.clone(),
-                    };
-                    value_matches(
-                        payload.get("after").unwrap_or(&Value::Null),
-                        &row.to_value(),
-                        &format!("void {id} after state"),
-                    )?;
-                    let content_hash_kept = current_hash;
-                    replay.registry.insert(
-                        id.clone(),
-                        ExpectedRegistry {
-                            row,
-                            content_hash: content_hash_kept,
-                        },
-                    );
-                    replay.last_op.insert(id.clone(), op.kind.clone());
-                }
-                "voucher.restore" => {
-                    let current = replay
-                        .registry
-                        .get(&id)
-                        .ok_or_else(|| {
-                            verify_error(format!(
-                                "changeset {} restores unknown voucher {id}",
-                                cs.seq
-                            ))
-                        })?
-                        .row
-                        .clone();
-                    if current.state != "void" {
-                        return Err(verify_error(format!(
-                            "changeset {} restores {} voucher {id}",
-                            cs.seq, current.state
-                        )));
-                    }
-                    if replay.last_op.get(&id).map(String::as_str) != Some("voucher.void") {
-                        return Err(verify_error(format!(
-                            "changeset {} restores {id} although its latest operation is not a \
-                             standalone void",
-                            cs.seq
-                        )));
-                    }
-                    check_not_protected_target(&replay, &id, cs.seq)?;
-                    value_matches(
-                        payload.get("before").unwrap_or(&Value::Null),
-                        &current.to_value(),
-                        &format!("restore {id} before state"),
-                    )?;
-                    let content = contents.get(&current.content_seq).ok_or_else(|| {
-                        verify_error(format!(
-                            "restore {id} names missing content {}",
-                            current.content_seq
-                        ))
-                    })?;
-                    let body = aggountant_wire::verify_voucher_body_v2(
-                        &content.canonical,
-                        &VoucherId::parse(&content.id)?,
-                        &content.prev_hash,
-                        &content.hash,
-                    )?;
-                    if body.corrects_vat_period().is_some() {
-                        return Err(verify_error(format!(
-                            "changeset {} restores VAT correction {id}; the creation-only \
-                             correction exception forbids mutation",
-                            cs.seq
-                        )));
-                    }
-                    check_historical_posting_gate(
-                        &id,
-                        cs.seq,
-                        &body,
-                        &period_states,
-                        &year_states,
-                        &history.calendar,
-                        None,
-                    )?;
-                    let old_link = replay.links.get(&id).cloned();
-                    if old_link
-                        != parse_link_value(payload.get("link_before").unwrap_or(&Value::Null))?
-                    {
-                        return Err(verify_error(format!(
-                            "restore {id} link_before disagrees with replayed link"
-                        )));
-                    }
-                    let new_link = derive_link(&replay, &body, &id, cs.seq)?;
-                    if new_link
-                        != parse_link_value(payload.get("link_after").unwrap_or(&Value::Null))?
-                    {
-                        return Err(verify_error(format!(
-                            "restore {id} link_after disagrees with correction snapshot"
-                        )));
-                    }
-                    match &new_link {
-                        Some(link) => {
-                            replay.links.insert(id.clone(), link.clone());
-                        }
-                        None => {
-                            replay.links.remove(&id);
-                        }
-                    }
-                    let row = Registry {
-                        id: id.clone(),
-                        final_no: current.final_no,
-                        state: "live".into(),
-                        version: current.version + 1,
-                        content_seq: current.content_seq,
-                        created_cs: current.created_cs,
-                        created_idx: current.created_idx,
-                        last_cs: cs.seq,
-                        origin_cs: cs.seq,
-                        producer: current.producer.clone(),
-                    };
-                    value_matches(
-                        payload.get("after").unwrap_or(&Value::Null),
-                        &row.to_value(),
-                        &format!("restore {id} after state"),
-                    )?;
-                    replay.registry.insert(
-                        id.clone(),
-                        ExpectedRegistry {
-                            row,
-                            content_hash: content.hash,
-                        },
-                    );
-                    replay.last_op.insert(id.clone(), op.kind.clone());
-                }
-                "number.assigned" => {
-                    let current = replay
-                        .registry
-                        .get(&id)
-                        .ok_or_else(|| {
-                            verify_error(format!(
-                                "changeset {} assigns a number to unknown voucher {id}",
-                                cs.seq
-                            ))
-                        })?
-                        .row
-                        .clone();
-                    if current.final_no.is_some() {
-                        return Err(verify_error(format!(
-                            "changeset {} assigns a second number to {id}",
-                            cs.seq
-                        )));
-                    }
-                    if current.state != "live" {
-                        return Err(verify_error(format!(
-                            "changeset {} assigns a number to {} voucher {id}",
-                            cs.seq, current.state
-                        )));
-                    }
-                    if expect_u64(&payload, "version")? != current.version
-                        || expect_u64(&payload, "content_seq")? != current.content_seq
-                        || parse_hex_hash(expect_str(&payload, "hash")?, "assignment hash")?
-                            != replay
-                                .registry
-                                .get(&id)
-                                .map(|entry| entry.content_hash)
-                                .unwrap_or(Hash::zero())
-                    {
-                        return Err(verify_error(format!(
-                            "changeset {} assignment for {id} disagrees with the registry state",
-                            cs.seq
-                        )));
-                    }
-                    let number = expect_u64(&payload, "number")?;
-                    if number == 0 || number > i64::MAX as u64 {
-                        return Err(verify_error(format!(
-                            "changeset {} assigns out-of-range number {number}",
-                            cs.seq
-                        )));
-                    }
-                    value_matches(
-                        payload.get("before").unwrap_or(&Value::Null),
-                        &current.to_value(),
-                        &format!("assign {id} before state"),
-                    )?;
-                    let mut row = current;
-                    row.final_no = Some(number);
-                    value_matches(
-                        payload.get("after").unwrap_or(&Value::Null),
-                        &row.to_value(),
-                        &format!("assign {id} after state"),
-                    )?;
-                    if let Some(entry) = replay.registry.get_mut(&id) {
-                        entry.row.final_no = Some(number);
-                    }
-                    replay.last_op.insert(id.clone(), op.kind.clone());
-                }
-                other if other.starts_with("bank.") => {
-                    journal_verifier_bank::replay_idempotency_alias_for_parent(
-                        other,
-                        &id,
-                        &payload,
-                        &request_digest,
-                        &mut replay.idempotency,
-                    )?;
-                }
-                other => {
-                    return Err(verify_error(format!(
-                        "changeset {} op {} has unknown kind {other:?}",
-                        cs.seq, op.idx
-                    )));
-                }
-            }
-        }
-    }
-    Ok((
-        replay
-            .registry
-            .into_iter()
-            .map(|(k, v)| (k, v.row))
-            .collect(),
-        replay.idempotency,
-        replay.links,
-    ))
 }
 
 fn is_legal_period_edge(from: &str, to: &str) -> bool {
@@ -2414,272 +3072,4 @@ fn verify_attribution_chains(conn: &Connection) -> Result<u64, LedgerError> {
         prev = hash;
     }
     Ok(rows.len() as u64)
-}
-
-/// Verify a journal store independently. `store_path` is the fiscal SQLite path
-/// (the checkpoint files sit beside it).
-pub(crate) fn verify_journal(
-    conn: &Connection,
-    store_path: Option<&Path>,
-) -> Result<JournalVerifyReport, LedgerError> {
-    // --- content chain ---
-    let contents = read_contents(conn)?;
-    let mut content_by_seq = BTreeMap::new();
-    let mut prev_content = Hash::zero();
-    for (index, content) in contents.iter().enumerate() {
-        let expected_seq = (index as u64) + 1;
-        if content.seq != expected_seq {
-            return Err(verify_error(format!(
-                "voucher_content sequence gap: expected {expected_seq}, got {}",
-                content.seq
-            )));
-        }
-        if content.prev_hash != prev_content {
-            return Err(verify_error(format!(
-                "voucher_content seq {} prev_hash does not chain",
-                content.seq
-            )));
-        }
-        if content_hash(&content.prev_hash, &content.canonical) != content.hash {
-            return Err(verify_error(format!(
-                "voucher_content seq {} hash does not bind its canonical bytes",
-                content.seq
-            )));
-        }
-        let value: Value = serde_json::from_slice(&content.canonical).map_err(|e| {
-            verify_error(format!(
-                "voucher_content seq {} is not canonical JSON: {e}",
-                content.seq
-            ))
-        })?;
-        if canonical_json(&value)? != content.canonical {
-            return Err(verify_error(format!(
-                "voucher_content seq {} bytes are not canonical JSON",
-                content.seq
-            )));
-        }
-        let owner = VoucherId::parse(&content.id)?;
-        aggountant_wire::verify_voucher_body_v2(
-            &content.canonical,
-            &owner,
-            &content.prev_hash,
-            &content.hash,
-        )?;
-        prev_content = content.hash;
-        content_by_seq.insert(content.seq, content.clone());
-    }
-    let (head_hash_blob, head_seq): (Vec<u8>, i64) = conn
-        .query_row(
-            "SELECT head_hash, head_seq FROM chain_head WHERE series = 'main'",
-            [],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .optional()?
-        .ok_or_else(|| verify_error("chain_head has no main row"))?;
-    let head_hash = blob_hash(&head_hash_blob, "chain_head hash")?;
-    if head_seq as u64 != contents.len() as u64 {
-        return Err(verify_error(format!(
-            "chain_head seq {head_seq} differs from content count {}",
-            contents.len()
-        )));
-    }
-    if head_hash != prev_content {
-        return Err(verify_error(
-            "chain_head hash does not match the last content row",
-        ));
-    }
-
-    // --- rejection chain ---
-    let rejections = read_rejections(conn)?;
-    let mut prev_rej = Hash::zero();
-    for (index, rej) in rejections.iter().enumerate() {
-        let expected_seq = (index as u64) + 1;
-        if rej.seq != expected_seq {
-            return Err(verify_error(format!(
-                "rejection sequence gap: expected {expected_seq}, got {}",
-                rej.seq
-            )));
-        }
-        if rej.prev != prev_rej {
-            return Err(verify_error(format!(
-                "rejection seq {} prev_hash does not chain",
-                rej.seq
-            )));
-        }
-        let recomputed = rejection_hash(
-            &prev_rej,
-            &rej.reason,
-            &rej.request,
-            &rej.actor,
-            &rej.target,
-            &rej.note,
-            &rej.ts,
-        );
-        if recomputed != rej.hash {
-            return Err(verify_error(format!(
-                "rejection seq {} hash mismatch (log tampered)",
-                rej.seq
-            )));
-        }
-        prev_rej = rej.hash;
-    }
-
-    // --- changeset chain and replay ---
-    let changesets = read_changesets(conn)?;
-    let history = load_gate_history(conn)?;
-    let (expected_registry, expected_idempotency, expected_links) =
-        replay_all(conn, &changesets, &content_by_seq, &rejections, &history)?;
-
-    crate::store::journal_numbering_verifier::verify_numbering(conn)?;
-
-    // Every content row must be claimed by an operation (no orphan content row).
-    if replay_all_claimed_count(&changesets, &content_by_seq)? != content_by_seq.len() {
-        let claimed = claimed_content_seqs(&changesets)?;
-        for seq in content_by_seq.keys() {
-            if !claimed.contains(seq) {
-                return Err(verify_error(format!(
-                    "voucher_content seq {seq} is an orphan with no changeset operation"
-                )));
-            }
-        }
-    }
-
-    // Exact derived-state equality (both ways, every column).
-    let actual_registry = read_registry(conn)?;
-    if actual_registry.len() != expected_registry.len() {
-        return Err(verify_error(format!(
-            "voucher_registry count {} differs from replayed count {}",
-            actual_registry.len(),
-            expected_registry.len()
-        )));
-    }
-    for (id, expected) in &expected_registry {
-        let Some(actual) = actual_registry.get(id) else {
-            return Err(verify_error(format!(
-                "voucher_registry is missing replayed voucher {id}"
-            )));
-        };
-        if actual.id != expected.id
-            || actual.final_no != expected.final_no
-            || actual.state != expected.state
-            || actual.version != expected.version
-            || actual.content_seq != expected.content_seq
-            || actual.created_cs != expected.created_cs
-            || actual.created_idx != expected.created_idx
-            || actual.last_cs != expected.last_cs
-            || actual.origin_cs != expected.origin_cs
-            || actual.producer != expected.producer
-        {
-            return Err(verify_error(format!(
-                "voucher_registry row {id} disagrees with the replayed change log"
-            )));
-        }
-        let content = content_by_seq.get(&actual.content_seq).ok_or_else(|| {
-            verify_error(format!(
-                "voucher_registry {id} points at missing content seq {}",
-                actual.content_seq
-            ))
-        })?;
-        if content.id != *id {
-            return Err(verify_error(format!(
-                "voucher_registry {id} points at content {} owned by {}",
-                actual.content_seq, content.id
-            )));
-        }
-    }
-    for id in actual_registry.keys() {
-        if !expected_registry.contains_key(id) {
-            return Err(verify_error(format!(
-                "voucher_registry has a row {id} not produced by the change log"
-            )));
-        }
-    }
-
-    let actual_idempotency = read_idempotency(conn)?;
-    if actual_idempotency != expected_idempotency {
-        return Err(verify_error(
-            "idempotency table disagrees with the replayed change log",
-        ));
-    }
-
-    let actual_links = read_links(conn)?;
-    if actual_links != expected_links {
-        return Err(verify_error(
-            "voucher_link table disagrees with the replayed change log",
-        ));
-    }
-
-    let bank_counts = journal_verifier_bank::verify_bank_facts(conn)?;
-
-    // --- existing period, fiscal-year and attribution chains still hold ---
-    let period_count = verify_period_chains(conn)?;
-    let fiscal_year_count = verify_fiscal_year_chains(conn)?;
-    let attribution_count = verify_attribution_chains(conn)?;
-
-    // --- checkpoint against heads ---
-    let cs_head = match changesets.last() {
-        Some(cs) => (cs.seq, cs.hash.to_hex()),
-        None => (0, Hash::zero().to_hex()),
-    };
-    let rej_head = match rejections.last() {
-        Some(r) => (r.seq, r.hash.to_hex()),
-        None => (0, Hash::zero().to_hex()),
-    };
-    if let Some(store_path) = store_path {
-        verify_checkpoint(store_path, cs_head.0, &cs_head.1, rej_head.0, &rej_head.1)?;
-    }
-
-    let live_count = actual_registry
-        .values()
-        .filter(|r| r.state == "live")
-        .count() as u64;
-    let void_count = actual_registry
-        .values()
-        .filter(|r| r.state == "void")
-        .count() as u64;
-    Ok(JournalVerifyReport {
-        ok: true,
-        changeset_count: changesets.len() as u64,
-        changeset_head: cs_head.1,
-        changeset_seq: cs_head.0,
-        content_count: contents.len() as u64,
-        content_head: prev_content.to_hex(),
-        voucher_count: actual_registry.len() as u64,
-        live_count,
-        void_count,
-        idempotency_count: actual_idempotency.len() as u64,
-        link_count: actual_links.len() as u64,
-        bank_event_count: bank_counts.event_count,
-        bank_link_count: bank_counts.link_count,
-        dismissed_count: bank_counts.dismissed_count,
-        bank_observation_count: bank_counts.observation_count,
-        rejection_count: rejections.len() as u64,
-        rejection_head: rej_head.1,
-        rejection_seq: rej_head.0,
-        period_count,
-        fiscal_year_count,
-        attribution_count,
-        checkpoint_verified: store_path.is_some(),
-    })
-}
-
-fn claimed_content_seqs(changesets: &[Changeset]) -> Result<BTreeSet<u64>, LedgerError> {
-    let mut out = BTreeSet::new();
-    for cs in changesets {
-        for op in &cs.ops {
-            if matches!(op.kind.as_str(), "voucher.create" | "voucher.revise") {
-                let payload: Value =
-                    serde_json::from_slice(&op.payload).map_err(|e| verify_error(e.to_string()))?;
-                out.insert(expect_u64(&payload, "content_seq")?);
-            }
-        }
-    }
-    Ok(out)
-}
-
-fn replay_all_claimed_count(
-    changesets: &[Changeset],
-    _contents: &BTreeMap<u64, Content>,
-) -> Result<usize, LedgerError> {
-    Ok(claimed_content_seqs(changesets)?.len())
 }

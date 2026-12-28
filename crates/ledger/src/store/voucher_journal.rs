@@ -1,23 +1,25 @@
-//! Editable-voucher journal store (slice R2).
+//! Editable-voucher journal store (schema v11, slice R4a).
 //!
-//! Lives beside `sqlite_fiscal.rs` and owns the gated v10 schema: content
-//! versions, registry, changeset log, idempotency aliases and correction links,
-//! plus the atomic writer and checkpoint publication. The independent verifier
-//! lives in `journal_verifier.rs` and replays this schema with its own code.
+//! Every accepted entry is kept. A change reverses its inputs and posts fresh
+//! entries in one changeset; a logical slot holds its reserved number from
+//! posting on. The independent verifier lives in `journal_verifier.rs`.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
+use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 use aggountant_domain::PolicySet;
 use aggountant_model::{
-    Hash, Instant, VoucherBody, VoucherBodyV2, VoucherDraft, VoucherId, VoucherSnapshot,
+    DocumentId, Hash, Instant, Money, SlotId, VoucherBody, VoucherBodyV2, VoucherDraft,
+    VoucherEntryBody, VoucherId, VoucherReversal, VoucherSnapshot,
 };
 
 use crate::error::LedgerError;
@@ -33,7 +35,7 @@ use crate::store::{
 };
 
 /// `PRAGMA user_version` of the gated editable-voucher store.
-pub(crate) const SCHEMA_VERSION: i32 = 10;
+pub(crate) const SCHEMA_VERSION: i32 = 11;
 const SERIES: &str = "main";
 const FORMAT_VERSION: u64 = 1;
 const OP_TAG: &str = "aggountant-journal-op-v1";
@@ -143,6 +145,10 @@ impl Drop for JournalLock {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Schema v11: reversals, slots and reserved numbers
+// ---------------------------------------------------------------------------
+
 const JOURNAL_SCHEMA_SQL: &str = r#"
 CREATE TABLE IF NOT EXISTS changeset(
     seq INTEGER PRIMARY KEY CHECK(seq >= 1),
@@ -187,23 +193,73 @@ CREATE INDEX IF NOT EXISTS voucher_content_by_id ON voucher_content(id);
 
 CREATE TABLE IF NOT EXISTS voucher_registry(
     id TEXT PRIMARY KEY,
-    final_no INTEGER UNIQUE CHECK(final_no IS NULL OR final_no >= 1),
-    state TEXT NOT NULL CHECK(state IN ('live','void')),
+    state TEXT NOT NULL CHECK(state IN ('live','void','reversal')),
     version INTEGER NOT NULL CHECK(version >= 1),
     content_seq INTEGER NOT NULL,
+    document_id TEXT NOT NULL,
+    slot_id TEXT,
     created_cs INTEGER NOT NULL,
-    created_idx INTEGER NOT NULL,
+    created_idx INTEGER NOT NULL CHECK(created_idx >= 0),
     last_cs INTEGER NOT NULL,
     origin_cs INTEGER NOT NULL,
     producer TEXT NOT NULL,
     UNIQUE(content_seq, id),
     FOREIGN KEY(content_seq, id) REFERENCES voucher_content(seq, id) DEFERRABLE INITIALLY DEFERRED,
+    FOREIGN KEY(slot_id) REFERENCES voucher_slot(slot_id) DEFERRABLE INITIALLY DEFERRED,
     FOREIGN KEY(created_cs) REFERENCES changeset(seq) DEFERRABLE INITIALLY DEFERRED,
     FOREIGN KEY(last_cs) REFERENCES changeset(seq) DEFERRABLE INITIALLY DEFERRED,
     FOREIGN KEY(origin_cs) REFERENCES changeset(seq) DEFERRABLE INITIALLY DEFERRED
 );
-CREATE INDEX IF NOT EXISTS voucher_registry_max_final_no ON voucher_registry(final_no);
+CREATE INDEX IF NOT EXISTS voucher_registry_document ON voucher_registry(document_id);
+CREATE INDEX IF NOT EXISTS voucher_registry_slot ON voucher_registry(slot_id);
 CREATE INDEX IF NOT EXISTS voucher_registry_state ON voucher_registry(state);
+
+CREATE TABLE IF NOT EXISTS voucher_slot(
+    slot_id TEXT PRIMARY KEY,
+    document_id TEXT NOT NULL,
+    origin_cs INTEGER NOT NULL,
+    current_entry_id TEXT UNIQUE,
+    number INTEGER UNIQUE CHECK(number IS NULL OR number >= 1),
+    tenure_cs INTEGER,
+    tenure_idx INTEGER,
+    locked INTEGER NOT NULL DEFAULT 0 CHECK(locked IN (0,1)),
+    lock_kind TEXT CHECK(lock_kind IS NULL OR lock_kind IN ('close','citation','manual')),
+    lock_ref TEXT,
+    lock_cs INTEGER,
+    lock_idx INTEGER,
+    CHECK((number IS NULL) = (tenure_cs IS NULL AND tenure_idx IS NULL)),
+    CHECK(locked = 0 OR (number IS NOT NULL AND lock_kind IS NOT NULL AND lock_cs IS NOT NULL AND lock_idx IS NOT NULL)),
+    FOREIGN KEY(slot_id) REFERENCES voucher_registry(id) DEFERRABLE INITIALLY DEFERRED,
+    FOREIGN KEY(current_entry_id) REFERENCES voucher_registry(id) DEFERRABLE INITIALLY DEFERRED,
+    FOREIGN KEY(origin_cs) REFERENCES changeset(seq) DEFERRABLE INITIALLY DEFERRED
+);
+CREATE INDEX IF NOT EXISTS voucher_slot_document ON voucher_slot(document_id);
+CREATE INDEX IF NOT EXISTS voucher_slot_current ON voucher_slot(current_entry_id);
+
+CREATE TABLE IF NOT EXISTS reversal_of(
+    reversal_id TEXT PRIMARY KEY,
+    target_id TEXT NOT NULL UNIQUE,
+    target_version INTEGER NOT NULL CHECK(target_version >= 1),
+    target_hash BLOB NOT NULL,
+    target_seq INTEGER NOT NULL CHECK(target_seq >= 1),
+    origin_cs INTEGER NOT NULL,
+    FOREIGN KEY(reversal_id) REFERENCES voucher_registry(id) DEFERRABLE INITIALLY DEFERRED,
+    FOREIGN KEY(target_id) REFERENCES voucher_registry(id) DEFERRABLE INITIALLY DEFERRED,
+    FOREIGN KEY(origin_cs) REFERENCES changeset(seq) DEFERRABLE INITIALLY DEFERRED
+);
+CREATE INDEX IF NOT EXISTS reversal_of_by_target ON reversal_of(target_id);
+
+CREATE TABLE IF NOT EXISTS voucher_evidence(
+    entry_id TEXT NOT NULL,
+    document_id TEXT NOT NULL,
+    evidence_hash TEXT NOT NULL,
+    reference TEXT NOT NULL,
+    origin_cs INTEGER NOT NULL,
+    PRIMARY KEY(entry_id, evidence_hash, reference),
+    FOREIGN KEY(entry_id) REFERENCES voucher_registry(id) DEFERRABLE INITIALLY DEFERRED,
+    FOREIGN KEY(origin_cs) REFERENCES changeset(seq) DEFERRABLE INITIALLY DEFERRED
+);
+CREATE INDEX IF NOT EXISTS voucher_evidence_by_document ON voucher_evidence(document_id);
 
 CREATE TABLE IF NOT EXISTS voucher_link(
     correcting_id TEXT PRIMARY KEY,
@@ -350,11 +406,42 @@ CREATE TRIGGER IF NOT EXISTS voucher_registry_no_delete BEFORE DELETE ON voucher
 BEGIN SELECT RAISE(ABORT, 'voucher_registry identity cannot be deleted'); END;
 CREATE TRIGGER IF NOT EXISTS voucher_registry_immutable BEFORE UPDATE ON voucher_registry
 WHEN NEW.id IS NOT OLD.id
+  OR NEW.content_seq IS NOT OLD.content_seq
+  OR NEW.document_id IS NOT OLD.document_id
+  OR NEW.slot_id IS NOT OLD.slot_id
   OR NEW.created_cs IS NOT OLD.created_cs
   OR NEW.created_idx IS NOT OLD.created_idx
   OR NEW.producer IS NOT OLD.producer
-  OR (OLD.final_no IS NOT NULL AND NEW.final_no IS NOT OLD.final_no)
 BEGIN SELECT RAISE(ABORT, 'voucher_registry immutable columns cannot change'); END;
+CREATE TRIGGER IF NOT EXISTS voucher_registry_state BEFORE UPDATE ON voucher_registry
+WHEN NOT (OLD.state = 'live' AND NEW.state = 'void' AND NEW.version = OLD.version + 1)
+BEGIN SELECT RAISE(ABORT, 'voucher_registry state transition is not legal'); END;
+
+CREATE TRIGGER IF NOT EXISTS voucher_slot_no_delete BEFORE DELETE ON voucher_slot
+BEGIN SELECT RAISE(ABORT, 'voucher_slot identity cannot be deleted'); END;
+CREATE TRIGGER IF NOT EXISTS voucher_slot_immutable BEFORE UPDATE ON voucher_slot
+WHEN NEW.slot_id IS NOT OLD.slot_id
+  OR NEW.document_id IS NOT OLD.document_id
+  OR (OLD.locked = 1 AND (
+       NEW.number IS NOT OLD.number
+    OR NEW.tenure_cs IS NOT OLD.tenure_cs
+    OR NEW.tenure_idx IS NOT OLD.tenure_idx
+    OR NEW.locked IS NOT 1
+    OR NEW.lock_kind IS NOT OLD.lock_kind
+    OR NEW.lock_ref IS NOT OLD.lock_ref
+    OR NEW.lock_cs IS NOT OLD.lock_cs
+    OR NEW.lock_idx IS NOT OLD.lock_idx))
+BEGIN SELECT RAISE(ABORT, 'voucher_slot immutable columns cannot change'); END;
+
+CREATE TRIGGER IF NOT EXISTS reversal_of_no_update BEFORE UPDATE ON reversal_of
+BEGIN SELECT RAISE(ABORT, 'reversal_of is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS reversal_of_no_delete BEFORE DELETE ON reversal_of
+BEGIN SELECT RAISE(ABORT, 'reversal_of is append-only'); END;
+
+CREATE TRIGGER IF NOT EXISTS voucher_evidence_no_update BEFORE UPDATE ON voucher_evidence
+BEGIN SELECT RAISE(ABORT, 'voucher_evidence is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS voucher_evidence_no_delete BEFORE DELETE ON voucher_evidence
+BEGIN SELECT RAISE(ABORT, 'voucher_evidence is append-only'); END;
 
 CREATE TRIGGER IF NOT EXISTS idempotency_no_update BEFORE UPDATE ON idempotency
 BEGIN SELECT RAISE(ABORT, 'idempotency binding is immutable'); END;
@@ -413,10 +500,27 @@ pub struct CreateVoucherRequest {
 }
 
 #[derive(Debug, Clone)]
-pub struct ReviseVoucherRequest {
+pub struct EditVoucherRequest {
     pub change: VoucherChangeMeta,
-    pub id: VoucherId,
-    pub base_version: u64,
+    pub snapshot: VoucherSnapshot,
+    pub draft: VoucherDraft,
+    pub policy_set: PolicySet,
+}
+
+#[derive(Debug, Clone)]
+pub struct SplitVoucherRequest {
+    pub change: VoucherChangeMeta,
+    pub snapshot: VoucherSnapshot,
+    pub drafts: Vec<VoucherDraft>,
+    pub continuing_index: usize,
+    pub policy_set: PolicySet,
+}
+
+#[derive(Debug, Clone)]
+pub struct MergeVoucherRequest {
+    pub change: VoucherChangeMeta,
+    pub snapshots: Vec<VoucherSnapshot>,
+    pub survivor_entry_id: VoucherId,
     pub draft: VoucherDraft,
     pub policy_set: PolicySet,
 }
@@ -424,15 +528,82 @@ pub struct ReviseVoucherRequest {
 #[derive(Debug, Clone)]
 pub struct VoidVoucherRequest {
     pub change: VoucherChangeMeta,
-    pub id: VoucherId,
-    pub base_version: u64,
+    pub snapshot: VoucherSnapshot,
 }
 
 #[derive(Debug, Clone)]
-pub struct RestoreVoucherRequest {
+pub struct UndoChangesetRequest {
     pub change: VoucherChangeMeta,
-    pub id: VoucherId,
-    pub base_version: u64,
+    pub target_changeset_seq: u64,
+    pub target_changeset_hash: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct RebookVoucherRequest {
+    pub change: VoucherChangeMeta,
+    pub retired: VoucherSnapshot,
+    pub siblings: Vec<VoucherSnapshot>,
+    pub draft: VoucherDraft,
+    pub missing_amount: Money,
+    pub policy_set: PolicySet,
+}
+
+#[derive(Debug, Clone)]
+pub struct AttachEvidenceRequest {
+    pub change: VoucherChangeMeta,
+    pub document_id: DocumentId,
+    pub entry: VoucherSnapshot,
+    pub evidence_hash: Hash,
+    pub reference: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NumberTenure {
+    pub reserve_cs: u64,
+    pub reserve_idx: u64,
+}
+
+#[derive(Debug, Clone)]
+pub struct LockNumberRequest {
+    pub change: VoucherChangeMeta,
+    pub slot_id: SlotId,
+    pub snapshot: VoucherSnapshot,
+    pub expected_number: u64,
+    pub expected_tenure: NumberTenure,
+    pub reference: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct NumberCitation {
+    pub slot_id: SlotId,
+    pub snapshot: VoucherSnapshot,
+    pub expected_number: u64,
+    pub expected_tenure: NumberTenure,
+}
+
+#[derive(Debug, Clone)]
+pub struct LockNumberForArtifactRequest {
+    pub change: VoucherChangeMeta,
+    pub slot_id: SlotId,
+    pub snapshot: VoucherSnapshot,
+    pub expected_number: u64,
+    pub expected_tenure: NumberTenure,
+    pub artifact_digest: Hash,
+    pub reference_id: String,
+    pub pending_delivery: String,
+}
+
+/// Lock all cited current snapshots and tenures for one artifact in a single
+/// changeset, recording the artifact digest, reference ID and pending delivery
+/// together before any bytes leave. An already locked tenure adds evidence only.
+#[derive(Debug, Clone)]
+pub struct LockNumbersForArtifactRequest {
+    pub change: VoucherChangeMeta,
+    pub citations: Vec<NumberCitation>,
+    pub artifact_digest: Hash,
+    pub reference_id: String,
+    pub pending_delivery: String,
 }
 
 /// The recorded result of one changeset.
@@ -442,7 +613,20 @@ pub struct JournalChangeResult {
     pub changeset_hash: String,
     pub request_id: String,
     pub replayed: bool,
-    pub vouchers: Vec<JournalVoucherView>,
+    pub entries: Vec<JournalVoucherView>,
+    pub created: Vec<JournalVoucherView>,
+    pub retired: Vec<JournalVoucherView>,
+    pub reversals: Vec<JournalVoucherView>,
+    pub number_changes: Vec<NumberChange>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct NumberChange {
+    pub slot_id: String,
+    pub entry_id: String,
+    pub old_number: Option<u64>,
+    pub new_number: Option<u64>,
+    pub reason: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -452,16 +636,38 @@ pub struct JournalCorrectionTarget {
     pub content_hash: String,
 }
 
-/// Current view of one voucher, live or void. No provisional number is ever
-/// exposed here; `final_number` is null until R3 assigns it at period close.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct JournalReversalInfo {
+    pub target_id: String,
+    pub target_version: u64,
+    pub target_content_hash: String,
+    pub target_seq: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct JournalSlotView {
+    pub slot_id: String,
+    pub document_id: String,
+    pub origin_changeset: u64,
+    pub current_entry_id: Option<String>,
+    pub number: Option<u64>,
+    pub number_status: Option<String>,
+    pub tenure: Option<NumberTenure>,
+    pub locked: bool,
+    pub lock_kind: Option<String>,
+    pub lock_ref: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct JournalVoucherView {
     pub id: String,
-    pub version: u64,
+    pub document_id: String,
+    pub slot_id: Option<String>,
     pub state: String,
-    pub final_number: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub preview: Option<crate::store::voucher_numbering::VoucherNumberPreview>,
+    pub version: u64,
+    pub number: Option<u64>,
+    pub number_status: Option<String>,
+    pub tenure: Option<NumberTenure>,
     pub content_seq: u64,
     pub content_hash: String,
     pub producer: String,
@@ -469,11 +675,38 @@ pub struct JournalVoucherView {
     pub created_index: u64,
     pub last_changeset: u64,
     pub origin_changeset: u64,
-    pub body: VoucherBodyV2,
+    pub body: VoucherEntryBodyView,
     pub corrects: Option<JournalCorrectionTarget>,
+    pub reversal_of: Option<JournalReversalInfo>,
+    pub retired_reason: Option<String>,
+    pub retired_time: Option<String>,
+    pub document_live_entries: Vec<String>,
+    pub slot: Option<JournalSlotView>,
 }
 
-/// One recorded journal operation affecting a voucher, in changeset order.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", content = "body", rename_all = "snake_case")]
+pub enum VoucherEntryBodyView {
+    Ordinary(VoucherBodyV2),
+    Reversal(VoucherReversal),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct JournalDocumentView {
+    pub document_id: String,
+    pub live_entries: Vec<JournalVoucherView>,
+    pub all_entries: Vec<JournalVoucherView>,
+    pub evidence: Vec<JournalEvidenceView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct JournalEvidenceView {
+    pub entry_id: String,
+    pub evidence_hash: String,
+    pub reference: String,
+    pub origin_changeset: u64,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct JournalVoucherEvent {
     pub changeset_seq: u64,
@@ -490,7 +723,6 @@ pub struct JournalVoucherEvent {
     pub reason: String,
     pub time: String,
 }
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Checkpoint {
     pub(crate) format_version: u64,
@@ -733,7 +965,7 @@ pub(crate) fn recover_checkpoint(conn: &Connection, store_path: &Path) -> Result
     }
     if !checkpoints_equal(&checkpoint, &db) {
         return Err(LedgerError::HashChainBroken(
-            "journal checkpoint does not match the store after recovery".into(),
+            "journal checkpoint does not match the store after recovery".to_string(),
         ));
     }
     Ok(())
@@ -830,176 +1062,30 @@ pub(crate) fn changeset_hash(prev: &Hash, seq: u64, header: &[u8], op_digests: &
 // Internal request shapes and validation helpers
 // ---------------------------------------------------------------------------
 
-pub(crate) enum JournalInternalChange<'a> {
-    Create {
-        change: &'a VoucherChangeMeta,
-        draft: &'a VoucherDraft,
-        natural_keys: &'a [String],
-        producer: &'a str,
-        policy_set: &'a PolicySet,
-        source_fingerprint: Option<&'a str>,
-        chart_version: &'a str,
-        closing_authority: Option<&'a ClosingAuthority>,
-    },
-    Revise {
-        change: &'a VoucherChangeMeta,
-        id: &'a VoucherId,
-        base_version: u64,
-        draft: &'a VoucherDraft,
-        policy_set: &'a PolicySet,
-        chart_version: &'a str,
-        closing_authority: Option<&'a ClosingAuthority>,
-    },
-    Void {
-        change: &'a VoucherChangeMeta,
-        id: &'a VoucherId,
-        base_version: u64,
-    },
-    Restore {
-        change: &'a VoucherChangeMeta,
-        id: &'a VoucherId,
-        base_version: u64,
-    },
-}
-
-impl JournalInternalChange<'_> {
-    fn change(&self) -> &VoucherChangeMeta {
-        match self {
-            JournalInternalChange::Create { change, .. }
-            | JournalInternalChange::Revise { change, .. }
-            | JournalInternalChange::Void { change, .. }
-            | JournalInternalChange::Restore { change, .. } => change,
-        }
-    }
-
-    fn kind(&self) -> &'static str {
-        match self {
-            JournalInternalChange::Create { .. } => "voucher.create",
-            JournalInternalChange::Revise { .. } => "voucher.revise",
-            JournalInternalChange::Void { .. } => "voucher.void",
-            JournalInternalChange::Restore { .. } => "voucher.restore",
-        }
-    }
-
-    fn intent_value(&self) -> Result<Value, LedgerError> {
-        let change = self.change();
-        let base = |kind: &str| -> Value {
-            json!({
-                "format_version": FORMAT_VERSION,
-                "kind": kind,
-                "actor_kind": change.actor.kind,
-                "actor_id": change.actor.id,
-                "principal": change.principal,
-                "reason": change.reason,
-            })
-        };
-        Ok(match self {
-            JournalInternalChange::Create {
-                draft,
-                natural_keys,
-                producer,
-                policy_set,
-                source_fingerprint,
-                closing_authority,
-                ..
-            } => {
-                let mut value = base("voucher.create");
-                let obj = value.as_object_mut().expect("object");
-                obj.insert("natural_keys".into(), json!(natural_keys));
-                obj.insert("producer".into(), json!(producer));
-                obj.insert("policy_set".into(), json!(policy_set.id));
-                obj.insert("source_fingerprint".into(), json!(source_fingerprint));
-                obj.insert(
-                    "closing_authority".into(),
-                    match closing_authority {
-                        Some(authority) => json!({
-                            "run_id": authority.run_id(),
-                            "period": authority.period().to_string(),
-                        }),
-                        None => Value::Null,
-                    },
-                );
-                obj.insert(
-                    "draft".into(),
-                    serde_json::to_value(draft)
-                        .map_err(|error| LedgerError::Store(error.to_string()))?,
-                );
-                value
-            }
-            JournalInternalChange::Revise {
-                id,
-                base_version,
-                draft,
-                policy_set,
-                closing_authority,
-                ..
-            } => {
-                let mut value = base("voucher.revise");
-                let obj = value.as_object_mut().expect("object");
-                obj.insert("id".into(), json!(id.as_str()));
-                obj.insert("base_version".into(), json!(base_version));
-                obj.insert("policy_set".into(), json!(policy_set.id));
-                obj.insert(
-                    "closing_authority".into(),
-                    match closing_authority {
-                        Some(authority) => json!({
-                            "run_id": authority.run_id(),
-                            "period": authority.period().to_string(),
-                        }),
-                        None => Value::Null,
-                    },
-                );
-                obj.insert(
-                    "draft".into(),
-                    serde_json::to_value(draft)
-                        .map_err(|error| LedgerError::Store(error.to_string()))?,
-                );
-                value
-            }
-            JournalInternalChange::Void {
-                id, base_version, ..
-            }
-            | JournalInternalChange::Restore {
-                id, base_version, ..
-            } => {
-                let mut value = base(self.kind());
-                let obj = value.as_object_mut().expect("object");
-                obj.insert("id".into(), json!(id.as_str()));
-                obj.insert("base_version".into(), json!(base_version));
-                value
-            }
-        })
-    }
-
-    fn intent_digest(&self) -> Result<String, LedgerError> {
-        Ok(sha256_hex(&canonical_json(&self.intent_value()?)?))
-    }
-}
-
 pub(crate) fn validate_meta(change: &VoucherChangeMeta) -> Result<(), LedgerError> {
     if change.request_id.trim().is_empty() || change.request_id.len() > 200 {
         return Err(LedgerError::InvalidChangeRequest(
-            "request_id must be non-blank and at most 200 bytes".into(),
+            "request_id must be non-blank and at most 200 bytes".to_string(),
         ));
     }
     if change.actor.kind.trim().is_empty() || change.actor.id.trim().is_empty() {
         return Err(LedgerError::InvalidChangeRequest(
-            "actor kind and id must be non-blank".into(),
+            "actor kind and id must be non-blank".to_string(),
         ));
     }
     if change.principal.trim().is_empty() {
         return Err(LedgerError::InvalidChangeRequest(
-            "principal must be non-blank".into(),
+            "principal must be non-blank".to_string(),
         ));
     }
     if change.reason.trim().is_empty() {
         return Err(LedgerError::InvalidChangeRequest(
-            "reason must be non-blank".into(),
+            "reason must be non-blank".to_string(),
         ));
     }
     if change.reason.len() > 4000 {
         return Err(LedgerError::InvalidChangeRequest(
-            "reason must be at most 4000 bytes".into(),
+            "reason must be at most 4000 bytes".to_string(),
         ));
     }
     Ok(())
@@ -1028,33 +1114,34 @@ fn validate_natural_key(value: &str) -> Result<(), LedgerError> {
     }
     Ok(())
 }
-
 // ---------------------------------------------------------------------------
 // Row readers
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone)]
-struct RegistryRow {
-    id: String,
-    final_no: Option<u64>,
-    state: String,
-    version: u64,
-    content_seq: u64,
-    created_cs: u64,
-    created_idx: u64,
-    last_cs: u64,
-    origin_cs: u64,
-    producer: String,
+pub(crate) struct RegistryRow {
+    pub id: String,
+    pub state: String,
+    pub version: u64,
+    pub content_seq: u64,
+    pub document_id: String,
+    pub slot_id: Option<String>,
+    pub created_cs: u64,
+    pub created_idx: u64,
+    pub last_cs: u64,
+    pub origin_cs: u64,
+    pub producer: String,
 }
 
 impl RegistryRow {
-    fn to_value(&self) -> Value {
+    pub(crate) fn to_value(&self) -> Value {
         json!({
             "id": self.id,
-            "final_no": self.final_no,
             "state": self.state,
             "version": self.version,
             "content_seq": self.content_seq,
+            "document_id": self.document_id,
+            "slot_id": self.slot_id,
             "created_cs": self.created_cs,
             "created_idx": self.created_idx,
             "last_cs": self.last_cs,
@@ -1062,36 +1149,156 @@ impl RegistryRow {
             "producer": self.producer,
         })
     }
+
+    pub(crate) fn from_value(v: &Value) -> Result<Self, LedgerError> {
+        Ok(RegistryRow {
+            id: expect_str(v, "id")?.to_string(),
+            state: expect_str(v, "state")?.to_string(),
+            version: expect_u64(v, "version")?,
+            content_seq: expect_u64(v, "content_seq")?,
+            document_id: expect_str(v, "document_id")?.to_string(),
+            slot_id: expect_opt_str(v, "slot_id")?.map(str::to_string),
+            created_cs: expect_u64(v, "created_cs")?,
+            created_idx: expect_u64(v, "created_idx")?,
+            last_cs: expect_u64(v, "last_cs")?,
+            origin_cs: expect_u64(v, "origin_cs")?,
+            producer: expect_str(v, "producer")?.to_string(),
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SlotRow {
+    pub slot_id: String,
+    pub document_id: String,
+    pub origin_cs: u64,
+    pub current_entry_id: Option<String>,
+    pub number: Option<u64>,
+    pub tenure_cs: Option<u64>,
+    pub tenure_idx: Option<u64>,
+    pub locked: bool,
+    pub lock_kind: Option<String>,
+    pub lock_ref: Option<String>,
+    pub lock_cs: Option<u64>,
+    pub lock_idx: Option<u64>,
+}
+
+impl SlotRow {
+    pub(crate) fn tenure(&self) -> Option<NumberTenure> {
+        match (self.tenure_cs, self.tenure_idx) {
+            (Some(reserve_cs), Some(reserve_idx)) => Some(NumberTenure {
+                reserve_cs,
+                reserve_idx,
+            }),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn to_value(&self) -> Value {
+        json!({
+            "slot_id": self.slot_id,
+            "document_id": self.document_id,
+            "origin_cs": self.origin_cs,
+            "current_entry_id": self.current_entry_id,
+            "number": self.number,
+            "tenure_cs": self.tenure_cs,
+            "tenure_idx": self.tenure_idx,
+            "locked": self.locked,
+            "lock_kind": self.lock_kind,
+            "lock_ref": self.lock_ref,
+            "lock_cs": self.lock_cs,
+            "lock_idx": self.lock_idx,
+        })
+    }
+
+    pub(crate) fn from_value(v: &Value) -> Result<Self, LedgerError> {
+        Ok(SlotRow {
+            slot_id: expect_str(v, "slot_id")?.to_string(),
+            document_id: expect_str(v, "document_id")?.to_string(),
+            origin_cs: expect_u64(v, "origin_cs")?,
+            current_entry_id: expect_opt_str(v, "current_entry_id")?.map(str::to_string),
+            number: v.get("number").and_then(Value::as_u64),
+            tenure_cs: v.get("tenure_cs").and_then(Value::as_u64),
+            tenure_idx: v.get("tenure_idx").and_then(Value::as_u64),
+            locked: v.get("locked").and_then(Value::as_bool).unwrap_or(false),
+            lock_kind: expect_opt_str(v, "lock_kind")?.map(str::to_string),
+            lock_ref: expect_opt_str(v, "lock_ref")?.map(str::to_string),
+            lock_cs: v.get("lock_cs").and_then(Value::as_u64),
+            lock_idx: v.get("lock_idx").and_then(Value::as_u64),
+        })
+    }
+
+    pub(crate) fn view(&self) -> JournalSlotView {
+        JournalSlotView {
+            slot_id: self.slot_id.clone(),
+            document_id: self.document_id.clone(),
+            origin_changeset: self.origin_cs,
+            current_entry_id: self.current_entry_id.clone(),
+            number: self.number,
+            number_status: match (self.number, self.locked) {
+                (Some(_), true) => Some("locked".into()),
+                (Some(_), false) => Some("reserved".into()),
+                _ => None,
+            },
+            tenure: self.tenure(),
+            locked: self.locked,
+            lock_kind: self.lock_kind.clone(),
+            lock_ref: self.lock_ref.clone(),
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
-struct ContentRow {
-    id: String,
-    prev_hash: Hash,
-    hash: Hash,
-    canonical_bytes: Vec<u8>,
-    chart_version: String,
-    sealed_at: String,
-    actor: String,
-    natural_key: String,
-    request_hash: String,
-    source_fingerprint: Option<String>,
-    policy_set: String,
-    software_version: String,
-    sent_hash: Option<String>,
+pub(crate) struct ContentRow {
+    pub id: String,
+    pub prev_hash: Hash,
+    pub hash: Hash,
+    pub canonical_bytes: Vec<u8>,
+    pub chart_version: String,
+    pub sealed_at: String,
+    pub actor: String,
+    pub natural_key: String,
+    pub request_hash: String,
+    pub source_fingerprint: Option<String>,
+    pub policy_set: String,
+    pub software_version: String,
+    pub sent_hash: Option<String>,
 }
 
 #[derive(Debug, Clone)]
-struct LinkRow {
-    correcting_id: String,
-    target_id: String,
-    target_version: u64,
-    target_hash: Hash,
-    origin_cs: u64,
+pub(crate) struct ReversalOfRow {
+    pub reversal_id: String,
+    pub target_id: String,
+    pub target_version: u64,
+    pub target_hash: Hash,
+    pub target_seq: u64,
+    pub origin_cs: u64,
+}
+
+impl ReversalOfRow {
+    pub(crate) fn to_value(&self) -> Value {
+        json!({
+            "reversal_id": self.reversal_id,
+            "target_id": self.target_id,
+            "target_version": self.target_version,
+            "target_hash": self.target_hash.to_hex(),
+            "target_seq": self.target_seq,
+            "origin_cs": self.origin_cs,
+        })
+    }
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct LinkRow {
+    pub correcting_id: String,
+    pub target_id: String,
+    pub target_version: u64,
+    pub target_hash: Hash,
+    pub origin_cs: u64,
 }
 
 impl LinkRow {
-    fn to_value(&self) -> Value {
+    pub(crate) fn to_value(&self) -> Value {
         json!({
             "correcting_id": self.correcting_id,
             "target_id": self.target_id,
@@ -1102,32 +1309,85 @@ impl LinkRow {
     }
 }
 
-fn read_registry_opt(conn: &Connection, id: &str) -> Result<Option<RegistryRow>, LedgerError> {
+#[derive(Debug, Clone)]
+pub(crate) struct EvidenceRow {
+    pub entry_id: String,
+    pub document_id: String,
+    pub evidence_hash: String,
+    pub reference: String,
+    pub origin_cs: u64,
+}
+
+impl EvidenceRow {
+    pub(crate) fn to_value(&self) -> Value {
+        json!({
+            "entry_id": self.entry_id,
+            "document_id": self.document_id,
+            "evidence_hash": self.evidence_hash,
+            "reference": self.reference,
+            "origin_cs": self.origin_cs,
+        })
+    }
+}
+
+pub(crate) fn expect_u64(v: &Value, key: &str) -> Result<u64, LedgerError> {
+    v.get(key)
+        .and_then(Value::as_u64)
+        .ok_or_else(|| LedgerError::Store(format!("payload lacks integer {key}")))
+}
+
+pub(crate) fn expect_str<'a>(v: &'a Value, key: &str) -> Result<&'a str, LedgerError> {
+    v.get(key)
+        .and_then(Value::as_str)
+        .ok_or_else(|| LedgerError::Store(format!("payload lacks string {key}")))
+}
+
+pub(crate) fn expect_opt_str<'a>(
+    v: &'a Value,
+    key: &str,
+) -> Result<Option<&'a str>, LedgerError> {
+    match v.get(key) {
+        Some(Value::Null) | None => Ok(None),
+        Some(Value::String(s)) => Ok(Some(s)),
+        _ => Err(LedgerError::Store(format!(
+            "payload {key} is not a string or null"
+        ))),
+    }
+}
+
+pub(crate) fn read_registry_opt(
+    conn: &Connection,
+    id: &str,
+) -> Result<Option<RegistryRow>, LedgerError> {
     Ok(conn
         .query_row(
-            "SELECT id, final_no, state, version, content_seq, created_cs, created_idx,
-                    last_cs, origin_cs, producer
+            "SELECT id, state, version, content_seq, document_id, slot_id,
+                    created_cs, created_idx, last_cs, origin_cs, producer
              FROM voucher_registry WHERE id = ?1",
             params![id],
             |r| {
                 Ok(RegistryRow {
                     id: r.get(0)?,
-                    final_no: r.get(1)?,
-                    state: r.get(2)?,
-                    version: r.get::<_, i64>(3)? as u64,
-                    content_seq: r.get::<_, i64>(4)? as u64,
-                    created_cs: r.get::<_, i64>(5)? as u64,
-                    created_idx: r.get::<_, i64>(6)? as u64,
-                    last_cs: r.get::<_, i64>(7)? as u64,
-                    origin_cs: r.get::<_, i64>(8)? as u64,
-                    producer: r.get(9)?,
+                    state: r.get(1)?,
+                    version: r.get::<_, i64>(2)? as u64,
+                    content_seq: r.get::<_, i64>(3)? as u64,
+                    document_id: r.get(4)?,
+                    slot_id: r.get(5)?,
+                    created_cs: r.get::<_, i64>(6)? as u64,
+                    created_idx: r.get::<_, i64>(7)? as u64,
+                    last_cs: r.get::<_, i64>(8)? as u64,
+                    origin_cs: r.get::<_, i64>(9)? as u64,
+                    producer: r.get(10)?,
                 })
             },
         )
         .optional()?)
 }
 
-fn read_content_opt(conn: &Connection, seq: u64) -> Result<Option<ContentRow>, LedgerError> {
+pub(crate) fn read_content_opt(
+    conn: &Connection,
+    seq: u64,
+) -> Result<Option<ContentRow>, LedgerError> {
     let raw = conn
         .query_row(
             "SELECT id, prev_hash, hash, canonical_bytes, chart_version, sealed_at,
@@ -1188,7 +1448,139 @@ fn read_content_opt(conn: &Connection, seq: u64) -> Result<Option<ContentRow>, L
     }
 }
 
-fn read_link_opt(conn: &Connection, correcting_id: &str) -> Result<Option<LinkRow>, LedgerError> {
+pub(crate) fn read_slot_opt(
+    conn: &Connection,
+    slot_id: &str,
+) -> Result<Option<SlotRow>, LedgerError> {
+    Ok(conn
+        .query_row(
+            "SELECT slot_id, document_id, origin_cs, current_entry_id, number,
+                    tenure_cs, tenure_idx, locked, lock_kind, lock_ref, lock_cs, lock_idx
+             FROM voucher_slot WHERE slot_id = ?1",
+            params![slot_id],
+            |r| {
+                Ok(SlotRow {
+                    slot_id: r.get(0)?,
+                    document_id: r.get(1)?,
+                    origin_cs: r.get::<_, i64>(2)? as u64,
+                    current_entry_id: r.get(3)?,
+                    number: r.get::<_, Option<i64>>(4)?.map(|v| v as u64),
+                    tenure_cs: r.get::<_, Option<i64>>(5)?.map(|v| v as u64),
+                    tenure_idx: r.get::<_, Option<i64>>(6)?.map(|v| v as u64),
+                    locked: r.get::<_, i64>(7)? != 0,
+                    lock_kind: r.get(8)?,
+                    lock_ref: r.get(9)?,
+                    lock_cs: r.get::<_, Option<i64>>(10)?.map(|v| v as u64),
+                    lock_idx: r.get::<_, Option<i64>>(11)?.map(|v| v as u64),
+                })
+            },
+        )
+        .optional()?)
+}
+
+pub(crate) fn read_slots(conn: &Connection) -> Result<Vec<SlotRow>, LedgerError> {
+    let mut stmt = conn.prepare(
+        "SELECT slot_id, document_id, origin_cs, current_entry_id, number,
+                tenure_cs, tenure_idx, locked, lock_kind, lock_ref, lock_cs, lock_idx
+         FROM voucher_slot ORDER BY slot_id",
+    )?;
+    let rows = stmt
+        .query_map([], |r| {
+            Ok(SlotRow {
+                slot_id: r.get(0)?,
+                document_id: r.get(1)?,
+                origin_cs: r.get::<_, i64>(2)? as u64,
+                current_entry_id: r.get(3)?,
+                number: r.get::<_, Option<i64>>(4)?.map(|v| v as u64),
+                tenure_cs: r.get::<_, Option<i64>>(5)?.map(|v| v as u64),
+                tenure_idx: r.get::<_, Option<i64>>(6)?.map(|v| v as u64),
+                locked: r.get::<_, i64>(7)? != 0,
+                lock_kind: r.get(8)?,
+                lock_ref: r.get(9)?,
+                lock_cs: r.get::<_, Option<i64>>(10)?.map(|v| v as u64),
+                lock_idx: r.get::<_, Option<i64>>(11)?.map(|v| v as u64),
+            })
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(rows)
+}
+
+pub(crate) fn read_reversal_of_opt(
+    conn: &Connection,
+    reversal_id: &str,
+) -> Result<Option<ReversalOfRow>, LedgerError> {
+    let raw = conn
+        .query_row(
+            "SELECT reversal_id, target_id, target_version, target_hash, target_seq, origin_cs
+             FROM reversal_of WHERE reversal_id = ?1",
+            params![reversal_id],
+            |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, i64>(2)? as u64,
+                    r.get::<_, Vec<u8>>(3)?,
+                    r.get::<_, i64>(4)? as u64,
+                    r.get::<_, i64>(5)? as u64,
+                ))
+            },
+        )
+        .optional()?;
+    match raw {
+        None => Ok(None),
+        Some((reversal_id, target_id, target_version, hash, target_seq, origin_cs)) => {
+            Ok(Some(ReversalOfRow {
+                reversal_id,
+                target_id,
+                target_version,
+                target_hash: hash_from_blob(&hash)?,
+                target_seq,
+                origin_cs,
+            }))
+        }
+    }
+}
+
+pub(crate) fn read_reversal_of_by_target(
+    conn: &Connection,
+    target_id: &str,
+) -> Result<Option<ReversalOfRow>, LedgerError> {
+    let raw = conn
+        .query_row(
+            "SELECT reversal_id, target_id, target_version, target_hash, target_seq, origin_cs
+             FROM reversal_of WHERE target_id = ?1",
+            params![target_id],
+            |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, i64>(2)? as u64,
+                    r.get::<_, Vec<u8>>(3)?,
+                    r.get::<_, i64>(4)? as u64,
+                    r.get::<_, i64>(5)? as u64,
+                ))
+            },
+        )
+        .optional()?;
+    match raw {
+        None => Ok(None),
+        Some((reversal_id, target_id, target_version, hash, target_seq, origin_cs)) => {
+            Ok(Some(ReversalOfRow {
+                reversal_id,
+                target_id,
+                target_version,
+                target_hash: hash_from_blob(&hash)?,
+                target_seq,
+                origin_cs,
+            }))
+        }
+    }
+}
+
+pub(crate) fn read_link_opt(
+    conn: &Connection,
+    correcting_id: &str,
+) -> Result<Option<LinkRow>, LedgerError> {
     let raw = conn
         .query_row(
             "SELECT correcting_id, target_id, target_version, target_hash, origin_cs
@@ -1217,7 +1609,52 @@ fn read_link_opt(conn: &Connection, correcting_id: &str) -> Result<Option<LinkRo
     }
 }
 
-fn content_chain_head(conn: &Connection) -> Result<(u64, Hash), LedgerError> {
+pub(crate) fn read_evidence_for_entry(
+    conn: &Connection,
+    entry_id: &str,
+) -> Result<Vec<EvidenceRow>, LedgerError> {
+    let mut stmt = conn.prepare(
+        "SELECT entry_id, document_id, evidence_hash, reference, origin_cs
+         FROM voucher_evidence WHERE entry_id = ?1 ORDER BY evidence_hash, reference",
+    )?;
+    let rows = stmt
+        .query_map(params![entry_id], |r| {
+            Ok(EvidenceRow {
+                entry_id: r.get(0)?,
+                document_id: r.get(1)?,
+                evidence_hash: r.get(2)?,
+                reference: r.get(3)?,
+                origin_cs: r.get::<_, i64>(4)? as u64,
+            })
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(rows)
+}
+
+pub(crate) fn read_evidence_for_document(
+    conn: &Connection,
+    document_id: &str,
+) -> Result<Vec<EvidenceRow>, LedgerError> {
+    let mut stmt = conn.prepare(
+        "SELECT entry_id, document_id, evidence_hash, reference, origin_cs
+         FROM voucher_evidence WHERE document_id = ?1
+         ORDER BY origin_cs, entry_id, evidence_hash, reference",
+    )?;
+    let rows = stmt
+        .query_map(params![document_id], |r| {
+            Ok(EvidenceRow {
+                entry_id: r.get(0)?,
+                document_id: r.get(1)?,
+                evidence_hash: r.get(2)?,
+                reference: r.get(3)?,
+                origin_cs: r.get::<_, i64>(4)? as u64,
+            })
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(rows)
+}
+
+pub(crate) fn content_chain_head(conn: &Connection) -> Result<(u64, Hash), LedgerError> {
     let (hash, seq): (Vec<u8>, i64) = conn.query_row(
         "SELECT head_hash, head_seq FROM chain_head WHERE series = ?1",
         params![SERIES],
@@ -1278,7 +1715,7 @@ pub(crate) fn log_head(conn: &Connection, table: &str) -> Result<(u64, Hash), Le
     ))
 }
 
-fn registry_exists(conn: &Connection, id: &str) -> Result<bool, LedgerError> {
+pub(crate) fn registry_exists(conn: &Connection, id: &str) -> Result<bool, LedgerError> {
     Ok(conn
         .query_row(
             "SELECT 1 FROM voucher_registry WHERE id = ?1",
@@ -1289,183 +1726,85 @@ fn registry_exists(conn: &Connection, id: &str) -> Result<bool, LedgerError> {
         .is_some())
 }
 
-fn read_v2_body(content: &ContentRow) -> Result<VoucherBodyV2, LedgerError> {
+pub(crate) fn document_exists(conn: &Connection, id: &str) -> Result<bool, LedgerError> {
+    Ok(conn
+        .query_row(
+            "SELECT 1 FROM voucher_registry WHERE document_id = ?1 LIMIT 1",
+            params![id],
+            |_| Ok(()),
+        )
+        .optional()?
+        .is_some())
+}
+
+pub(crate) fn read_entry_body(content: &ContentRow) -> Result<VoucherEntryBody, LedgerError> {
     let owner = VoucherId::parse(&content.id)?;
-    let body = aggountant_wire::verify_voucher_body_v2(
+    Ok(aggountant_wire::verify_voucher_entry(
         &content.canonical_bytes,
         &owner,
         &content.prev_hash,
         &content.hash,
-    )?;
-    Ok(body)
+    )?)
 }
 
-fn snapshot_of(body: &VoucherBodyV2) -> Option<VoucherSnapshot> {
-    body.corrects().cloned()
-}
-
-fn validate_correction_target(
-    conn: &Connection,
-    correcting_id: &str,
-    snapshot: &VoucherSnapshot,
-    current_cs: u64,
-) -> Result<Option<LinkRow>, LedgerError> {
-    if snapshot.id().as_str() == correcting_id {
-        return Err(LedgerError::StaleCorrectionTarget(format!(
-            "voucher {correcting_id} cannot correct itself"
-        )));
-    }
-    let Some(target) = read_registry_opt(conn, snapshot.id().as_str())? else {
-        return Err(LedgerError::StaleCorrectionTarget(format!(
-            "correction target {} does not exist",
-            snapshot.id()
-        )));
-    };
-    if target.state != "live" {
-        return Err(LedgerError::StaleCorrectionTarget(format!(
-            "correction target {} is {}; a structured correction requires a live target",
-            snapshot.id(),
-            target.state
-        )));
-    }
-    let content = read_content_opt(conn, target.content_seq)?.ok_or_else(|| {
-        LedgerError::Store(format!(
-            "registry {} points at missing content {}",
-            target.id, target.content_seq
-        ))
-    })?;
-    if target.version != snapshot.version() || content.hash != snapshot.content_hash() {
-        return Err(LedgerError::StaleCorrectionTarget(format!(
-            "correction target {} snapshot is version {} {}, but the live voucher is version \
-             {} {}",
-            snapshot.id(),
-            snapshot.version(),
-            snapshot.content_hash(),
-            target.version,
-            content.hash
-        )));
-    }
-    Ok(Some(LinkRow {
-        correcting_id: correcting_id.to_string(),
-        target_id: target.id,
-        target_version: target.version,
-        target_hash: content.hash,
-        origin_cs: current_cs,
-    }))
-}
-
-fn protected_target_dependents(conn: &Connection, id: &str) -> Result<Vec<String>, LedgerError> {
-    let mut stmt = conn.prepare(
-        "SELECT l.correcting_id FROM voucher_link l
-         JOIN voucher_registry r ON r.id = l.correcting_id
-         WHERE l.target_id = ?1 AND r.state = 'live' AND l.correcting_id <> ?1
-         ORDER BY l.correcting_id",
-    )?;
-    let rows = stmt
-        .query_map(params![id], |r| r.get::<_, String>(0))?
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok(rows)
-}
-
-fn ensure_not_protected_target(conn: &Connection, id: &str) -> Result<(), LedgerError> {
-    let dependents = protected_target_dependents(conn, id)?;
-    if let Some(dependent) = dependents.first() {
-        return Err(LedgerError::CorrectionTargetProtected(format!(
-            "voucher {id} is named as the correction target by live voucher {dependent}; \
-             change or void the correction first"
-        )));
-    }
-    Ok(())
-}
-
-fn ensure_restore_is_standalone_void(conn: &Connection, id: &str) -> Result<(), LedgerError> {
-    let last: Option<String> = conn
-        .query_row(
-            "SELECT kind FROM changeset_op WHERE id = ?1 ORDER BY cs DESC, idx DESC LIMIT 1",
-            params![id],
-            |r| r.get(0),
-        )
-        .optional()?;
-    match last.as_deref() {
-        Some("voucher.void") => Ok(()),
-        other => Err(LedgerError::VoucherStateConflict(format!(
-            "voucher {id} cannot be restored: its latest operation is {:?}, not a standalone void",
-            other.unwrap_or("<none>")
+pub(crate) fn read_v2_body(content: &ContentRow) -> Result<VoucherBodyV2, LedgerError> {
+    match read_entry_body(content)? {
+        VoucherEntryBody::Ordinary(body) => Ok(body),
+        VoucherEntryBody::Reversal(_) => Err(LedgerError::VoucherReadCorrupt(format!(
+            "entry {} is a reversal, not an ordinary body",
+            content.id
         ))),
     }
 }
 
-fn reconstruction_view(
+pub(crate) fn validate_snapshot_matches(
     conn: &Connection,
-    id: &str,
-    after: &Value,
-    content_seq_override: Option<u64>,
-) -> Result<JournalVoucherView, LedgerError> {
-    let content_seq = after
-        .get("content_seq")
-        .and_then(Value::as_u64)
-        .or(content_seq_override)
-        .ok_or_else(|| LedgerError::Store("changeset result has no content_seq".into()))?;
-    let content = read_content_opt(conn, content_seq)?.ok_or_else(|| {
-        LedgerError::Store(format!(
-            "changeset result names missing content seq {content_seq}"
+    snapshot: &VoucherSnapshot,
+    expected_state: Option<&str>,
+    what: &str,
+) -> Result<(RegistryRow, ContentRow), LedgerError> {
+    let registry = read_registry_opt(conn, snapshot.id().as_str())?.ok_or_else(|| {
+        LedgerError::VoucherNotFound(format!(
+            "{what}: no voucher exists with id {}",
+            snapshot.id()
         ))
     })?;
-    let body = read_v2_body(&content)?;
-    let registry = read_registry_opt(conn, id)?.ok_or_else(|| {
-        LedgerError::Store(format!("changeset result names missing registry {id}"))
+    if let Some(state) = expected_state {
+        if registry.state != state {
+            return Err(LedgerError::VoucherStateConflict(format!(
+                "{what}: voucher {} is {}, expected {state}",
+                snapshot.id(),
+                registry.state
+            )));
+        }
+    }
+    if registry.version != snapshot.version() {
+        return Err(LedgerError::StaleBaseVersion(format!(
+            "{what}: voucher {} is version {}, expected version {}",
+            snapshot.id(),
+            registry.version,
+            snapshot.version()
+        )));
+    }
+    let content = read_content_opt(conn, registry.content_seq)?.ok_or_else(|| {
+        LedgerError::Store(format!(
+            "registry {} points at missing content {}",
+            registry.id, registry.content_seq
+        ))
     })?;
-    let final_no = after
-        .get("final_no")
-        .and_then(Value::as_u64)
-        .or(registry.final_no);
-    Ok(JournalVoucherView {
-        id: id.to_string(),
-        version: after
-            .get("version")
-            .and_then(Value::as_u64)
-            .ok_or_else(|| LedgerError::Store("changeset result has no version".into()))?,
-        state: after
-            .get("state")
-            .and_then(Value::as_str)
-            .ok_or_else(|| LedgerError::Store("changeset result has no state".into()))?
-            .to_string(),
-        final_number: final_no,
-        preview: None,
-        content_seq,
-        content_hash: content.hash.to_hex(),
-        producer: after
-            .get("producer")
-            .and_then(Value::as_str)
-            .unwrap_or(&registry.producer)
-            .to_string(),
-        created_changeset: after
-            .get("created_cs")
-            .and_then(Value::as_u64)
-            .unwrap_or(registry.created_cs),
-        created_index: after
-            .get("created_idx")
-            .and_then(Value::as_u64)
-            .unwrap_or(registry.created_idx),
-        last_changeset: after
-            .get("last_cs")
-            .and_then(Value::as_u64)
-            .unwrap_or(registry.last_cs),
-        origin_changeset: after
-            .get("origin_cs")
-            .and_then(Value::as_u64)
-            .unwrap_or(registry.origin_cs),
-        body,
-        corrects: snapshot_of(&read_v2_body(&content)?).map(|s| JournalCorrectionTarget {
-            id: s.id().as_str().to_string(),
-            version: s.version(),
-            content_hash: s.content_hash().to_hex(),
-        }),
-    })
+    if content.hash != snapshot.content_hash() {
+        return Err(LedgerError::StaleBaseVersion(format!(
+            "{what}: voucher {} content hash {} differs from expected {}",
+            snapshot.id(),
+            content.hash,
+            snapshot.content_hash()
+        )));
+    }
+    Ok((registry, content))
 }
 
 // ---------------------------------------------------------------------------
-// Changeset reader for replay and history
+// Changeset reader
 // ---------------------------------------------------------------------------
 
 pub(crate) struct StoredChangeset {
@@ -1478,6 +1817,7 @@ pub(crate) struct StoredChangeset {
 
 pub(crate) struct StoredOp {
     pub(crate) id: Option<String>,
+    pub(crate) kind: String,
     pub(crate) payload: Vec<u8>,
 }
 
@@ -1499,19 +1839,21 @@ pub(crate) fn read_changeset_by_request_id(
     read_changeset(conn, seq).map(Some)
 }
 
-fn read_changeset(conn: &Connection, seq: u64) -> Result<StoredChangeset, LedgerError> {
+pub(crate) fn read_changeset(conn: &Connection, seq: u64) -> Result<StoredChangeset, LedgerError> {
     let (request_id, header, hash): (String, Vec<u8>, Vec<u8>) = conn.query_row(
         "SELECT request_id, header, hash FROM changeset WHERE seq = ?1",
         params![seq],
         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
     )?;
     let ops = {
-        let mut stmt =
-            conn.prepare("SELECT id, payload FROM changeset_op WHERE cs = ?1 ORDER BY idx")?;
+        let mut stmt = conn.prepare(
+            "SELECT id, kind, payload FROM changeset_op WHERE cs = ?1 ORDER BY idx",
+        )?;
         let rows = stmt.query_map(params![seq], |r| {
             Ok(StoredOp {
                 id: r.get(0)?,
-                payload: r.get(1)?,
+                kind: r.get(1)?,
+                payload: r.get(2)?,
             })
         })?;
         rows.collect::<Result<Vec<_>, _>>()?
@@ -1535,39 +1877,34 @@ pub(crate) fn header_request_digest(header: &[u8]) -> Result<String, LedgerError
         .ok_or_else(|| LedgerError::Store("changeset header lacks request_digest".into()))
 }
 
-fn replay_result_from_changeset(
-    conn: &Connection,
-    cs: &StoredChangeset,
-    replayed: bool,
-) -> Result<JournalChangeResult, LedgerError> {
-    let mut vouchers = Vec::new();
-    for op in &cs.ops {
-        let payload: Value = serde_json::from_slice(&op.payload).map_err(|error| {
-            LedgerError::Store(format!("changeset op payload is not JSON: {error}"))
-        })?;
-        if let Some(id) = op.id.as_deref() {
-            let after = payload.get("after").ok_or_else(|| {
-                LedgerError::Store(format!("changeset {} op lacks after state", cs.seq))
-            })?;
-            vouchers.push(reconstruction_view(conn, id, after, None)?);
-        }
-    }
-    Ok(JournalChangeResult {
-        changeset_seq: cs.seq,
-        changeset_hash: cs.hash.to_hex(),
-        request_id: cs.request_id.clone(),
-        replayed,
-        vouchers,
-    })
+pub(crate) fn header_value(header: &[u8]) -> Result<Value, LedgerError> {
+    serde_json::from_slice(header)
+        .map_err(|error| LedgerError::Store(format!("changeset header is not JSON: {error}")))
 }
-
-// ---------------------------------------------------------------------------
-// Writer
-// ---------------------------------------------------------------------------
-
 pub(crate) struct Reject {
     pub(crate) error: LedgerError,
     pub(crate) target: String,
+}
+
+impl From<LedgerError> for Reject {
+    fn from(error: LedgerError) -> Self {
+        Reject {
+            error,
+            target: "fiscal:journal".to_string(),
+        }
+    }
+}
+
+impl From<aggountant_model::ModelError> for Reject {
+    fn from(error: aggountant_model::ModelError) -> Self {
+        Reject::from(LedgerError::from(error))
+    }
+}
+
+impl From<rusqlite::Error> for Reject {
+    fn from(error: rusqlite::Error) -> Self {
+        Reject::from(LedgerError::from(error))
+    }
 }
 
 pub(crate) fn record_rejection_in_tx(
@@ -1604,7 +1941,7 @@ pub(crate) fn insert_changeset_row(
         "INSERT INTO changeset(seq, request_id, header, prev_hash, hash)
          VALUES(?1, ?2, ?3, ?4, ?5)",
         params![
-            seq,
+            seq as i64,
             request_id,
             header,
             prev_hash.as_bytes().as_slice(),
@@ -1624,7 +1961,7 @@ pub(crate) fn insert_op_row(
 ) -> Result<(), LedgerError> {
     tx.execute(
         "INSERT INTO changeset_op(cs, idx, kind, id, payload) VALUES(?1, ?2, ?3, ?4, ?5)",
-        params![cs, idx, kind, id, payload],
+        params![cs as i64, idx as i64, kind, id, payload],
     )?;
     Ok(())
 }
@@ -1644,38 +1981,3100 @@ pub(crate) fn is_storage_failure(error: &LedgerError) -> bool {
     )
 }
 
-/// Apply one journal change atomically. `validate` runs inside the writer lock
-/// and validates draft accounting content (accounts, VAT, attachments).
+// ---------------------------------------------------------------------------
+// Writer primitives: operations are built into one changeset
+// ---------------------------------------------------------------------------
+
+pub(crate) struct PendingOp {
+    pub(crate) id: Option<String>,
+    pub(crate) kind: &'static str,
+    pub(crate) payload: Value,
+}
+
+pub(crate) struct BuiltChange {
+    pub(crate) ops: Vec<PendingOp>,
+    pub(crate) header_kind: &'static str,
+    pub(crate) header_extra: Option<Value>,
+}
+
+pub(crate) struct CreateOutcome {
+    pub(crate) entry_id: VoucherId,
+    pub(crate) slot_id: SlotId,
+    pub(crate) body: VoucherBodyV2,
+}
+
+pub(crate) struct CreateSpec<'a> {
+    pub(crate) change: &'a VoucherChangeMeta,
+    pub(crate) draft: &'a VoucherDraft,
+    pub(crate) policy_set: &'a PolicySet,
+    pub(crate) chart_version: &'a str,
+    pub(crate) producer: &'a str,
+    pub(crate) source_fingerprint: Option<&'a str>,
+    /// A new slot named by the fresh entry ID; `None` uses `slot_id`.
+    pub(crate) new_slot: bool,
+    pub(crate) slot_id: Option<SlotId>,
+    pub(crate) document_id: Option<DocumentId>,
+    pub(crate) logical_origin_cs: Option<u64>,
+    pub(crate) natural_keys: &'a [String],
+    pub(crate) create_kind: &'a str,
+    pub(crate) replaces: &'a [String],
+    pub(crate) closing_authority: Option<&'a ClosingAuthority>,
+    pub(crate) evidence_from_entries: &'a [String],
+    pub(crate) retiring_ids: &'a BTreeSet<String>,
+}
+
+pub(crate) struct RetiredEntry {
+    pub(crate) id: VoucherId,
+    pub(crate) slot_id: Option<SlotId>,
+    pub(crate) document_id: DocumentId,
+    pub(crate) target_snapshot: VoucherSnapshot,
+    pub(crate) target_seq: u64,
+}
+
+pub(crate) struct OpBuilder<'a> {
+    pub(crate) tx: &'a Connection,
+    pub(crate) cs_seq: u64,
+    pub(crate) intent_digest: &'a str,
+    pub(crate) validate: &'a dyn Fn(&VoucherDraft, &str, &str) -> Result<(), LedgerError>,
+    pub(crate) ops: Vec<PendingOp>,
+    pub(crate) number_changes: Vec<NumberChange>,
+    pub(crate) meta_actor_id: &'a str,
+}
+
+impl<'a> OpBuilder<'a> {
+    pub(crate) fn new(
+        tx: &'a Connection,
+        cs_seq: u64,
+        intent_digest: &'a str,
+        validate: &'a dyn Fn(&VoucherDraft, &str, &str) -> Result<(), LedgerError>,
+        meta_actor_id: &'a str,
+    ) -> Self {
+        OpBuilder {
+            tx,
+            cs_seq,
+            intent_digest,
+            validate,
+            ops: Vec::new(),
+            number_changes: Vec::new(),
+            meta_actor_id,
+        }
+    }
+
+    pub(crate) fn next_idx(&self) -> u64 {
+        self.ops.len() as u64
+    }
+
+    pub(crate) fn push_op(
+        &mut self,
+        id: Option<String>,
+        kind: &'static str,
+        payload: Value,
+    ) -> u64 {
+        let idx = self.ops.len() as u64;
+        self.ops.push(PendingOp { id, kind, payload });
+        idx
+    }
+
+    pub(crate) fn reject(&self, error: LedgerError, target: impl Into<String>) -> Reject {
+        Reject {
+            error,
+            target: target.into(),
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn append_content(
+        &mut self,
+        id: &VoucherId,
+        canonical: Vec<u8>,
+        hash: Hash,
+        seq: u64,
+        prev_seq: u64,
+        prev_hash: Hash,
+        chart_version: &str,
+        natural_key: &str,
+        source_fingerprint: Option<&str>,
+        policy_set: &str,
+        actor: &str,
+        sealed_at: &str,
+    ) -> Result<(), Reject> {
+        let target = format!("fiscal:voucher:{id}");
+        self.tx
+            .execute(
+                "INSERT INTO voucher_content(seq, id, prev_hash, hash, canonical_bytes,
+                    chart_version, sealed_at, actor, natural_key, request_hash,
+                    source_fingerprint, policy_set, software_version, sent_hash, cs)
+                 VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, NULL, ?14)",
+                params![
+                    seq as i64,
+                    id.as_str(),
+                    prev_hash.as_bytes().as_slice(),
+                    hash.as_bytes().as_slice(),
+                    canonical,
+                    chart_version,
+                    sealed_at,
+                    actor,
+                    natural_key,
+                    self.intent_digest,
+                    source_fingerprint,
+                    policy_set,
+                    crate::SOFTWARE_VERSION,
+                    self.cs_seq as i64,
+                ],
+            )
+            .map_err(|e| self.reject(e.into(), target.clone()))?;
+        let updated = self
+            .tx
+            .execute(
+                "UPDATE chain_head SET head_hash = ?1, head_seq = ?2
+                 WHERE series = ?3 AND head_seq = ?4 AND head_hash = ?5",
+                params![
+                    hash.as_bytes().as_slice(),
+                    seq as i64,
+                    SERIES,
+                    prev_seq as i64,
+                    prev_hash.as_bytes().as_slice()
+                ],
+            )
+            .map_err(|e| self.reject(e.into(), target.clone()))?;
+        if updated != 1 {
+            return Err(self.reject(
+                LedgerError::CasConflict(format!(
+                    "content chain head moved under the writer lock at seq {seq}"
+                )),
+                target,
+            ));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn validate_correction_link(
+        &self,
+        correcting_id: &VoucherId,
+        snapshot: &VoucherSnapshot,
+        retiring_ids: &BTreeSet<String>,
+    ) -> Result<Option<LinkRow>, Reject> {
+        if snapshot.id() == correcting_id {
+            return Err(self.reject(
+                LedgerError::StaleCorrectionTarget(format!(
+                    "voucher {correcting_id} cannot correct itself"
+                )),
+                format!("fiscal:voucher:{correcting_id}"),
+            ));
+        }
+        if retiring_ids.contains(snapshot.id().as_str()) {
+            return Err(self.reject(
+                LedgerError::StaleCorrectionTarget(format!(
+                    "correction target {} is being retired in this change",
+                    snapshot.id()
+                )),
+                format!("fiscal:voucher:{}", snapshot.id()),
+            ));
+        }
+        let target = read_registry_opt(self.tx, snapshot.id().as_str())
+            .map_err(|e| self.reject(e, format!("fiscal:voucher:{}", snapshot.id())))?
+            .ok_or_else(|| {
+                self.reject(
+                    LedgerError::StaleCorrectionTarget(format!(
+                        "correction target {} does not exist",
+                        snapshot.id()
+                    )),
+                    format!("fiscal:voucher:{}", snapshot.id()),
+                )
+            })?;
+        if target.state != "live" {
+            return Err(self.reject(
+                LedgerError::StaleCorrectionTarget(format!(
+                    "correction target {} is {}; a structured correction requires a live target",
+                    snapshot.id(),
+                    target.state
+                )),
+                format!("fiscal:voucher:{}", snapshot.id()),
+            ));
+        }
+        let content = read_content_opt(self.tx, target.content_seq)
+            .map_err(|e| self.reject(e, format!("fiscal:voucher:{}", target.id)))?
+            .ok_or_else(|| {
+                self.reject(
+                    LedgerError::Store(format!(
+                        "registry {} points at missing content {}",
+                        target.id, target.content_seq
+                    )),
+                    format!("fiscal:voucher:{}", target.id),
+                )
+            })?;
+        if target.version != snapshot.version() || content.hash != snapshot.content_hash() {
+            return Err(self.reject(
+                LedgerError::StaleCorrectionTarget(format!(
+                    "correction target {} snapshot is version {} {}, but the live voucher is \
+                     version {} {}",
+                    snapshot.id(),
+                    snapshot.version(),
+                    snapshot.content_hash(),
+                    target.version,
+                    content.hash
+                )),
+                format!("fiscal:voucher:{}", snapshot.id()),
+            ));
+        }
+        Ok(Some(LinkRow {
+            correcting_id: correcting_id.as_str().to_string(),
+            target_id: target.id,
+            target_version: target.version,
+            target_hash: content.hash,
+            origin_cs: self.cs_seq,
+        }))
+    }
+
+    pub(crate) fn insert_evidence_copy(
+        &mut self,
+        output_id: &str,
+        document_id: &str,
+        source_entry_ids: &[String],
+    ) -> Result<Vec<EvidenceRow>, Reject> {
+        let mut seen = BTreeSet::new();
+        let mut rows = Vec::new();
+        for entry_id in source_entry_ids {
+            let evidence = read_evidence_for_entry(self.tx, entry_id)
+                .map_err(|e| self.reject(e, format!("fiscal:voucher:{entry_id}")))?;
+            for row in evidence {
+                if seen.insert((row.evidence_hash.clone(), row.reference.clone())) {
+                    let new_row = EvidenceRow {
+                        entry_id: output_id.to_string(),
+                        document_id: document_id.to_string(),
+                        evidence_hash: row.evidence_hash,
+                        reference: row.reference,
+                        origin_cs: self.cs_seq,
+                    };
+                    self.tx
+                        .execute(
+                            "INSERT OR IGNORE INTO voucher_evidence
+                                (entry_id, document_id, evidence_hash, reference, origin_cs)
+                             VALUES(?1, ?2, ?3, ?4, ?5)",
+                            params![
+                                new_row.entry_id,
+                                new_row.document_id,
+                                new_row.evidence_hash,
+                                new_row.reference,
+                                new_row.origin_cs as i64
+                            ],
+                        )
+                        .map_err(|e| {
+                            self.reject(e.into(), format!("fiscal:voucher:{output_id}"))
+                        })?;
+                    rows.push(new_row);
+                }
+            }
+        }
+        Ok(rows)
+    }
+
+    pub(crate) fn create_entry(&mut self, spec: &CreateSpec<'_>) -> Result<CreateOutcome, Reject> {
+        let target = "fiscal:voucher:create".to_string();
+        validate_token(spec.producer, "producer").map_err(|e| self.reject(e, target.clone()))?;
+        (self.validate)(spec.draft, &spec.policy_set.id, spec.chart_version)
+            .map_err(|e| self.reject(e, target.clone()))?;
+        let gate = PeriodGate {
+            posting_date: spec.draft.posting_date(),
+            authority: spec.closing_authority,
+            corrects_vat_period: spec.draft.corrects_vat_period(),
+        };
+        if let Some((refusal, t)) = posting_gate_refusal(self.tx, &gate)
+            .map_err(|e| self.reject(e, target.clone()))?
+        {
+            return Err(self.reject(refusal, t));
+        }
+        let entry_id = VoucherId::generate_unused(|candidate| {
+            registry_exists(self.tx, candidate.as_str()).unwrap_or(true)
+        })
+        .map_err(|e| self.reject(e.into(), target.clone()))?;
+        let target = format!("fiscal:voucher:{entry_id}");
+        let document_id = match &spec.document_id {
+            Some(id) => id.clone(),
+            None => DocumentId::generate_unused(|candidate| {
+                document_exists(self.tx, candidate.as_str()).unwrap_or(true)
+            })
+            .map_err(|e| self.reject(e.into(), target.clone()))?,
+        };
+        let logical_origin_cs = spec.logical_origin_cs.unwrap_or(self.cs_seq);
+        let link = if let Some(snapshot) = spec.draft.corrects() {
+            self.validate_correction_link(&entry_id, snapshot, spec.retiring_ids)?
+        } else {
+            None
+        };
+        let body = VoucherBodyV2::from_draft(spec.draft, entry_id.clone(), spec.chart_version.to_string())
+            .map_err(|e| self.reject(e.into(), target.clone()))?;
+        let (prev_seq, prev_hash) = content_chain_head(self.tx)
+            .map_err(|e| self.reject(e, target.clone()))?;
+        let seq = prev_seq + 1;
+        let (canonical, hash) = aggountant_wire::seal_voucher_body_v2(&prev_hash, &body)
+            .map_err(|e| self.reject(e.into(), target.clone()))?;
+        let time = Instant::now().to_string();
+        let natural_key = format!("internal:entry:{entry_id}");
+        self.append_content(
+            &entry_id,
+            canonical,
+            hash,
+            seq,
+            prev_seq,
+            prev_hash,
+            spec.chart_version,
+            &natural_key,
+            spec.source_fingerprint,
+            &spec.policy_set.id,
+            &spec.change.actor.id,
+            &time,
+        )?;
+        let slot_id = if spec.new_slot {
+            SlotId::from_voucher_id(entry_id.clone())
+        } else {
+            spec.slot_id
+                .clone()
+                .ok_or_else(|| self.reject(LedgerError::Store("existing slot not named".into()), target.clone()))?
+        };
+        let op_idx = self.next_idx();
+        let slot_before: Option<SlotRow> = if spec.new_slot {
+            None
+        } else {
+            let current = read_slot_opt(self.tx, slot_id.as_str())
+                .map_err(|e| self.reject(e, target.clone()))?
+                .ok_or_else(|| {
+                    self.reject(
+                        LedgerError::Store(format!("slot {slot_id} does not exist")),
+                        target.clone(),
+                    )
+                })?;
+            if current.document_id != document_id.as_str() {
+                return Err(self.reject(
+                    LedgerError::VoucherStateConflict(format!(
+                        "slot {slot_id} belongs to document {}, not {document_id}",
+                        current.document_id
+                    )),
+                    target.clone(),
+                ));
+            }
+            if current.current_entry_id.is_some() {
+                return Err(self.reject(
+                    LedgerError::VoucherStateConflict(format!(
+                        "slot {slot_id} still has live entry {}",
+                        current.current_entry_id.unwrap_or_default()
+                    )),
+                    target.clone(),
+                ));
+            }
+            Some(current)
+        };
+        let slot_after = if spec.new_slot {
+            let row = SlotRow {
+                slot_id: slot_id.as_str().to_string(),
+                document_id: document_id.as_str().to_string(),
+                origin_cs: logical_origin_cs,
+                current_entry_id: Some(entry_id.as_str().to_string()),
+                number: None,
+                tenure_cs: None,
+                tenure_idx: None,
+                locked: false,
+                lock_kind: None,
+                lock_ref: None,
+                lock_cs: None,
+                lock_idx: None,
+            };
+            // Insert the registry row first so deferred FKs resolve at commit.
+            self.tx
+                .execute(
+                    "INSERT INTO voucher_registry(id, state, version, content_seq, document_id,
+                        slot_id, created_cs, created_idx, last_cs, origin_cs, producer)
+                     VALUES(?1, 'live', 1, ?2, ?3, ?4, ?5, ?6, ?5, ?7, ?8)",
+                    params![
+                        entry_id.as_str(),
+                        seq as i64,
+                        document_id.as_str(),
+                        slot_id.as_str(),
+                        self.cs_seq as i64,
+                        op_idx as i64,
+                        logical_origin_cs as i64,
+                        spec.producer
+                    ],
+                )
+                .map_err(|e| self.reject(e.into(), target.clone()))?;
+            self.tx
+                .execute(
+                    "INSERT INTO voucher_slot(slot_id, document_id, origin_cs, current_entry_id)
+                     VALUES(?1, ?2, ?3, ?4)",
+                    params![
+                        slot_id.as_str(),
+                        document_id.as_str(),
+                        logical_origin_cs as i64,
+                        entry_id.as_str()
+                    ],
+                )
+                .map_err(|e| self.reject(e.into(), target.clone()))?;
+            row
+        } else {
+            let mut row = slot_before.clone().expect("existing slot");
+            self.tx
+                .execute(
+                    "INSERT INTO voucher_registry(id, state, version, content_seq, document_id,
+                        slot_id, created_cs, created_idx, last_cs, origin_cs, producer)
+                     VALUES(?1, 'live', 1, ?2, ?3, ?4, ?5, ?6, ?5, ?7, ?8)",
+                    params![
+                        entry_id.as_str(),
+                        seq as i64,
+                        document_id.as_str(),
+                        slot_id.as_str(),
+                        self.cs_seq as i64,
+                        op_idx as i64,
+                        logical_origin_cs as i64,
+                        spec.producer
+                    ],
+                )
+                .map_err(|e| self.reject(e.into(), target.clone()))?;
+            self.tx
+                .execute(
+                    "UPDATE voucher_slot SET current_entry_id = ?1, origin_cs = ?2
+                     WHERE slot_id = ?3 AND current_entry_id IS NULL",
+                    params![
+                        entry_id.as_str(),
+                        logical_origin_cs as i64,
+                        slot_id.as_str()
+                    ],
+                )
+                .map_err(|e| self.reject(e.into(), target.clone()))?;
+            row.current_entry_id = Some(entry_id.as_str().to_string());
+            row.origin_cs = logical_origin_cs;
+            row
+        };
+        let registry = RegistryRow {
+            id: entry_id.as_str().to_string(),
+            state: "live".to_string(),
+            version: 1,
+            content_seq: seq,
+            document_id: document_id.as_str().to_string(),
+            slot_id: Some(slot_id.as_str().to_string()),
+            created_cs: self.cs_seq,
+            created_idx: op_idx,
+            last_cs: self.cs_seq,
+            origin_cs: logical_origin_cs,
+            producer: spec.producer.to_string(),
+        };
+        if let Some(link) = &link {
+            insert_link(self.tx, link).map_err(|e| self.reject(e, target.clone()))?;
+        }
+        for key in spec.natural_keys {
+            validate_natural_key(key).map_err(|e| self.reject(e, target.clone()))?;
+            self.tx
+                .execute(
+                    "INSERT INTO idempotency(natural_key, id, original_request_hash)
+                     VALUES(?1, ?2, ?3)",
+                    params![key, entry_id.as_str(), self.intent_digest],
+                )
+                .map_err(|e| self.reject(e.into(), target.clone()))?;
+        }
+        let evidence_rows = self.insert_evidence_copy(
+            entry_id.as_str(),
+            document_id.as_str(),
+            spec.evidence_from_entries,
+        )?;
+        let payload = json!({
+            "format_version": FORMAT_VERSION,
+            "id": entry_id.as_str(),
+            "document_id": document_id.as_str(),
+            "slot_id": slot_id.as_str(),
+            "producer": spec.producer,
+            "natural_keys": spec.natural_keys,
+            "content_seq": seq,
+            "prev_hash": prev_hash.to_hex(),
+            "hash": hash.to_hex(),
+            "chart_version": spec.chart_version,
+            "sealed_at": time,
+            "actor": spec.change.actor.id,
+            "natural_key": natural_key,
+            "request_hash": self.intent_digest,
+            "source_fingerprint": spec.source_fingerprint,
+            "policy_set": spec.policy_set.id,
+            "software_version": crate::SOFTWARE_VERSION,
+            "sent_hash": Value::Null,
+            "closing_authority": spec.closing_authority.map(|a| json!({
+                "run_id": a.run_id(),
+                "period": a.period().to_string(),
+            })),
+            "create_kind": spec.create_kind,
+            "replaces": spec.replaces,
+            "slot_before": slot_before.as_ref().map(SlotRow::to_value).unwrap_or(Value::Null),
+            "slot_after": slot_after.to_value(),
+            "before": Value::Null,
+            "after": registry.to_value(),
+            "link_before": Value::Null,
+            "link_after": link.as_ref().map(LinkRow::to_value).unwrap_or(Value::Null),
+            "evidence_attached": evidence_rows.iter().map(EvidenceRow::to_value).collect::<Vec<_>>(),
+        });
+        self.push_op(Some(entry_id.as_str().to_string()), "voucher.create", payload);
+        Ok(CreateOutcome {
+            entry_id,
+            slot_id,
+            body,
+        })
+    }
+
+    pub(crate) fn retire_entry(
+        &mut self,
+        id: &VoucherId,
+        expected: &VoucherSnapshot,
+        reversal_id: &VoucherId,
+        closing_authority: Option<&ClosingAuthority>,
+        continuing_slot: bool,
+    ) -> Result<RetiredEntry, Reject> {
+        let target = format!("fiscal:voucher:{id}");
+        let registry = read_registry_opt(self.tx, id.as_str())
+            .map_err(|e| self.reject(e, target.clone()))?
+            .ok_or_else(|| {
+                self.reject(
+                    LedgerError::VoucherNotFound(format!("no voucher exists with id {id}")),
+                    target.clone(),
+                )
+            })?;
+        if registry.state != "live" {
+            return Err(self.reject(
+                LedgerError::VoucherStateConflict(format!(
+                    "voucher {id} is {}; only a live entry can be retired",
+                    registry.state
+                )),
+                target.clone(),
+            ));
+        }
+        if registry.version != expected.version() || registry.id != expected.id().as_str() {
+            return Err(self.reject(
+                LedgerError::StaleBaseVersion(format!(
+                    "voucher {id} is version {}, not expected version {}",
+                    registry.version,
+                    expected.version()
+                )),
+                target.clone(),
+            ));
+        }
+        let content = read_content_opt(self.tx, registry.content_seq)
+            .map_err(|e| self.reject(e, target.clone()))?
+            .ok_or_else(|| {
+                self.reject(
+                    LedgerError::Store(format!(
+                        "registry {id} points at missing content {}",
+                        registry.content_seq
+                    )),
+                    target.clone(),
+                )
+            })?;
+        if content.hash != expected.content_hash() {
+            return Err(self.reject(
+                LedgerError::StaleBaseVersion(format!(
+                    "voucher {id} content hash {} differs from expected {}",
+                    content.hash,
+                    expected.content_hash()
+                )),
+                target.clone(),
+            ));
+        }
+        let body = match read_entry_body(&content).map_err(|e| self.reject(e, target.clone()))? {
+            VoucherEntryBody::Ordinary(body) => body,
+            VoucherEntryBody::Reversal(_) => {
+                return Err(self.reject(
+                    LedgerError::VoucherStateConflict("a reversal cannot be retired".into()),
+                    target.clone(),
+                ))
+            }
+        };
+        if body.corrects_vat_period().is_some() {
+            return Err(self.reject(
+                LedgerError::VoucherStateConflict(format!(
+                    "voucher {id} is a VAT correction; the creation-only correction exception \
+                     does not permit retiring it"
+                )),
+                target.clone(),
+            ));
+        }
+        if read_link_opt(self.tx, id.as_str())
+            .map_err(|e| self.reject(e, target.clone()))?
+            .is_some()
+        {
+            return Err(self.reject(
+                LedgerError::CorrectionTargetProtected(format!(
+                    "voucher {id} is a structured correction and is permanent; direct a further \
+                     correction at the mistake instead"
+                )),
+                target.clone(),
+            ));
+        }
+        ensure_not_protected_target(self.tx, id.as_str())
+            .map_err(|e| self.reject(e, target.clone()))?;
+        let gate = PeriodGate {
+            posting_date: body.posting_date(),
+            authority: closing_authority,
+            corrects_vat_period: body.corrects_vat_period(),
+        };
+        if let Some((refusal, t)) = posting_gate_refusal(self.tx, &gate)
+            .map_err(|e| self.reject(e, target.clone()))?
+        {
+            return Err(self.reject(refusal, t));
+        }
+        let slot_id = registry.slot_id.clone().ok_or_else(|| {
+            self.reject(
+                LedgerError::VoucherStateConflict(format!(
+                    "ordinary entry {id} has no slot ownership"
+                )),
+                target.clone(),
+            )
+        })?;
+        let slot_before = read_slot_opt(self.tx, &slot_id)
+            .map_err(|e| self.reject(e, target.clone()))?
+            .ok_or_else(|| {
+                self.reject(
+                    LedgerError::Store(format!("slot {slot_id} does not exist")),
+                    target.clone(),
+                )
+            })?;
+        if slot_before.current_entry_id.as_deref() != Some(id.as_str()) {
+            return Err(self.reject(
+                LedgerError::VoucherStateConflict(format!(
+                    "slot {slot_id} current entry is {:?}, not {id}",
+                    slot_before.current_entry_id
+                )),
+                target.clone(),
+            ));
+        }
+        let new_version = registry.version + 1;
+        let after = RegistryRow {
+            id: registry.id.clone(),
+            state: "void".to_string(),
+            version: new_version,
+            content_seq: registry.content_seq,
+            document_id: registry.document_id.clone(),
+            slot_id: registry.slot_id.clone(),
+            created_cs: registry.created_cs,
+            created_idx: registry.created_idx,
+            last_cs: self.cs_seq,
+            origin_cs: registry.origin_cs,
+            producer: registry.producer.clone(),
+        };
+        let updated = self
+            .tx
+            .execute(
+                "UPDATE voucher_registry SET state = 'void', version = ?1, last_cs = ?2
+                 WHERE id = ?3 AND version = ?4 AND state = 'live'",
+                params![new_version as i64, self.cs_seq as i64, id.as_str(), registry.version as i64],
+            )
+            .map_err(|e| self.reject(e.into(), target.clone()))?;
+        if updated != 1 {
+            return Err(self.reject(
+                LedgerError::CasConflict(format!(
+                    "voucher {id} registry row moved under the writer lock"
+                )),
+                target.clone(),
+            ));
+        }
+        let mut slot_after = slot_before.clone();
+        slot_after.current_entry_id = None;
+        if !continuing_slot {
+            slot_after.origin_cs = self.cs_seq;
+        }
+        self.tx
+            .execute(
+                "UPDATE voucher_slot SET current_entry_id = NULL, origin_cs = ?1
+                 WHERE slot_id = ?2 AND current_entry_id = ?3",
+                params![slot_after.origin_cs as i64, slot_id, id.as_str()],
+            )
+            .map_err(|e| self.reject(e.into(), target.clone()))?;
+        let mut number_report = Vec::new();
+        if !continuing_slot && slot_before.locked {
+            if let Some(number) = slot_before.number {
+                number_report.push(json!({
+                    "slot_id": slot_id,
+                    "entry_id": id.as_str(),
+                    "old_number": number,
+                    "new_number": number,
+                    "reason": "retired_locked_kept",
+                }));
+            }
+        }
+        let payload = json!({
+            "format_version": FORMAT_VERSION,
+            "id": id.as_str(),
+            "reversal_id": reversal_id.as_str(),
+            "target_snapshot": {
+                "id": id.as_str(),
+                "version": registry.version,
+                "content_hash": content.hash.to_hex(),
+            },
+            "target_seq": registry.content_seq,
+            "before": registry.to_value(),
+            "after": after.to_value(),
+            "slot_before": slot_before.to_value(),
+            "slot_after": slot_after.to_value(),
+            "number_reports": number_report,
+            "closing_authority": closing_authority.map(|a| json!({
+                "run_id": a.run_id(),
+                "period": a.period().to_string(),
+            })),
+        });
+        self.push_op(Some(id.as_str().to_string()), "voucher.retire", payload);
+        Ok(RetiredEntry {
+            id: id.clone(),
+            slot_id: Some(SlotId::parse(&slot_id)?),
+            document_id: DocumentId::parse(&registry.document_id)?,
+            target_snapshot: VoucherSnapshot::new(id.clone(), registry.version, content.hash)?,
+            target_seq: registry.content_seq,
+        })
+    }
+
+    pub(crate) fn reverse_entry(
+        &mut self,
+        retired: &RetiredEntry,
+        reversal_id: VoucherId,
+    ) -> Result<Value, Reject> {
+        let target = format!("fiscal:voucher:{}", retired.id);
+        if read_reversal_of_by_target(self.tx, retired.id.as_str())
+            .map_err(|e| self.reject(e, target.clone()))?
+            .is_some()
+        {
+            return Err(self.reject(
+                LedgerError::VoucherStateConflict(format!(
+                    "voucher {} has already been reversed",
+                    retired.id
+                )),
+                target,
+            ));
+        }
+        let target = format!("fiscal:voucher:{reversal_id}");
+        let body = VoucherReversal::from_target(
+            reversal_id.clone(),
+            retired.target_snapshot.clone(),
+            retired.target_seq,
+        )
+        .map_err(|e| self.reject(e.into(), target.clone()))?;
+        let (prev_seq, prev_hash) = content_chain_head(self.tx)
+            .map_err(|e| self.reject(e, target.clone()))?;
+        let seq = prev_seq + 1;
+        let (canonical, hash) = aggountant_wire::seal_voucher_reversal(&prev_hash, &body)
+            .map_err(|e| self.reject(e.into(), target.clone()))?;
+        let time = Instant::now().to_string();
+        let natural_key = format!("internal:reversal:{reversal_id}");
+        self.append_content(
+            &reversal_id,
+            canonical,
+            hash,
+            seq,
+            prev_seq,
+            prev_hash,
+            "internal:reversal",
+            &natural_key,
+            None,
+            "internal:reversal",
+            &self.meta_actor_hint(&retired.id),
+            &time,
+        )
+        .map_err(|mut r| {
+            r.target = target.clone();
+            r
+        })?;
+        let op_idx = self.next_idx();
+        let registry = RegistryRow {
+            id: reversal_id.as_str().to_string(),
+            state: "reversal".to_string(),
+            version: 1,
+            content_seq: seq,
+            document_id: retired.document_id.as_str().to_string(),
+            slot_id: None,
+            created_cs: self.cs_seq,
+            created_idx: op_idx,
+            last_cs: self.cs_seq,
+            origin_cs: self.cs_seq,
+            producer: "internal:reversal".to_string(),
+        };
+        self.tx
+            .execute(
+                "INSERT INTO voucher_registry(id, state, version, content_seq, document_id,
+                    slot_id, created_cs, created_idx, last_cs, origin_cs, producer)
+                 VALUES(?1, 'reversal', 1, ?2, ?3, NULL, ?4, ?5, ?4, ?4, 'internal:reversal')",
+                params![
+                    reversal_id.as_str(),
+                    seq as i64,
+                    retired.document_id.as_str(),
+                    self.cs_seq as i64,
+                    op_idx as i64
+                ],
+            )
+            .map_err(|e| self.reject(e.into(), target.clone()))?;
+        let reversal_of = ReversalOfRow {
+            reversal_id: reversal_id.as_str().to_string(),
+            target_id: retired.id.as_str().to_string(),
+            target_version: retired.target_snapshot.version(),
+            target_hash: retired.target_snapshot.content_hash(),
+            target_seq: retired.target_seq,
+            origin_cs: self.cs_seq,
+        };
+        self.tx
+            .execute(
+                "INSERT INTO reversal_of(reversal_id, target_id, target_version, target_hash,
+                    target_seq, origin_cs)
+                 VALUES(?1, ?2, ?3, ?4, ?5, ?6)",
+                params![
+                    reversal_of.reversal_id,
+                    reversal_of.target_id,
+                    reversal_of.target_version as i64,
+                    reversal_of.target_hash.as_bytes().as_slice(),
+                    reversal_of.target_seq as i64,
+                    reversal_of.origin_cs as i64
+                ],
+            )
+            .map_err(|e| self.reject(e.into(), target.clone()))?;
+        let payload = json!({
+            "format_version": FORMAT_VERSION,
+            "id": reversal_id.as_str(),
+            "target_snapshot": {
+                "id": retired.id.as_str(),
+                "version": retired.target_snapshot.version(),
+                "content_hash": retired.target_snapshot.content_hash().to_hex(),
+            },
+            "target_seq": retired.target_seq,
+            "content_seq": seq,
+            "prev_hash": prev_hash.to_hex(),
+            "hash": hash.to_hex(),
+            "chart_version": "internal:reversal",
+            "sealed_at": time,
+            "actor": self.meta_actor_id,
+            "natural_key": natural_key,
+            "request_hash": self.intent_digest,
+            "source_fingerprint": Value::Null,
+            "policy_set": "internal:reversal",
+            "software_version": crate::SOFTWARE_VERSION,
+            "sent_hash": Value::Null,
+            "before": Value::Null,
+            "after": registry.to_value(),
+            "reversal_of": reversal_of.to_value(),
+        });
+        self.push_op(
+            Some(reversal_id.as_str().to_string()),
+            "voucher.reverse",
+            payload,
+        );
+        Ok(json!({
+            "reversal_id": reversal_id.as_str(),
+            "entry_id": reversal_id.as_str(),
+            "state": "reversal",
+            "version": 1,
+            "content_seq": seq,
+            "content_hash": hash.to_hex(),
+        }))
+    }
+
+    pub(crate) fn release_slot(
+        &mut self,
+        slot_id: &str,
+        entry_id: &str,
+        reason: &str,
+    ) -> Result<(), Reject> {
+        let target = format!("fiscal:slot:{slot_id}");
+        let slot = read_slot_opt(self.tx, slot_id)
+            .map_err(|e| self.reject(e, target.clone()))?
+            .ok_or_else(|| {
+                self.reject(
+                    LedgerError::Store(format!("slot {slot_id} does not exist")),
+                    target.clone(),
+                )
+            })?;
+        if slot.locked {
+            return Ok(());
+        }
+        let Some(number) = slot.number else {
+            return Ok(());
+        };
+        let Some(tenure) = slot.tenure() else {
+            return Err(self.reject(
+                LedgerError::HashChainBroken(format!(
+                    "slot {slot_id} holds number {number} without a tenure"
+                )),
+                target,
+            ));
+        };
+        self.tx
+            .execute(
+                "UPDATE voucher_slot SET number = NULL, tenure_cs = NULL, tenure_idx = NULL
+                 WHERE slot_id = ?1 AND number = ?2 AND locked = 0",
+                params![slot_id, number as i64],
+            )
+            .map_err(|e| self.reject(e.into(), target.clone()))?;
+        let report = json!({
+            "slot_id": slot_id,
+            "entry_id": entry_id,
+            "old_number": number,
+            "new_number": Value::Null,
+            "reason": reason,
+        });
+        self.number_changes.push(NumberChange {
+            slot_id: slot_id.to_string(),
+            entry_id: entry_id.to_string(),
+            old_number: Some(number),
+            new_number: None,
+            reason: reason.to_string(),
+        });
+        let op_idx = self.next_idx();
+        let payload = json!({
+            "format_version": FORMAT_VERSION,
+            "slot_id": slot_id,
+            "number": number,
+            "tenure_cs": tenure.reserve_cs,
+            "tenure_idx": tenure.reserve_idx,
+            "reason": reason,
+            "number_reports": [report],
+            "op_idx": op_idx,
+        });
+        self.push_op(None, "number.release", payload);
+        Ok(())
+    }
+
+    pub(crate) fn reserve_slot_number(
+        &mut self,
+        slot_id: &str,
+        entry_id: &str,
+        preferred: Option<(u64, Option<NumberTenure>)>,
+        reason: &str,
+    ) -> Result<u64, Reject> {
+        let target = format!("fiscal:slot:{slot_id}");
+        let slot = read_slot_opt(self.tx, slot_id)
+            .map_err(|e| self.reject(e, target.clone()))?
+            .ok_or_else(|| {
+                self.reject(
+                    LedgerError::Store(format!("slot {slot_id} does not exist")),
+                    target.clone(),
+                )
+            })?;
+        if slot.number.is_some() {
+            return Err(self.reject(
+                LedgerError::VoucherStateConflict(format!(
+                    "slot {slot_id} already holds number {}",
+                    slot.number.unwrap_or_default()
+                )),
+                target.clone(),
+            ));
+        }
+        let mut report_reason = reason.to_string();
+        let (old_number, chosen) = match preferred {
+            Some((old, _tenure)) => {
+                if number_is_free(self.tx, old).map_err(|e| self.reject(e, target.clone()))? {
+                    report_reason = format!("{reason}:reclaimed");
+                    (Some(old), old)
+                } else {
+                    report_reason = format!("{reason}:conflict");
+                    (
+                        Some(old),
+                        allocate_smallest_free_number(self.tx)
+                            .map_err(|e| self.reject(e, target.clone()))?,
+                    )
+                }
+            }
+            None => (
+                None,
+                allocate_smallest_free_number(self.tx)
+                    .map_err(|e| self.reject(e, target.clone()))?,
+            ),
+        };
+        let tenure_idx = self.next_idx();
+        let tenure = NumberTenure {
+            reserve_cs: self.cs_seq,
+            reserve_idx: tenure_idx,
+        };
+        let updated = self
+            .tx
+            .execute(
+                "UPDATE voucher_slot SET number = ?1, tenure_cs = ?2, tenure_idx = ?3
+                 WHERE slot_id = ?4 AND number IS NULL AND locked = 0",
+                params![
+                    chosen as i64,
+                    tenure.reserve_cs as i64,
+                    tenure.reserve_idx as i64,
+                    slot_id
+                ],
+            )
+            .map_err(|e| self.reject(e.into(), target.clone()))?;
+        if updated != 1 {
+            return Err(self.reject(
+                LedgerError::CasConflict(format!(
+                    "slot {slot_id} changed under the writer lock while reserving {chosen}"
+                )),
+                target,
+            ));
+        }
+        let report = json!({
+            "slot_id": slot_id,
+            "entry_id": entry_id,
+            "old_number": old_number,
+            "new_number": chosen,
+            "reason": report_reason,
+        });
+        self.number_changes.push(NumberChange {
+            slot_id: slot_id.to_string(),
+            entry_id: entry_id.to_string(),
+            old_number,
+            new_number: Some(chosen),
+            reason: report_reason.clone(),
+        });
+        let payload = json!({
+            "format_version": FORMAT_VERSION,
+            "slot_id": slot_id,
+            "document_id": slot.document_id,
+            "entry_id": entry_id,
+            "number": chosen,
+            "tenure_cs": tenure.reserve_cs,
+            "tenure_idx": tenure.reserve_idx,
+            "reason": report_reason,
+            "number_reports": [report],
+            "op_idx": tenure_idx,
+        });
+        self.push_op(None, "number.reserve", payload);
+        Ok(chosen)
+    }
+
+    fn meta_actor_hint(&self, _target: &VoucherId) -> String {
+        self.meta_actor_id.to_string()
+    }
+}
+
+pub(crate) fn number_is_free(conn: &Connection, number: u64) -> Result<bool, LedgerError> {
+    let count: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM voucher_slot WHERE number = ?1",
+        params![number as i64],
+        |r| r.get(0),
+    )?;
+    Ok(count == 0)
+}
+
+pub(crate) fn allocate_smallest_free_number(conn: &Connection) -> Result<u64, LedgerError> {
+    let mut stmt = conn.prepare("SELECT number FROM voucher_slot WHERE number IS NOT NULL ORDER BY number")?;
+    let used = stmt
+        .query_map([], |r| r.get::<_, i64>(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut candidate: u64 = 1;
+    for number in used {
+        let number = number as u64;
+        if number < candidate {
+            continue;
+        }
+        if number == candidate {
+            candidate = candidate.checked_add(1).ok_or_else(|| {
+                LedgerError::NumberAssignmentConflict("voucher number space exhausted".into())
+            })?;
+        } else {
+            break;
+        }
+    }
+    if candidate > i64::MAX as u64 {
+        return Err(LedgerError::NumberAssignmentConflict(
+            "voucher number space exhausted".to_string(),
+        ));
+    }
+    Ok(candidate)
+}
+
+fn insert_link(tx: &Connection, link: &LinkRow) -> Result<(), LedgerError> {
+    tx.execute(
+        "INSERT INTO voucher_link(correcting_id, target_id, target_version, target_hash, origin_cs)
+         VALUES(?1, ?2, ?3, ?4, ?5)",
+        params![
+            link.correcting_id,
+            link.target_id,
+            link.target_version as i64,
+            link.target_hash.as_bytes().as_slice(),
+            link.origin_cs as i64
+        ],
+    )?;
+    Ok(())
+}
+
+fn protected_target_dependents(conn: &Connection, id: &str) -> Result<Vec<String>, LedgerError> {
+    let mut stmt = conn.prepare(
+        "SELECT l.correcting_id FROM voucher_link l
+         JOIN voucher_registry r ON r.id = l.correcting_id
+         WHERE l.target_id = ?1 AND r.state = 'live' AND l.correcting_id <> ?1
+         ORDER BY l.correcting_id",
+    )?;
+    let rows = stmt
+        .query_map(params![id], |r| r.get::<_, String>(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(rows)
+}
+
+fn ensure_not_protected_target(conn: &Connection, id: &str) -> Result<(), LedgerError> {
+    let dependents = protected_target_dependents(conn, id)?;
+    if let Some(dependent) = dependents.first() {
+        return Err(LedgerError::CorrectionTargetProtected(format!(
+            "voucher {id} is named as the correction target by live voucher {dependent}; \
+             change or void the correction first"
+        )));
+    }
+    Ok(())
+}
+// ---------------------------------------------------------------------------
+// Commands dispatched through the one writer
+// ---------------------------------------------------------------------------
+
+pub(crate) enum JournalInternalChange<'a> {
+    Create {
+        change: &'a VoucherChangeMeta,
+        draft: &'a VoucherDraft,
+        natural_keys: &'a [String],
+        producer: &'a str,
+        policy_set: &'a PolicySet,
+        source_fingerprint: Option<&'a str>,
+        chart_version: &'a str,
+        closing_authority: Option<&'a ClosingAuthority>,
+    },
+    Edit {
+        change: &'a VoucherChangeMeta,
+        snapshot: &'a VoucherSnapshot,
+        draft: &'a VoucherDraft,
+        policy_set: &'a PolicySet,
+        chart_version: &'a str,
+        closing_authority: Option<&'a ClosingAuthority>,
+    },
+    Split {
+        change: &'a VoucherChangeMeta,
+        snapshot: &'a VoucherSnapshot,
+        drafts: &'a [VoucherDraft],
+        continuing_index: usize,
+        policy_set: &'a PolicySet,
+        chart_version: &'a str,
+        closing_authority: Option<&'a ClosingAuthority>,
+    },
+    Merge {
+        change: &'a VoucherChangeMeta,
+        snapshots: &'a [VoucherSnapshot],
+        survivor_entry_id: &'a VoucherId,
+        draft: &'a VoucherDraft,
+        policy_set: &'a PolicySet,
+        chart_version: &'a str,
+        closing_authority: Option<&'a ClosingAuthority>,
+    },
+    Void {
+        change: &'a VoucherChangeMeta,
+        snapshot: &'a VoucherSnapshot,
+    },
+    Undo {
+        change: &'a VoucherChangeMeta,
+        target_changeset_seq: u64,
+        target_changeset_hash: &'a str,
+    },
+    Rebook {
+        change: &'a VoucherChangeMeta,
+        retired: &'a VoucherSnapshot,
+        siblings: &'a [VoucherSnapshot],
+        draft: &'a VoucherDraft,
+        missing_amount: &'a Money,
+        policy_set: &'a PolicySet,
+        chart_version: &'a str,
+    },
+    AttachEvidence {
+        change: &'a VoucherChangeMeta,
+        document_id: &'a DocumentId,
+        entry: &'a VoucherSnapshot,
+        evidence_hash: &'a Hash,
+        reference: &'a str,
+    },
+    LockNumber {
+        change: &'a VoucherChangeMeta,
+        slot_id: &'a SlotId,
+        snapshot: &'a VoucherSnapshot,
+        expected_number: u64,
+        expected_tenure: &'a NumberTenure,
+        reference: &'a str,
+    },
+    LockNumbersForArtifact {
+        change: &'a VoucherChangeMeta,
+        citations: &'a [NumberCitation],
+        artifact_digest: &'a Hash,
+        reference_id: &'a str,
+        pending_delivery: &'a str,
+    },
+}
+
+impl JournalInternalChange<'_> {
+    fn change(&self) -> &VoucherChangeMeta {
+        match self {
+            JournalInternalChange::Create { change, .. }
+            | JournalInternalChange::Edit { change, .. }
+            | JournalInternalChange::Split { change, .. }
+            | JournalInternalChange::Merge { change, .. }
+            | JournalInternalChange::Void { change, .. }
+            | JournalInternalChange::Undo { change, .. }
+            | JournalInternalChange::Rebook { change, .. }
+            | JournalInternalChange::AttachEvidence { change, .. }
+            | JournalInternalChange::LockNumber { change, .. }
+            | JournalInternalChange::LockNumbersForArtifact { change, .. } => change,
+        }
+    }
+
+    fn intent_value(&self) -> Result<Value, LedgerError> {
+        let change = self.change();
+        let base = |kind: &str| -> Value {
+            json!({
+                "format_version": FORMAT_VERSION,
+                "kind": kind,
+                "actor_kind": change.actor.kind,
+                "actor_id": change.actor.id,
+                "principal": change.principal,
+                "reason": change.reason,
+            })
+        };
+        let snap_json = |s: &VoucherSnapshot| json!({
+            "id": s.id().as_str(),
+            "version": s.version(),
+            "content_hash": s.content_hash().to_hex(),
+        });
+        let authority = |a: Option<&ClosingAuthority>| match a {
+            Some(a) => json!({"run_id": a.run_id(), "period": a.period().to_string()}),
+            None => Value::Null,
+        };
+        let draft_value = |d: &VoucherDraft| -> Result<Value, LedgerError> {
+            serde_json::to_value(d).map_err(|e| LedgerError::Store(e.to_string()))
+        };
+        Ok(match self {
+            JournalInternalChange::Create {
+                draft,
+                natural_keys,
+                producer,
+                policy_set,
+                source_fingerprint,
+                closing_authority,
+                ..
+            } => {
+                let mut v = base("voucher.create");
+                let obj = v.as_object_mut().expect("object");
+                obj.insert("natural_keys".to_string(), json!(natural_keys));
+                obj.insert("producer".to_string(), json!(producer));
+                obj.insert("policy_set".to_string(), json!(policy_set.id));
+                obj.insert("source_fingerprint".to_string(), json!(source_fingerprint));
+                obj.insert("closing_authority".to_string(), authority(*closing_authority));
+                obj.insert("draft".to_string(), draft_value(draft)?);
+                v
+            }
+            JournalInternalChange::Edit {
+                snapshot,
+                draft,
+                policy_set,
+                closing_authority,
+                ..
+            } => {
+                let mut v = base("voucher.edit");
+                let obj = v.as_object_mut().expect("object");
+                obj.insert("snapshot".to_string(), snap_json(snapshot));
+                obj.insert("policy_set".to_string(), json!(policy_set.id));
+                obj.insert("closing_authority".to_string(), authority(*closing_authority));
+                obj.insert("draft".to_string(), draft_value(draft)?);
+                v
+            }
+            JournalInternalChange::Split {
+                snapshot,
+                drafts,
+                continuing_index,
+                policy_set,
+                closing_authority,
+                ..
+            } => {
+                let mut v = base("voucher.split");
+                let obj = v.as_object_mut().expect("object");
+                obj.insert("snapshot".to_string(), snap_json(snapshot));
+                obj.insert("drafts".to_string(), serde_json::to_value(drafts).map_err(|e| LedgerError::Store(e.to_string()))?);
+                obj.insert("continuing_index".to_string(), json!(continuing_index));
+                obj.insert("policy_set".to_string(), json!(policy_set.id));
+                obj.insert("closing_authority".to_string(), authority(*closing_authority));
+                v
+            }
+            JournalInternalChange::Merge {
+                snapshots,
+                survivor_entry_id,
+                draft,
+                policy_set,
+                closing_authority,
+                ..
+            } => {
+                let mut v = base("voucher.merge");
+                let obj = v.as_object_mut().expect("object");
+                obj.insert("snapshots".to_string(), json!(snapshots.iter().map(snap_json).collect::<Vec<_>>()));
+                obj.insert("survivor_entry_id".to_string(), json!(survivor_entry_id.as_str()));
+                obj.insert("policy_set".to_string(), json!(policy_set.id));
+                obj.insert("closing_authority".to_string(), authority(*closing_authority));
+                obj.insert("draft".to_string(), draft_value(draft)?);
+                v
+            }
+            JournalInternalChange::Void { snapshot: s, .. } => {
+                let mut v = base("voucher.void");
+                let obj = v.as_object_mut().expect("object");
+                obj.insert("snapshot".to_string(), snap_json(s));
+                v
+            }
+            JournalInternalChange::Undo {
+                target_changeset_seq,
+                target_changeset_hash,
+                ..
+            } => {
+                let mut v = base("changeset.undo");
+                let obj = v.as_object_mut().expect("object");
+                obj.insert("target_changeset_seq".to_string(), json!(target_changeset_seq));
+                obj.insert("target_changeset_hash".to_string(), json!(target_changeset_hash));
+                v
+            }
+            JournalInternalChange::Rebook {
+                retired,
+                siblings,
+                draft,
+                missing_amount,
+                policy_set,
+                ..
+            } => {
+                let mut v = base("voucher.rebook");
+                let obj = v.as_object_mut().expect("object");
+                obj.insert("retired".to_string(), snap_json(retired));
+                obj.insert("siblings".to_string(), json!(siblings.iter().map(snap_json).collect::<Vec<_>>()));
+                obj.insert("draft".to_string(), draft_value(draft)?);
+                obj.insert("missing_amount".to_string(), serde_json::to_value(missing_amount).map_err(|e| LedgerError::Store(e.to_string()))?);
+                obj.insert("policy_set".to_string(), json!(policy_set.id));
+                v
+            }
+            JournalInternalChange::AttachEvidence {
+                document_id,
+                entry,
+                evidence_hash,
+                reference,
+                ..
+            } => {
+                let mut v = base("evidence.attached");
+                let obj = v.as_object_mut().expect("object");
+                obj.insert("document_id".to_string(), json!(document_id.as_str()));
+                obj.insert("entry".to_string(), snap_json(entry));
+                obj.insert("evidence_hash".to_string(), json!(evidence_hash.to_hex()));
+                obj.insert("reference".to_string(), json!(reference));
+                v
+            }
+            JournalInternalChange::LockNumber {
+                slot_id,
+                snapshot: s,
+                expected_number,
+                expected_tenure,
+                reference,
+                ..
+            } => {
+                let mut v = base("voucher.number_lock");
+                let obj = v.as_object_mut().expect("object");
+                obj.insert("slot_id".to_string(), json!(slot_id.as_str()));
+                obj.insert("snapshot".to_string(), snap_json(s));
+                obj.insert("expected_number".to_string(), json!(expected_number));
+                obj.insert("expected_tenure".to_string(), serde_json::to_value(expected_tenure).map_err(|e| LedgerError::Store(e.to_string()))?);
+                obj.insert("reference".to_string(), json!(reference));
+                v
+            }
+            JournalInternalChange::LockNumbersForArtifact {
+                citations,
+                artifact_digest,
+                reference_id,
+                pending_delivery,
+                ..
+            } => {
+                let mut v = base("voucher.number_citation_lock");
+                let obj = v.as_object_mut().expect("object");
+                obj.insert(
+                    "citations".to_string(),
+                    json!(citations
+                        .iter()
+                        .map(|citation| json!({
+                            "slot_id": citation.slot_id.as_str(),
+                            "snapshot": snap_json(&citation.snapshot),
+                            "expected_number": citation.expected_number,
+                            "expected_tenure": citation.expected_tenure,
+                        }))
+                        .collect::<Vec<_>>()),
+                );
+                obj.insert("artifact_digest".to_string(), json!(artifact_digest.to_hex()));
+                obj.insert("reference_id".to_string(), json!(reference_id));
+                obj.insert("pending_delivery".to_string(), json!(pending_delivery));
+                v
+            }
+        })
+    }
+
+    fn intent_digest(&self) -> Result<String, LedgerError> {
+        Ok(sha256_hex(&canonical_json(&self.intent_value()?)?))
+    }
+}
+
+fn generate_reversal_id(conn: &Connection) -> Result<VoucherId, LedgerError> {
+    VoucherId::generate_unused(|candidate| registry_exists(conn, candidate.as_str()).unwrap_or(true))
+        .map_err(Into::into)
+}
+
+fn body_posting_net(body: &VoucherBodyV2) -> BTreeMap<(String, String), Decimal> {
+    let mut out: BTreeMap<(String, String), Decimal> = BTreeMap::new();
+    for posting in body.postings() {
+        *out.entry((
+            posting.account.as_str().to_string(),
+            posting.amount.currency().as_str().to_string(),
+        ))
+        .or_insert(Decimal::ZERO) += posting.signed_amount();
+    }
+    out
+}
+
+fn check_net_conservation(
+    inputs: &[VoucherBodyV2],
+    outputs: &[VoucherBodyV2],
+    builder: &OpBuilder<'_>,
+    action: &str,
+) -> Result<(), Reject> {
+    let mut expected: BTreeMap<(String, String), Decimal> = BTreeMap::new();
+    for body in inputs {
+        for (key, value) in body_posting_net(body) {
+            *expected.entry(key).or_insert(Decimal::ZERO) += value;
+        }
+    }
+    let mut actual: BTreeMap<(String, String), Decimal> = BTreeMap::new();
+    for body in outputs {
+        for (key, value) in body_posting_net(body) {
+            *actual.entry(key).or_insert(Decimal::ZERO) += value;
+        }
+    }
+    let keys: BTreeSet<(String, String)> =
+        expected.keys().chain(actual.keys()).cloned().collect();
+    for key in keys {
+        let left = expected.get(&key).copied().unwrap_or(Decimal::ZERO).normalize();
+        let right = actual.get(&key).copied().unwrap_or(Decimal::ZERO).normalize();
+        if left != right {
+            return Err(builder.reject(
+                LedgerError::VoucherStateConflict(format!(
+                    "{action} must conserve every account/currency net: account {} {} has {left}, outputs have {right}",
+                    key.0, key.1
+                )),
+                "fiscal:voucher".to_string(),
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn read_body_of(conn: &Connection, id: &str) -> Result<(RegistryRow, ContentRow, VoucherBodyV2), LedgerError> {
+    let registry = read_registry_opt(conn, id)?
+        .ok_or_else(|| LedgerError::VoucherNotFound(format!("no voucher exists with id {id}")))?;
+    let content = read_content_opt(conn, registry.content_seq)?.ok_or_else(|| {
+        LedgerError::Store(format!(
+            "registry {id} points at missing content {}",
+            registry.content_seq
+        ))
+    })?;
+    let body = read_v2_body(&content)?;
+    Ok((registry, content, body))
+}
+
+fn active_bank_links_for_voucher(conn: &Connection, voucher_id: &str) -> Result<Vec<String>, LedgerError> {
+    let mut stmt = conn.prepare(
+        "SELECT event_key FROM bank_link WHERE voucher_id = ?1 ORDER BY event_key",
+    )?;
+    let rows = stmt
+        .query_map(params![voucher_id], |r| r.get::<_, String>(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(rows)
+}
+
+fn build_command(
+    builder: &mut OpBuilder<'_>,
+    command: &JournalInternalChange<'_>,
+    cs_seq: u64,
+) -> Result<BuiltChange, Reject> {
+    let change = command.change();
+    let mut header_kind = "voucher_change";
+    let mut header_extra: Option<Value> = None;
+    match command {
+        JournalInternalChange::Create {
+            draft,
+            natural_keys,
+            producer,
+            policy_set,
+            source_fingerprint,
+            chart_version,
+            closing_authority,
+            ..
+        } => {
+            if natural_keys.is_empty() {
+                return Err(builder.reject(
+                    LedgerError::InvalidChangeRequest(
+                        "create requires at least one natural key".to_string(),
+                    ),
+                    "fiscal:voucher:create".to_string(),
+                ));
+            }
+            let mut seen = BTreeSet::new();
+            for key in *natural_keys {
+                validate_natural_key(key).map_err(|e| {
+                    builder.reject(e, "fiscal:voucher:create".to_string())
+                })?;
+                if !seen.insert(key.as_str()) {
+                    return Err(builder.reject(
+                        LedgerError::InvalidChangeRequest(format!(
+                            "duplicate natural key {key:?} in one create"
+                        )),
+                        "fiscal:voucher:create".to_string(),
+                    ));
+                }
+            }
+            let empty_retiring = BTreeSet::new();
+            let spec = CreateSpec {
+                change,
+                draft,
+                policy_set,
+                chart_version,
+                producer,
+                source_fingerprint: *source_fingerprint,
+                new_slot: true,
+                slot_id: None,
+                document_id: None,
+                logical_origin_cs: None,
+                natural_keys,
+                create_kind: "new",
+                replaces: &[],
+                closing_authority: *closing_authority,
+                evidence_from_entries: &[],
+                retiring_ids: &empty_retiring,
+            };
+            let created = builder.create_entry(&spec)?;
+            builder.reserve_slot_number(
+                created.slot_id.as_str(),
+                created.entry_id.as_str(),
+                None,
+                "new_posting",
+            )?;
+        }
+        JournalInternalChange::Edit {
+            snapshot,
+            draft,
+            policy_set,
+            chart_version,
+            closing_authority,
+            ..
+        } => {
+            let id = snapshot.id().clone();
+            let reversal_id = generate_reversal_id(builder.tx)
+                .map_err(|e| builder.reject(e, format!("fiscal:voucher:{id}")))?;
+            let retired = builder.retire_entry(
+                &id,
+                snapshot,
+                &reversal_id,
+                *closing_authority,
+                true,
+            )?;
+            builder.reverse_entry(&retired, reversal_id)?;
+            let mut retiring = BTreeSet::new();
+            retiring.insert(id.as_str().to_string());
+            let replaces = vec![id.as_str().to_string()];
+            let evidence_sources = replaces.clone();
+            let document_id = retired.document_id.clone();
+            let slot_id = retired
+                .slot_id
+                .clone()
+                .ok_or_else(|| builder.reject(LedgerError::Store("entry has no slot".into()), format!("fiscal:voucher:{id}")))?;
+            let spec = CreateSpec {
+                change,
+                draft,
+                policy_set,
+                chart_version,
+                producer: "voucher",
+                source_fingerprint: None,
+                new_slot: false,
+                slot_id: Some(slot_id),
+                document_id: Some(document_id),
+                logical_origin_cs: Some(cs_seq),
+                natural_keys: &[],
+                create_kind: "edit",
+                replaces: &replaces,
+                closing_authority: *closing_authority,
+                evidence_from_entries: &evidence_sources,
+                retiring_ids: &retiring,
+            };
+            let created = builder.create_entry(&spec)?;
+            voucher_journal_bank::transfer_links_in_change(
+                builder.tx,
+                cs_seq,
+                &[id.as_str().to_string()],
+                std::slice::from_ref(&(created.entry_id.as_str().to_string(), created.body.clone())),
+                &BTreeSet::new(),
+                &mut builder.ops,
+            )?;
+            let _ = created;
+        }
+        JournalInternalChange::Split {
+            snapshot,
+            drafts,
+            continuing_index,
+            policy_set,
+            chart_version,
+            closing_authority,
+            ..
+        } => {
+            if drafts.len() < 2 {
+                return Err(builder.reject(
+                    LedgerError::InvalidChangeRequest(
+                        "split needs at least two output drafts".to_string(),
+                    ),
+                    "fiscal:voucher:split".to_string(),
+                ));
+            }
+            if *continuing_index >= drafts.len() {
+                return Err(builder.reject(
+                    LedgerError::InvalidChangeRequest(
+                        "split continuing_index is out of range".to_string(),
+                    ),
+                    "fiscal:voucher:split".to_string(),
+                ));
+            }
+            let id = snapshot.id().clone();
+            let reversal_id = generate_reversal_id(builder.tx)
+                .map_err(|e| builder.reject(e, format!("fiscal:voucher:{id}")))?;
+            let old_body = read_body_of(builder.tx, id.as_str())
+                .map_err(|e| builder.reject(e, format!("fiscal:voucher:{id}")))?
+                .2;
+            let retired = builder.retire_entry(&id, snapshot, &reversal_id, *closing_authority, true)?;
+            builder.reverse_entry(&retired, reversal_id)?;
+            let mut retiring = BTreeSet::new();
+            retiring.insert(id.as_str().to_string());
+            let replaces = vec![id.as_str().to_string()];
+            let evidence_sources = replaces.clone();
+            let mut created_ids = Vec::new();
+            let mut output_bodies = Vec::new();
+            for (index, draft) in drafts.iter().enumerate() {
+                let is_continuing = index == *continuing_index;
+                let spec = CreateSpec {
+                    change,
+                    draft,
+                    policy_set,
+                    chart_version,
+                    producer: "voucher",
+                    source_fingerprint: None,
+                    new_slot: !is_continuing,
+                    slot_id: if is_continuing { retired.slot_id.clone() } else { None },
+                    document_id: Some(retired.document_id.clone()),
+                    logical_origin_cs: Some(cs_seq),
+                    natural_keys: &[],
+                    create_kind: "split",
+                    replaces: &replaces,
+                    closing_authority: *closing_authority,
+                    evidence_from_entries: &evidence_sources,
+                    retiring_ids: &retiring,
+                };
+                let created = builder.create_entry(&spec)?;
+                if !is_continuing {
+                    builder.reserve_slot_number(
+                        created.slot_id.as_str(),
+                        created.entry_id.as_str(),
+                        None,
+                        "new_split_part",
+                    )?;
+                }
+                created_ids.push(created.entry_id.as_str().to_string());
+                output_bodies.push(created.body);
+            }
+            check_net_conservation(&[old_body], &output_bodies, builder, "split")?;
+            voucher_journal_bank::transfer_links_in_change(
+                builder.tx,
+                cs_seq,
+                &[id.as_str().to_string()],
+                &created_ids
+                    .iter()
+                    .cloned()
+                    .zip(output_bodies.iter().cloned())
+                    .collect::<Vec<_>>(),
+                &BTreeSet::new(),
+                &mut builder.ops,
+            )?;
+        }
+        JournalInternalChange::Merge {
+            snapshots,
+            survivor_entry_id,
+            draft,
+            policy_set,
+            chart_version,
+            closing_authority,
+            ..
+        } => {
+            if snapshots.len() < 2 {
+                return Err(builder.reject(
+                    LedgerError::InvalidChangeRequest(
+                        "merge needs at least two input snapshots".to_string(),
+                    ),
+                    "fiscal:voucher:merge".to_string(),
+                ));
+            }
+            let mut seen = BTreeSet::new();
+            for snap in snapshots.iter() {
+                if !seen.insert(snap.id().as_str().to_string()) {
+                    return Err(builder.reject(
+                        LedgerError::InvalidChangeRequest(format!(
+                            "duplicate merge input {}",
+                            snap.id()
+                        )),
+                        format!("fiscal:voucher:{}", snap.id()),
+                    ));
+                }
+            }
+            if !seen.contains((*survivor_entry_id).as_str()) {
+                return Err(builder.reject(
+                    LedgerError::InvalidChangeRequest(
+                        "merge survivor_entry_id must name one of the inputs".to_string(),
+                    ),
+                    "fiscal:voucher:merge".to_string(),
+                ));
+            }
+            let mut document_id: Option<String> = None;
+            let mut inputs = Vec::new();
+            let mut retiring = BTreeSet::new();
+            for snap in snapshots.iter() {
+                retiring.insert(snap.id().as_str().to_string());
+                let (registry, _content, body) = read_body_of(builder.tx, snap.id().as_str())
+                    .map_err(|e| builder.reject(e, format!("fiscal:voucher:{}", snap.id())))?;
+                if let Some(doc) = &document_id {
+                    if doc != &registry.document_id {
+                        return Err(builder.reject(
+                            LedgerError::VoucherStateConflict(
+                                "merge inputs must belong to the same document".to_string(),
+                            ),
+                            "fiscal:voucher:merge".to_string(),
+                        ));
+                    }
+                } else {
+                    document_id = Some(registry.document_id.clone());
+                }
+                inputs.push((snap.id().clone(), body));
+            }
+            let mut retired_entries = Vec::new();
+            let mut retired_ids = Vec::new();
+            let mut survivor_slot: Option<SlotId> = None;
+            for (id, _body) in &inputs {
+                let is_survivor = id == *survivor_entry_id;
+                let snapshot = snapshots
+                    .iter()
+                    .find(|s| s.id() == id)
+                    .ok_or_else(|| builder.reject(LedgerError::Store("merge input missing".into()), "fiscal:voucher:merge".to_string()))?;
+                if is_survivor {
+                    let registry = read_registry_opt(builder.tx, id.as_str())
+                        .map_err(|e| builder.reject(e, format!("fiscal:voucher:{id}")))?
+                        .ok_or_else(|| builder.reject(LedgerError::VoucherNotFound(format!("no voucher {id}")), format!("fiscal:voucher:{id}")))?;
+                    survivor_slot = Some(SlotId::parse(
+                        registry.slot_id.as_deref().ok_or_else(|| builder.reject(
+                            LedgerError::VoucherStateConflict("merge survivor has no slot".into()),
+                            format!("fiscal:voucher:{id}"),
+                        ))?,
+                    ).map_err(|e| builder.reject(e.into(), format!("fiscal:voucher:{id}")))?);
+                }
+                let reversal_id = generate_reversal_id(builder.tx)
+                    .map_err(|e| builder.reject(e, format!("fiscal:voucher:{id}")))?;
+                let retired = builder.retire_entry(
+                    id,
+                    snapshot,
+                    &reversal_id,
+                    *closing_authority,
+                    is_survivor,
+                )?;
+                builder.reverse_entry(&retired, reversal_id)?;
+                if !is_survivor {
+                    if let Some(slot) = &retired.slot_id {
+                        builder.release_slot(slot.as_str(), id.as_str(), "absorbed_part")?;
+                    }
+                }
+                retired_ids.push(id.as_str().to_string());
+                retired_entries.push(retired);
+            }
+            let evidence_sources = retired_ids.clone();
+            let spec = CreateSpec {
+                change,
+                draft,
+                policy_set,
+                chart_version,
+                producer: "voucher",
+                source_fingerprint: None,
+                new_slot: false,
+                slot_id: survivor_slot,
+                document_id: document_id.as_ref().map(|d| DocumentId::parse(d).map_err(|e| builder.reject(e.into(), "fiscal:voucher:merge".to_string()))).transpose()?,
+                logical_origin_cs: Some(cs_seq),
+                natural_keys: &[],
+                create_kind: "merge",
+                replaces: &retired_ids,
+                closing_authority: *closing_authority,
+                evidence_from_entries: &evidence_sources,
+                retiring_ids: &retiring,
+            };
+            let created = builder.create_entry(&spec)?;
+            let input_bodies: Vec<VoucherBodyV2> = inputs.iter().map(|(_, b)| b.clone()).collect();
+            check_net_conservation(&input_bodies, std::slice::from_ref(&created.body), builder, "merge")?;
+            voucher_journal_bank::transfer_links_in_change(
+                builder.tx,
+                cs_seq,
+                &retired_ids,
+                std::slice::from_ref(&(created.entry_id.as_str().to_string(), created.body.clone())),
+                &BTreeSet::new(),
+                &mut builder.ops,
+            )?;
+        }
+        JournalInternalChange::Void { snapshot, .. } => {
+            let id = snapshot.id().clone();
+            if !active_bank_links_for_voucher(builder.tx, id.as_str())
+                .map_err(|e| builder.reject(e, format!("fiscal:voucher:{id}")))?
+                .is_empty()
+            {
+                return Err(builder.reject(
+                    LedgerError::BankLinkConflict(format!(
+                        "voucher {id} is the live owner of a bank event; dismiss the event through \
+                         the human bank path instead of a generic void"
+                    )),
+                    format!("fiscal:voucher:{id}"),
+                ));
+            }
+            let reversal_id = generate_reversal_id(builder.tx)
+                .map_err(|e| builder.reject(e, format!("fiscal:voucher:{id}")))?;
+            let retired = builder.retire_entry(&id, snapshot, &reversal_id, None, false)?;
+            builder.reverse_entry(&retired, reversal_id)?;
+            if let Some(slot) = &retired.slot_id {
+                builder.release_slot(slot.as_str(), id.as_str(), "void")?;
+            }
+        }
+        JournalInternalChange::Undo {
+            target_changeset_seq,
+            target_changeset_hash,
+            ..
+        } => {
+            header_kind = "changeset_undo";
+            if target_is_missing(builder.tx, *target_changeset_seq)
+                .map_err(|e| builder.reject(e, "fiscal:changeset".to_string()))?
+            {
+                return Err(builder.reject(
+                    LedgerError::VoucherNotFound(format!(
+                        "changeset {target_changeset_seq} does not exist"
+                    )),
+                    "fiscal:changeset".to_string(),
+                ));
+            }
+            let target = read_changeset(builder.tx, *target_changeset_seq)
+                .map_err(|e| builder.reject(e, format!("fiscal:changeset:{target_changeset_seq}")))?;
+            if target.hash.to_hex() != *target_changeset_hash {
+                return Err(builder.reject(
+                    LedgerError::StaleBaseVersion(format!(
+                        "changeset {target_changeset_seq} hash {} differs from expected \
+                         {target_changeset_hash}",
+                        target.hash.to_hex()
+                    )),
+                    format!("fiscal:changeset:{target_changeset_seq}"),
+                ));
+            }
+            let header = header_value(&target.header)
+                .map_err(|e| builder.reject(e, "fiscal:changeset".to_string()))?;
+            let target_kind = header.get("kind").and_then(Value::as_str).unwrap_or("");
+            if target_kind != "voucher_change" {
+                return Err(builder.reject(
+                    LedgerError::VoucherStateConflict(format!(
+                        "changeset {target_changeset_seq} is {target_kind:?}, not an undoable \
+                         voucher change"
+                    )),
+                    format!("fiscal:changeset:{target_changeset_seq}"),
+                ));
+            }
+            if changeset_is_undone(builder.tx, *target_changeset_seq)? {
+                return Err(builder.reject(
+                    LedgerError::VoucherStateConflict(format!(
+                        "changeset {target_changeset_seq} has already been undone"
+                    )),
+                    format!("fiscal:changeset:{target_changeset_seq}"),
+                ));
+            }
+            for op in &target.ops {
+                if op.kind.starts_with("bank.")
+                    || op.kind.starts_with("period.")
+                    || op.kind == "number.lock"
+                    || op.kind == "number.citation"
+                    || op.kind == "evidence.attached"
+                    || op.kind == "changeset.undo"
+                {
+                    return Err(builder.reject(
+                        LedgerError::VoucherStateConflict(format!(
+                            "changeset {target_changeset_seq} contains {}, which cannot be undone \
+                             as a voucher change",
+                            op.kind
+                        )),
+                        format!("fiscal:changeset:{target_changeset_seq}"),
+                    ));
+                }
+            }
+            let mut prior_payloads = Vec::new();
+            let mut output_payloads = Vec::new();
+            for op in &target.ops {
+                let payload: Value = serde_json::from_slice(&op.payload)
+                    .map_err(|e| builder.reject(LedgerError::Store(format!("op payload is not JSON: {e}")), "fiscal:changeset".to_string()))?;
+                match op.kind.as_str() {
+                    "voucher.retire" => prior_payloads.push((op.id.clone(), payload)),
+                    "voucher.create" => output_payloads.push((op.id.clone(), payload)),
+                    _ => {}
+                }
+            }
+            let prior_ids: Vec<String> = prior_payloads
+                .iter()
+                .filter_map(|(id, _)| id.clone())
+                .collect();
+            for prior_id in &prior_ids {
+                if changeset_has_rebook_claim(builder.tx, prior_id)? {
+                    return Err(builder.reject(
+                        LedgerError::VoucherStateConflict(format!(
+                            "voucher {prior_id} has been rebooked; undoing its void would duplicate \
+                             the missing part"
+                        )),
+                        format!("fiscal:voucher:{prior_id}"),
+                    ));
+                }
+            }
+            type PriorInfo = (
+                String,
+                RegistryRow,
+                ContentRow,
+                VoucherBodyV2,
+                String,
+                Option<(u64, Option<NumberTenure>)>,
+            );
+            let mut prior_slots = BTreeSet::new();
+            let mut prior_info: Vec<PriorInfo> = Vec::new();
+            for (id, payload) in &prior_payloads {
+                let id = id.clone().ok_or_else(|| builder.reject(LedgerError::Store("retire op lacks id".into()), "fiscal:changeset".to_string()))?;
+                let registry = read_registry_opt(builder.tx, &id)
+                    .map_err(|e| builder.reject(e, format!("fiscal:voucher:{id}")))?
+                    .ok_or_else(|| builder.reject(LedgerError::VoucherNotFound(format!("no voucher {id}")), format!("fiscal:voucher:{id}")))?;
+                let content = read_content_opt(builder.tx, registry.content_seq)
+                    .map_err(|e| builder.reject(e, format!("fiscal:voucher:{id}")))?
+                    .ok_or_else(|| builder.reject(LedgerError::Store(format!("missing content for {id}")), format!("fiscal:voucher:{id}")))?;
+                let body = read_v2_body(&content)
+                    .map_err(|e| builder.reject(e, format!("fiscal:voucher:{id}")))?;
+                let slot_id = registry.slot_id.clone().ok_or_else(|| builder.reject(
+                    LedgerError::VoucherStateConflict(format!("prior entry {id} has no slot")),
+                    format!("fiscal:voucher:{id}"),
+                ))?;
+                prior_slots.insert(slot_id.clone());
+                let slot_before = payload.get("slot_before").cloned().unwrap_or(Value::Null);
+                let old_number = slot_before.get("number").and_then(Value::as_u64);
+                let old_tenure = match (
+                    slot_before.get("tenure_cs").and_then(Value::as_u64),
+                    slot_before.get("tenure_idx").and_then(Value::as_u64),
+                ) {
+                    (Some(reserve_cs), Some(reserve_idx)) => Some(NumberTenure {
+                        reserve_cs,
+                        reserve_idx,
+                    }),
+                    _ => None,
+                };
+                let preferred = old_number.map(|n| (n, old_tenure));
+                prior_info.push((id, registry, content, body, slot_id, preferred));
+            }
+            // Touched slots are every slot named by the target's entry ops. Each
+            // must still have the target as its logical origin; a later change or
+            // an intervening undo that restored that origin is what nested undo
+            // relies on. Current live representatives of those slots are the
+            // outputs to reverse now, even when a nested undo replaced their IDs.
+            let mut touched_slots = prior_slots.clone();
+            for (_id, payload) in &output_payloads {
+                if let Some(slot_id) = payload.get("slot_id").and_then(Value::as_str) {
+                    touched_slots.insert(slot_id.to_string());
+                }
+                if let Some(slot_id) = payload
+                    .get("after")
+                    .and_then(|a| a.get("slot_id"))
+                    .and_then(Value::as_str)
+                {
+                    touched_slots.insert(slot_id.to_string());
+                }
+            }
+            let mut output_ids = Vec::new();
+            let mut output_meta: Vec<(String, String, bool)> = Vec::new();
+            for slot_id in &touched_slots {
+                let slot = read_slot_opt(builder.tx, slot_id)
+                    .map_err(|e| builder.reject(e, format!("fiscal:slot:{slot_id}")))?
+                    .ok_or_else(|| {
+                        builder.reject(
+                            LedgerError::Store(format!("missing slot {slot_id}")),
+                            format!("fiscal:slot:{slot_id}"),
+                        )
+                    })?;
+                if slot.origin_cs != *target_changeset_seq {
+                    return Err(builder.reject(
+                        LedgerError::VoucherStateConflict(format!(
+                            "slot {slot_id} no longer originates from changeset {target_changeset_seq}"
+                        )),
+                        format!("fiscal:slot:{slot_id}"),
+                    ));
+                }
+                if let Some(entry_id) = slot.current_entry_id.clone() {
+                    let registry = read_registry_opt(builder.tx, &entry_id)
+                        .map_err(|e| builder.reject(e, format!("fiscal:voucher:{entry_id}")))?
+                        .ok_or_else(|| {
+                            builder.reject(
+                                LedgerError::VoucherNotFound(format!("no voucher {entry_id}")),
+                                format!("fiscal:voucher:{entry_id}"),
+                            )
+                        })?;
+                    if registry.state != "live" || registry.origin_cs != *target_changeset_seq {
+                        return Err(builder.reject(
+                            LedgerError::VoucherStateConflict(format!(
+                                "voucher {entry_id} no longer originates from changeset {target_changeset_seq}"
+                            )),
+                            format!("fiscal:voucher:{entry_id}"),
+                        ));
+                    }
+                    let continuing = prior_slots.contains(slot_id);
+                    output_ids.push(entry_id.clone());
+                    output_meta.push((slot_id.clone(), entry_id, continuing));
+                } else if !prior_slots.contains(slot_id) {
+                    return Err(builder.reject(
+                        LedgerError::VoucherStateConflict(format!(
+                            "slot {slot_id} has no current representative for undo of {target_changeset_seq}"
+                        )),
+                        format!("fiscal:slot:{slot_id}"),
+                    ));
+                }
+            }
+            let undo_op_payload = json!({
+                "format_version": FORMAT_VERSION,
+                "target_changeset_seq": target_changeset_seq,
+                "target_changeset_hash": target_changeset_hash,
+            });
+            builder.push_op(None, "changeset.undo", undo_op_payload);
+            let mut evidence_sources = output_ids.clone();
+            for id in &prior_ids {
+                if !evidence_sources.contains(id) {
+                    evidence_sources.push(id.clone());
+                }
+            }
+            for (_out_slot, output_id, continuing) in &output_meta {
+                let snapshot = match read_registry_opt(builder.tx, output_id)
+                    .map_err(|e| builder.reject(e, format!("fiscal:voucher:{output_id}")))?
+                {
+                    Some(r) => VoucherSnapshot::new(
+                        VoucherId::parse(output_id).map_err(|e| builder.reject(e.into(), format!("fiscal:voucher:{output_id}")))?,
+                        r.version,
+                        read_content_opt(builder.tx, r.content_seq)
+                            .map_err(|e| builder.reject(e, format!("fiscal:voucher:{output_id}")))?
+                            .ok_or_else(|| builder.reject(LedgerError::Store("missing content".into()), format!("fiscal:voucher:{output_id}")))?
+                            .hash,
+                    )
+                    .map_err(|e| builder.reject(e.into(), format!("fiscal:voucher:{output_id}")))?,
+                    None => return Err(builder.reject(LedgerError::VoucherNotFound(format!("no voucher {output_id}")), format!("fiscal:voucher:{output_id}"))),
+                };
+                let reversal_id = generate_reversal_id(builder.tx)
+                    .map_err(|e| builder.reject(e, format!("fiscal:voucher:{output_id}")))?;
+                let snap_id = snapshot.id().clone();
+                let retired = builder.retire_entry(&snap_id, &snapshot, &reversal_id, None, *continuing)?;
+                builder.reverse_entry(&retired, reversal_id)?;
+                if !*continuing {
+                    if let Some(slot) = &retired.slot_id {
+                        builder.release_slot(slot.as_str(), output_id, "undo_retired_output")?;
+                    }
+                }
+            }
+            type PendingReserve = (String, String, Option<(u64, Option<NumberTenure>)>);
+            let mut pending_reserves: Vec<PendingReserve> = Vec::new();
+            for (id, registry, content, body, slot_id, preferred) in &prior_info {
+                let policy = PolicySet {
+                    id: content.policy_set.clone(),
+                };
+                let draft = body.draft();
+                let spec = CreateSpec {
+                    change,
+                    draft: &draft,
+                    policy_set: &policy,
+                    chart_version: &content.chart_version,
+                    producer: &registry.producer,
+                    source_fingerprint: content.source_fingerprint.as_deref(),
+                    new_slot: false,
+                    slot_id: Some(SlotId::parse(slot_id).map_err(|e| builder.reject(e.into(), format!("fiscal:slot:{slot_id}")))?),
+                    document_id: Some(DocumentId::parse(&registry.document_id).map_err(|e| builder.reject(e.into(), format!("fiscal:voucher:{id}")))?),
+                    logical_origin_cs: Some(registry.origin_cs),
+                    natural_keys: &[],
+                    create_kind: "undo",
+                    replaces: &output_ids,
+                    closing_authority: None,
+                    evidence_from_entries: &evidence_sources,
+                    retiring_ids: &BTreeSet::new(),
+                };
+                let created = builder.create_entry(&spec)?;
+                let slot_after = read_slot_opt(builder.tx, slot_id)
+                    .map_err(|e| builder.reject(e, format!("fiscal:slot:{slot_id}")))?
+                    .ok_or_else(|| builder.reject(LedgerError::Store("slot vanished".into()), format!("fiscal:slot:{slot_id}")))?;
+                if slot_after.number.is_none() {
+                    pending_reserves.push((
+                        slot_id.clone(),
+                        created.entry_id.as_str().to_string(),
+                        preferred.clone(),
+                    ));
+                }
+            }
+            // Free former numbers are reclaimed first in prior-slot order before
+            // an occupied slot allocates the smallest free number, so an earlier
+            // occupied slot can never take a later returning slot's own number.
+            let mut deferred = Vec::new();
+            for item in pending_reserves {
+                let reclaimable = item.2.as_ref().is_some_and(|(number, _)| {
+                    number_is_free(builder.tx, *number).unwrap_or(false)
+                });
+                if reclaimable {
+                    builder.reserve_slot_number(
+                        &item.0,
+                        &item.1,
+                        item.2.clone(),
+                        "undo_restore",
+                    )?;
+                } else {
+                    deferred.push(item);
+                }
+            }
+            for (slot_id, entry_id, preferred) in deferred {
+                builder.reserve_slot_number(&slot_id, &entry_id, preferred, "undo_restore")?;
+            }
+            voucher_journal_bank::transfer_links_in_change(
+                builder.tx,
+                cs_seq,
+                &output_ids,
+                &prior_info
+                    .iter()
+                    .map(|(id, _, _, body, _, _)| (id.clone(), body.clone()))
+                    .collect::<Vec<_>>(),
+                &BTreeSet::new(),
+                &mut builder.ops,
+            )?;
+            header_extra = Some(json!({
+                "undo_of": target_changeset_seq,
+                "undo_of_hash": target_changeset_hash,
+            }));
+        }
+        JournalInternalChange::Rebook {
+            retired,
+            siblings,
+            draft,
+            missing_amount,
+            policy_set,
+            chart_version,
+            ..
+        } => {
+            let id = retired.id().clone();
+            let (registry, content, old_body) = read_body_of(builder.tx, id.as_str())
+                .map_err(|e| builder.reject(e, format!("fiscal:voucher:{id}")))?;
+            if registry.state != "void"
+                || registry.version != retired.version()
+                || content.hash != retired.content_hash()
+            {
+                return Err(builder.reject(
+                    LedgerError::StaleBaseVersion(format!(
+                        "rebook requires the exact effective void snapshot of {id}"
+                    )),
+                    format!("fiscal:voucher:{id}"),
+                ));
+            }
+            let slot_id = registry.slot_id.clone().ok_or_else(|| builder.reject(
+                LedgerError::VoucherStateConflict(format!("void entry {id} has no slot")),
+                format!("fiscal:voucher:{id}"),
+            ))?;
+            let slot = read_slot_opt(builder.tx, &slot_id)
+                .map_err(|e| builder.reject(e, format!("fiscal:slot:{slot_id}")))?
+                .ok_or_else(|| builder.reject(LedgerError::Store("slot vanished".into()), format!("fiscal:slot:{slot_id}")))?;
+            if slot.current_entry_id.is_some() {
+                return Err(builder.reject(
+                    LedgerError::VoucherStateConflict(format!(
+                        "slot {slot_id} already has live entry {:?}; the void is not effective",
+                        slot.current_entry_id
+                    )),
+                    format!("fiscal:voucher:{id}"),
+                ));
+            }
+            let last: Option<(u64, String)> = builder
+                .tx
+                .query_row(
+                    "SELECT cs, kind FROM changeset_op WHERE id = ?1 ORDER BY cs DESC, idx DESC LIMIT 1",
+                    params![id.as_str()],
+                    |r| Ok((r.get::<_, i64>(0)? as u64, r.get::<_, String>(1)?)),
+                )
+                .optional()
+                .map_err(|e| builder.reject(e.into(), format!("fiscal:voucher:{id}")))?;
+            let Some((void_cs, last_kind)) = last else {
+                return Err(builder.reject(
+                    LedgerError::VoucherStateConflict(format!("voucher {id} has no void")),
+                    format!("fiscal:voucher:{id}"),
+                ));
+            };
+            if last_kind != "voucher.retire" {
+                return Err(builder.reject(
+                    LedgerError::VoucherStateConflict(format!(
+                        "voucher {id} latest operation is {last_kind}, not a standalone void"
+                    )),
+                    format!("fiscal:voucher:{id}"),
+                ));
+            }
+            if changeset_is_undone(builder.tx, void_cs)? || changeset_has_rebook_claim(builder.tx, id.as_str())? {
+                return Err(builder.reject(
+                    LedgerError::VoucherStateConflict(format!(
+                        "the void of voucher {id} has already been undone or rebooked"
+                    )),
+                    format!("fiscal:voucher:{id}"),
+                ));
+            }
+            // Current siblings must match the approved exact snapshots.
+            let mut current_siblings = Vec::new();
+            {
+                let mut stmt = builder.tx.prepare(
+                    "SELECT id, version, content_seq FROM voucher_registry
+                     WHERE document_id = ?1 AND state = 'live' AND id <> ?2",
+                )?;
+                let rows = stmt
+                    .query_map(params![registry.document_id, id.as_str()], |r| {
+                        Ok((
+                            r.get::<_, String>(0)?,
+                            r.get::<_, i64>(1)? as u64,
+                            r.get::<_, i64>(2)? as u64,
+                        ))
+                    })?
+                    .collect::<Result<Vec<_>, _>>()?;
+                for (sid, version, seq) in rows {
+                    let hash = read_content_opt(builder.tx, seq)
+                        .map_err(|e| builder.reject(e, format!("fiscal:voucher:{sid}")))?
+                        .ok_or_else(|| builder.reject(LedgerError::Store("missing content".into()), format!("fiscal:voucher:{sid}")))?
+                        .hash;
+                    current_siblings.push((
+                        sid.clone(),
+                        version,
+                        hash,
+                        VoucherSnapshot::new(VoucherId::parse(&sid).map_err(|e| builder.reject(e.into(), format!("fiscal:voucher:{sid}")))?, version, hash)
+                            .map_err(|e| builder.reject(e.into(), format!("fiscal:voucher:{sid}")))?,
+                    ));
+                }
+            }
+            let mut approved = siblings.to_vec();
+            approved.sort_by(|a, b| a.id().cmp(b.id()));
+            let mut actual: Vec<VoucherSnapshot> = current_siblings.iter().map(|(_, _, _, s)| s.clone()).collect();
+            actual.sort_by(|a, b| a.id().cmp(b.id()));
+            if approved != actual {
+                return Err(builder.reject(
+                    LedgerError::StaleBaseVersion(
+                        "rebook siblings do not match the exact current live document entries"
+                            .into(),
+                    ),
+                    format!("fiscal:voucher:{id}"),
+                ));
+            }
+            // The approved missing amount is the retired debit total in its currency.
+            let mut debit = Decimal::ZERO;
+            let currency = old_body.postings()[0].amount.currency().clone();
+            for posting in old_body.postings() {
+                if posting.side == aggountant_model::Side::Debit {
+                    debit += posting.amount.amount();
+                }
+            }
+            if missing_amount.currency() != &currency
+                || missing_amount.amount().normalize() != debit.normalize()
+            {
+                return Err(builder.reject(
+                    LedgerError::VoucherStateConflict(format!(
+                        "approved missing amount {} {} differs from the retired voucher debit total \
+                         {debit} {}",
+                        missing_amount.amount_str(),
+                        missing_amount.currency(),
+                        currency
+                    )),
+                    format!("fiscal:voucher:{id}"),
+                ));
+            }
+            let old_draft = old_body.draft();
+            if draft.document_date() != old_draft.document_date()
+                || draft.description() != old_draft.description()
+                || draft.postings() != old_draft.postings()
+                || draft.attachment_ref() != old_draft.attachment_ref()
+                || draft.buyer_vat_id() != old_draft.buyer_vat_id()
+                || draft.vat_expansions() != old_draft.vat_expansions()
+                || draft.corrects_vat_period() != old_draft.corrects_vat_period()
+            {
+                return Err(builder.reject(
+                    LedgerError::VoucherStateConflict(
+                        "rebook must carry the retired entry's unchanged fields and document; only \
+                         its posting date may move into an eligible open period"
+                            .into(),
+                    ),
+                    format!("fiscal:voucher:{id}"),
+                ));
+            }
+            let inherited_keys: Vec<String> = {
+                let mut stmt = builder.tx.prepare(
+                    "SELECT natural_key FROM idempotency WHERE id = ?1 ORDER BY natural_key",
+                )?;
+                let rows = stmt
+                    .query_map(params![id.as_str()], |r| r.get::<_, String>(0))?
+                    .collect::<Result<Vec<_>, _>>()?;
+                rows
+            };
+            let evidence_sources = vec![id.as_str().to_string()];
+            let spec = CreateSpec {
+                change,
+                draft,
+                policy_set,
+                chart_version,
+                producer: "voucher",
+                source_fingerprint: content.source_fingerprint.as_deref(),
+                new_slot: true,
+                slot_id: None,
+                document_id: Some(DocumentId::parse(&registry.document_id).map_err(|e| builder.reject(e.into(), format!("fiscal:voucher:{id}")))?),
+                logical_origin_cs: Some(cs_seq),
+                natural_keys: &[],
+                create_kind: "rebook",
+                replaces: &[],
+                closing_authority: None,
+                evidence_from_entries: &evidence_sources,
+                retiring_ids: &BTreeSet::new(),
+            };
+            let created = builder.create_entry(&spec)?;
+            builder.reserve_slot_number(
+                created.slot_id.as_str(),
+                created.entry_id.as_str(),
+                None,
+                "rebook",
+            )?;
+            let claim_payload = json!({
+                "format_version": FORMAT_VERSION,
+                "retired_entry_id": id.as_str(),
+                "retired_snapshot": {
+                    "id": id.as_str(),
+                    "version": retired.version(),
+                    "content_hash": retired.content_hash().to_hex(),
+                },
+                "void_changeset": void_cs,
+                "output_entry_id": created.entry_id.as_str(),
+                "output_slot_id": created.slot_id.as_str(),
+                "document_id": registry.document_id,
+                "siblings": siblings.iter().map(|s| json!({
+                    "id": s.id().as_str(),
+                    "version": s.version(),
+                    "content_hash": s.content_hash().to_hex(),
+                })).collect::<Vec<_>>(),
+                "missing_amount": serde_json::to_value(missing_amount).map_err(|e| builder.reject(LedgerError::Store(e.to_string()), "fiscal:voucher:rebook".to_string()))?,
+                "inherited_keys": inherited_keys,
+            });
+            builder.push_op(None, "rebook.claimed", claim_payload);
+        }
+        JournalInternalChange::AttachEvidence {
+            document_id,
+            entry,
+            evidence_hash,
+            reference,
+            ..
+        } => {
+            header_kind = "evidence_attachment";
+            let (registry, content) = validate_snapshot_matches(
+                builder.tx,
+                entry,
+                None,
+                "evidence attachment",
+            )
+            .map_err(|e| builder.reject(e, format!("fiscal:voucher:{}", entry.id())))?;
+            if registry.document_id != document_id.as_str() {
+                return Err(builder.reject(
+                    LedgerError::VoucherStateConflict(format!(
+                        "entry {} belongs to document {}, not {document_id}",
+                        entry.id(),
+                        registry.document_id
+                    )),
+                    format!("fiscal:voucher:{}", entry.id()),
+                ));
+            }
+            if reference.trim().is_empty() || reference.len() > 500 {
+                return Err(builder.reject(
+                    LedgerError::InvalidChangeRequest(
+                        "evidence reference must be non-blank and at most 500 bytes".to_string(),
+                    ),
+                    format!("fiscal:voucher:{}", entry.id()),
+                ));
+            }
+            let exists: i64 = builder
+                .tx
+                .query_row(
+                    "SELECT COUNT(*) FROM voucher_evidence
+                     WHERE entry_id = ?1 AND evidence_hash = ?2 AND reference = ?3",
+                    params![entry.id().as_str(), evidence_hash.to_hex(), reference],
+                    |r| r.get(0),
+                )
+                .map_err(|e| builder.reject(e.into(), format!("fiscal:voucher:{}", entry.id())))?;
+            if exists > 0 {
+                return Err(builder.reject(
+                    LedgerError::VoucherStateConflict(
+                        "the same evidence revision is already attached to this entry".to_string(),
+                    ),
+                    format!("fiscal:voucher:{}", entry.id()),
+                ));
+            }
+            let row = EvidenceRow {
+                entry_id: entry.id().as_str().to_string(),
+                document_id: document_id.as_str().to_string(),
+                evidence_hash: evidence_hash.to_hex(),
+                reference: reference.to_string(),
+                origin_cs: cs_seq,
+            };
+            builder
+                .tx
+                .execute(
+                    "INSERT INTO voucher_evidence(entry_id, document_id, evidence_hash, reference, origin_cs)
+                     VALUES(?1, ?2, ?3, ?4, ?5)",
+                    params![
+                        row.entry_id,
+                        row.document_id,
+                        row.evidence_hash,
+                        row.reference,
+                        row.origin_cs as i64
+                    ],
+                )
+                .map_err(|e| builder.reject(e.into(), format!("fiscal:voucher:{}", entry.id())))?;
+            let payload = json!({
+                "format_version": FORMAT_VERSION,
+                "document_id": document_id.as_str(),
+                "entry_snapshot": {
+                    "id": entry.id().as_str(),
+                    "version": entry.version(),
+                    "content_hash": entry.content_hash().to_hex(),
+                },
+                "evidence_hash": evidence_hash.to_hex(),
+                "reference": reference,
+                "evidence": row.to_value(),
+                "content_hash": content.hash.to_hex(),
+            });
+            builder.push_op(None, "evidence.attached", payload);
+        }
+        JournalInternalChange::LockNumber {
+            slot_id,
+            snapshot,
+            expected_number,
+            expected_tenure,
+            reference,
+            ..
+        } => {
+            header_kind = "number_lock";
+            validate_meta(change).map_err(|e| builder.reject(e, format!("fiscal:slot:{slot_id}")))?;
+            if reference.trim().is_empty() || reference.len() > 500 {
+                return Err(builder.reject(
+                    LedgerError::InvalidChangeRequest(
+                        "number lock reference must be non-blank and at most 500 bytes".to_string(),
+                    ),
+                    format!("fiscal:slot:{slot_id}"),
+                ));
+            }
+            let slot = read_slot_opt(builder.tx, slot_id.as_str())
+                .map_err(|e| builder.reject(e, format!("fiscal:slot:{slot_id}")))?
+                .ok_or_else(|| builder.reject(
+                    LedgerError::VoucherNotFound(format!("no slot exists with id {slot_id}")),
+                    format!("fiscal:slot:{slot_id}"),
+                ))?;
+            let current_live_snapshot = match &slot.current_entry_id {
+                Some(entry_id) => {
+                    let (reg, content) = read_registry_opt(builder.tx, entry_id)
+                        .map_err(|e| builder.reject(e, format!("fiscal:voucher:{entry_id}")))?
+                        .zip(read_content_opt(builder.tx, read_registry_opt(builder.tx, entry_id)
+                            .map_err(|e| builder.reject(e, format!("fiscal:voucher:{entry_id}")))?
+                            .ok_or_else(|| builder.reject(LedgerError::VoucherNotFound(format!("no voucher {entry_id}")), format!("fiscal:voucher:{entry_id}")))?
+                            .content_seq)
+                            .map_err(|e| builder.reject(e, format!("fiscal:voucher:{entry_id}")))?)
+                        .ok_or_else(|| builder.reject(LedgerError::VoucherNotFound(format!("no voucher {entry_id}")), format!("fiscal:voucher:{entry_id}")))?;
+                    Some(VoucherSnapshot::new(
+                        VoucherId::parse(entry_id).map_err(|e| builder.reject(e.into(), format!("fiscal:voucher:{entry_id}")))?,
+                        reg.version,
+                        content.hash,
+                    ).map_err(|e| builder.reject(e.into(), format!("fiscal:voucher:{entry_id}")))?)
+                }
+                None => None,
+            };
+            let snapshot_matches_contents = registry_content_matches(builder.tx, snapshot)
+                .map_err(|e| builder.reject(e, format!("fiscal:voucher:{}", snapshot.id())))?;
+            let op_idx = builder.next_idx();
+            if slot.locked
+                && slot.number == Some(*expected_number)
+                && slot.tenure().as_ref() == Some(expected_tenure)
+            {
+                if let Some(current) = &current_live_snapshot {
+                    if &current != snapshot {
+                        return Err(builder.reject(
+                            LedgerError::StaleBaseVersion(format!(
+                                "number lock snapshot {} is not the live entry of slot {slot_id}",
+                                snapshot.id()
+                            )),
+                            format!("fiscal:slot:{slot_id}"),
+                        ));
+                    }
+                } else if !snapshot_matches_contents
+                    || snapshot_belongs_to_slot(builder.tx, &slot.slot_id, snapshot)
+                        .map_err(|e| builder.reject(e, format!("fiscal:slot:{slot_id}")))?
+                {
+                    return Err(builder.reject(
+                        LedgerError::StaleBaseVersion(format!(
+                            "late number lock snapshot {} does not belong to slot {slot_id}",
+                            snapshot.id()
+                        )),
+                        format!("fiscal:slot:{slot_id}"),
+                    ));
+                }
+                let report = json!({
+                    "slot_id": slot.slot_id,
+                    "entry_id": snapshot.id().as_str(),
+                    "old_number": *expected_number,
+                    "new_number": *expected_number,
+                    "reason": "manual_lock_evidence",
+                });
+                builder.number_changes.push(NumberChange {
+                    slot_id: slot.slot_id.clone(),
+                    entry_id: snapshot.id().as_str().to_string(),
+                    old_number: Some(*expected_number),
+                    new_number: Some(*expected_number),
+                    reason: "manual_lock_evidence".to_string(),
+                });
+                let payload = json!({
+                    "format_version": FORMAT_VERSION,
+                    "slot_id": slot.slot_id,
+                    "number": expected_number,
+                    "tenure_cs": expected_tenure.reserve_cs,
+                    "tenure_idx": expected_tenure.reserve_idx,
+                    "kind": "manual",
+                    "reference": reference,
+                    "snapshot": {
+                        "id": snapshot.id().as_str(),
+                        "version": snapshot.version(),
+                        "content_hash": snapshot.content_hash().to_hex(),
+                    },
+                    "number_reports": [report],
+                    "op_idx": op_idx,
+                });
+                builder.push_op(None, "number.citation", payload);
+                return Ok(BuiltChange {
+                    ops: std::mem::take(&mut builder.ops),
+                    header_kind,
+                    header_extra,
+                });
+            }
+            if slot.number.is_none()
+                && !slot.locked
+                && slot.current_entry_id.is_none()
+                && snapshot_matches_contents
+                && snapshot_belongs_to_slot(builder.tx, &slot.slot_id, snapshot)
+                    .map_err(|e| builder.reject(e, format!("fiscal:slot:{slot_id}")))?
+                && late_lock_is_latest(
+                    builder.tx,
+                    &slot.slot_id,
+                    *expected_number,
+                    expected_tenure,
+                    snapshot,
+                )
+                .map_err(|e| builder.reject(e, format!("fiscal:slot:{slot_id}")))?
+            {
+                // Late lock retains the retired slot, not a posting.
+                let mut after = slot.clone();
+                after.number = Some(*expected_number);
+                after.tenure_cs = Some(expected_tenure.reserve_cs);
+                after.tenure_idx = Some(expected_tenure.reserve_idx);
+                after.locked = true;
+                after.lock_kind = Some("manual".into());
+                after.lock_ref = Some(reference.to_string());
+                after.lock_cs = Some(cs_seq);
+                after.lock_idx = Some(op_idx);
+                builder
+                    .tx
+                    .execute(
+                        "UPDATE voucher_slot SET number = ?1, tenure_cs = ?2, tenure_idx = ?3,
+                            locked = 1, lock_kind = 'manual', lock_ref = ?4, lock_cs = ?5,
+                            lock_idx = ?6
+                         WHERE slot_id = ?7 AND number IS NULL AND locked = 0",
+                        params![
+                            *expected_number as i64,
+                            expected_tenure.reserve_cs as i64,
+                            expected_tenure.reserve_idx as i64,
+                            reference,
+                            cs_seq as i64,
+                            op_idx as i64,
+                            slot.slot_id
+                        ],
+                    )
+                    .map_err(|e| builder.reject(e.into(), format!("fiscal:slot:{slot_id}")))?;
+                let report = json!({
+                    "slot_id": slot.slot_id,
+                    "entry_id": snapshot.id().as_str(),
+                    "old_number": Value::Null,
+                    "new_number": *expected_number,
+                    "reason": "late_manual_lock",
+                });
+                builder.number_changes.push(NumberChange {
+                    slot_id: slot.slot_id.clone(),
+                    entry_id: snapshot.id().as_str().to_string(),
+                    old_number: None,
+                    new_number: Some(*expected_number),
+                    reason: "late_manual_lock".to_string(),
+                });
+                let payload = json!({
+                    "format_version": FORMAT_VERSION,
+                    "slot_id": slot.slot_id,
+                    "number": expected_number,
+                    "tenure_cs": expected_tenure.reserve_cs,
+                    "tenure_idx": expected_tenure.reserve_idx,
+                    "kind": "manual",
+                    "late": true,
+                    "reference": reference,
+                    "snapshot": {
+                        "id": snapshot.id().as_str(),
+                        "version": snapshot.version(),
+                        "content_hash": snapshot.content_hash().to_hex(),
+                    },
+                    "snapshot_before": slot.to_value(),
+                    "after_slot": after.to_value(),
+                    "number_reports": [report],
+                    "op_idx": op_idx,
+                });
+                builder.push_op(None, "number.lock", payload);
+                return Ok(BuiltChange {
+                    ops: std::mem::take(&mut builder.ops),
+                    header_kind,
+                    header_extra,
+                });
+            }
+            // Current live tenure: lock it.
+            if slot.number == Some(*expected_number)
+                && slot.tenure().as_ref() == Some(expected_tenure)
+                && !slot.locked
+                && current_live_snapshot.as_ref() == Some(snapshot)
+            {
+                let mut after = slot.clone();
+                after.locked = true;
+                after.lock_kind = Some("manual".into());
+                after.lock_ref = Some(reference.to_string());
+                after.lock_cs = Some(cs_seq);
+                after.lock_idx = Some(op_idx);
+                builder
+                    .tx
+                    .execute(
+                        "UPDATE voucher_slot SET locked = 1, lock_kind = 'manual', lock_ref = ?1,
+                            lock_cs = ?2, lock_idx = ?3
+                         WHERE slot_id = ?4 AND locked = 0 AND number = ?5",
+                        params![
+                            reference,
+                            cs_seq as i64,
+                            op_idx as i64,
+                            slot.slot_id,
+                            *expected_number as i64
+                        ],
+                    )
+                    .map_err(|e| builder.reject(e.into(), format!("fiscal:slot:{slot_id}")))?;
+                let report = json!({
+                    "slot_id": slot.slot_id,
+                    "entry_id": snapshot.id().as_str(),
+                    "old_number": *expected_number,
+                    "new_number": *expected_number,
+                    "reason": "manual_lock",
+                });
+                builder.number_changes.push(NumberChange {
+                    slot_id: slot.slot_id.clone(),
+                    entry_id: snapshot.id().as_str().to_string(),
+                    old_number: Some(*expected_number),
+                    new_number: Some(*expected_number),
+                    reason: "manual_lock".to_string(),
+                });
+                let payload = json!({
+                    "format_version": FORMAT_VERSION,
+                    "slot_id": slot.slot_id,
+                    "number": expected_number,
+                    "tenure_cs": expected_tenure.reserve_cs,
+                    "tenure_idx": expected_tenure.reserve_idx,
+                    "kind": "manual",
+                    "reference": reference,
+                    "snapshot": {
+                        "id": snapshot.id().as_str(),
+                        "version": snapshot.version(),
+                        "content_hash": snapshot.content_hash().to_hex(),
+                    },
+                    "snapshot_before": slot.to_value(),
+                    "after_slot": after.to_value(),
+                    "number_reports": [report],
+                    "op_idx": op_idx,
+                });
+                builder.push_op(None, "number.lock", payload);
+                return Ok(BuiltChange {
+                    ops: std::mem::take(&mut builder.ops),
+                    header_kind,
+                    header_extra,
+                });
+            }
+            return Err(builder.reject(
+                LedgerError::NumberAssignmentConflict(format!(
+                    "cannot lock a number for slot {slot_id}: cited snapshot/number/tenure is not \
+                     the continuing tenure or the latest free released tenure; reconcile from the \
+                     number history"
+                )),
+                format!("fiscal:slot:{slot_id}"),
+            ));
+        }
+        JournalInternalChange::LockNumbersForArtifact {
+            citations,
+            artifact_digest,
+            reference_id,
+            pending_delivery,
+            ..
+        } => {
+            header_kind = "number_lock";
+            if reference_id.trim().is_empty() || reference_id.len() > 500 {
+                return Err(builder.reject(
+                    LedgerError::InvalidChangeRequest(
+                        "citation reference_id must be non-blank and at most 500 bytes".to_string(),
+                    ),
+                    "fiscal:number_lock".to_string(),
+                ));
+            }
+            if pending_delivery.trim().is_empty() {
+                return Err(builder.reject(
+                    LedgerError::InvalidChangeRequest(
+                        "pending_delivery must name the staged artifact/delivery".to_string(),
+                    ),
+                    "fiscal:number_lock".to_string(),
+                ));
+            }
+            if citations.is_empty() {
+                return Err(builder.reject(
+                    LedgerError::InvalidChangeRequest(
+                        "artifact lock requires at least one cited voucher".to_string(),
+                    ),
+                    "fiscal:number_lock".to_string(),
+                ));
+            }
+            let mut seen_slots = BTreeSet::new();
+            for citation in *citations {
+                let slot_id = &citation.slot_id;
+                let snapshot = &citation.snapshot;
+                let expected_number = citation.expected_number;
+                let expected_tenure = &citation.expected_tenure;
+                if !seen_slots.insert(slot_id.as_str().to_string()) {
+                    return Err(builder.reject(
+                        LedgerError::InvalidChangeRequest(format!(
+                            "citation lists slot {slot_id} twice"
+                        )),
+                        format!("fiscal:slot:{slot_id}"),
+                    ));
+                }
+                let slot = read_slot_opt(builder.tx, slot_id.as_str())
+                    .map_err(|e| builder.reject(e, format!("fiscal:slot:{slot_id}")))?
+                    .ok_or_else(|| builder.reject(
+                        LedgerError::VoucherNotFound(format!("no slot exists with id {slot_id}")),
+                        format!("fiscal:slot:{slot_id}"),
+                    ))?;
+                let current_id = slot.current_entry_id.clone().ok_or_else(|| builder.reject(
+                    LedgerError::StaleBaseVersion(format!(
+                        "slot {slot_id} has no live entry to cite"
+                    )),
+                    format!("fiscal:slot:{slot_id}"),
+                ))?;
+                let registry = read_registry_opt(builder.tx, &current_id)
+                    .map_err(|e| builder.reject(e, format!("fiscal:voucher:{current_id}")))?
+                    .ok_or_else(|| builder.reject(
+                        LedgerError::VoucherNotFound(format!("no voucher {current_id}")),
+                        format!("fiscal:voucher:{current_id}"),
+                    ))?;
+                let content = read_content_opt(builder.tx, registry.content_seq)
+                    .map_err(|e| builder.reject(e, format!("fiscal:voucher:{current_id}")))?
+                    .ok_or_else(|| builder.reject(
+                        LedgerError::Store(format!("missing content for {current_id}")),
+                        format!("fiscal:voucher:{current_id}"),
+                    ))?;
+                let current_snapshot = VoucherSnapshot::new(
+                    VoucherId::parse(&current_id)
+                        .map_err(|e| builder.reject(e.into(), format!("fiscal:voucher:{current_id}")))?,
+                    registry.version,
+                    content.hash,
+                )
+                .map_err(|e| builder.reject(e.into(), format!("fiscal:voucher:{current_id}")))?;
+                if &current_snapshot != snapshot {
+                    return Err(builder.reject(
+                        LedgerError::StaleBaseVersion(format!(
+                            "citation snapshot {} is not the current live entry of slot {slot_id}",
+                            snapshot.id()
+                        )),
+                        format!("fiscal:slot:{slot_id}"),
+                    ));
+                }
+                if slot.number != Some(expected_number)
+                    || slot.tenure().as_ref() != Some(expected_tenure)
+                {
+                    return Err(builder.reject(
+                        LedgerError::StaleBaseVersion(format!(
+                            "citation number/tenure does not match slot {slot_id}'s current tenure"
+                        )),
+                        format!("fiscal:slot:{slot_id}"),
+                    ));
+                }
+                let op_idx = builder.next_idx();
+                if slot.locked {
+                    let report = json!({
+                        "slot_id": slot.slot_id,
+                        "entry_id": snapshot.id().as_str(),
+                        "old_number": expected_number,
+                        "new_number": expected_number,
+                        "reason": "citation_evidence",
+                    });
+                    builder.number_changes.push(NumberChange {
+                        slot_id: slot.slot_id.clone(),
+                        entry_id: snapshot.id().as_str().to_string(),
+                        old_number: Some(expected_number),
+                        new_number: Some(expected_number),
+                        reason: "citation_evidence".to_string(),
+                    });
+                    let payload = json!({
+                        "format_version": FORMAT_VERSION,
+                        "slot_id": slot.slot_id,
+                        "number": expected_number,
+                        "tenure_cs": expected_tenure.reserve_cs,
+                        "tenure_idx": expected_tenure.reserve_idx,
+                        "kind": "citation",
+                        "already_locked": true,
+                        "artifact_digest": artifact_digest.to_hex(),
+                        "reference_id": reference_id,
+                        "pending_delivery": pending_delivery,
+                        "snapshot": {
+                            "id": snapshot.id().as_str(),
+                            "version": snapshot.version(),
+                            "content_hash": snapshot.content_hash().to_hex(),
+                        },
+                        "number_reports": [report],
+                        "op_idx": op_idx,
+                    });
+                    builder.push_op(None, "number.citation", payload);
+                    continue;
+                }
+                let mut after = slot.clone();
+                after.locked = true;
+                after.lock_kind = Some("citation".to_string());
+                after.lock_ref = Some(reference_id.to_string());
+                after.lock_cs = Some(cs_seq);
+                after.lock_idx = Some(op_idx);
+                builder
+                    .tx
+                    .execute(
+                        "UPDATE voucher_slot SET locked = 1, lock_kind = 'citation',
+                            lock_ref = ?1, lock_cs = ?2, lock_idx = ?3
+                         WHERE slot_id = ?4 AND locked = 0 AND number = ?5",
+                        params![
+                            reference_id,
+                            cs_seq as i64,
+                            op_idx as i64,
+                            slot.slot_id,
+                            expected_number as i64
+                        ],
+                    )
+                    .map_err(|e| builder.reject(e.into(), format!("fiscal:slot:{slot_id}")))?;
+                let report = json!({
+                    "slot_id": slot.slot_id,
+                    "entry_id": snapshot.id().as_str(),
+                    "old_number": expected_number,
+                    "new_number": expected_number,
+                    "reason": "citation_lock",
+                });
+                builder.number_changes.push(NumberChange {
+                    slot_id: slot.slot_id.clone(),
+                    entry_id: snapshot.id().as_str().to_string(),
+                    old_number: Some(expected_number),
+                    new_number: Some(expected_number),
+                    reason: "citation_lock".to_string(),
+                });
+                let payload = json!({
+                    "format_version": FORMAT_VERSION,
+                    "slot_id": slot.slot_id,
+                    "number": expected_number,
+                    "tenure_cs": expected_tenure.reserve_cs,
+                    "tenure_idx": expected_tenure.reserve_idx,
+                    "kind": "citation",
+                    "artifact_digest": artifact_digest.to_hex(),
+                    "reference_id": reference_id,
+                    "pending_delivery": pending_delivery,
+                    "snapshot": {
+                        "id": snapshot.id().as_str(),
+                        "version": snapshot.version(),
+                        "content_hash": snapshot.content_hash().to_hex(),
+                    },
+                    "snapshot_before": slot.to_value(),
+                    "after_slot": after.to_value(),
+                    "number_reports": [report],
+                    "op_idx": op_idx,
+                });
+                builder.push_op(None, "number.lock", payload);
+            }
+        }
+    }
+    Ok(BuiltChange {
+        ops: std::mem::take(&mut builder.ops),
+        header_kind,
+        header_extra,
+    })
+}
+
+fn target_is_missing(conn: &Connection, seq: u64) -> Result<bool, LedgerError> {
+    let found: Option<i64> = conn
+        .query_row(
+            "SELECT seq FROM changeset WHERE seq = ?1",
+            params![seq as i64],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(found.is_none())
+}
+
+fn changeset_is_undone(conn: &Connection, target_seq: u64) -> Result<bool, LedgerError> {
+    let mut stmt = conn.prepare("SELECT payload FROM changeset_op WHERE kind = 'changeset.undo'")?;
+    let rows = stmt
+        .query_map([], |r| r.get::<_, Vec<u8>>(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    for bytes in rows {
+        let value: Value = serde_json::from_slice(&bytes)
+            .map_err(|e| LedgerError::Store(format!("undo payload is not JSON: {e}")))?;
+        if value.get("target_changeset_seq").and_then(Value::as_u64) == Some(target_seq) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn changeset_has_rebook_claim(conn: &Connection, retired_id: &str) -> Result<bool, LedgerError> {
+    let mut stmt = conn.prepare("SELECT payload FROM changeset_op WHERE kind = 'rebook.claimed'")?;
+    let rows = stmt
+        .query_map([], |r| r.get::<_, Vec<u8>>(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    for bytes in rows {
+        let value: Value = serde_json::from_slice(&bytes)
+            .map_err(|e| LedgerError::Store(format!("rebook payload is not JSON: {e}")))?;
+        if value.get("retired_entry_id").and_then(Value::as_str) == Some(retired_id) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn registry_content_matches(
+    conn: &Connection,
+    snapshot: &VoucherSnapshot,
+) -> Result<bool, LedgerError> {
+    let Some(registry) = read_registry_opt(conn, snapshot.id().as_str())? else {
+        return Ok(false);
+    };
+    let Some(content) = read_content_opt(conn, registry.content_seq)? else {
+        return Ok(false);
+    };
+    Ok(content.hash == snapshot.content_hash())
+}
+
+fn snapshot_belongs_to_slot(
+    conn: &Connection,
+    slot_id: &str,
+    snapshot: &VoucherSnapshot,
+) -> Result<bool, LedgerError> {
+    let Some(registry) = read_registry_opt(conn, snapshot.id().as_str())? else {
+        return Ok(false);
+    };
+    Ok(registry.slot_id.as_deref() == Some(slot_id))
+}
+
+fn late_lock_is_latest(
+    conn: &Connection,
+    slot_id: &str,
+    number: u64,
+    tenure: &NumberTenure,
+    snapshot: &VoucherSnapshot,
+) -> Result<bool, LedgerError> {
+    if !number_is_free(conn, number)? {
+        return Ok(false);
+    }
+    let mut stmt = conn.prepare(
+        "SELECT cs, idx, kind, payload FROM changeset_op
+         WHERE kind IN ('number.reserve','number.release','number.lock','number.citation')
+         ORDER BY cs, idx",
+    )?;
+    let rows = stmt
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, i64>(0)? as u64,
+                r.get::<_, i64>(1)? as u64,
+                r.get::<_, String>(2)?,
+                r.get::<_, Vec<u8>>(3)?,
+            ))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut last_for_slot: Option<(u64, u64, String, Value)> = None;
+    let mut last_for_number: Option<(u64, u64, String, Value)> = None;
+    for (cs, idx, kind, bytes) in rows {
+        let payload: Value = serde_json::from_slice(&bytes)
+            .map_err(|e| LedgerError::Store(format!("number op payload is not JSON: {e}")))?;
+        let p_slot = payload.get("slot_id").and_then(Value::as_str).unwrap_or("");
+        let p_number = payload.get("number").and_then(Value::as_u64);
+        if p_slot == slot_id {
+            last_for_slot = Some((cs, idx, kind.clone(), payload.clone()));
+        }
+        if p_number == Some(number) {
+            last_for_number = Some((cs, idx, kind.clone(), payload.clone()));
+        }
+    }
+    let Some((cs, idx, kind, payload)) = last_for_slot else {
+        return Ok(false);
+    };
+    if kind != "number.release" {
+        return Ok(false);
+    }
+    if payload.get("number").and_then(Value::as_u64) != Some(number)
+        || payload.get("tenure_cs").and_then(Value::as_u64) != Some(tenure.reserve_cs)
+        || payload.get("tenure_idx").and_then(Value::as_u64) != Some(tenure.reserve_idx)
+    {
+        return Ok(false);
+    }
+    let Some((ncs, nidx, nkind, _)) = last_for_number else {
+        return Ok(false);
+    };
+    if !(ncs == cs && nidx == idx && nkind == "number.release") {
+        return Ok(false);
+    }
+    // The cited snapshot must have been an entry of this slot created inside
+    // the released tenure's lifetime, not merely any past entry of the slot.
+    let Some(registry) = read_registry_opt(conn, snapshot.id().as_str())? else {
+        return Ok(false);
+    };
+    if registry.slot_id.as_deref() != Some(slot_id) {
+        return Ok(false);
+    }
+    let Some(content) = read_content_opt(conn, registry.content_seq)? else {
+        return Ok(false);
+    };
+    if content.hash != snapshot.content_hash() {
+        return Ok(false);
+    }
+    if registry.created_cs < tenure.reserve_cs || registry.created_cs > cs {
+        return Ok(false);
+    }
+    Ok(true)
+}
+
+// ---------------------------------------------------------------------------
+// Writer entry point and result replay
+// ---------------------------------------------------------------------------
+
 pub(crate) fn apply_change(
     store: &SqliteFiscalStore,
     change: JournalInternalChange<'_>,
-    validate: &dyn Fn(&VoucherDraft, &str) -> Result<(), LedgerError>,
+    validate: &dyn Fn(&VoucherDraft, &str, &str) -> Result<(), LedgerError>,
 ) -> Result<JournalChangeResult, LedgerError> {
     let meta = change.change();
     validate_meta(meta)?;
     let intent_digest = change.intent_digest()?;
-    let cp_path = store.checkpoint_path.as_ref().ok_or_else(|| {
-        LedgerError::JournalNotEnabled("journal store has no checkpoint path".into())
-    })?;
-    let cp_text = cp_path.to_string_lossy();
-    let store_path =
-        PathBuf::from(cp_text.strip_suffix(".journal-checkpoint").ok_or_else(|| {
-            LedgerError::JournalNotEnabled("invalid journal checkpoint path".into())
-        })?);
+    let store_path = store.require_journal_path()?;
     let _file_lock = JournalLock::acquire(&store_path)?;
     let mut guard = store.conn.lock().unwrap();
-    // Never overwrite an unpublished checkpoint from an earlier acknowledged
-    // write: recover or reject it before this transaction can create a new
-    // pending file. If recovery fails, this write fails closed and changes
-    // nothing.
     recover_checkpoint(&guard, &store_path)?;
     let mut tx = guard.transaction_with_behavior(TransactionBehavior::Immediate)?;
 
-    // Exact request-ID retry / reuse check.
     if let Some(existing) = read_changeset_by_request_id(&tx, &meta.request_id)? {
         let stored_digest = header_request_digest(&existing.header)?;
         if stored_digest == intent_digest {
-            let result = replay_result_from_changeset(&tx, &existing, true)?;
+            let result = result_from_changeset(&tx, &existing, true)?;
             tx.commit()?;
             return Ok(result);
         }
@@ -1699,14 +5098,13 @@ pub(crate) fn apply_change(
         return Err(rejection.error);
     }
 
-    // Natural-key replay/conflict for create.
     if let JournalInternalChange::Create { natural_keys, .. } = &change {
         if natural_keys.is_empty() {
             return Err(LedgerError::InvalidChangeRequest(
-                "create requires at least one natural key".into(),
+                "create requires at least one natural key".to_string(),
             ));
         }
-        let mut seen = std::collections::BTreeSet::new();
+        let mut seen = BTreeSet::new();
         for key in *natural_keys {
             validate_natural_key(key)?;
             if !seen.insert(key.as_str()) {
@@ -1761,110 +5159,76 @@ pub(crate) fn apply_change(
                     },
                 );
             }
-            let seq: Option<u64> = tx
+            let (cs_seq, cs_hash): (u64, String) = tx
                 .query_row(
                     "SELECT created_cs FROM voucher_registry WHERE id = ?1",
-                    params![id],
+                    params![&id],
                     |r| r.get::<_, i64>(0),
                 )
                 .optional()?
-                .map(|v| v as u64);
-            if let Some(seq) = seq {
-                let cs = read_changeset(&tx, seq)?;
-                let mut result = replay_result_from_changeset(&tx, &cs, true)?;
-                let registry = read_registry_opt(&tx, &id)?.ok_or_else(|| {
+                .map(|v| v as u64)
+                .map(|seq| -> Result<(u64, String), LedgerError> {
+                    let cs = read_changeset(&tx, seq)?;
+                    Ok((seq, cs.hash.to_hex()))
+                })
+                .transpose()?
+                .ok_or_else(|| {
                     LedgerError::Store(format!("idempotency binding to {id} vanished"))
                 })?;
-                let content = read_content_opt(&tx, registry.content_seq)?.ok_or_else(|| {
-                    LedgerError::Store(format!(
-                        "registry {id} points at missing content {}",
-                        registry.content_seq
-                    ))
-                })?;
-                let body = read_v2_body(&content)?;
-                // Natural-key replay reports the voucher's current state (void
-                // stays visible as void), while keeping the original changeset.
-                result.vouchers = vec![view_from_rows(&registry, &content, body)?];
-                tx.commit()?;
-                return Ok(result);
-            }
-            return Err(LedgerError::Store(format!(
-                "idempotency binding to voucher {id} has no create changeset"
-            )));
+            let current = view_by_id_current(&tx, &id)?
+                .ok_or_else(|| LedgerError::Store(format!("idempotency binding to {id} vanished")))?;
+            let mut result = result_from_changeset(&tx, &read_changeset(&tx, cs_seq)?, true)?;
+            result.entries = vec![current.clone()];
+            result.created = vec![current];
+            result.retired.clear();
+            result.reversals.clear();
+            result.number_changes.clear();
+            result.changeset_seq = cs_seq;
+            result.changeset_hash = cs_hash;
+            tx.commit()?;
+            return Ok(result);
         }
     }
 
     let (prev_cs_seq, prev_cs_hash) = changeset_head(&tx)?;
     let cs_seq = prev_cs_seq + 1;
     let mut savepoint = tx.savepoint()?;
-
-    // Build the one operation and apply its effects inside the savepoint.
-    let (op_id, payload_value, op_kind) = match build_and_apply_op(
-        &savepoint,
-        &store_path,
-        &change,
-        cs_seq,
-        0,
-        &intent_digest,
-        validate,
-    ) {
-        Ok(v) => v,
-        Err((rejection, rollback_needed)) => {
+    let mut builder = OpBuilder::new(&savepoint, cs_seq, &intent_digest, validate, &meta.actor.id);
+    let built = match build_command(&mut builder, &change, cs_seq) {
+        Ok(built) => built,
+        Err(rejection) => {
+            let rollback = is_storage_failure(&rejection.error);
             savepoint.rollback()?;
             drop(savepoint);
-            if rollback_needed || is_storage_failure(&rejection.error) {
-                // Storage errors roll back completely; domain refusals log only.
-                let typed = rejection;
-                return Err(typed.error);
+            if rollback {
+                return Err(rejection.error);
             }
-            // Refusal path: nothing mutated remains after savepoint rollback.
             return refuse_with_rejection(tx, &store_path, meta, &intent_digest, rejection);
         }
     };
-
-    if let Some(id) = &op_id {
-        if let Err(error) =
-            voucher_journal_bank::validate_ordinary_voucher_op(&savepoint, op_kind, id)
-        {
-            savepoint.rollback()?;
-            drop(savepoint);
-            if is_storage_failure(&error) {
-                return Err(error);
-            }
-            return refuse_with_rejection(
-                tx,
-                &store_path,
-                meta,
-                &intent_digest,
-                Reject {
-                    error,
-                    target: format!("fiscal:voucher:{id}"),
-                },
-            );
-        }
+    let ops = built.ops;
+    let mut digests = Vec::with_capacity(ops.len());
+    for (idx, op) in ops.iter().enumerate() {
+        let payload_bytes = canonical_json(&op.payload)?;
+        let digest = op_digest(op.kind, op.id.as_deref(), &payload_bytes);
+        insert_op_row(
+            &savepoint,
+            cs_seq,
+            idx as u64,
+            op.kind,
+            op.id.as_deref(),
+            &payload_bytes,
+        )?;
+        digests.push(digest);
     }
-
-    let payload_bytes = canonical_json(&payload_value)?;
-    let digest = op_digest(op_kind, op_id.as_deref(), &payload_bytes);
-    insert_op_row(
-        &savepoint,
-        cs_seq,
-        0,
-        op_kind,
-        op_id.as_deref(),
-        &payload_bytes,
-    )?;
-
-    // Header binds the request, declared actor, reason, time, software and the
-    // current heads of the other audit logs.
     let time = Instant::now().to_string();
     let (rej_seq, rej_hash) = rejection_head(&savepoint)?;
     let (period_seq, period_hash) = log_head(&savepoint, "period_transition")?;
     let (year_seq, year_hash) = log_head(&savepoint, "fiscal_year_transition")?;
     let (attr_seq, attr_hash) = log_head(&savepoint, "adjustment_attribution")?;
-    let header_value = json!({
+    let mut header_value = json!({
         "format_version": FORMAT_VERSION,
-        "kind": "voucher_change",
+        "kind": built.header_kind,
         "request_id": meta.request_id,
         "request_digest": intent_digest,
         "actor_kind": meta.actor.kind,
@@ -1878,8 +5242,15 @@ pub(crate) fn apply_change(
         "year_head": {"seq": year_seq, "hash": year_hash.to_hex()},
         "attribution_head": {"seq": attr_seq, "hash": attr_hash.to_hex()},
     });
+    if let Some(extra) = built.header_extra {
+        if let (Some(dst), Some(src)) = (header_value.as_object_mut(), extra.as_object()) {
+            for (k, v) in src {
+                dst.insert(k.clone(), v.clone());
+            }
+        }
+    }
     let header_bytes = canonical_json(&header_value)?;
-    let cs_hash = changeset_hash(&prev_cs_hash, cs_seq, &header_bytes, &[digest]);
+    let cs_hash = changeset_hash(&prev_cs_hash, cs_seq, &header_bytes, &digests);
     insert_changeset_row(
         &savepoint,
         cs_seq,
@@ -1899,23 +5270,8 @@ pub(crate) fn apply_change(
     promote_checkpoint(&store_path)?;
     crash_at(4)?;
 
-    let view_id = payload_value
-        .get("id")
-        .and_then(Value::as_str)
-        .or(op_id.as_deref())
-        .ok_or_else(|| LedgerError::Store("changeset op has no target id".into()))?;
-    let mut view = reconstruction_view(&guard, view_id, &payload_value["after"], None)?;
-    crate::store::voucher_numbering::attach_vouchers_previews(
-        &guard,
-        std::slice::from_mut(&mut view),
-    )?;
-    Ok(JournalChangeResult {
-        changeset_seq: cs_seq,
-        changeset_hash: cs_hash.to_hex(),
-        request_id: meta.request_id.clone(),
-        replayed: false,
-        vouchers: vec![view],
-    })
+    let cs = read_changeset(&guard, cs_seq)?;
+    result_from_changeset(&guard, &cs, false)
 }
 
 fn refuse_with_rejection(
@@ -1936,1105 +5292,91 @@ fn refuse_with_rejection(
     crash_at(14)?;
     Err(rejection.error)
 }
+// ---------------------------------------------------------------------------
+// Reads, lineage and result reconstruction
+// ---------------------------------------------------------------------------
 
-type OpBuildResult = (Option<String>, Value, &'static str);
+fn document_live_ids(conn: &Connection, document_id: &str) -> Result<Vec<String>, LedgerError> {
+    let mut stmt = conn.prepare(
+        "SELECT id FROM voucher_registry
+         WHERE document_id = ?1 AND state = 'live'
+         ORDER BY created_cs, created_idx, id",
+    )?;
+    let rows = stmt
+        .query_map(params![document_id], |r| r.get::<_, String>(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(rows)
+}
 
-fn build_and_apply_op(
-    tx: &Connection,
-    store_path: &Path,
-    change: &JournalInternalChange<'_>,
-    cs_seq: u64,
-    op_idx: u64,
-    intent_digest: &str,
-    validate: &dyn Fn(&VoucherDraft, &str) -> Result<(), LedgerError>,
-) -> Result<OpBuildResult, (Reject, bool)> {
-    let _ = store_path;
-    match change {
-        JournalInternalChange::Create {
-            draft,
-            natural_keys,
-            producer,
-            policy_set,
-            source_fingerprint,
-            chart_version,
-            closing_authority,
-            ..
-        } => {
-            validate_token(producer, "producer").map_err(|error| {
-                (
-                    Reject {
-                        error,
-                        target: "fiscal:voucher:create".into(),
-                    },
-                    false,
-                )
-            })?;
-            validate(draft, chart_version).map_err(|error| {
-                (
-                    Reject {
-                        error,
-                        target: "fiscal:voucher:create".into(),
-                    },
-                    false,
-                )
-            })?;
-            let id = VoucherId::generate_unused(|candidate| {
-                registry_exists(tx, candidate.as_str()).unwrap_or(true)
-            })
-            .map_err(|error| {
-                (
-                    Reject {
-                        error: error.into(),
-                        target: "fiscal:voucher:create".into(),
-                    },
-                    true,
-                )
-            })?;
-            let gate = PeriodGate {
-                posting_date: draft.posting_date(),
-                authority: *closing_authority,
-                corrects_vat_period: draft.corrects_vat_period(),
-            };
-            if let Some((refusal, target)) = posting_gate_refusal(tx, &gate).map_err(|error| {
-                (
-                    Reject {
-                        error,
-                        target: "fiscal:voucher:create".into(),
-                    },
-                    true,
-                )
-            })? {
-                return Err((
-                    Reject {
-                        error: refusal,
-                        target,
-                    },
-                    false,
-                ));
-            }
-            let link = if let Some(snapshot) = draft.corrects() {
-                validate_correction_target(tx, id.as_str(), snapshot, cs_seq).map_err(|error| {
-                    (
-                        Reject {
-                            error,
-                            target: format!("fiscal:voucher:{}", snapshot.id()),
-                        },
-                        false,
-                    )
-                })?
-            } else {
-                None
-            };
-            let body = VoucherBodyV2::from_draft(draft, id.clone(), chart_version.to_string())
-                .map_err(|error| {
-                    (
-                        Reject {
-                            error: error.into(),
-                            target: format!("fiscal:voucher:{}", id),
-                        },
-                        false,
-                    )
-                })?;
-            let (prev_seq, prev_hash) = content_chain_head(tx).map_err(|error| {
-                (
-                    Reject {
-                        error,
-                        target: format!("fiscal:voucher:{}", id),
-                    },
-                    true,
-                )
-            })?;
-            let seq = prev_seq + 1;
-            let (canonical, hash) = aggountant_wire::seal_voucher_body_v2(&prev_hash, &body)
-                .map_err(|error| {
-                    (
-                        Reject {
-                            error: error.into(),
-                            target: format!("fiscal:voucher:{}", id),
-                        },
-                        false,
-                    )
-                })?;
-            let time = Instant::now().to_string();
-            let primary_key = natural_keys[0].clone();
-            tx.execute(
-                "INSERT INTO voucher_content(seq, id, prev_hash, hash, canonical_bytes,
-                    chart_version, sealed_at, actor, natural_key, request_hash,
-                    source_fingerprint, policy_set, software_version, sent_hash, cs)
-                 VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, NULL, ?14)",
-                params![
-                    seq,
-                    id.as_str(),
-                    prev_hash.as_bytes().as_slice(),
-                    hash.as_bytes().as_slice(),
-                    canonical,
-                    chart_version,
-                    time,
-                    change.change().actor.id,
-                    primary_key,
-                    intent_digest,
-                    source_fingerprint,
-                    policy_set.id,
-                    crate::SOFTWARE_VERSION,
-                    cs_seq,
-                ],
-            )
-            .map_err(|error| {
-                (
-                    Reject {
-                        error: error.into(),
-                        target: format!("fiscal:voucher:{}", id),
-                    },
-                    true,
-                )
-            })?;
-            let registry = RegistryRow {
-                id: id.as_str().to_string(),
-                final_no: None,
-                state: "live".into(),
-                version: 1,
-                content_seq: seq,
-                created_cs: cs_seq,
-                created_idx: op_idx,
-                last_cs: cs_seq,
-                origin_cs: cs_seq,
-                producer: producer.to_string(),
-            };
-            tx.execute(
-                "INSERT INTO voucher_registry(id, final_no, state, version, content_seq,
-                    created_cs, created_idx, last_cs, origin_cs, producer)
-                 VALUES(?1, NULL, 'live', 1, ?2, ?3, ?4, ?3, ?3, ?5)",
-                params![id.as_str(), seq, cs_seq, op_idx, producer],
-            )
-            .map_err(|error| {
-                (
-                    Reject {
-                        error: error.into(),
-                        target: format!("fiscal:voucher:{}", id),
-                    },
-                    true,
-                )
-            })?;
-            for key in *natural_keys {
-                tx.execute(
-                    "INSERT INTO idempotency(natural_key, id, original_request_hash)
-                     VALUES(?1, ?2, ?3)",
-                    params![key, id.as_str(), intent_digest],
-                )
-                .map_err(|error| {
-                    (
-                        Reject {
-                            error: error.into(),
-                            target: format!("fiscal:voucher:{}", id),
-                        },
-                        true,
-                    )
-                })?;
-            }
-            if let Some(link) = &link {
-                insert_link(tx, link).map_err(|error| {
-                    (
-                        Reject {
-                            error,
-                            target: format!("fiscal:voucher:{}", id),
-                        },
-                        true,
-                    )
-                })?;
-            }
-            let head_updated = tx
-                .execute(
-                    "UPDATE chain_head SET head_hash = ?1, head_seq = ?2
-                     WHERE series = ?3 AND head_seq = ?4 AND head_hash = ?5",
-                    params![
-                        hash.as_bytes().as_slice(),
-                        seq,
-                        SERIES,
-                        prev_seq,
-                        prev_hash.as_bytes().as_slice()
-                    ],
-                )
-                .map_err(|error| {
-                    (
-                        Reject {
-                            error: error.into(),
-                            target: format!("fiscal:voucher:{}", id),
-                        },
-                        true,
-                    )
-                })?;
-            if head_updated != 1 {
-                return Err((
-                    Reject {
-                        error: LedgerError::CasConflict(format!(
-                            "content chain head moved under the writer lock at seq {seq}"
-                        )),
-                        target: format!("fiscal:voucher:{}", id),
-                    },
-                    true,
-                ));
-            }
-            let payload = json!({
-                "format_version": FORMAT_VERSION,
-                "id": id.as_str(),
-                "producer": producer,
-                "natural_keys": natural_keys,
-                "content_seq": seq,
-                "prev_hash": prev_hash.to_hex(),
-                "hash": hash.to_hex(),
-                "chart_version": chart_version,
-                "sealed_at": time,
-                "actor": change.change().actor.id,
-                "natural_key": primary_key,
-                "request_hash": intent_digest,
-                "source_fingerprint": source_fingerprint,
-                "policy_set": policy_set.id,
-                "software_version": crate::SOFTWARE_VERSION,
-                "sent_hash": Value::Null,
-                "closing_authority": closing_authority.map(|authority| authority.run_id()),
-                "before": Value::Null,
-                "after": registry.to_value(),
-                "link_before": Value::Null,
-                "link_after": link.as_ref().map(LinkRow::to_value).unwrap_or(Value::Null),
-            });
-            Ok((Some(id.as_str().to_string()), payload, "voucher.create"))
+fn retirement_reason_time(
+    conn: &Connection,
+    id: &str,
+) -> Result<(Option<String>, Option<String>), LedgerError> {
+    let raw = conn
+        .query_row(
+            "SELECT c.header FROM changeset_op o JOIN changeset c ON c.seq = o.cs
+             WHERE o.id = ?1 AND o.kind = 'voucher.retire'
+             ORDER BY o.cs DESC, o.idx DESC LIMIT 1",
+            params![id],
+            |r| r.get::<_, Vec<u8>>(0),
+        )
+        .optional()?;
+    match raw {
+        Some(header) => {
+            let value = header_value(&header)?;
+            Ok((
+                value.get("reason").and_then(Value::as_str).map(str::to_owned),
+                value.get("time").and_then(Value::as_str).map(str::to_owned),
+            ))
         }
-        JournalInternalChange::Revise {
-            id,
-            base_version,
-            draft,
-            policy_set,
-            chart_version,
-            closing_authority,
-            ..
-        } => {
-            validate(draft, chart_version).map_err(|error| {
-                (
-                    Reject {
-                        error,
-                        target: format!("fiscal:voucher:{id}"),
-                    },
-                    false,
-                )
-            })?;
-            let registry = read_registry_opt(tx, id.as_str())
-                .map_err(|error| {
-                    (
-                        Reject {
-                            error,
-                            target: format!("fiscal:voucher:{id}"),
-                        },
-                        false,
-                    )
-                })?
-                .ok_or_else(|| {
-                    (
-                        Reject {
-                            error: LedgerError::VoucherNotFound(format!(
-                                "no voucher exists with id {id}"
-                            )),
-                            target: format!("fiscal:voucher:{id}"),
-                        },
-                        false,
-                    )
-                })?;
-            if registry.state != "live" {
-                return Err((
-                    Reject {
-                        error: LedgerError::VoucherStateConflict(format!(
-                            "voucher {id} is {}; only a live voucher can be revised",
-                            registry.state
-                        )),
-                        target: format!("fiscal:voucher:{id}"),
-                    },
-                    false,
-                ));
-            }
-            if registry.version != *base_version {
-                return Err((
-                    Reject {
-                        error: LedgerError::StaleBaseVersion(format!(
-                            "voucher {id} is version {}, not base version {}",
-                            registry.version, base_version
-                        )),
-                        target: format!("fiscal:voucher:{id}"),
-                    },
-                    false,
-                ));
-            }
-            ensure_not_protected_target(tx, id.as_str()).map_err(|error| {
-                (
-                    Reject {
-                        error,
-                        target: format!("fiscal:voucher:{id}"),
-                    },
-                    false,
-                )
-            })?;
-            let old_content = read_content_opt(tx, registry.content_seq)
-                .map_err(|error| {
-                    (
-                        Reject {
-                            error,
-                            target: format!("fiscal:voucher:{id}"),
-                        },
-                        false,
-                    )
-                })?
-                .ok_or_else(|| {
-                    (
-                        Reject {
-                            error: LedgerError::Store(format!(
-                                "registry {id} points at missing content {}",
-                                registry.content_seq
-                            )),
-                            target: format!("fiscal:voucher:{id}"),
-                        },
-                        true,
-                    )
-                })?;
-            let old_body = read_v2_body(&old_content).map_err(|error| {
-                (
-                    Reject {
-                        error,
-                        target: format!("fiscal:voucher:{id}"),
-                    },
-                    true,
-                )
-            })?;
-            if let Some(period) = old_body.corrects_vat_period() {
-                return Err((
-                    Reject {
-                        error: LedgerError::VoucherStateConflict(format!(
-                            "voucher {id} is a VAT correction to filed period {period}; the \
-                             creation-only correction exception does not permit revising it"
-                        )),
-                        target: format!("fiscal:voucher:{id}"),
-                    },
-                    false,
-                ));
-            }
-            if let Some(period) = draft.corrects_vat_period() {
-                return Err((
-                    Reject {
-                        error: LedgerError::VoucherStateConflict(format!(
-                            "corrects_vat_period {period} is allowed only when the voucher is \
-                             created; revising {id} cannot add or change a VAT-period correction"
-                        )),
-                        target: format!("fiscal:voucher:{id}"),
-                    },
-                    false,
-                ));
-            }
-            let old_gate = PeriodGate {
-                posting_date: old_body.posting_date(),
-                authority: *closing_authority,
-                corrects_vat_period: old_body.corrects_vat_period(),
-            };
-            if let Some((refusal, target)) =
-                posting_gate_refusal(tx, &old_gate).map_err(|error| {
-                    (
-                        Reject {
-                            error,
-                            target: format!("fiscal:voucher:{id}"),
-                        },
-                        true,
-                    )
-                })?
-            {
-                return Err((
-                    Reject {
-                        error: refusal,
-                        target,
-                    },
-                    false,
-                ));
-            }
-            let new_gate = PeriodGate {
-                posting_date: draft.posting_date(),
-                authority: *closing_authority,
-                corrects_vat_period: draft.corrects_vat_period(),
-            };
-            if let Some((refusal, target)) =
-                posting_gate_refusal(tx, &new_gate).map_err(|error| {
-                    (
-                        Reject {
-                            error,
-                            target: format!("fiscal:voucher:{id}"),
-                        },
-                        true,
-                    )
-                })?
-            {
-                return Err((
-                    Reject {
-                        error: refusal,
-                        target,
-                    },
-                    false,
-                ));
-            }
-            let old_link = read_link_opt(tx, id.as_str()).map_err(|error| {
-                (
-                    Reject {
-                        error,
-                        target: format!("fiscal:voucher:{id}"),
-                    },
-                    true,
-                )
-            })?;
-            let new_link = if let Some(snapshot) = draft.corrects() {
-                validate_correction_target(tx, id.as_str(), snapshot, cs_seq).map_err(|error| {
-                    (
-                        Reject {
-                            error,
-                            target: format!("fiscal:voucher:{id}"),
-                        },
-                        false,
-                    )
-                })?
-            } else {
-                None
-            };
-            let body_id = VoucherId::parse(id.as_str()).map_err(|error| {
-                (
-                    Reject {
-                        error: error.into(),
-                        target: format!("fiscal:voucher:{id}"),
-                    },
-                    false,
-                )
-            })?;
-            let body = VoucherBodyV2::from_draft(draft, body_id, chart_version.to_string())
-                .map_err(|error| {
-                    (
-                        Reject {
-                            error: error.into(),
-                            target: format!("fiscal:voucher:{id}"),
-                        },
-                        false,
-                    )
-                })?;
-            let (prev_seq, prev_hash) = content_chain_head(tx).map_err(|error| {
-                (
-                    Reject {
-                        error,
-                        target: format!("fiscal:voucher:{id}"),
-                    },
-                    true,
-                )
-            })?;
-            let seq = prev_seq + 1;
-            let (canonical, hash) = aggountant_wire::seal_voucher_body_v2(&prev_hash, &body)
-                .map_err(|error| {
-                    (
-                        Reject {
-                            error: error.into(),
-                            target: format!("fiscal:voucher:{id}"),
-                        },
-                        false,
-                    )
-                })?;
-            let time = Instant::now().to_string();
-            tx.execute(
-                "INSERT INTO voucher_content(seq, id, prev_hash, hash, canonical_bytes,
-                    chart_version, sealed_at, actor, natural_key, request_hash,
-                    source_fingerprint, policy_set, software_version, sent_hash, cs)
-                 VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, NULL, ?11, ?12, NULL, ?13)",
-                params![
-                    seq,
-                    id.as_str(),
-                    prev_hash.as_bytes().as_slice(),
-                    hash.as_bytes().as_slice(),
-                    canonical,
-                    chart_version,
-                    time,
-                    change.change().actor.id,
-                    old_content.natural_key,
-                    intent_digest,
-                    policy_set.id,
-                    crate::SOFTWARE_VERSION,
-                    cs_seq,
-                ],
-            )
-            .map_err(|error| {
-                (
-                    Reject {
-                        error: error.into(),
-                        target: format!("fiscal:voucher:{id}"),
-                    },
-                    true,
-                )
-            })?;
-            let new_version = registry.version + 1;
-            let after = RegistryRow {
-                id: registry.id.clone(),
-                final_no: registry.final_no,
-                state: "live".into(),
-                version: new_version,
-                content_seq: seq,
-                created_cs: registry.created_cs,
-                created_idx: registry.created_idx,
-                last_cs: cs_seq,
-                origin_cs: cs_seq,
-                producer: registry.producer.clone(),
-            };
-            let updated = tx
-                .execute(
-                    "UPDATE voucher_registry
-                     SET version = ?1, content_seq = ?2, last_cs = ?3, origin_cs = ?3
-                     WHERE id = ?4 AND version = ?5 AND state = 'live' AND content_seq = ?6",
-                    params![
-                        new_version,
-                        seq,
-                        cs_seq,
-                        id.as_str(),
-                        base_version,
-                        registry.content_seq
-                    ],
-                )
-                .map_err(|error| {
-                    (
-                        Reject {
-                            error: error.into(),
-                            target: format!("fiscal:voucher:{id}"),
-                        },
-                        true,
-                    )
-                })?;
-            if updated != 1 {
-                return Err((
-                    Reject {
-                        error: LedgerError::CasConflict(format!(
-                            "voucher {id} registry row moved under the writer lock"
-                        )),
-                        target: format!("fiscal:voucher:{id}"),
-                    },
-                    true,
-                ));
-            }
-            replace_link(tx, id.as_str(), new_link.as_ref()).map_err(|error| {
-                (
-                    Reject {
-                        error,
-                        target: format!("fiscal:voucher:{id}"),
-                    },
-                    true,
-                )
-            })?;
-            let head_updated = tx
-                .execute(
-                    "UPDATE chain_head SET head_hash = ?1, head_seq = ?2
-                     WHERE series = ?3 AND head_seq = ?4 AND head_hash = ?5",
-                    params![
-                        hash.as_bytes().as_slice(),
-                        seq,
-                        SERIES,
-                        prev_seq,
-                        prev_hash.as_bytes().as_slice()
-                    ],
-                )
-                .map_err(|error| {
-                    (
-                        Reject {
-                            error: error.into(),
-                            target: format!("fiscal:voucher:{id}"),
-                        },
-                        true,
-                    )
-                })?;
-            if head_updated != 1 {
-                return Err((
-                    Reject {
-                        error: LedgerError::CasConflict(format!(
-                            "content chain head moved under the writer lock at seq {seq}"
-                        )),
-                        target: format!("fiscal:voucher:{id}"),
-                    },
-                    true,
-                ));
-            }
-            let payload = json!({
-                "format_version": FORMAT_VERSION,
-                "id": id.as_str(),
-                "content_seq": seq,
-                "prev_hash": prev_hash.to_hex(),
-                "hash": hash.to_hex(),
-                "chart_version": chart_version,
-                "sealed_at": time,
-                "actor": change.change().actor.id,
-                "natural_key": old_content.natural_key,
-                "request_hash": intent_digest,
-                "source_fingerprint": Value::Null,
-                "policy_set": policy_set.id,
-                "software_version": crate::SOFTWARE_VERSION,
-                "sent_hash": Value::Null,
-                "closing_authority": closing_authority.map(|authority| authority.run_id()),
-                "before": registry.to_value(),
-                "after": after.to_value(),
-                "link_before": old_link.as_ref().map(LinkRow::to_value).unwrap_or(Value::Null),
-                "link_after": new_link.as_ref().map(LinkRow::to_value).unwrap_or(Value::Null),
-            });
-            Ok((Some(id.as_str().to_string()), payload, "voucher.revise"))
-        }
-        JournalInternalChange::Void {
-            id, base_version, ..
-        } => {
-            let registry = read_registry_opt(tx, id.as_str())
-                .map_err(|error| {
-                    (
-                        Reject {
-                            error,
-                            target: format!("fiscal:voucher:{id}"),
-                        },
-                        false,
-                    )
-                })?
-                .ok_or_else(|| {
-                    (
-                        Reject {
-                            error: LedgerError::VoucherNotFound(format!(
-                                "no voucher exists with id {id}"
-                            )),
-                            target: format!("fiscal:voucher:{id}"),
-                        },
-                        false,
-                    )
-                })?;
-            if registry.state != "live" {
-                return Err((
-                    Reject {
-                        error: LedgerError::VoucherStateConflict(format!(
-                            "voucher {id} is {}; only a live voucher can be voided",
-                            registry.state
-                        )),
-                        target: format!("fiscal:voucher:{id}"),
-                    },
-                    false,
-                ));
-            }
-            if registry.version != *base_version {
-                return Err((
-                    Reject {
-                        error: LedgerError::StaleBaseVersion(format!(
-                            "voucher {id} is version {}, not base version {}",
-                            registry.version, base_version
-                        )),
-                        target: format!("fiscal:voucher:{id}"),
-                    },
-                    false,
-                ));
-            }
-            ensure_not_protected_target(tx, id.as_str()).map_err(|error| {
-                (
-                    Reject {
-                        error,
-                        target: format!("fiscal:voucher:{id}"),
-                    },
-                    false,
-                )
-            })?;
-            let content = read_content_opt(tx, registry.content_seq)
-                .map_err(|error| {
-                    (
-                        Reject {
-                            error,
-                            target: format!("fiscal:voucher:{id}"),
-                        },
-                        true,
-                    )
-                })?
-                .ok_or_else(|| {
-                    (
-                        Reject {
-                            error: LedgerError::Store(format!(
-                                "registry {id} points at missing content {}",
-                                registry.content_seq
-                            )),
-                            target: format!("fiscal:voucher:{id}"),
-                        },
-                        true,
-                    )
-                })?;
-            let body = read_v2_body(&content).map_err(|error| {
-                (
-                    Reject {
-                        error,
-                        target: format!("fiscal:voucher:{id}"),
-                    },
-                    true,
-                )
-            })?;
-            if let Some(period) = body.corrects_vat_period() {
-                return Err((
-                    Reject {
-                        error: LedgerError::VoucherStateConflict(format!(
-                            "voucher {id} is a VAT correction to filed period {period}; the \
-                             creation-only correction exception does not permit voiding it"
-                        )),
-                        target: format!("fiscal:voucher:{id}"),
-                    },
-                    false,
-                ));
-            }
-            let gate = PeriodGate {
-                posting_date: body.posting_date(),
-                authority: None,
-                corrects_vat_period: body.corrects_vat_period(),
-            };
-            if let Some((refusal, target)) = posting_gate_refusal(tx, &gate).map_err(|error| {
-                (
-                    Reject {
-                        error,
-                        target: format!("fiscal:voucher:{id}"),
-                    },
-                    true,
-                )
-            })? {
-                return Err((
-                    Reject {
-                        error: refusal,
-                        target,
-                    },
-                    false,
-                ));
-            }
-            let link = read_link_opt(tx, id.as_str()).map_err(|error| {
-                (
-                    Reject {
-                        error,
-                        target: format!("fiscal:voucher:{id}"),
-                    },
-                    true,
-                )
-            })?;
-            let new_version = registry.version + 1;
-            let after = RegistryRow {
-                id: registry.id.clone(),
-                final_no: registry.final_no,
-                state: "void".into(),
-                version: new_version,
-                content_seq: registry.content_seq,
-                created_cs: registry.created_cs,
-                created_idx: registry.created_idx,
-                last_cs: cs_seq,
-                origin_cs: cs_seq,
-                producer: registry.producer.clone(),
-            };
-            let updated = tx
-                .execute(
-                    "UPDATE voucher_registry
-                     SET state = 'void', version = ?1, last_cs = ?2, origin_cs = ?2
-                     WHERE id = ?3 AND version = ?4 AND state = 'live' AND content_seq = ?5",
-                    params![
-                        new_version,
-                        cs_seq,
-                        id.as_str(),
-                        base_version,
-                        registry.content_seq
-                    ],
-                )
-                .map_err(|error| {
-                    (
-                        Reject {
-                            error: error.into(),
-                            target: format!("fiscal:voucher:{id}"),
-                        },
-                        true,
-                    )
-                })?;
-            if updated != 1 {
-                return Err((
-                    Reject {
-                        error: LedgerError::CasConflict(format!(
-                            "voucher {id} registry row moved under the writer lock"
-                        )),
-                        target: format!("fiscal:voucher:{id}"),
-                    },
-                    true,
-                ));
-            }
-            let payload = json!({
-                "format_version": FORMAT_VERSION,
-                "id": id.as_str(),
-                "before": registry.to_value(),
-                "after": after.to_value(),
-                "link_before": link.as_ref().map(LinkRow::to_value).unwrap_or(Value::Null),
-                "link_after": link.as_ref().map(LinkRow::to_value).unwrap_or(Value::Null),
-            });
-            Ok((Some(id.as_str().to_string()), payload, "voucher.void"))
-        }
-        JournalInternalChange::Restore {
-            id, base_version, ..
-        } => {
-            let registry = read_registry_opt(tx, id.as_str())
-                .map_err(|error| {
-                    (
-                        Reject {
-                            error,
-                            target: format!("fiscal:voucher:{id}"),
-                        },
-                        false,
-                    )
-                })?
-                .ok_or_else(|| {
-                    (
-                        Reject {
-                            error: LedgerError::VoucherNotFound(format!(
-                                "no voucher exists with id {id}"
-                            )),
-                            target: format!("fiscal:voucher:{id}"),
-                        },
-                        false,
-                    )
-                })?;
-            if registry.state != "void" {
-                return Err((
-                    Reject {
-                        error: LedgerError::VoucherStateConflict(format!(
-                            "voucher {id} is {}, not void; only a voided voucher can be restored",
-                            registry.state
-                        )),
-                        target: format!("fiscal:voucher:{id}"),
-                    },
-                    false,
-                ));
-            }
-            if registry.version != *base_version {
-                return Err((
-                    Reject {
-                        error: LedgerError::StaleBaseVersion(format!(
-                            "voucher {id} is version {}, not base version {}",
-                            registry.version, base_version
-                        )),
-                        target: format!("fiscal:voucher:{id}"),
-                    },
-                    false,
-                ));
-            }
-            ensure_restore_is_standalone_void(tx, id.as_str()).map_err(|error| {
-                (
-                    Reject {
-                        error,
-                        target: format!("fiscal:voucher:{id}"),
-                    },
-                    false,
-                )
-            })?;
-            ensure_not_protected_target(tx, id.as_str()).map_err(|error| {
-                (
-                    Reject {
-                        error,
-                        target: format!("fiscal:voucher:{id}"),
-                    },
-                    false,
-                )
-            })?;
-            let content = read_content_opt(tx, registry.content_seq)
-                .map_err(|error| {
-                    (
-                        Reject {
-                            error,
-                            target: format!("fiscal:voucher:{id}"),
-                        },
-                        true,
-                    )
-                })?
-                .ok_or_else(|| {
-                    (
-                        Reject {
-                            error: LedgerError::Store(format!(
-                                "registry {id} points at missing content {}",
-                                registry.content_seq
-                            )),
-                            target: format!("fiscal:voucher:{id}"),
-                        },
-                        true,
-                    )
-                })?;
-            let body = read_v2_body(&content).map_err(|error| {
-                (
-                    Reject {
-                        error,
-                        target: format!("fiscal:voucher:{id}"),
-                    },
-                    true,
-                )
-            })?;
-            if let Some(period) = body.corrects_vat_period() {
-                return Err((
-                    Reject {
-                        error: LedgerError::VoucherStateConflict(format!(
-                            "voucher {id} is a VAT correction to filed period {period}; the \
-                             creation-only correction exception does not permit restoring it"
-                        )),
-                        target: format!("fiscal:voucher:{id}"),
-                    },
-                    false,
-                ));
-            }
-            let gate = PeriodGate {
-                posting_date: body.posting_date(),
-                authority: None,
-                corrects_vat_period: body.corrects_vat_period(),
-            };
-            if let Some((refusal, target)) = posting_gate_refusal(tx, &gate).map_err(|error| {
-                (
-                    Reject {
-                        error,
-                        target: format!("fiscal:voucher:{id}"),
-                    },
-                    true,
-                )
-            })? {
-                return Err((
-                    Reject {
-                        error: refusal,
-                        target,
-                    },
-                    false,
-                ));
-            }
-            let old_link = read_link_opt(tx, id.as_str()).map_err(|error| {
-                (
-                    Reject {
-                        error,
-                        target: format!("fiscal:voucher:{id}"),
-                    },
-                    true,
-                )
-            })?;
-            let new_link = if let Some(snapshot) = body.corrects() {
-                validate_correction_target(tx, id.as_str(), snapshot, cs_seq).map_err(|error| {
-                    (
-                        Reject {
-                            error,
-                            target: format!("fiscal:voucher:{id}"),
-                        },
-                        false,
-                    )
-                })?
-            } else {
-                None
-            };
-            replace_link(tx, id.as_str(), new_link.as_ref()).map_err(|error| {
-                (
-                    Reject {
-                        error,
-                        target: format!("fiscal:voucher:{id}"),
-                    },
-                    true,
-                )
-            })?;
-            let new_version = registry.version + 1;
-            let after = RegistryRow {
-                id: registry.id.clone(),
-                final_no: registry.final_no,
-                state: "live".into(),
-                version: new_version,
-                content_seq: registry.content_seq,
-                created_cs: registry.created_cs,
-                created_idx: registry.created_idx,
-                last_cs: cs_seq,
-                origin_cs: cs_seq,
-                producer: registry.producer.clone(),
-            };
-            let updated = tx
-                .execute(
-                    "UPDATE voucher_registry
-                     SET state = 'live', version = ?1, last_cs = ?2, origin_cs = ?2
-                     WHERE id = ?3 AND version = ?4 AND state = 'void' AND content_seq = ?5",
-                    params![
-                        new_version,
-                        cs_seq,
-                        id.as_str(),
-                        base_version,
-                        registry.content_seq
-                    ],
-                )
-                .map_err(|error| {
-                    (
-                        Reject {
-                            error: error.into(),
-                            target: format!("fiscal:voucher:{id}"),
-                        },
-                        true,
-                    )
-                })?;
-            if updated != 1 {
-                return Err((
-                    Reject {
-                        error: LedgerError::CasConflict(format!(
-                            "voucher {id} registry row moved under the writer lock"
-                        )),
-                        target: format!("fiscal:voucher:{id}"),
-                    },
-                    true,
-                ));
-            }
-            let payload = json!({
-                "format_version": FORMAT_VERSION,
-                "id": id.as_str(),
-                "before": registry.to_value(),
-                "after": after.to_value(),
-                "link_before": old_link.as_ref().map(LinkRow::to_value).unwrap_or(Value::Null),
-                "link_after": new_link.as_ref().map(LinkRow::to_value).unwrap_or(Value::Null),
-            });
-            Ok((Some(id.as_str().to_string()), payload, "voucher.restore"))
-        }
+        None => Ok((None, None)),
     }
 }
-
-fn insert_link(tx: &Connection, link: &LinkRow) -> Result<(), LedgerError> {
-    tx.execute(
-        "INSERT INTO voucher_link(correcting_id, target_id, target_version, target_hash, origin_cs)
-         VALUES(?1, ?2, ?3, ?4, ?5)",
-        params![
-            link.correcting_id,
-            link.target_id,
-            link.target_version,
-            link.target_hash.as_bytes().as_slice(),
-            link.origin_cs
-        ],
-    )?;
-    Ok(())
-}
-
-fn replace_link(
-    tx: &Connection,
-    correcting_id: &str,
-    link: Option<&LinkRow>,
-) -> Result<(), LedgerError> {
-    tx.execute(
-        "DELETE FROM voucher_link WHERE correcting_id = ?1",
-        params![correcting_id],
-    )?;
-    if let Some(link) = link {
-        insert_link(tx, link)?;
-    }
-    Ok(())
-}
-
-// ---------------------------------------------------------------------------
-// Reads and mapped legacy snapshot
-// ---------------------------------------------------------------------------
 
 fn view_from_rows(
+    conn: &Connection,
     registry: &RegistryRow,
     content: &ContentRow,
-    body: VoucherBodyV2,
+    body: VoucherEntryBody,
+    slot: Option<&SlotRow>,
+    retired_reason: Option<String>,
+    retired_time: Option<String>,
 ) -> Result<JournalVoucherView, LedgerError> {
-    let corrects = body.corrects().map(|snapshot| JournalCorrectionTarget {
-        id: snapshot.id().as_str().to_string(),
-        version: snapshot.version(),
-        content_hash: snapshot.content_hash().to_hex(),
-    });
+    let (body_view, corrects, reversal_of) = match body {
+        VoucherEntryBody::Ordinary(body) => {
+            let corrects = body.corrects().map(|snapshot| JournalCorrectionTarget {
+                id: snapshot.id().as_str().to_string(),
+                version: snapshot.version(),
+                content_hash: snapshot.content_hash().to_hex(),
+            });
+            (VoucherEntryBodyView::Ordinary(body), corrects, None)
+        }
+        VoucherEntryBody::Reversal(body) => {
+            let info = read_reversal_of_opt(conn, registry.id.as_str())?.map(|row| {
+                JournalReversalInfo {
+                    target_id: row.target_id,
+                    target_version: row.target_version,
+                    target_content_hash: row.target_hash.to_hex(),
+                    target_seq: row.target_seq,
+                }
+            });
+            (VoucherEntryBodyView::Reversal(body), None, info)
+        }
+    };
+    let slot_view = slot.map(SlotRow::view);
+    let number = slot_view.as_ref().and_then(|s| s.number);
+    let number_status = slot_view.as_ref().and_then(|s| s.number_status.clone());
+    let tenure = slot_view.as_ref().and_then(|s| s.tenure.clone());
+    let document_live_entries = document_live_ids(conn, &registry.document_id)?;
     Ok(JournalVoucherView {
         id: registry.id.clone(),
-        version: registry.version,
+        document_id: registry.document_id.clone(),
+        slot_id: registry.slot_id.clone(),
         state: registry.state.clone(),
-        final_number: registry.final_no,
-        preview: None,
+        version: registry.version,
+        number,
+        number_status,
+        tenure,
         content_seq: registry.content_seq,
         content_hash: content.hash.to_hex(),
         producer: registry.producer.clone(),
@@ -3042,48 +5384,230 @@ fn view_from_rows(
         created_index: registry.created_idx,
         last_changeset: registry.last_cs,
         origin_changeset: registry.origin_cs,
-        body,
+        body: body_view,
         corrects,
+        reversal_of,
+        retired_reason,
+        retired_time,
+        document_live_entries,
+        slot: slot_view,
     })
 }
 
-/// One voucher by full ID, including void history. `None` when unknown.
+pub(crate) fn view_by_id_current(
+    conn: &Connection,
+    id: &str,
+) -> Result<Option<JournalVoucherView>, LedgerError> {
+    let Some(registry) = read_registry_opt(conn, id)? else {
+        return Ok(None);
+    };
+    let content = read_content_opt(conn, registry.content_seq)?.ok_or_else(|| {
+        LedgerError::Store(format!(
+            "registry {id} points at missing content {}",
+            registry.content_seq
+        ))
+    })?;
+    let body = read_entry_body(&content)?;
+    let slot = match &registry.slot_id {
+        Some(slot_id) => read_slot_opt(conn, slot_id)?,
+        None => None,
+    };
+    let (reason, time) = retirement_reason_time(conn, id)?;
+    Ok(Some(view_from_rows(
+        conn,
+        &registry,
+        &content,
+        body,
+        slot.as_ref(),
+        reason,
+        time,
+    )?))
+}
+
+fn parse_slot_value(value: &Value) -> Result<SlotRow, LedgerError> {
+    SlotRow::from_value(value)
+}
+
+fn parse_number_reports(value: &Value, out: &mut Vec<NumberChange>) {
+    let Some(reports) = value.get("number_reports").and_then(Value::as_array) else {
+        return;
+    };
+    for report in reports {
+        let old_number = report.get("old_number").and_then(Value::as_u64);
+        let new_number = report.get("new_number").and_then(Value::as_u64);
+        let slot_id = report
+            .get("slot_id")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let entry_id = report
+            .get("entry_id")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let reason = report
+            .get("reason")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        out.push(NumberChange {
+            slot_id,
+            entry_id,
+            old_number,
+            new_number,
+            reason,
+        });
+    }
+}
+
+pub(crate) fn result_from_changeset(
+    conn: &Connection,
+    cs: &StoredChangeset,
+    replayed: bool,
+) -> Result<JournalChangeResult, LedgerError> {
+    let header = header_value(&cs.header)?;
+    let header_reason = header
+        .get("reason")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    let header_time = header
+        .get("time")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    let mut slot_states: BTreeMap<String, SlotRow> = BTreeMap::new();
+    let mut touched: Vec<(String, String, Value)> = Vec::new();
+    let mut number_changes = Vec::new();
+    for op in &cs.ops {
+        let payload: Value = serde_json::from_slice(&op.payload).map_err(|error| {
+            LedgerError::Store(format!("changeset op payload is not JSON: {error}"))
+        })?;
+        parse_number_reports(&payload, &mut number_changes);
+        match op.kind.as_str() {
+            "voucher.create" => {
+                if let Some(slot) = payload.get("slot_after").filter(|v| !v.is_null()) {
+                    let row = parse_slot_value(slot)?;
+                    slot_states.insert(row.slot_id.clone(), row);
+                }
+                let id = op.id.clone().unwrap_or_default();
+                touched.push(("voucher.create".to_string(), id, payload));
+            }
+            "voucher.retire" => {
+                if let Some(slot) = payload.get("slot_after").filter(|v| !v.is_null()) {
+                    let row = parse_slot_value(slot)?;
+                    slot_states.insert(row.slot_id.clone(), row);
+                }
+                let id = op.id.clone().unwrap_or_default();
+                touched.push(("voucher.retire".to_string(), id, payload));
+            }
+            "voucher.reverse" => {
+                let id = op.id.clone().unwrap_or_default();
+                touched.push(("voucher.reverse".to_string(), id, payload));
+            }
+            "number.reserve" => {
+                let slot_id = payload.get("slot_id").and_then(Value::as_str).unwrap_or("");
+                if let Some(row) = slot_states.get_mut(slot_id) {
+                    row.number = payload.get("number").and_then(Value::as_u64);
+                    row.tenure_cs = payload.get("tenure_cs").and_then(Value::as_u64);
+                    row.tenure_idx = payload.get("tenure_idx").and_then(Value::as_u64);
+                }
+            }
+            "number.release" => {
+                let slot_id = payload.get("slot_id").and_then(Value::as_str).unwrap_or("");
+                if let Some(row) = slot_states.get_mut(slot_id) {
+                    row.number = None;
+                    row.tenure_cs = None;
+                    row.tenure_idx = None;
+                }
+            }
+            "number.lock" | "number.citation" => {
+                if let Some(slot) = payload.get("after_slot").filter(|v| !v.is_null()) {
+                    let row = parse_slot_value(slot)?;
+                    slot_states.insert(row.slot_id.clone(), row);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut entries = Vec::new();
+    let mut created = Vec::new();
+    let mut retired = Vec::new();
+    let mut reversals = Vec::new();
+    for (kind, id, payload) in touched {
+        let after = payload.get("after").ok_or_else(|| {
+            LedgerError::Store(format!("changeset {} op lacks after state", cs.seq))
+        })?;
+        let registry = RegistryRow::from_value(after)?;
+        let content_seq = registry.content_seq;
+        let content = read_content_opt(conn, content_seq)?.ok_or_else(|| {
+            LedgerError::Store(format!("changeset result names missing content seq {content_seq}"))
+        })?;
+        let body = read_entry_body(&content)?;
+        let slot_id = registry.slot_id.clone();
+        let slot = match &slot_id {
+            Some(slot_id) => match slot_states.get(slot_id) {
+                Some(row) => Some(row.clone()),
+                None => read_slot_opt(conn, slot_id)?,
+            },
+            None => None,
+        };
+        let (reason, time) = if kind == "voucher.retire" {
+            (header_reason.clone(), header_time.clone())
+        } else {
+            (None, None)
+        };
+        let view = view_from_rows(
+            conn,
+            &registry,
+            &content,
+            body,
+            slot.as_ref(),
+            reason,
+            time,
+        )?;
+        match kind.as_str() {
+            "voucher.create" => created.push(view.clone()),
+            "voucher.retire" => retired.push(view.clone()),
+            "voucher.reverse" => reversals.push(view.clone()),
+            _ => {}
+        }
+        let _ = id;
+        entries.push(view);
+    }
+    Ok(JournalChangeResult {
+        changeset_seq: cs.seq,
+        changeset_hash: cs.hash.to_hex(),
+        request_id: cs.request_id.clone(),
+        replayed,
+        entries,
+        created,
+        retired,
+        reversals,
+        number_changes,
+    })
+}
+
+/// One voucher by full ID, including void and reversal history. `None` when unknown.
 pub(crate) fn read_voucher_by_id(
     store: &SqliteFiscalStore,
     id: &VoucherId,
 ) -> Result<Option<JournalVoucherView>, LedgerError> {
     let guard = store.conn.lock().unwrap();
-    let Some(registry) = read_registry_opt(&guard, id.as_str())? else {
-        return Ok(None);
-    };
-    let content = read_content_opt(&guard, registry.content_seq)?.ok_or_else(|| {
-        LedgerError::Store(format!(
-            "registry {} points at missing content {}",
-            registry.id, registry.content_seq
-        ))
-    })?;
-    let body = read_v2_body(&content)?;
-    let mut view = view_from_rows(&registry, &content, body)?;
-    crate::store::voucher_numbering::attach_vouchers_previews(
-        &guard,
-        std::slice::from_mut(&mut view),
-    )?;
-    Ok(Some(view))
+    view_by_id_current(&guard, id.as_str())
 }
 
-/// All vouchers (live and void) in creation order.
+/// All live entries (or every entry including void and reversals), in creation order.
 pub(crate) fn list_vouchers(
     store: &SqliteFiscalStore,
     live_only: bool,
 ) -> Result<Vec<JournalVoucherView>, LedgerError> {
     let guard = store.conn.lock().unwrap();
     let sql = if live_only {
-        "SELECT id, final_no, state, version, content_seq, created_cs, created_idx,
-                last_cs, origin_cs, producer
+        "SELECT id, state, version, content_seq, document_id, slot_id,
+                created_cs, created_idx, last_cs, origin_cs, producer
          FROM voucher_registry WHERE state = 'live' ORDER BY created_cs, created_idx, id"
     } else {
-        "SELECT id, final_no, state, version, content_seq, created_cs, created_idx,
-                last_cs, origin_cs, producer
+        "SELECT id, state, version, content_seq, document_id, slot_id,
+                created_cs, created_idx, last_cs, origin_cs, producer
          FROM voucher_registry ORDER BY created_cs, created_idx, id"
     };
     let mut stmt = guard.prepare(sql)?;
@@ -3091,15 +5615,16 @@ pub(crate) fn list_vouchers(
         .query_map([], |r| {
             Ok(RegistryRow {
                 id: r.get(0)?,
-                final_no: r.get(1)?,
-                state: r.get(2)?,
-                version: r.get::<_, i64>(3)? as u64,
-                content_seq: r.get::<_, i64>(4)? as u64,
-                created_cs: r.get::<_, i64>(5)? as u64,
-                created_idx: r.get::<_, i64>(6)? as u64,
-                last_cs: r.get::<_, i64>(7)? as u64,
-                origin_cs: r.get::<_, i64>(8)? as u64,
-                producer: r.get(9)?,
+                state: r.get(1)?,
+                version: r.get::<_, i64>(2)? as u64,
+                content_seq: r.get::<_, i64>(3)? as u64,
+                document_id: r.get(4)?,
+                slot_id: r.get(5)?,
+                created_cs: r.get::<_, i64>(6)? as u64,
+                created_idx: r.get::<_, i64>(7)? as u64,
+                last_cs: r.get::<_, i64>(8)? as u64,
+                origin_cs: r.get::<_, i64>(9)? as u64,
+                producer: r.get(10)?,
             })
         })?
         .collect::<Result<Vec<_>, _>>()?;
@@ -3111,14 +5636,26 @@ pub(crate) fn list_vouchers(
                 registry.id, registry.content_seq
             ))
         })?;
-        let body = read_v2_body(&content)?;
-        out.push(view_from_rows(&registry, &content, body)?);
+        let body = read_entry_body(&content)?;
+        let slot = match &registry.slot_id {
+            Some(slot_id) => read_slot_opt(&guard, slot_id)?,
+            None => None,
+        };
+        let (reason, time) = retirement_reason_time(&guard, &registry.id)?;
+        out.push(view_from_rows(
+            &guard,
+            &registry,
+            &content,
+            body,
+            slot.as_ref(),
+            reason,
+            time,
+        )?);
     }
-    crate::store::voucher_numbering::attach_vouchers_previews(&guard, &mut out)?;
     Ok(out)
 }
 
-/// Full history of one voucher: state changes and content appends in changeset order.
+/// Full history of one entry: state changes and appends in changeset order.
 pub(crate) fn voucher_history(
     store: &SqliteFiscalStore,
     id: &VoucherId,
@@ -3225,6 +5762,98 @@ pub(crate) fn voucher_history(
     Ok(out)
 }
 
+pub(crate) fn read_document(
+    store: &SqliteFiscalStore,
+    document_id: &DocumentId,
+) -> Result<Option<JournalDocumentView>, LedgerError> {
+    let guard = store.conn.lock().unwrap();
+    let exists: bool = guard
+        .query_row(
+            "SELECT 1 FROM voucher_registry WHERE document_id = ?1 LIMIT 1",
+            params![document_id.as_str()],
+            |_| Ok(()),
+        )
+        .optional()?
+        .is_some();
+    if !exists {
+        return Ok(None);
+    }
+    let mut stmt = guard.prepare(
+        "SELECT id, state, version, content_seq, document_id, slot_id,
+                created_cs, created_idx, last_cs, origin_cs, producer
+         FROM voucher_registry WHERE document_id = ?1 ORDER BY created_cs, created_idx, id",
+    )?;
+    let registries = stmt
+        .query_map(params![document_id.as_str()], |r| {
+            Ok(RegistryRow {
+                id: r.get(0)?,
+                state: r.get(1)?,
+                version: r.get::<_, i64>(2)? as u64,
+                content_seq: r.get::<_, i64>(3)? as u64,
+                document_id: r.get(4)?,
+                slot_id: r.get(5)?,
+                created_cs: r.get::<_, i64>(6)? as u64,
+                created_idx: r.get::<_, i64>(7)? as u64,
+                last_cs: r.get::<_, i64>(8)? as u64,
+                origin_cs: r.get::<_, i64>(9)? as u64,
+                producer: r.get(10)?,
+            })
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut all_entries = Vec::new();
+    let mut live_entries = Vec::new();
+    for registry in registries {
+        let content = read_content_opt(&guard, registry.content_seq)?.ok_or_else(|| {
+            LedgerError::Store(format!(
+                "registry {} points at missing content {}",
+                registry.id, registry.content_seq
+            ))
+        })?;
+        let body = read_entry_body(&content)?;
+        let slot = match &registry.slot_id {
+            Some(slot_id) => read_slot_opt(&guard, slot_id)?,
+            None => None,
+        };
+        let (reason, time) = retirement_reason_time(&guard, &registry.id)?;
+        let view = view_from_rows(
+            &guard,
+            &registry,
+            &content,
+            body,
+            slot.as_ref(),
+            reason,
+            time,
+        )?;
+        if view.state == "live" {
+            live_entries.push(view.clone());
+        }
+        all_entries.push(view);
+    }
+    let evidence = read_evidence_for_document(&guard, document_id.as_str())?
+        .into_iter()
+        .map(|row| JournalEvidenceView {
+            entry_id: row.entry_id,
+            evidence_hash: row.evidence_hash,
+            reference: row.reference,
+            origin_changeset: row.origin_cs,
+        })
+        .collect();
+    Ok(Some(JournalDocumentView {
+        document_id: document_id.as_str().to_string(),
+        live_entries,
+        all_entries,
+        evidence,
+    }))
+}
+
+pub(crate) fn read_slot_view(
+    store: &SqliteFiscalStore,
+    slot_id: &SlotId,
+) -> Result<Option<JournalSlotView>, LedgerError> {
+    let guard = store.conn.lock().unwrap();
+    Ok(read_slot_opt(&guard, slot_id.as_str())?.map(|row| row.view()))
+}
+
 /// Append a rejection through the journal store and keep the checkpoint in
 /// step, so a refusal from a shared Ledger path cannot poison verification.
 pub(crate) fn append_rejection_with_checkpoint(
@@ -3246,23 +5875,20 @@ pub(crate) fn append_rejection_with_checkpoint(
 
 /// Load the live state in the legacy `FiscalSnapshot` shape for existing
 /// reports. The ordinal in `StoredVoucher.number` is an ephemeral presentation
-/// bridge only (see plan.md), never stored or returned as a final number.
+/// bridge only, never stored or returned as a final number.
 pub(crate) fn load_mapped_snapshot(conn: &Connection) -> Result<FiscalSnapshot, LedgerError> {
     let mut vouchers = Vec::new();
     {
-        // The compatibility ordinal is the voucher's permanent creation rank
-        // among every voucher ever created (including void tombstones), so
-        // voiding or restoring another voucher never moves a reference. It is
-        // only a bridge until R6 moves consumers to voucher IDs.
         let mut stmt = conn.prepare(
             "WITH ranked AS (
-                 SELECT id, final_no, state, version, content_seq, created_cs, created_idx,
-                        last_cs, origin_cs, producer,
+                 SELECT id, state, version, content_seq, document_id, slot_id,
+                        created_cs, created_idx, last_cs, origin_cs, producer,
                         ROW_NUMBER() OVER (ORDER BY created_cs, created_idx, id) AS creation_rank
                  FROM voucher_registry
+                 WHERE state IN ('live','void')
              )
-             SELECT id, final_no, state, version, content_seq, created_cs, created_idx,
-                    last_cs, origin_cs, producer, creation_rank
+             SELECT id, state, version, content_seq, document_id, slot_id,
+                    created_cs, created_idx, last_cs, origin_cs, producer, creation_rank
              FROM ranked WHERE state = 'live' ORDER BY creation_rank",
         )?;
         let registries = stmt
@@ -3270,17 +5896,18 @@ pub(crate) fn load_mapped_snapshot(conn: &Connection) -> Result<FiscalSnapshot, 
                 Ok((
                     RegistryRow {
                         id: r.get(0)?,
-                        final_no: r.get(1)?,
-                        state: r.get(2)?,
-                        version: r.get::<_, i64>(3)? as u64,
-                        content_seq: r.get::<_, i64>(4)? as u64,
-                        created_cs: r.get::<_, i64>(5)? as u64,
-                        created_idx: r.get::<_, i64>(6)? as u64,
-                        last_cs: r.get::<_, i64>(7)? as u64,
-                        origin_cs: r.get::<_, i64>(8)? as u64,
-                        producer: r.get(9)?,
+                        state: r.get(1)?,
+                        version: r.get::<_, i64>(2)? as u64,
+                        content_seq: r.get::<_, i64>(3)? as u64,
+                        document_id: r.get(4)?,
+                        slot_id: r.get(5)?,
+                        created_cs: r.get::<_, i64>(6)? as u64,
+                        created_idx: r.get::<_, i64>(7)? as u64,
+                        last_cs: r.get::<_, i64>(8)? as u64,
+                        origin_cs: r.get::<_, i64>(9)? as u64,
+                        producer: r.get(10)?,
                     },
-                    r.get::<_, i64>(10)? as u64,
+                    r.get::<_, i64>(11)? as u64,
                 ))
             })?
             .collect::<Result<Vec<_>, _>>()?;
@@ -3291,7 +5918,8 @@ pub(crate) fn load_mapped_snapshot(conn: &Connection) -> Result<FiscalSnapshot, 
                     registry.id, registry.content_seq
                 ))
             })?;
-            let body = read_v2_body(&content)?;
+            // A live registry entry is always an ordinary entry; reversals are terminal.
+            let _ = read_v2_body(&content)?;
             let provenance = StoredProvenance {
                 actor: content.actor.clone(),
                 natural_key: content.natural_key.clone(),
@@ -3312,7 +5940,6 @@ pub(crate) fn load_mapped_snapshot(conn: &Connection) -> Result<FiscalSnapshot, 
                 sealed_at: content.sealed_at.clone(),
                 provenance,
             });
-            let _ = body;
         }
     }
     let (content_seq, content_hash) = content_chain_head(conn)?;
@@ -3324,8 +5951,6 @@ pub(crate) fn load_mapped_snapshot(conn: &Connection) -> Result<FiscalSnapshot, 
     let fiscal_year_transitions = read_fiscal_year_transitions(conn)?;
     let attributions = read_attributions(conn)?;
     let calendar = load_calendar(conn)?;
-    // Keep the mapped snapshot's chain head in the legacy shape: content count
-    // and content head, while the changeset head remains available in verify_journal.
     let _ = (cs_seq, cs_hash);
     Ok(FiscalSnapshot {
         vouchers,
@@ -3583,9 +6208,8 @@ fn read_attributions(conn: &Connection) -> Result<Vec<StoredAttribution>, Ledger
     Ok(out)
 }
 
-/// Project a V2 live body into the legacy in-memory `VoucherBody` shape used
-/// by reports until R6 replaces the consumer projections. The ordinal is the
-/// same ephemeral presentation ordinal as `load_mapped_snapshot`.
+/// Project a live V2 body into the legacy in-memory `VoucherBody` shape used
+/// by reports until R6 replaces the consumer projections.
 pub(crate) fn project_live_bodies(
     snapshot: &FiscalSnapshot,
 ) -> Result<Vec<VoucherBody>, LedgerError> {
@@ -3614,10 +6238,6 @@ pub(crate) fn project_live_bodies(
 }
 
 fn read_v2_body_from_stored(stored: &StoredVoucher) -> Result<VoucherBodyV2, LedgerError> {
-    // The content id is inside the canonical V2 body; decode strictly by
-    // reading it from the body itself after checking against the registry in
-    // load_mapped_snapshot. For projection we re-query via the canonical bytes'
-    // embedded id using the strict decoder's owner check against that value.
     let value: Value = serde_json::from_slice(&stored.canonical)
         .map_err(|error| LedgerError::Store(format!("V2 canonical bytes are not JSON: {error}")))?;
     let id = value
@@ -3683,535 +6303,375 @@ pub(crate) fn verify_journal_store(
     crate::store::journal_verifier::verify_journal(&tx, Some(&path))
 }
 
+pub(crate) fn collect_signed_effects(
+    store: &SqliteFiscalStore,
+    role_table: &aggountant_domain::VatAccountRoleTable,
+    live_only: bool,
+) -> Result<aggountant_domain::SignedEffectStream, LedgerError> {
+    let guard = store.conn.lock().unwrap();
+    let sql = if live_only {
+        "SELECT id, state, version, content_seq, document_id, slot_id,
+                created_cs, created_idx, last_cs, origin_cs, producer
+         FROM voucher_registry WHERE state = 'live' ORDER BY created_cs, created_idx, id"
+    } else {
+        "SELECT id, state, version, content_seq, document_id, slot_id,
+                created_cs, created_idx, last_cs, origin_cs, producer
+         FROM voucher_registry ORDER BY created_cs, created_idx, id"
+    };
+    let mut stmt = guard.prepare(sql)?;
+    let registries = stmt
+        .query_map([], |r| {
+            Ok(RegistryRow {
+                id: r.get(0)?,
+                state: r.get(1)?,
+                version: r.get::<_, i64>(2)? as u64,
+                content_seq: r.get::<_, i64>(3)? as u64,
+                document_id: r.get(4)?,
+                slot_id: r.get(5)?,
+                created_cs: r.get::<_, i64>(6)? as u64,
+                created_idx: r.get::<_, i64>(7)? as u64,
+                last_cs: r.get::<_, i64>(8)? as u64,
+                origin_cs: r.get::<_, i64>(9)? as u64,
+                producer: r.get(10)?,
+            })
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    struct OwnedEntry {
+        id: VoucherId,
+        target_id: Option<VoucherId>,
+        target_body: Option<VoucherBodyV2>,
+        body: VoucherEntryBody,
+    }
+    let mut owned = Vec::new();
+    for registry in registries {
+        let content = read_content_opt(&guard, registry.content_seq)?.ok_or_else(|| {
+            LedgerError::Store(format!(
+                "registry {} points at missing content {}",
+                registry.id, registry.content_seq
+            ))
+        })?;
+        let body = read_entry_body(&content)?;
+        let id = VoucherId::parse(&registry.id)?;
+        match &body {
+            VoucherEntryBody::Ordinary(_) => owned.push(OwnedEntry {
+                id,
+                target_id: None,
+                target_body: None,
+                body,
+            }),
+            VoucherEntryBody::Reversal(reversal) => {
+                let target_id = reversal.target().id().clone();
+                let target_registry = read_registry_opt(&guard, target_id.as_str())?
+                    .ok_or_else(|| {
+                        LedgerError::VoucherReadCorrupt(format!(
+                            "reversal {id} names missing target {target_id}"
+                        ))
+                    })?;
+                if target_registry.slot_id.is_none() {
+                    return Err(LedgerError::VoucherReadCorrupt(format!(
+                        "reversal {id} targets non-ordinary entry {target_id}"
+                    )));
+                }
+                let target_content = read_content_opt(&guard, target_registry.content_seq)?
+                    .ok_or_else(|| {
+                        LedgerError::Store(format!(
+                            "reversal target {target_id} points at missing content"
+                        ))
+                    })?;
+                if target_content.hash != reversal.target().content_hash()
+                    || reversal.target().version() > target_registry.version
+                    || reversal.target_seq() != target_registry.content_seq
+                {
+                    return Err(LedgerError::VoucherReadCorrupt(format!(
+                        "reversal {id} target snapshot does not match historical target {target_id}"
+                    )));
+                }
+                let target_body = match read_entry_body(&target_content)? {
+                    VoucherEntryBody::Ordinary(body) => body,
+                    VoucherEntryBody::Reversal(_) => {
+                        return Err(LedgerError::VoucherReadCorrupt(format!(
+                            "reversal {id} targets another reversal {target_id}"
+                        )))
+                    }
+                };
+                owned.push(OwnedEntry {
+                    id,
+                    target_id: Some(target_id),
+                    target_body: Some(target_body),
+                    body,
+                });
+            }
+        }
+    }
+    let mut inputs = Vec::new();
+    for entry in &owned {
+        match (&entry.body, &entry.target_id) {
+            (VoucherEntryBody::Ordinary(body), None) => {
+                inputs.push(aggountant_domain::SignedEntryInput::Ordinary {
+                    id: &entry.id,
+                    fields: body.fields(),
+                });
+            }
+            (VoucherEntryBody::Reversal(_), Some(target_id)) => {
+                let target_body = entry.target_body.as_ref().ok_or_else(|| {
+                    LedgerError::VoucherReadCorrupt("reversal target body vanished".into())
+                })?;
+                inputs.push(aggountant_domain::SignedEntryInput::Reversal {
+                    id: &entry.id,
+                    target_id,
+                    target_fields: target_body.fields(),
+                });
+            }
+            _ => {}
+        }
+    }
+    Ok(aggountant_domain::derive_signed_effects(&inputs, role_table)?)
+}
+
 #[cfg(test)]
-mod journal_crash_tests {
+mod crash_and_checkpoint_tests {
     use super::*;
-    use crate::{CreateVoucherRequest, EditableVouchersGate, Ledger, VoidVoucherRequest};
+    use crate::{
+        CreateVoucherRequest, EditVoucherRequest, EditableVouchersGate, Ledger,
+    };
     use aggountant_domain::PolicySet;
-    use aggountant_model::{AccountId, AccountKind, Currency, Date, Money, Posting, Side};
+    use aggountant_model::{AccountId, Currency, Date, Money, PeriodId, Posting, Side};
 
     fn eur() -> Currency {
         Currency::new("EUR").unwrap()
     }
-
     fn draft(amount: &str) -> VoucherDraft {
-        let date = Date::parse("2026-01-15").unwrap();
-        let posting = |account: &str, side: Side| Posting {
-            account: AccountId::new(account).unwrap(),
-            amount: Money::parse(amount, eur()).unwrap(),
-            side,
-            vat_code: None,
-        };
+        let d = Date::parse("2026-01-15").unwrap();
         VoucherDraft::new(
-            date,
-            date,
-            "Synthetic crash test".into(),
-            vec![posting("7690", Side::Debit), posting("1910", Side::Credit)],
+            d,
+            d,
+            "Synthetic".into(),
+            vec![
+                Posting {
+                    account: AccountId::new("7690").unwrap(),
+                    amount: Money::parse(amount, eur()).unwrap(),
+                    side: Side::Debit,
+                    vat_code: None,
+                },
+                Posting {
+                    account: AccountId::new("1910").unwrap(),
+                    amount: Money::parse(amount, eur()).unwrap(),
+                    side: Side::Credit,
+                    vat_code: None,
+                },
+            ],
             None,
         )
         .unwrap()
     }
-
-    fn meta(id: &str) -> VoucherChangeMeta {
+    fn meta(id: &str, reason: &str) -> VoucherChangeMeta {
         VoucherChangeMeta {
             request_id: id.into(),
             actor: VoucherChangeActor {
                 kind: "agent".into(),
-                id: "test".into(),
+                id: "tester".into(),
             },
             principal: "Esimerkki Oy".into(),
-            reason: "crash boundary test".into(),
+            reason: reason.into(),
         }
     }
-
-    fn create_req(id: &str, key: &str, amount: &str) -> CreateVoucherRequest {
-        CreateVoucherRequest {
-            change: meta(id),
-            draft: draft(amount),
-            natural_keys: vec![key.into()],
-            producer: "voucher".into(),
-            policy_set: PolicySet::default(),
-            source_fingerprint: None,
-        }
+    fn init(home: &std::path::Path) -> Ledger {
+        Ledger::init_with_gate(home, EditableVouchersGate::Enabled).unwrap()
+    }
+    fn snapshot(ledger: &Ledger, id: &VoucherId) -> VoucherSnapshot {
+        let view = ledger.journal_voucher(id).unwrap().unwrap();
+        VoucherSnapshot::new(
+            VoucherId::parse(&view.id).unwrap(),
+            view.version,
+            Hash::parse_hex(&view.content_hash).unwrap(),
+        )
+        .unwrap()
+    }
+    fn create(ledger: &Ledger, rid: &str, key: &str, amount: &str) -> VoucherId {
+        let result = ledger
+            .create_voucher(&CreateVoucherRequest {
+                change: meta(rid, "create"),
+                draft: draft(amount),
+                natural_keys: vec![key.into()],
+                producer: "voucher".into(),
+                policy_set: PolicySet::default(),
+                source_fingerprint: None,
+            })
+            .unwrap();
+        VoucherId::parse(&result.created[0].id).unwrap()
     }
 
     #[test]
     fn crash_at_every_accepted_write_boundary_is_all_or_nothing() {
-        for point in [1u8, 2, 3, 4] {
+        for point in 1..=4u8 {
             let home = tempfile::tempdir().unwrap();
-            let ledger =
-                Ledger::init_with_gate(home.path(), EditableVouchersGate::Enabled).unwrap();
-            let req = create_req("req-create", "synthetic:1", "100.00");
+            let ledger = init(home.path());
+            let id = create(&ledger, "c1", "k1", "10.00");
+            let before = ledger.verify_journal().unwrap();
             set_crash_point(point);
-            let result = ledger.create_voucher(&req);
+            let outcome = ledger.edit_voucher(&EditVoucherRequest {
+                change: meta("c2", "edit"),
+                snapshot: snapshot(&ledger, &id),
+                draft: draft("20.00"),
+                policy_set: PolicySet::default(),
+            });
             set_crash_point(0);
-            assert!(
-                matches!(result, Err(LedgerError::Store(ref msg)) if msg.contains("simulated crash")),
-                "point {point}: {result:?}"
-            );
-            drop(ledger);
-            let pending = home.path().join("fiscal.sqlite.journal-checkpoint.pending");
-            if point == 2 {
-                assert!(
-                    pending.exists(),
-                    "point {point}: pending should remain before recovery"
-                );
-            }
-            let ledger =
-                Ledger::open_with_gate(home.path(), EditableVouchersGate::Enabled).unwrap();
-            assert!(
-                !pending.exists(),
-                "point {point}: pending should be resolved on open"
-            );
-            let live = ledger.list_journal_live().unwrap();
+            let reopened = Ledger::open_with_gate(home.path(), EditableVouchersGate::Enabled)
+                .unwrap();
+            let after = reopened.verify_journal().unwrap();
+            assert!(after.ok, "point {point}");
             if point <= 2 {
-                assert!(
-                    live.is_empty(),
-                    "point {point}: rolled-back create must leave nothing"
-                );
-            } else {
+                assert!(outcome.is_err(), "point {point} must fail before commit");
+                assert_eq!(after.changeset_seq, before.changeset_seq, "point {point}");
                 assert_eq!(
-                    live.len(),
-                    1,
-                    "point {point}: committed create must be whole"
+                    reopened.journal_voucher(&id).unwrap().unwrap().state,
+                    "live"
+                );
+                assert_eq!(reopened.list_journal_history().unwrap().len(), 1);
+            } else {
+                // Committed before the injected crash; recovery promotes the
+                // checkpoint and the whole edit (retire, reversal, replacement)
+                // is present.
+                assert!(after.changeset_seq > before.changeset_seq, "point {point}");
+                assert_eq!(
+                    reopened.journal_voucher(&id).unwrap().unwrap().state,
+                    "void",
+                    "point {point}"
+                );
+                assert_eq!(reopened.list_journal_live().unwrap().len(), 1);
+                assert_eq!(
+                    reopened.list_journal_history().unwrap().iter().filter(|v| v.state == "reversal").count(),
+                    1
                 );
             }
-            assert!(ledger.verify_journal().unwrap().ok, "point {point}");
-            // Retrying the same request ID returns the recorded result for a
-            // committed change and creates once for a rolled-back one.
-            let retry = ledger.create_voucher(&req).unwrap();
-            assert_eq!(retry.replayed, point > 2, "point {point}");
-            assert_eq!(
-                ledger.list_journal_live().unwrap().len(),
-                1,
-                "point {point}"
-            );
-            assert!(ledger.verify_journal().unwrap().ok, "point {point}");
         }
     }
 
     #[test]
     fn crash_at_every_refusal_boundary_changes_only_the_rejection_log() {
-        for point in [11u8, 12, 13, 14] {
+        for point in 11..=14u8 {
             let home = tempfile::tempdir().unwrap();
-            let ledger =
-                Ledger::init_with_gate(home.path(), EditableVouchersGate::Enabled).unwrap();
-            let created = ledger
-                .create_voucher(&create_req("req-create", "synthetic:1", "100.00"))
-                .unwrap();
-            let id = VoucherId::parse(&created.vouchers[0].id).unwrap();
-            // A stale base version is a domain refusal.
-            let stale = VoidVoucherRequest {
-                change: meta("req-stale"),
-                id: id.clone(),
-                base_version: 99,
-            };
+            let ledger = init(home.path());
+            let _ = create(&ledger, "c1", "k1", "10.00");
+            let before = ledger.verify_journal().unwrap();
             set_crash_point(point);
-            let result = ledger.void_voucher(&stale);
+            let err = ledger
+                .create_voucher(&CreateVoucherRequest {
+                    change: meta("c1", "different intent"),
+                    draft: draft("20.00"),
+                    natural_keys: vec!["k2".into()],
+                    producer: "voucher".into(),
+                    policy_set: PolicySet::default(),
+                    source_fingerprint: None,
+                })
+                .unwrap_err();
             set_crash_point(0);
-            assert!(result.is_err(), "point {point}");
-            drop(ledger);
-            let ledger =
-                Ledger::open_with_gate(home.path(), EditableVouchersGate::Enabled).unwrap();
-            let rejections = ledger.rejection_count().unwrap();
-            if point <= 12 {
-                assert_eq!(
-                    rejections, 0,
-                    "point {point}: uncommitted rejection must vanish"
-                );
-            } else {
-                assert_eq!(rejections, 1, "point {point}: committed rejection is kept");
-            }
+            assert_eq!(err.error_code(), "STORE_ERROR", "point {point}");
+            let reopened = Ledger::open_with_gate(home.path(), EditableVouchersGate::Enabled)
+                .unwrap();
+            let after = reopened.verify_journal().unwrap();
+            assert!(after.ok, "point {point}");
+            assert_eq!(after.changeset_seq, before.changeset_seq, "point {point}");
             assert_eq!(
-                ledger.list_journal_live().unwrap().len(),
-                1,
+                after.rejection_seq,
+                if point <= 12 {
+                    before.rejection_seq
+                } else {
+                    before.rejection_seq + 1
+                },
                 "point {point}"
             );
-            assert!(ledger.verify_journal().unwrap().ok, "point {point}");
-            // The voucher is still live and voidable with the right base.
-            let voided = ledger
-                .void_voucher(&VoidVoucherRequest {
-                    change: meta("req-void"),
-                    id,
-                    base_version: 1,
-                })
+            assert_eq!(reopened.list_journal_live().unwrap().len(), 1);
+        }
+    }
+
+    #[test]
+    fn close_crash_leaves_either_open_without_locks_or_closed_with_all_locks() {
+        let period = PeriodId::parse("2026-01").unwrap();
+        for point in 1..=4u8 {
+            let home = tempfile::tempdir().unwrap();
+            let ledger = init(home.path());
+            let id = create(&ledger, "c1", "k1", "10.00");
+            let auth = ledger.begin_close(&period, "run-1", "closer").unwrap();
+            let approval = ledger.period_close_approval(&period).unwrap();
+            set_crash_point(point);
+            let outcome = ledger.seal_period_with_approval(
+                &period,
+                &auth,
+                &approval,
+                &meta("close-1", "close"),
+            );
+            set_crash_point(0);
+            let reopened = Ledger::open_with_gate(home.path(), EditableVouchersGate::Enabled)
                 .unwrap();
-            assert_eq!(voided.vouchers[0].state, "void", "point {point}");
-            assert!(ledger.verify_journal().unwrap().ok, "point {point}");
+            assert!(reopened.verify_journal().unwrap().ok, "point {point}");
+            let view = reopened.journal_voucher(&id).unwrap().unwrap();
+            if point <= 2 {
+                assert!(outcome.is_err(), "point {point}");
+                assert_eq!(
+                    reopened.period_view(&period).unwrap().state,
+                    crate::PeriodState::Closing,
+                    "point {point}"
+                );
+                assert_eq!(view.number_status.as_deref(), Some("reserved"));
+            } else {
+                assert_eq!(
+                    reopened.period_view(&period).unwrap().state,
+                    crate::PeriodState::Sealed,
+                    "point {point}"
+                );
+                assert_eq!(view.number_status.as_deref(), Some("locked"));
+            }
         }
     }
 
     #[test]
-    fn pending_checkpoint_ahead_of_uncommitted_store_is_discarded() {
+    fn a_pending_checkpoint_ahead_of_an_uncommitted_store_is_discarded() {
         let home = tempfile::tempdir().unwrap();
-        let ledger = Ledger::init_with_gate(home.path(), EditableVouchersGate::Enabled).unwrap();
-        let req = create_req("req-create", "synthetic:1", "100.00");
-        set_crash_point(2);
-        let _ = ledger.create_voucher(&req);
-        set_crash_point(0);
-        drop(ledger);
-        let pending = home.path().join("fiscal.sqlite.journal-checkpoint.pending");
-        assert!(pending.exists());
-        let ledger = Ledger::open_with_gate(home.path(), EditableVouchersGate::Enabled).unwrap();
+        let ledger = init(home.path());
+        let _ = create(&ledger, "c1", "k1", "10.00");
+        let before = ledger.verify_journal().unwrap();
+        let mut pending_os = checkpoint_path(&home.path().join("fiscal.sqlite")).into_os_string();
+        pending_os.push(".pending");
+        let pending = PathBuf::from(pending_os);
+        let mut cp: Checkpoint = serde_json::from_slice(
+            &fs::read(checkpoint_path(&home.path().join("fiscal.sqlite"))).unwrap(),
+        )
+        .unwrap();
+        cp.changeset_seq += 1;
+        cp.changeset_head = Hash::from_bytes([9; 32]).to_hex();
+        write_checkpoint_atomic(&pending, &cp).unwrap();
+        let reopened = Ledger::open_with_gate(home.path(), EditableVouchersGate::Enabled).unwrap();
+        let after = reopened.verify_journal().unwrap();
+        assert!(after.ok);
+        assert_eq!(after.changeset_seq, before.changeset_seq);
         assert!(!pending.exists());
-        assert!(ledger.list_journal_live().unwrap().is_empty());
-        // Avoid unused AccountKind warning if imported
-        let _ = AccountKind::Expense;
-    }
-}
-
-#[cfg(test)]
-mod review_fix_tests {
-    use super::*;
-    use crate::{
-        CreateVoucherRequest, EditableVouchersGate, Ledger, ReviseVoucherRequest,
-        VoidVoucherRequest,
-    };
-    use aggountant_domain::PolicySet;
-    use aggountant_model::{AccountId, Currency, Date, Money, PeriodId, Posting, Side};
-
-    fn posting(account: &str, amount: &str, side: Side) -> Posting {
-        Posting {
-            account: AccountId::new(account).unwrap(),
-            amount: Money::parse(amount, Currency::new("EUR").unwrap()).unwrap(),
-            side,
-            vat_code: None,
-        }
-    }
-
-    fn draft(amount: &str) -> VoucherDraft {
-        let date = Date::parse("2026-01-15").unwrap();
-        VoucherDraft::new(
-            date,
-            date,
-            "Synthetic review fix test".into(),
-            vec![
-                posting("7690", amount, Side::Debit),
-                posting("1910", amount, Side::Credit),
-            ],
-            None,
-        )
-        .unwrap()
-    }
-
-    fn meta(id: &str) -> VoucherChangeMeta {
-        VoucherChangeMeta {
-            request_id: id.into(),
-            actor: VoucherChangeActor {
-                kind: "agent".into(),
-                id: "test".into(),
-            },
-            principal: "Esimerkki Oy".into(),
-            reason: "review regression test".into(),
-        }
-    }
-
-    fn create_req(id: &str, key: &str, amount: &str) -> CreateVoucherRequest {
-        CreateVoucherRequest {
-            change: meta(id),
-            draft: draft(amount),
-            natural_keys: vec![key.into()],
-            producer: "voucher".into(),
-            policy_set: PolicySet::default(),
-            source_fingerprint: None,
-        }
     }
 
     #[test]
-    fn a_second_write_recovers_a_failed_checkpoint_publication_first() {
+    fn truncated_changeset_log_is_refused_against_the_checkpoint() {
         let home = tempfile::tempdir().unwrap();
-        let ledger = Ledger::init_with_gate(home.path(), EditableVouchersGate::Enabled).unwrap();
-        // First write commits but its promotion does not run (crash after commit).
-        set_crash_point(3);
-        let first = ledger.create_voucher(&create_req("req-1", "synthetic:1", "100.00"));
-        set_crash_point(0);
-        assert!(first.is_err());
-        // A second write on the same handle must recover/promote the first
-        // pending checkpoint before publishing its own, then roll back itself.
-        set_crash_point(2);
-        let second = ledger.create_voucher(&create_req("req-2", "synthetic:2", "200.00"));
-        set_crash_point(0);
-        assert!(second.is_err());
-        drop(ledger);
-        let ledger = Ledger::open_with_gate(home.path(), EditableVouchersGate::Enabled).unwrap();
-        let live = ledger.list_journal_live().unwrap();
-        assert_eq!(live.len(), 1, "the first acknowledged write must survive");
-        assert_eq!(live[0].body.description(), "Synthetic review fix test");
-        assert!(ledger.verify_journal().unwrap().ok);
-        // The first write retries as recorded; the second can now be created.
-        let first_retry = ledger
-            .create_voucher(&create_req("req-1", "synthetic:1", "100.00"))
-            .unwrap();
-        assert!(first_retry.replayed);
-        assert_eq!(ledger.list_journal_live().unwrap().len(), 1);
-        ledger
-            .create_voucher(&create_req("req-2", "synthetic:2", "200.00"))
-            .unwrap();
-        assert_eq!(ledger.list_journal_live().unwrap().len(), 2);
-        assert!(ledger.verify_journal().unwrap().ok);
-    }
-
-    #[test]
-    fn blank_header_fields_are_refused_before_writing() {
-        let home = tempfile::tempdir().unwrap();
-        let ledger = Ledger::init_with_gate(home.path(), EditableVouchersGate::Enabled).unwrap();
-        for (field, value) in [("request_id", ""), ("principal", ""), ("reason", "")] {
-            let mut request = create_req("req-ok", "synthetic:ok", "100.00");
-            match field {
-                "request_id" => request.change.request_id = value.into(),
-                "principal" => request.change.principal = value.into(),
-                "reason" => request.change.reason = value.into(),
-                _ => unreachable!(),
-            }
-            let err = ledger.create_voucher(&request).unwrap_err();
-            assert_eq!(err.error_code(), "INVALID_CHANGE_REQUEST", "{field}: {err}");
-        }
-        let mut actor = create_req("req-actor", "synthetic:actor", "100.00");
-        actor.change.actor.id = " ".into();
-        assert_eq!(
-            ledger.create_voucher(&actor).unwrap_err().error_code(),
-            "INVALID_CHANGE_REQUEST"
-        );
-        assert_eq!(ledger.rejection_count().unwrap(), 0);
-        assert!(ledger.list_journal_live().unwrap().is_empty());
-        assert!(ledger.verify_journal().unwrap().ok);
-    }
-
-    #[test]
-    fn missing_database_with_a_checkpoint_fails_closed_without_overwriting_it() {
-        let home = tempfile::tempdir().unwrap();
-        let ledger = Ledger::init_with_gate(home.path(), EditableVouchersGate::Enabled).unwrap();
-        ledger
-            .create_voucher(&create_req("req-1", "synthetic:1", "100.00"))
-            .unwrap();
-        drop(ledger);
-        let cp = home.path().join("fiscal.sqlite.journal-checkpoint");
-        let before = fs::read(&cp).unwrap();
-        for suffix in ["", "-wal", "-shm"] {
-            let path = home.path().join(format!("fiscal.sqlite{suffix}"));
-            if path.exists() {
-                fs::remove_file(path).unwrap();
-            }
-        }
-        let err = match Ledger::open_with_gate(home.path(), EditableVouchersGate::Enabled) {
-            Ok(_) => panic!("missing database with a checkpoint must fail closed"),
-            Err(error) => error,
-        };
-        assert_eq!(err.error_code(), "HASH_CHAIN_BROKEN");
-        assert_eq!(fs::read(&cp).unwrap(), before);
-        assert!(!home.path().join("fiscal.sqlite").exists());
-    }
-
-    #[test]
-    fn promotion_requires_the_pending_file_and_the_sidecar_lock_serializes() {
-        let home = tempfile::tempdir().unwrap();
-        let ledger = Ledger::init_with_gate(home.path(), EditableVouchersGate::Enabled).unwrap();
-        let base = home.path().join("fiscal.sqlite");
-        drop(ledger);
-        assert!(promote_checkpoint(&base).is_err());
-
-        let lock = JournalLock::acquire(&base).unwrap();
-        let (tx, rx) = std::sync::mpsc::channel();
-        let path = home.path().to_path_buf();
-        let handle = std::thread::spawn(move || {
-            let result = Ledger::open_with_gate(&path, EditableVouchersGate::Enabled);
-            let _ = tx.send(result.is_ok());
-        });
-        assert!(
-            rx.recv_timeout(std::time::Duration::from_millis(150))
-                .is_err(),
-            "open must wait for the journal sidecar lock"
-        );
-        drop(lock);
-        assert!(rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap());
-        handle.join().unwrap();
-    }
-
-    #[test]
-    fn storage_failure_during_target_validation_rolls_back_without_rejection() {
-        let home = tempfile::tempdir().unwrap();
-        let ledger = Ledger::init_with_gate(home.path(), EditableVouchersGate::Enabled).unwrap();
-        let target = ledger
-            .create_voucher(&create_req("req-target", "synthetic:target", "100.00"))
-            .unwrap();
-        let id = VoucherId::parse(&target.vouchers[0].id).unwrap();
-        let view = ledger.journal_voucher(&id).unwrap().unwrap();
-        let snapshot = VoucherSnapshot::new(
-            id.clone(),
-            view.version,
-            Hash::parse_hex(&view.content_hash).unwrap(),
-        )
-        .unwrap();
-        drop(ledger);
-        {
-            let conn = Connection::open(home.path().join("fiscal.sqlite")).unwrap();
-            conn.execute_batch(
-                "PRAGMA foreign_keys=OFF;
-                 DROP TRIGGER voucher_content_no_delete;
-                 DROP TRIGGER voucher_content_no_update;
-                 DROP TRIGGER voucher_content_contiguous;
-                 DROP TRIGGER chain_head_no_delete;
-                 DROP TRIGGER chain_head_contiguous;
-                 DELETE FROM voucher_content;",
-            )
-            .unwrap();
-        }
-        let ledger = Ledger::open_with_gate(home.path(), EditableVouchersGate::Enabled).unwrap();
-        let err = ledger
-            .create_voucher(&CreateVoucherRequest {
-                change: meta("req-correction"),
-                draft: draft("10.00").with_corrects(snapshot).unwrap(),
-                natural_keys: vec!["synthetic:correction".into()],
-                producer: "voucher".into(),
-                policy_set: PolicySet::default(),
-                source_fingerprint: None,
-            })
-            .unwrap_err();
-        assert_eq!(err.error_code(), "STORE_ERROR");
-        assert_eq!(ledger.rejection_count().unwrap(), 0);
-    }
-
-    #[test]
-    fn intent_digest_does_not_depend_on_resolved_chart_version() {
-        let draft = draft("100.00");
-        let keys = vec!["synthetic:1".to_string()];
-        let change = meta("req-1");
-        let policy = PolicySet::default();
-        let one = JournalInternalChange::Create {
-            change: &change,
-            draft: &draft,
-            natural_keys: &keys,
-            producer: "voucher",
-            policy_set: &policy,
-            source_fingerprint: None,
-            chart_version: "chart@v1",
-            closing_authority: None,
-        };
-        let two = JournalInternalChange::Create {
-            change: &change,
-            draft: &draft,
-            natural_keys: &keys,
-            producer: "voucher",
-            policy_set: &policy,
-            source_fingerprint: None,
-            chart_version: "chart@v2",
-            closing_authority: None,
-        };
-        assert_eq!(one.intent_digest().unwrap(), two.intent_digest().unwrap());
-    }
-
-    fn seed_filed_period(ledger: &Ledger) {
-        let period = PeriodId::parse("2026-01").unwrap();
-        let auth = ledger.begin_close(&period, "close-run", "test").unwrap();
-        let approval = ledger.period_close_approval(&period).unwrap();
-        let change = VoucherChangeMeta {
-            request_id: "seed-close".into(),
-            actor: VoucherChangeActor {
-                kind: "system".into(),
-                id: "test".into(),
-            },
-            principal: "Esimerkki Oy".into(),
-            reason: "seed filed period".into(),
-        };
-        ledger
-            .seal_period_with_approval(&period, &auth, &approval, &change)
-            .unwrap();
-        let filing = ledger
-            .acquire_filing_authority(&period, "file-run")
-            .unwrap();
-        ledger
-            .file_vat(&period, &filing, "sent-hash", "test")
-            .unwrap();
-    }
-
-    #[test]
-    fn vat_corrections_are_creation_only_and_period_state_is_verified() {
-        let home = tempfile::tempdir().unwrap();
-        let ledger = Ledger::init_with_gate(home.path(), EditableVouchersGate::Enabled).unwrap();
-        seed_filed_period(&ledger);
-        assert!(ledger.verify_journal().unwrap().ok);
-
-        let period = PeriodId::parse("2026-01").unwrap();
-        let date = Date::parse("2026-02-15").unwrap();
-        let correction_draft = VoucherDraft::new(
-            date,
-            date,
-            "Synthetic VAT correction".into(),
-            vec![
-                posting("7690", "10.00", Side::Debit),
-                posting("1910", "10.00", Side::Credit),
-            ],
-            None,
-        )
-        .unwrap()
-        .with_corrects_vat_period(period)
-        .unwrap();
-        let correction = ledger
-            .create_voucher(&CreateVoucherRequest {
-                change: meta("req-correction"),
-                draft: correction_draft.clone(),
-                natural_keys: vec!["synthetic:vat-correction".into()],
-                producer: "voucher".into(),
-                policy_set: PolicySet::default(),
-                source_fingerprint: None,
-            })
-            .unwrap();
-        let id = VoucherId::parse(&correction.vouchers[0].id).unwrap();
-
-        let revise = ledger
-            .revise_voucher(&ReviseVoucherRequest {
-                change: meta("req-revise-vat"),
-                id: id.clone(),
-                base_version: 1,
-                draft: draft("20.00"),
-                policy_set: PolicySet::default(),
-            })
-            .unwrap_err();
-        assert_eq!(revise.error_code(), "VOUCHER_STATE_CONFLICT");
-        let void = ledger
-            .void_voucher(&VoidVoucherRequest {
-                change: meta("req-void-vat"),
-                id: id.clone(),
-                base_version: 1,
-            })
-            .unwrap_err();
-        assert_eq!(void.error_code(), "VOUCHER_STATE_CONFLICT");
-        let ordinary_date = Date::parse("2026-03-15").unwrap();
-        let ordinary_draft = VoucherDraft::new(
-            ordinary_date,
-            ordinary_date,
-            "Synthetic ordinary voucher".into(),
-            vec![
-                posting("7690", "50.00", Side::Debit),
-                posting("1910", "50.00", Side::Credit),
-            ],
-            None,
-        )
-        .unwrap();
-        ledger
-            .create_voucher(&CreateVoucherRequest {
-                change: meta("req-ordinary"),
-                draft: ordinary_draft,
-                natural_keys: vec!["synthetic:ordinary".into()],
-                producer: "voucher".into(),
-                policy_set: PolicySet::default(),
-                source_fingerprint: None,
-            })
-            .unwrap();
-        assert!(ledger.verify_journal().unwrap().ok);
-
-        // Tampering a materialized period row without its transition log must
-        // fail journal verification, not pass as a valid open period.
-        drop(ledger);
-        let conn = Connection::open(home.path().join("fiscal.sqlite")).unwrap();
-        conn.execute(
-            "UPDATE period SET state = 'Open' WHERE period_id = '2026-01'",
-            [],
+        let ledger = init(home.path());
+        let _ = create(&ledger, "c1", "k1", "10.00");
+        let _ = create(&ledger, "c2", "k2", "20.00");
+        let db = home.path().join("fiscal.sqlite");
+        let conn = Connection::open(&db).unwrap();
+        conn.execute_batch(
+            "PRAGMA foreign_keys=OFF;
+             DROP TRIGGER changeset_no_delete;
+             DROP TRIGGER changeset_op_no_delete;
+             DELETE FROM changeset_op WHERE cs = 2;
+             DELETE FROM changeset WHERE seq = 2;",
         )
         .unwrap();
         drop(conn);
-        let ledger = Ledger::open_with_gate(home.path(), EditableVouchersGate::Enabled).unwrap();
-        let err = ledger.verify_journal().unwrap_err();
-        assert_eq!(err.error_code(), "HASH_CHAIN_BROKEN");
+        let opened = Ledger::open_with_gate(home.path(), EditableVouchersGate::Enabled);
+        match opened {
+            Err(error) => assert_eq!(error.error_code(), "HASH_CHAIN_BROKEN"),
+            Ok(ledger) => {
+                let err = ledger.verify_journal().unwrap_err();
+                assert_eq!(err.error_code(), "HASH_CHAIN_BROKEN");
+            }
+        }
     }
 }

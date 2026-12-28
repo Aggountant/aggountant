@@ -814,9 +814,9 @@ impl ProcessEngine {
         // persisted; the seal step re-acquires it from authoritative fiscal state.
         drop(auth);
 
-        // On the journal store the content binds the preview snapshot head, which
-        // changed when the Open→Closing transition appended its changeset. Rebuild
-        // the content from the post-transition state before opening the gate.
+        // On the journal store the content binds the period predecessor, which
+        // changed when the Open→Closing transition advanced the period head.
+        // Rebuild the content from the post-transition state before opening the gate.
         let content = if ledger.journal_enabled() {
             let book = ledger.verified_snapshot()?;
             self.close_period_content_in(&ledger, &book, period)?
