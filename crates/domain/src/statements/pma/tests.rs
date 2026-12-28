@@ -638,3 +638,43 @@ fn statements_sealed_before_comparisons_keep_their_exact_bytes() {
     assert_eq!(decoded.canonical_bytes(), bytes);
     assert_eq!(decoded.statements_hash(), statements.statements_hash());
 }
+
+#[test]
+fn a_shown_memo_child_does_not_add_to_its_parent_but_marks_it_subtotal() {
+    let rows = vec![
+        Row {
+            id: "IS-10d".into(),
+            label: "Other interest income".into(),
+            nature: RowNature::Revenue,
+            parent: Some("IS-10".into()),
+            accounts: vec![],
+            required: false,
+            running: false,
+            detail: false,
+        },
+        Row {
+            id: "IS-10d-group".into(),
+            label: "From group companies".into(),
+            nature: RowNature::Revenue,
+            parent: Some("IS-10d".into()),
+            accounts: vec![],
+            required: false,
+            running: false,
+            detail: false,
+        },
+    ];
+    let mut figures: BTreeMap<&str, Figure> = BTreeMap::new();
+    figures.insert(
+        "IS-10d-group",
+        Figure {
+            amount: Decimal::from(1000),
+            long: Decimal::ZERO,
+            visible: true,
+            subtotal: false,
+        },
+    );
+    fold(&mut figures, rows.iter());
+    assert_eq!(figures.get("IS-10d").unwrap().amount, Decimal::ZERO);
+    assert!(figures.get("IS-10d").unwrap().subtotal);
+    assert_eq!(figures.get("IS-10d-group").unwrap().amount, Decimal::from(1000));
+}

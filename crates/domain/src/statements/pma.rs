@@ -185,15 +185,20 @@ fn fold<'a>(
     for row in rows.rev() {
         let figure = figures.entry(&row.id).or_default();
         figure.visible |= row.required || !figure.amount.is_zero();
-        if is_memo(row) {
-            continue;
-        }
         // A placeholder row with no postings and no visible children is not a
         // child of anything: it must not turn a row that carries its own
         // postings into a subtotal.
         let contributes = figure.visible || !figure.amount.is_zero() || !figure.long.is_zero();
-        if contributes {
-            if let Some(parent) = row.parent.as_deref() {
+        if let Some(parent) = row.parent.as_deref() {
+            if is_memo(row) {
+                // A memo row ("of which") does not add to its parent, but a row
+                // that is actually shown still marks the parent as a subtotal.
+                if contributes {
+                    figures.entry(parent).or_default().subtotal = true;
+                }
+                continue;
+            }
+            if contributes {
                 let amount = figure.amount;
                 let long = figure.long;
                 let visible = figure.visible;
@@ -208,6 +213,8 @@ fn fold<'a>(
                 parent_figure.long += long;
                 parent_figure.visible |= visible;
                 parent_figure.subtotal = true;
+            }
+        }
             }
         }
     }
