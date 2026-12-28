@@ -22,9 +22,12 @@
 //! refuses to compute or bind statements while one of its vouchers is unattributed:
 //! sealing the year with them missing would leave a sealed year with a wrong result.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::Write;
 use std::path::PathBuf;
+
+use rust_decimal::Decimal;
 
 use serde::{Deserialize, Serialize};
 
@@ -34,11 +37,14 @@ use aggountant_domain::{
     tase_erittelyt, AccrualInput, AssetInput, AssetRegister, DepreciationLine, Liitetiedot,
     PolicySet, StatementProvenance, Statements, TaseErittelyt,
 };
-use aggountant_ledger::{FiscalYearState, Ledger, PeriodState};
-use aggountant_model::{AccountId, Date, Money, PeriodId};
+use aggountant_ledger::{FiscalYearState, Ledger, PeriodState, VoucherView};
+use aggountant_model::{AccountId, AccountKind, Date, Money, PeriodId, VoucherDraft};
 
 use crate::journal::{EventPayload, Journal};
-use crate::{fold, EffectStatus, Fold, ProcessEngine, ProcessError, RunStatus, RunView};
+use crate::{
+    clock_today, fold, next_day, Clock, EffectStatus, Fold, ProcessEngine, ProcessError, RunStatus,
+    RunView,
+};
 
 const EFFECT_COMPUTE_ADJ: &str = "compute-adjustments";
 const EFFECT_SEAL_ADJ: &str = "seal-adjustments";
@@ -51,6 +57,10 @@ const GATE_APPROVE_STMT: &str = "ApproveStatements";
 const ACTOR: &str = "process:close-year";
 /// Marks a `seal-year` note whose archive write failed.
 const ARCHIVE_NOT_WRITTEN: &str = "archive not written";
+
+/// Warning codes shown by the year-end dry run and gates. They never block.
+pub const WARNING_NEGATIVE_EQUITY: &str = "CLOSE_YEAR_NEGATIVE_EQUITY";
+pub const WARNING_VAT_UNFILED: &str = "CLOSE_YEAR_VAT_UNFILED";
 
 /// The effect key for one D7 correction (`correction:<id>`).
 fn correction_effect_key(id: &str) -> String {
@@ -140,6 +150,13 @@ struct CloseYearState {
     liitetiedot: Option<Liitetiedot>,
 }
 
+/// One non-blocking warning about figures or state a reader should check.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct CloseYearWarning {
+    pub code: String,
+    pub message: String,
+}
+
 /// The start of a `close-year` Run (the `RunView` plus the computed adjustment
 /// preview a CLI echoes for the `ApproveAdjustments` gate).
 #[derive(Debug, Clone, Serialize)]
@@ -152,6 +169,8 @@ pub struct CloseYearStart {
     pub asset_register: AssetRegister,
     /// The sealed year whose register the carried assets open from, if any.
     pub opening_register_year: Option<i32>,
+    /// Non-blocking findings about the year's figures or VAT filings.
+    pub warnings: Vec<CloseYearWarning>,
 }
 
 /// `close-year start --dry-run`: what a start with this input would compute, and
@@ -169,6 +188,8 @@ pub struct CloseYearPreview {
     pub depreciation: Vec<DepreciationLine>,
     pub accruals: Vec<AccrualInput>,
     pub corrections: Vec<CorrectionInput>,
+    /// Non-blocking findings about the year's figures or VAT filings.
+    pub warnings: Vec<CloseYearWarning>,
     /// The next open period the adjustments would be posted in, when there is one.
     pub adjustment_period: Option<String>,
     pub message: String,
@@ -200,6 +221,8 @@ pub struct CloseYearGateView {
     /// approves.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub corrections: Vec<CorrectionStatus>,
+    /// Non-blocking findings about the year's figures or VAT filings.
+    pub warnings: Vec<CloseYearWarning>,
 }
 
 /// One D7 correction and whether it is already sealed.
@@ -302,6 +325,381 @@ impl ProcessEngine {
             .map_err(|e| ProcessError::JournalCorrupt(format!("close-year state corrupt: {e}")))
     }
 
+    /// Every close-year voucher of `year` already in the books: attributed to the
+    /// year or sealed under the year's key but not yet attributed.
+    fn existing_close_year_vouchers(
+        &self,
+        ledger: &Ledger,
+        year: i32,
+    ) -> Result<BTreeMap<String, VoucherView>, ProcessError> {
+        let prefix = close_year_key_prefix(year);
+        let mut existing = BTreeMap::new();
+        for attribution in ledger.adjustment_attributions_for_year(year)? {
+            let view = ledger.voucher(attribution.voucher_number)?;
+            let key = view.provenance.natural_key.clone();
+            if key.starts_with(&prefix) {
+                existing.insert(key, view);
+            }
+        }
+        for (number, key) in ledger.unattributed_vouchers_with_key_prefix(&prefix)? {
+            if let std::collections::btree_map::Entry::Vacant(entry) = existing.entry(key) {
+                entry.insert(ledger.voucher(number)?);
+            }
+        }
+        Ok(existing)
+    }
+
+    /// Refuse a changed figure for an adjustment already sealed under the same
+    /// natural key: a sealed voucher is immutable, and changing the input would
+    /// otherwise fail later when the seal is replayed. A new adjustment is the way
+    /// to record a difference.
+    fn changed_sealed_adjustment(
+        &self,
+        ledger: &Ledger,
+        fiscal_year: &aggountant_model::FiscalYear,
+        input: &CloseYearInput,
+        depreciation: &[DepreciationLine],
+        doc_date: Date,
+        existing: &BTreeMap<String, VoucherView>,
+    ) -> Result<Option<String>, ProcessError> {
+        let year = fiscal_year.year();
+        let differs = |view: &VoucherView, draft: &VoucherDraft| -> Result<bool, ProcessError> {
+            Ok(ledger.draft_request_hash(draft)? != view.provenance.request_hash)
+        };
+        for line in depreciation {
+            let key = depreciation_natural_key(year, &line.asset_id);
+            if let Some(view) = existing.get(&key) {
+                let posting = view.body.posting_date();
+                let draft = depreciation_voucher(line, doc_date, posting).map_err(map_domain)?;
+                if differs(view, &draft)? {
+                    return Ok(Some(changed_adjustment_message(year, &key, view.number)));
+                }
+            }
+        }
+        for accrual in &input.accruals {
+            let key = accrual_natural_key(year, &accrual.accrual_id);
+            if let Some(view) = existing.get(&key) {
+                let posting = view.body.posting_date();
+                let draft = accrual_voucher(accrual, doc_date, posting).map_err(map_domain)?;
+                if differs(view, &draft)? {
+                    return Ok(Some(changed_adjustment_message(year, &key, view.number)));
+                }
+            }
+        }
+        for correction in &input.corrections {
+            let key = correction_natural_key(year, &correction.correction_id);
+            if let Some(view) = existing.get(&key) {
+                let posting = view.body.posting_date();
+                let draft = build_correction_draft(correction, doc_date, posting)?;
+                if differs(view, &draft)? {
+                    return Ok(Some(changed_adjustment_message(year, &key, view.number)));
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    /// Refuse when a planned voucher's figures differ from an already sealed one
+    /// with the same key. Checked before a gate opens or while it is still open.
+    fn assert_state_adjustments_unchanged(
+        &self,
+        state: &CloseYearState,
+    ) -> Result<(), ProcessError> {
+        let ledger = Ledger::open(&self.home)?;
+        let fiscal_year = ledger.fiscal_year(state.year)?;
+        let doc_date = parse_date(&state.doc_date)?;
+        let depreciation = self.depreciation_lines(state)?;
+        let existing = self.existing_close_year_vouchers(&ledger, state.year)?;
+        if let Some(message) = self.changed_sealed_adjustment(
+            &ledger,
+            &fiscal_year,
+            &state.input,
+            &depreciation,
+            doc_date,
+            &existing,
+        )? {
+            return Err(ProcessError::CloseYearAdjustmentChanged(message));
+        }
+        Ok(())
+    }
+
+    /// The year's accounts after this Run's planned adjustments, from the ledger's
+    /// opening position, the year's sealed vouchers and only the planned vouchers
+    /// not yet attributed (so an earlier run's replayed adjustment is neither
+    /// double-counted nor omitted). `None` when the previous year is still open and
+    /// the opening position cannot be built.
+    fn projected_signed_balances(
+        &self,
+        ledger: &Ledger,
+        year: i32,
+        input: &CloseYearInput,
+        depreciation: &[DepreciationLine],
+        doc_date: Date,
+        posting_date: Date,
+    ) -> Result<Option<BTreeMap<String, Decimal>>, ProcessError> {
+        let data = match ledger.fiscal_year_data(year) {
+            Ok(data) => data,
+            Err(aggountant_ledger::LedgerError::PeriodNotSealed(_)) => return Ok(None),
+            Err(error) => return Err(error.into()),
+        };
+        let attributed = self.attributed_natural_keys(year)?;
+        let mut signed: BTreeMap<String, Decimal> = BTreeMap::new();
+        if let Some(opening) = &data.opening_balance {
+            add_posting_sum(&mut signed, opening.postings());
+        }
+        for voucher in &data.vouchers {
+            add_posting_sum(&mut signed, voucher.postings());
+        }
+        for line in depreciation {
+            let key = depreciation_natural_key(year, &line.asset_id);
+            if !attributed.contains(&key) {
+                let draft =
+                    depreciation_voucher(line, doc_date, posting_date).map_err(map_domain)?;
+                add_posting_sum(&mut signed, draft.postings());
+            }
+        }
+        for accrual in &input.accruals {
+            let key = accrual_natural_key(year, &accrual.accrual_id);
+            if !attributed.contains(&key) {
+                let draft = accrual_voucher(accrual, doc_date, posting_date).map_err(map_domain)?;
+                add_posting_sum(&mut signed, draft.postings());
+            }
+        }
+        for correction in &input.corrections {
+            let key = correction_natural_key(year, &correction.correction_id);
+            if !attributed.contains(&key) {
+                let draft = build_correction_draft(correction, doc_date, posting_date)?;
+                add_posting_sum(&mut signed, draft.postings());
+            }
+        }
+        Ok(Some(signed))
+    }
+
+    /// The non-blocking findings for the year: negative equity and VAT periods not
+    /// filed. The close may seal these figures because they can be correct.
+    fn close_year_warnings_for(
+        &self,
+        ledger: &Ledger,
+        subperiods: &[PeriodId],
+        plan: &YearPlanInput<'_>,
+    ) -> Result<Vec<CloseYearWarning>, ProcessError> {
+        let mut warnings = Vec::new();
+        if let Some(signed) = self.projected_signed_balances(
+            ledger,
+            plan.fiscal_year.year(),
+            plan.input,
+            plan.depreciation,
+            plan.doc_date,
+            plan.posting_date,
+        )? {
+            let chart = ledger.chart_list(None)?;
+            let kinds: BTreeMap<&str, AccountKind> =
+                chart.iter().map(|a| (a.id.as_str(), a.kind)).collect();
+            let mut equity = Decimal::ZERO;
+            for (account, sum) in &signed {
+                if let Some(AccountKind::Equity | AccountKind::Income | AccountKind::Expense) =
+                    kinds.get(account.as_str())
+                {
+                    equity -= *sum;
+                }
+            }
+            if equity < Decimal::ZERO {
+                warnings.push(CloseYearWarning {
+                    code: WARNING_NEGATIVE_EQUITY.to_string(),
+                    message: format!(
+                        "equity at the end of fiscal year {} is {} EUR (negative); check the \
+                         figures, because the close can still be sealed with negative equity",
+                        plan.fiscal_year.year(),
+                        aggountant_domain::statement_amount_str(equity)
+                    ),
+                });
+            }
+        }
+        let mut unfiled = Vec::new();
+        for period in subperiods {
+            if !ledger.period_view(period)?.vat_filed {
+                unfiled.push(period.to_string());
+            }
+        }
+        if !unfiled.is_empty() {
+            warnings.push(CloseYearWarning {
+                code: WARNING_VAT_UNFILED.to_string(),
+                message: format!(
+                    "VAT return has not been filed for period(s) [{}]; the close can still \
+                     proceed, but file these returns or settle why they are unfiled",
+                    unfiled.join(", ")
+                ),
+            });
+        }
+        Ok(warnings)
+    }
+
+    fn state_warnings(
+        &self,
+        state: &CloseYearState,
+    ) -> Result<Vec<CloseYearWarning>, ProcessError> {
+        let ledger = Ledger::open(&self.home)?;
+        let fiscal_year = ledger.fiscal_year(state.year)?;
+        let subperiods: Vec<PeriodId> = state
+            .subperiods
+            .iter()
+            .map(|p| {
+                PeriodId::parse(p)
+                    .map_err(|e| ProcessError::JournalCorrupt(format!("bad subperiod {p:?}: {e}")))
+            })
+            .collect::<Result<_, _>>()?;
+        let depreciation = self.depreciation_lines(state)?;
+        let doc_date = parse_date(&state.doc_date)?;
+        let posting_date = parse_date(&state.posting_date)?;
+        let plan = YearPlanInput {
+            fiscal_year: &fiscal_year,
+            input: &state.input,
+            depreciation: &depreciation,
+            doc_date,
+            posting_date,
+        };
+        self.close_year_warnings_for(&ledger, &subperiods, &plan)
+    }
+
+    /// Refuse a close whose fixed-asset register does not match the fixed-asset
+    /// account balances after this Run's planned entries.
+    fn asset_register_blocker(
+        &self,
+        ledger: &Ledger,
+        plan: &YearPlanInput<'_>,
+        register: &AssetRegister,
+    ) -> Result<Option<String>, ProcessError> {
+        let Some(signed) = self.projected_signed_balances(
+            ledger,
+            plan.fiscal_year.year(),
+            plan.input,
+            plan.depreciation,
+            plan.doc_date,
+            plan.posting_date,
+        )?
+        else {
+            return Ok(None);
+        };
+        let chart = ledger.chart_list(None)?;
+        let mut ids = BTreeSet::new();
+        let mut names = BTreeMap::new();
+        for account in &chart {
+            let id = account.id.as_str();
+            names.insert(id.to_string(), account.name.clone());
+            if account.kind == AccountKind::Asset && is_fixed_asset_account(id) {
+                ids.insert(id.to_string());
+            }
+        }
+        for asset in &register.assets {
+            ids.insert(asset.accumulated_account.as_str().to_string());
+        }
+        let mut ledger_total = Decimal::ZERO;
+        let mut involved = Vec::new();
+        for id in &ids {
+            let balance = signed.get(id).copied().unwrap_or(Decimal::ZERO);
+            ledger_total += balance;
+            if !balance.is_zero() {
+                involved.push((id.clone(), balance));
+            }
+        }
+        let register_total: Decimal = register
+            .assets
+            .iter()
+            .map(|asset| asset.book_value_end.amount())
+            .sum();
+        if ledger_total == register_total {
+            return Ok(None);
+        }
+        let difference = ledger_total - register_total;
+        let account_text = if involved.is_empty() {
+            format!("[{}]", ids.into_iter().collect::<Vec<_>>().join(", "))
+        } else {
+            involved
+                .into_iter()
+                .map(|(id, balance)| {
+                    format!(
+                        "{} {} ({})",
+                        id,
+                        names.get(&id).map(String::as_str).unwrap_or(""),
+                        aggountant_domain::statement_amount_str(balance)
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("; ")
+        };
+        let guidance = if register.assets.is_empty() {
+            format!(
+                "no asset register for fiscal year {} holds assets; give each fixed asset in \
+                 `assets` with its book value at the start of the year, or check that the \
+                 fixed-asset accounts belong in this close",
+                plan.fiscal_year.year()
+            )
+        } else {
+            "check that every asset in the register is in the books at its book value, that \
+             every asset in the books is in the register, and that each disposal or scrapping \
+             is recorded and named in removed_assets"
+                .to_string()
+        };
+        Ok(Some(format!(
+            "asset-register-mismatch: fixed-asset accounts [{account_text}]: ledger balance {}, \
+             register value {}, difference {}; {guidance}",
+            aggountant_domain::statement_amount_str(ledger_total),
+            aggountant_domain::statement_amount_str(register_total),
+            aggountant_domain::statement_amount_str(difference)
+        )))
+    }
+
+    fn state_asset_register_blocker(
+        &self,
+        state: &CloseYearState,
+    ) -> Result<Option<String>, ProcessError> {
+        let ledger = Ledger::open(&self.home)?;
+        let fiscal_year = ledger.fiscal_year(state.year)?;
+        let depreciation = self.depreciation_lines(state)?;
+        let register = state.asset_register.clone().unwrap_or_default();
+        let doc_date = parse_date(&state.doc_date)?;
+        let posting_date = parse_date(&state.posting_date)?;
+        let plan = YearPlanInput {
+            fiscal_year: &fiscal_year,
+            input: &state.input,
+            depreciation: &depreciation,
+            doc_date,
+            posting_date,
+        };
+        self.asset_register_blocker(&ledger, &plan, &register)
+    }
+
+    /// Another open close-year run for `year`, with its id, status and open gate.
+    fn open_close_year_run(
+        &self,
+        year: i32,
+        last_period: Option<&str>,
+    ) -> Result<Option<(String, String, Option<String>)>, ProcessError> {
+        for entry in self.list_entries()? {
+            if !entry.is_open() {
+                continue;
+            }
+            let Some(summary) = &entry.summary else {
+                continue;
+            };
+            if summary.workflow != "close-year" {
+                continue;
+            }
+            let same_year = match self.read_close_year_state(&entry.run_id) {
+                Ok(state) => state.year == year,
+                Err(_) => last_period == Some(summary.period.as_str()),
+            };
+            if same_year {
+                let status = serde_json::to_value(summary.status)
+                    .ok()
+                    .and_then(|v| v.as_str().map(str::to_string))
+                    .unwrap_or_else(|| format!("{:?}", summary.status));
+                return Ok(Some((entry.run_id, status, summary.open_gate_id.clone())));
+            }
+        }
+        Ok(None)
+    }
+
     /// Start a `close-year` Run: check preconditions (all subperiods `Sealed`,
     /// must-seal, D7 keys), compute the poistot/jaksotukset, persist the plan, and
     /// park on the `ApproveAdjustments` gate.
@@ -310,14 +708,98 @@ impl ProcessEngine {
         input: &CloseYearInput,
         policy_set: &PolicySet,
     ) -> Result<CloseYearStart, ProcessError> {
+        self.start_close_year_at(input, policy_set, self.clock.as_ref())
+    }
+
+    /// As [`start_close_year`], with an alias naming the injected clock.
+    pub fn start_close_year_with_clock(
+        &self,
+        input: &CloseYearInput,
+        policy_set: &PolicySet,
+        clock: &dyn Clock,
+    ) -> Result<CloseYearStart, ProcessError> {
+        self.start_close_year_at(input, policy_set, clock)
+    }
+
+    /// As [`start_close_year`], with an explicit clock for today's date.
+    pub fn start_close_year_at(
+        &self,
+        input: &CloseYearInput,
+        policy_set: &PolicySet,
+        clock: &dyn Clock,
+    ) -> Result<CloseYearStart, ProcessError> {
         let year = input.year;
         let ledger = Ledger::open(&self.home)?;
         // The year's dates come from the company's fiscal calendar; `year` is the
         // calendar year the fiscal year ends in.
         let fiscal_year = ledger.fiscal_year(year)?;
         assert_not_sealed(&ledger, year)?;
+        assert_input_ids(input)?;
         let subperiods = ledger.year_close_periods(year)?;
-        let blockers = self.close_year_blockers(&ledger, &fiscal_year, &subperiods)?;
+        let last_period = subperiods.last().map(ToString::to_string);
+        if let Some((run_id, status, gate)) =
+            self.open_close_year_run(year, last_period.as_deref())?
+        {
+            return Err(ProcessError::CloseYearAlreadyOpen(open_run_message(
+                year,
+                &run_id,
+                &status,
+                gate.as_deref(),
+            )));
+        }
+        let today = clock_today(clock)?;
+        let assets = plan_assets(&ledger, &fiscal_year, input)?;
+        let doc_date = fiscal_year.end();
+        let existing = self.existing_close_year_vouchers(&ledger, year)?;
+        if let Some(message) = self.changed_sealed_adjustment(
+            &ledger,
+            &fiscal_year,
+            input,
+            &assets.depreciation,
+            doc_date,
+            &existing,
+        )? {
+            return Err(ProcessError::CloseYearAdjustmentChanged(message));
+        }
+        let next_open_result = adjustment_period(&ledger, &fiscal_year, &subperiods);
+        let placeholder_posting = match &next_open_result {
+            Ok(period) => first_day_of_period(period)?,
+            Err(_) => doc_date,
+        };
+        let mut blockers = self.close_year_blockers(&ledger, &fiscal_year, &subperiods, today)?;
+        let plan = YearPlanInput {
+            fiscal_year: &fiscal_year,
+            input,
+            depreciation: &assets.depreciation,
+            doc_date,
+            posting_date: placeholder_posting,
+        };
+        if let Some(blocker) = self.asset_register_blocker(&ledger, &plan, &assets.register)? {
+            blockers.push(blocker);
+        }
+        let next_open = match next_open_result {
+            Ok(period) => Some(period),
+            Err(ProcessError::CloseYearBlocked(message)) => {
+                blockers.push(message);
+                None
+            }
+            Err(error) => return Err(error),
+        };
+        let mut checked_state = None;
+        if let Some(next_open) = &next_open {
+            let state = build_state(
+                input,
+                policy_set,
+                &fiscal_year,
+                &subperiods,
+                next_open,
+                &assets,
+            )?;
+            if let Err(error) = self.assert_no_unplanned_close_year_vouchers(&state) {
+                blockers.push(blocked_message(error)?);
+            }
+            checked_state = Some(state);
+        }
         if !blockers.is_empty() {
             return Err(ProcessError::CloseYearBlocked(format!(
                 "close-year for {year} is blocked by {} item(s): [{}]",
@@ -325,18 +807,16 @@ impl ProcessEngine {
                 blockers.join(", ")
             )));
         }
-        assert_input_ids(input)?;
-        let next_open = adjustment_period(&ledger, &fiscal_year, &subperiods)?;
-        let assets = plan_assets(&ledger, &fiscal_year, input)?;
-        let state = build_state(
+        let state = checked_state.expect("a startable close has an adjustment period");
+        let posting_date = parse_date(&state.posting_date)?;
+        let warning_plan = YearPlanInput {
+            fiscal_year: &fiscal_year,
             input,
-            policy_set,
-            &fiscal_year,
-            &subperiods,
-            &next_open,
-            &assets,
-        )?;
-        self.assert_no_unplanned_close_year_vouchers(&state)?;
+            depreciation: &assets.depreciation,
+            doc_date,
+            posting_date,
+        };
+        let warnings = self.close_year_warnings_for(&ledger, &subperiods, &warning_plan)?;
         let AssetPlan {
             opening_register_year,
             register,
@@ -409,6 +889,7 @@ impl ProcessEngine {
             depreciation,
             asset_register: register,
             opening_register_year,
+            warnings,
         })
     }
 
@@ -420,6 +901,26 @@ impl ProcessEngine {
         input: &CloseYearInput,
         policy_set: &PolicySet,
     ) -> Result<CloseYearPreview, ProcessError> {
+        self.preview_close_year_at(input, policy_set, self.clock.as_ref())
+    }
+
+    /// As [`preview_close_year`], with an alias naming the injected clock.
+    pub fn preview_close_year_with_clock(
+        &self,
+        input: &CloseYearInput,
+        policy_set: &PolicySet,
+        clock: &dyn Clock,
+    ) -> Result<CloseYearPreview, ProcessError> {
+        self.preview_close_year_at(input, policy_set, clock)
+    }
+
+    /// As [`preview_close_year`], with an explicit clock for today's date.
+    pub fn preview_close_year_at(
+        &self,
+        input: &CloseYearInput,
+        policy_set: &PolicySet,
+        clock: &dyn Clock,
+    ) -> Result<CloseYearPreview, ProcessError> {
         let year = input.year;
         let ledger = Ledger::open(&self.home)?;
         let fiscal_year = ledger.fiscal_year(year)?;
@@ -427,10 +928,47 @@ impl ProcessEngine {
         assert_input_ids(input)?;
         let assets = plan_assets(&ledger, &fiscal_year, input)?;
         let subperiods = ledger.year_close_periods(year)?;
-        let mut blockers = self.close_year_blockers(&ledger, &fiscal_year, &subperiods)?;
+        let last_period = subperiods.last().map(ToString::to_string);
+        let today = clock_today(clock)?;
+        let mut blockers = self.close_year_blockers(&ledger, &fiscal_year, &subperiods, today)?;
+        if let Some((run_id, status, gate)) =
+            self.open_close_year_run(year, last_period.as_deref())?
+        {
+            blockers.push(format!(
+                "open-run:{run_id}: {}",
+                open_run_message(year, &run_id, &status, gate.as_deref())
+            ));
+        }
+        let doc_date = fiscal_year.end();
+        let existing = self.existing_close_year_vouchers(&ledger, year)?;
+        if let Some(message) = self.changed_sealed_adjustment(
+            &ledger,
+            &fiscal_year,
+            input,
+            &assets.depreciation,
+            doc_date,
+            &existing,
+        )? {
+            blockers.push(format!("sealed-adjustment-changed: {message}"));
+        }
+        let next_open_result = adjustment_period(&ledger, &fiscal_year, &subperiods);
+        let placeholder_posting = match &next_open_result {
+            Ok(period) => first_day_of_period(period)?,
+            Err(_) => doc_date,
+        };
+        let plan = YearPlanInput {
+            fiscal_year: &fiscal_year,
+            input,
+            depreciation: &assets.depreciation,
+            doc_date,
+            posting_date: placeholder_posting,
+        };
+        if let Some(blocker) = self.asset_register_blocker(&ledger, &plan, &assets.register)? {
+            blockers.push(blocker);
+        }
         // The remaining checks need the period the adjustments would be posted in.
         let mut adjustment_period_id = None;
-        match adjustment_period(&ledger, &fiscal_year, &subperiods) {
+        match next_open_result {
             Ok(next_open) => {
                 let state = build_state(
                     input,
@@ -447,6 +985,7 @@ impl ProcessEngine {
             }
             Err(error) => blockers.push(blocked_message(error)?),
         }
+        let warnings = self.close_year_warnings_for(&ledger, &subperiods, &plan)?;
         let would_start = blockers.is_empty();
         let message = if would_start {
             format!(
@@ -470,6 +1009,7 @@ impl ProcessEngine {
             depreciation: assets.depreciation,
             accruals: input.accruals.clone(),
             corrections: input.corrections.clone(),
+            warnings,
             adjustment_period: adjustment_period_id,
             message,
         })
@@ -481,10 +1021,20 @@ impl ProcessEngine {
         ledger: &Ledger,
         fiscal_year: &aggountant_model::FiscalYear,
         subperiods: &[PeriodId],
+        today: Date,
     ) -> Result<Vec<String>, ProcessError> {
         // Precondition B: every selected subperiod must be Sealed. Active monthly
         // years require all twelve months; untouched legacy years retain four quarters.
         let mut blockers = Vec::new();
+        let last = fiscal_year.end();
+        if today <= last {
+            let next = next_day(last)?;
+            blockers.push(format!(
+                "year-not-ended: fiscal year {} ends {last} and cannot be closed before it has \
+                 ended; closing is possible from {next}",
+                fiscal_year.year()
+            ));
+        }
         for p in subperiods {
             if ledger.period_view(p)?.state != PeriodState::Sealed {
                 blockers.push(format!("subperiod-not-sealed:{p}"));
@@ -576,22 +1126,34 @@ impl ProcessEngine {
                 ProcessError::JournalCorrupt(format!("correction {correction_id} not in state"))
             })?;
         let doc_date = parse_date(&state.doc_date)?;
-        let posting_date = parse_date(&state.posting_date)?;
-        let draft = build_correction_draft(correction, doc_date, posting_date)?;
+        let default_posting_date = parse_date(&state.posting_date)?;
         let ledger = Ledger::open(&self.home)?;
         assert_year_open(&ledger, state.year)?;
+        let natural_key = correction_natural_key(state.year, correction_id);
+        let existing = self.existing_close_year_vouchers(&ledger, state.year)?;
+        let existing_voucher = existing.get(&natural_key);
+        let posting_date = existing_voucher
+            .map(|view| view.body.posting_date())
+            .unwrap_or(default_posting_date);
+        let draft = build_correction_draft(correction, doc_date, posting_date)?;
+        if let Some(view) = existing_voucher {
+            if ledger.draft_request_hash(&draft)? != view.provenance.request_hash {
+                return Err(ProcessError::CloseYearAdjustmentChanged(
+                    changed_adjustment_message(state.year, &natural_key, view.number),
+                ));
+            }
+        }
 
         journal.append(EventPayload::EffectExecuting {
             effect_key: key.clone(),
         })?;
-        let natural_key = correction_natural_key(state.year, correction_id);
         match seal_attributed(&ledger, &draft, natural_key, &state, run_id) {
             Ok(()) => {
                 journal.append(EventPayload::EffectSucceeded {
                     effect_key: key,
                     note: format!(
-                        "correction {correction_id} sealed to {} and attributed to {}",
-                        state.next_open_period, state.year
+                        "correction {correction_id} sealed to {posting_date} and attributed to {}",
+                        state.year
                     ),
                 })?;
             }
@@ -647,6 +1209,15 @@ impl ProcessEngine {
                 GATE_APPROVE_ADJ => {
                     self.assert_corrections_sealed(&f)?;
                     self.assert_no_unplanned_close_year_vouchers(&state)?;
+                    // A changed figure for an already sealed adjustment is refused
+                    // while the gate is still open, never after the answer.
+                    self.assert_state_adjustments_unchanged(&state)?;
+                    if let Some(blocker) = self.state_asset_register_blocker(&state)? {
+                        return Err(ProcessError::CloseYearBlocked(format!(
+                            "close-year for {} is blocked: {blocker}",
+                            state.year
+                        )));
+                    }
                     // Before the depreciation is sealed on it.
                     self.asset_register_to_seal(&state)?;
                     self.gate_view(run_id, &f, gate_id)?;
@@ -994,27 +1565,54 @@ impl ProcessEngine {
         self.gate_view(run_id, &f, GATE_APPROVE_ADJ)?;
         let state = self.read_close_year_state(run_id)?;
         let doc_date = parse_date(&state.doc_date)?;
-        let posting_date = parse_date(&state.posting_date)?;
+        let default_posting_date = parse_date(&state.posting_date)?;
+        let ledger = Ledger::open(&self.home)?;
+        let existing = self.existing_close_year_vouchers(&ledger, state.year)?;
+        let depreciation = self.depreciation_lines(&state)?;
+        let mut planned: Vec<(String, VoucherDraft)> = Vec::new();
+        for line in &depreciation {
+            let natural_key = depreciation_natural_key(state.year, &line.asset_id);
+            let existing_voucher = existing.get(&natural_key);
+            let posting_date = existing_voucher
+                .map(|view| view.body.posting_date())
+                .unwrap_or(default_posting_date);
+            let draft = depreciation_voucher(line, doc_date, posting_date).map_err(map_domain)?;
+            if let Some(view) = existing_voucher {
+                if ledger.draft_request_hash(&draft)? != view.provenance.request_hash {
+                    return Err(ProcessError::CloseYearAdjustmentChanged(
+                        changed_adjustment_message(state.year, &natural_key, view.number),
+                    ));
+                }
+            }
+            planned.push((natural_key, draft));
+        }
+        for a in &state.input.accruals {
+            let natural_key = accrual_natural_key(state.year, &a.accrual_id);
+            let existing_voucher = existing.get(&natural_key);
+            let posting_date = existing_voucher
+                .map(|view| view.body.posting_date())
+                .unwrap_or(default_posting_date);
+            let draft = accrual_voucher(a, doc_date, posting_date).map_err(map_domain)?;
+            if let Some(view) = existing_voucher {
+                if ledger.draft_request_hash(&draft)? != view.provenance.request_hash {
+                    return Err(ProcessError::CloseYearAdjustmentChanged(
+                        changed_adjustment_message(state.year, &natural_key, view.number),
+                    ));
+                }
+            }
+            planned.push((natural_key, draft));
+        }
         journal.append(EventPayload::EffectExecuting {
             effect_key: EFFECT_SEAL_ADJ.to_string(),
         })?;
-        let ledger = Ledger::open(&self.home)?;
-        let depreciation = self.depreciation_lines(&state)?;
-        for line in &depreciation {
-            let draft = depreciation_voucher(line, doc_date, posting_date).map_err(map_domain)?;
-            let natural_key = depreciation_natural_key(state.year, &line.asset_id);
-            seal_attributed(&ledger, &draft, natural_key, &state, run_id)?;
-        }
-        for a in &state.input.accruals {
-            let draft = accrual_voucher(a, doc_date, posting_date).map_err(map_domain)?;
-            let natural_key = accrual_natural_key(state.year, &a.accrual_id);
-            seal_attributed(&ledger, &draft, natural_key, &state, run_id)?;
+        for (natural_key, draft) in &planned {
+            seal_attributed(&ledger, draft, natural_key.clone(), &state, run_id)?;
         }
         journal.append(EventPayload::EffectSucceeded {
             effect_key: EFFECT_SEAL_ADJ.to_string(),
             note: format!(
                 "{} adjustment voucher(s) sealed to {} and attributed to {}",
-                depreciation.len() + state.input.accruals.len(),
+                planned.len(),
                 state.next_open_period,
                 state.year
             ),
@@ -1518,12 +2116,14 @@ impl ProcessEngine {
                 ))
             });
         }
+        let warnings = self.state_warnings(&state)?;
         Ok(CloseYearGateView {
             gate_id: gate.gate_id.clone(),
             gate_kind: gate.gate_kind.clone(),
             snapshot_hash: gate.snapshot_hash.clone(),
             content,
             corrections,
+            warnings,
         })
     }
 
@@ -1649,6 +2249,15 @@ fn gate_approval(gate_id: &str, year: i32) -> String {
         ),
         other => format!("Gate {other} is not a close-year gate."),
     }
+}
+
+/// The year facts the projected balance, asset-register and warning checks share.
+struct YearPlanInput<'a> {
+    fiscal_year: &'a aggountant_model::FiscalYear,
+    input: &'a CloseYearInput,
+    depreciation: &'a [DepreciationLine],
+    doc_date: Date,
+    posting_date: Date,
 }
 
 /// The fixed assets of a closing year as a start plans them.
@@ -1790,6 +2399,51 @@ fn adjustment_period(
                 "close-year for {year} is blocked: target year {target_year} has no open adjustment period"
             ))
         })
+}
+
+fn first_day_of_period(period: &PeriodId) -> Result<Date, ProcessError> {
+    Date::from_ymd(period.year(), u32::from(period.month_bounds().0), 1)
+        .map_err(|e| ProcessError::Store(format!("bad period date: {e}")))
+}
+
+fn is_fixed_asset_account(id: &str) -> bool {
+    let bytes = id.as_bytes();
+    bytes.len() >= 2 && bytes[0] == b'1' && matches!(bytes[1], b'0' | b'1' | b'3')
+}
+
+fn add_posting_sum(signed: &mut BTreeMap<String, Decimal>, postings: &[aggountant_model::Posting]) {
+    for posting in postings {
+        *signed
+            .entry(posting.account.as_str().to_string())
+            .or_default() += posting.signed_amount();
+    }
+}
+
+fn changed_adjustment_message(year: i32, natural_key: &str, voucher_number: u64) -> String {
+    format!(
+        "close-year for {year} is blocked: {natural_key} is already sealed as voucher \
+         {voucher_number} with different figures, and a sealed voucher cannot be changed. \
+         Keep the sealed adjustment unchanged and add a new adjustment for the difference \
+         (a new asset, accrual or correction)"
+    )
+}
+
+fn open_run_message(year: i32, run_id: &str, status: &str, open_gate: Option<&str>) -> String {
+    let reject = match open_gate {
+        Some(gate) => format!(
+            "reject it with `aggountant close-year answer --run-id {run_id} --gate {gate} \
+             --answer reject`"
+        ),
+        None => format!(
+            "resume it (`aggountant close-year resume --run-id {run_id}`) and reject its open \
+             gate"
+        ),
+    };
+    format!(
+        "fiscal year {year} already has an open close-year run {run_id} (status {status}); \
+         continue it with `aggountant close-year show --run-id {run_id}` or `aggountant \
+         close-year resume --run-id {run_id}`, or {reject}"
+    )
 }
 
 /// Assemble the Run state of a start, validating that every adjustment and

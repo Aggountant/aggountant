@@ -385,14 +385,35 @@ THE ASSET REGISTER
   book value at the start of the year. A carried asset given again must repeat
   the carried figures exactly; anything else is refused. To replace a carried
   asset's figures on purpose, name it in `removed_assets` and give it again.
+  The register must match the fixed-asset account balances after this run's
+  planned entries; otherwise the start is refused with
+  `asset-register-mismatch`, giving the accounts, ledger balance, register
+  value and difference. A company with fixed-asset balances but no register
+  gets the same refusal with guidance.
+
+BLOCKERS AND WARNINGS
+  The fiscal year must have ended: closing on its last day or earlier is
+  refused with the blocker `year-not-ended` naming the first possible day.
+  Only one close-year run may be open for a fiscal year; starting another is
+  refused with `CLOSE_YEAR_ALREADY_OPEN`, naming the existing run and how to
+  continue or reject it. A changed figure for an adjustment already sealed
+  under the same asset, accrual or correction id is refused with
+  `CLOSE_YEAR_ADJUSTMENT_CHANGED`, naming the voucher; add a new adjustment
+  for the difference instead. A new run reuses the posting date of an
+  adjustment already sealed and attributed to the year.
+
+  `warnings` lists non-blocking findings, also shown at the gates:
+  `CLOSE_YEAR_NEGATIVE_EQUITY` and `CLOSE_YEAR_VAT_UNFILED`. They do not stop
+  the close because the figures can be correct.
 
 DRY RUN
   `close-year start --dry-run` takes the same input and writes nothing. It
   shows `asset_register` (per asset: source carried|input, book_value_start,
   depreciation, book_value_end), `depreciation` (method and rate_percent per
   asset), `opening_register_year` (the sealed year the carried assets come
-  from, null when there is none), `blockers` and `would_start`. `{"year": N}`
-  alone shows what the register carries into year N.
+  from, null when there is none), `blockers`, `warnings` and `would_start`.
+  `{"year": N}` alone shows what the register carries into year N. Depreciation
+  is rounded down to the cent.
 
 Run it:
   aggountant --home ./accounting --json close-year start --dry-run < close-year.json

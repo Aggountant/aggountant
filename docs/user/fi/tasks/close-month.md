@@ -28,7 +28,9 @@ ei voi perua, joten tee se vasta, kun kuukausi on valmis.
 
 2. **Agentti tarkistaa kuukauden.** Se käy läpi yllä olevat ehdot ja kertoo,
    mitä puuttuu. Sulun esikatselu näyttää, mitä sulku lukitsisi, eikä muuta
-   vielä mitään. Korjaa puutteet ensin: agentti aloittaa sulun vasta, kun
+   vielä mitään. Kuukautta ei voi sulkea sen viimeisenä päivänä eikä sitä
+   ennen (`PERIOD_NOT_ENDED`); viesti nimeää ensimmäisen päivän, jolloin sulku
+   on mahdollinen. Korjaa puutteet ensin: agentti aloittaa sulun vasta, kun
    kuukausi on valmis tai olet päättänyt, että avoimeksi nimetty asia
    kirjataan myöhemmin.
 
@@ -125,6 +127,8 @@ Tarkemmin: [Mitä on valmista ja mitä ei](../reference/status.md#tilikausi-ja-k
   Muuten kirjaa seuraavalle kuukaudelle.
 - `PERIOD_SEALED`: kuukausi on suljettu. Kirjaa seuraavalle avoimelle
   kuukaudelle.
+- `PERIOD_NOT_ENDED`: kuukausi tai neljännes ei ole vielä päättynyt. Sulje se
+  vasta viimeisen päivän jälkeen; viesti nimeää ensimmäisen mahdollisen päivän.
 - Jos kone kaatui tai yhteys katkesi sulun aikana, mitään ei menetetty, ja
   agentti jatkaa ajoa: [Ajo keskeytyi](../troubleshooting.md#ajo-keskeytyi).
 - Jos kuukausi jäi tilaan `closing`, katso

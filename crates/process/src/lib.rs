@@ -52,8 +52,8 @@ pub use close_period::{
 };
 pub use close_year::{
     AdjustmentsContent, CloseYearGateView, CloseYearInput, CloseYearNext, CloseYearNextFor,
-    CloseYearPreview, CloseYearShow, CloseYearStart, CorrectionInput, CorrectionStatus,
-    GateContent,
+    CloseYearPreview, CloseYearShow, CloseYearStart, CloseYearWarning, CorrectionInput,
+    CorrectionStatus, GateContent, WARNING_NEGATIVE_EQUITY, WARNING_VAT_UNFILED,
 };
 pub use company_knowledge::{
     AddCompanyKnowledge, CompanyKnowledgeDocument, CompanyKnowledgeItem, CompanyKnowledgeRevision,
@@ -85,7 +85,7 @@ use sha2::{Digest, Sha256};
 
 use aggountant_domain::PolicySet;
 use aggountant_ledger::{Ledger, PeriodState};
-use aggountant_model::{Instant, PeriodId};
+use aggountant_model::{Date, Instant, PeriodId};
 
 pub use error::ProcessError;
 pub use journal::{EventPayload, JournalEvent};
@@ -632,10 +632,67 @@ impl FixedClock {
     }
 }
 
+impl FixedClock {
+    /// A fixed clock at noon UTC on `date`, so the Finnish calendar date is `date`.
+    pub fn on_date(date: Date) -> Self {
+        let timestamp = jiff::tz::Offset::UTC
+            .to_timestamp(date.inner().at(12, 0, 0, 0))
+            .expect("noon on a valid date is representable");
+        Self::new(u64::try_from(timestamp.as_second()).expect("date after the Unix epoch"))
+    }
+}
+
 impl Clock for FixedClock {
     fn now_epoch_secs(&self) -> u64 {
         self.0.get()
     }
+}
+
+/// The current Finnish calendar date from an injected clock.
+pub(crate) fn clock_today(clock: &dyn Clock) -> Result<Date, ProcessError> {
+    let secs = i64::try_from(clock.now_epoch_secs())
+        .ok()
+        .and_then(|secs| Instant::from_unix(secs, 0))
+        .ok_or_else(|| ProcessError::Store("the clock is out of range".into()))?;
+    let civil = aggountant_domain::bank_days::finnish_date(secs);
+    Date::from_ymd(
+        i32::from(civil.year()),
+        civil.month() as u32,
+        civil.day() as u32,
+    )
+    .map_err(|e| ProcessError::Store(format!("the clock's date is invalid: {e}")))
+}
+
+/// Refuse to close a period on or before its last day: the remaining days' entries
+/// would still belong to it. The message names the first possible day.
+pub(crate) fn assert_period_ended(
+    period: &PeriodId,
+    clock: &dyn Clock,
+) -> Result<(), ProcessError> {
+    let today = clock_today(clock)?;
+    let last = period.last_date();
+    if today <= last {
+        let next = next_day(last)?;
+        return Err(ProcessError::PeriodNotEnded(format!(
+            "period {period} ends {last} and cannot be closed before it has ended; closing is \
+             possible from {next}"
+        )));
+    }
+    Ok(())
+}
+
+/// The calendar day after `date`.
+pub(crate) fn next_day(date: Date) -> Result<Date, ProcessError> {
+    let next = date
+        .inner()
+        .tomorrow()
+        .map_err(|e| ProcessError::Store(format!("no day after {date}: {e}")))?;
+    Date::from_ymd(
+        i32::from(next.year()),
+        next.month() as u32,
+        next.day() as u32,
+    )
+    .map_err(|e| ProcessError::Store(format!("no day after {date}: {e}")))
 }
 
 /// The ceiling on a single quota wait (Fork C). A backoff longer than this parks the
@@ -655,6 +712,9 @@ pub struct ProcessEngine {
     /// The workflow version this engine's code implements. Overridable in tests to
     /// exercise `WORKFLOW_VERSION_MISMATCH` without recompiling.
     workflow_version: String,
+    /// The current-date source for checks that depend on today (close before the
+    /// period has ended). Injected so tests do not depend on the wall clock.
+    clock: Box<dyn Clock>,
 }
 
 impl ProcessEngine {
@@ -662,7 +722,28 @@ impl ProcessEngine {
         ProcessEngine {
             home: home.to_path_buf(),
             workflow_version: current_workflow_version(),
+            clock: Box::new(SystemClock),
         }
+    }
+
+    /// Open the engine with an injected clock for the date-dependent checks.
+    pub fn open_at<C: Clock + 'static>(home: &Path, clock: C) -> Self {
+        ProcessEngine {
+            home: home.to_path_buf(),
+            workflow_version: current_workflow_version(),
+            clock: Box::new(clock),
+        }
+    }
+
+    /// Alias of [`Self::open_at`].
+    pub fn open_with_clock<C: Clock + 'static>(home: &Path, clock: C) -> Self {
+        Self::open_at(home, clock)
+    }
+
+    /// Replace this engine's clock.
+    pub fn with_clock<C: Clock + 'static>(mut self, clock: C) -> Self {
+        self.clock = Box::new(clock);
+        self
     }
 
     /// Test constructor: pretend the engine's code is a different workflow version
@@ -671,6 +752,7 @@ impl ProcessEngine {
         ProcessEngine {
             home: home.to_path_buf(),
             workflow_version: workflow_version.into(),
+            clock: Box::new(SystemClock),
         }
     }
 
@@ -706,6 +788,26 @@ impl ProcessEngine {
         self.start_close_period_seam(period, policy_set, Seam::None)
     }
 
+    /// Start a `close-period` Run checking today's date on an explicit clock.
+    pub fn start_close_period_at(
+        &self,
+        period: &PeriodId,
+        policy_set: &PolicySet,
+        clock: &dyn Clock,
+    ) -> Result<RunView, ProcessError> {
+        self.start_close_period_seam_at(period, policy_set, clock, Seam::None)
+    }
+
+    /// As [`start_close_period_at`], with alias naming the injected clock.
+    pub fn start_close_period_with_clock(
+        &self,
+        period: &PeriodId,
+        policy_set: &PolicySet,
+        clock: &dyn Clock,
+    ) -> Result<RunView, ProcessError> {
+        self.start_close_period_at(period, policy_set, clock)
+    }
+
     /// As [`start_close_period`], with a crash seam for the S2 crash-injection gate.
     pub fn start_close_period_seam(
         &self,
@@ -713,6 +815,18 @@ impl ProcessEngine {
         policy_set: &PolicySet,
         seam: Seam,
     ) -> Result<RunView, ProcessError> {
+        self.start_close_period_seam_at(period, policy_set, self.clock.as_ref(), seam)
+    }
+
+    /// As [`start_close_period_seam`], with an explicit clock for today's date.
+    pub fn start_close_period_seam_at(
+        &self,
+        period: &PeriodId,
+        policy_set: &PolicySet,
+        clock: &dyn Clock,
+        seam: Seam,
+    ) -> Result<RunView, ProcessError> {
+        assert_period_ended(period, clock)?;
         self.refuse_open_obligations(period)?;
         // Build the content the gate will show before anything changes, so a
         // period whose content cannot be built is refused while still Open.

@@ -10,6 +10,8 @@ with an accounting firm or a bookkeeper, or by yourself.
 ## Before you start
 
 - Every month of the year is recorded, closed and its VAT filed.
+- The fiscal year has ended: the year-end run can start only after its last
+  day.
 - You know who prepares the financial statements and in what form they want
   the material.
 
@@ -57,7 +59,13 @@ with an accounting firm or a bookkeeper, or by yourself.
    > euros in machinery and equipment.
 
    The agent shows the assets, the method, the rate and the depreciation.
-   Nothing is recorded yet.
+   Depreciation is rounded down to the cent so it cannot exceed the maximum
+   tax amount. The dry run also shows blockers and warnings: negative equity
+   and unfiled VAT periods are warned about but do not stop the seal. Nothing
+   is recorded yet. The asset register must match the balances of the
+   fixed-asset accounts; if an asset sold or scrapped is missing from
+   `removed_assets`, the run refuses and gives the account, ledger balance,
+   register value and difference.
 
 6. **Start the run and approve its steps.**
 
@@ -127,6 +135,28 @@ More detail: [What is ready and what is not](../reference/status.md#year-end-fin
 ## If something goes wrong
 
 - If the run is interrupted, the agent can show the open step again later.
+- If the fiscal year has not ended yet, the run is refused with the blocker
+  `year-not-ended`, which names the first possible day.
+- `CLOSE_YEAR_BLOCKED` with blocker `asset-register-mismatch`: the asset
+  register does not match the fixed-asset account balances. The message gives
+  the accounts, ledger balance, register value and difference. Check that
+  every asset in the books is in the register, every register item is in the
+  books, and every sale or scrapping is recorded and named in
+  `removed_assets`. A company with fixed-asset balances but no register gets
+  the same refusal with guidance.
+- `CLOSE_YEAR_NEGATIVE_EQUITY` and `CLOSE_YEAR_VAT_UNFILED` are warnings:
+  they appear in the dry run and at the gates and do not stop the seal when
+  the figures are correct. Check the negative equity and the unfiled VAT
+  periods before the final approval anyway.
+- Only one close-year run may be open for a fiscal year. Starting another is
+  refused with `CLOSE_YEAR_ALREADY_OPEN`, and the message names the existing
+  run and the commands to continue or reject it.
+- After a rejected run, a new run reuses the original posting date of
+  depreciation, accruals and corrections that are already sealed, so they are
+  not recorded again. If you change the amount or other details of an already
+  sealed entry, the run is refused with `CLOSE_YEAR_ADJUSTMENT_CHANGED`, the
+  message names the voucher, and the difference is given as a new
+  depreciation, accrual or correction.
 - If the content has changed since the step opened, the agent cannot show it
   and you cannot approve it. Reject the step and start the run again.
 - If you give an asset carried from the previous year a figure other than

@@ -5,12 +5,16 @@
 
 use std::fs;
 
-use aggountant_domain::{depreciation_voucher, AccrualInput, AssetInput, AssetSource, PolicySet};
+use aggountant_domain::{
+    accrual_voucher, depreciation_voucher, AccrualInput, AssetInput, AssetRegister, AssetSource,
+    PolicySet,
+};
 use aggountant_ledger::{FiscalYearState, Ledger, MonthlyReportOptions, SealRequest};
 use aggountant_model::{AccountId, Currency, Date, Money, PeriodId, Posting, Side, VoucherDraft};
 use aggountant_process::{
     CloseYearInput, CloseYearNext, CloseYearNextFor, CloseYearShow, CorrectionInput, EffectStatus,
-    GateContent, ProcessEngine, RunStatus, RunView,
+    FixedClock, GateContent, ProcessEngine, RunStatus, RunView, WARNING_NEGATIVE_EQUITY,
+    WARNING_VAT_UNFILED,
 };
 
 fn eur() -> Currency {
@@ -27,6 +31,14 @@ fn init_home() -> tempfile::TempDir {
     let home = tempfile::tempdir().unwrap();
     Ledger::init(home.path()).unwrap();
     home
+}
+
+/// An engine with a clock past every year these tests close.
+fn open_engine(home: &std::path::Path) -> ProcessEngine {
+    ProcessEngine::open_at(
+        home,
+        FixedClock::on_date(Date::parse("2030-01-01").unwrap()),
+    )
 }
 
 fn posting(acc: &str, amount: &str, side: Side) -> Posting {
@@ -65,9 +77,67 @@ fn seal_voucher(ledger: &Ledger, date: &str, debit: &str, credit: &str, amount: 
 }
 
 /// Seed a year with some sealed activity, then seal all four quarters.
+fn seal_attributed_draft(
+    ledger: &Ledger,
+    draft: &VoucherDraft,
+    natural_key: &str,
+    year: i32,
+    run_id: &str,
+) -> u64 {
+    let sealed = ledger
+        .seal(
+            draft,
+            &SealRequest {
+                natural_key: natural_key.to_string(),
+                actor: "test".into(),
+                policy_set: PolicySet::default(),
+            },
+        )
+        .unwrap();
+    ledger
+        .attribute_adjustment(sealed.number, year, run_id, "test")
+        .unwrap();
+    sealed.number
+}
+
+fn correction_draft(debit: &str, credit: &str, amount: &str, description: &str) -> VoucherDraft {
+    VoucherDraft::new(
+        Date::parse("2026-12-31").unwrap(),
+        Date::parse("2027-01-01").unwrap(),
+        description.into(),
+        vec![
+            posting(debit, amount, Side::Debit),
+            posting(credit, amount, Side::Credit),
+        ],
+        None,
+    )
+    .unwrap()
+}
+
+fn seal_year_by_other_run(home: &std::path::Path, year: i32, run_id: &str) {
+    let ledger = Ledger::open(home).unwrap();
+    ledger
+        .seal_year(
+            year,
+            &"a".repeat(64),
+            &AssetRegister::default(),
+            run_id,
+            "test",
+        )
+        .unwrap();
+}
+
 fn setup_sealed_year(home: &std::path::Path, year: i32) {
     let ledger = Ledger::open(home).unwrap();
     // Capital injection + a sale + an expense, spread across quarters.
+    seal_voucher(
+        &ledger,
+        &format!("{year}-01-02"),
+        "1150",
+        "1910",
+        "8000.00",
+        "asset-opening",
+    );
     seal_voucher(
         &ledger,
         &format!("{year}-01-05"),
@@ -140,7 +210,7 @@ fn approve(engine: &ProcessEngine, run_id: &str, gate: &str) -> RunView {
 fn happy_path_seals_the_year_and_verifies() {
     let home = init_home();
     setup_sealed_year(home.path(), 2026);
-    let engine = ProcessEngine::open(home.path());
+    let engine = open_engine(home.path());
 
     let started = engine
         .start_close_year(&base_input(2026), &PolicySet::default())
@@ -223,7 +293,7 @@ fn refuses_to_start_with_an_unsealed_subperiod() {
         let auth = ledger.begin_close(&p, "cp", "test").unwrap();
         ledger.seal_period(&p, &auth, "test").unwrap();
     }
-    let engine = ProcessEngine::open(home.path());
+    let engine = open_engine(home.path());
     let err = engine
         .start_close_year(&base_input(2026), &PolicySet::default())
         .unwrap_err();
@@ -235,7 +305,7 @@ fn refuses_to_start_with_an_unsealed_subperiod() {
 fn must_seal_blocks_on_an_open_obligation() {
     let home = init_home();
     setup_sealed_year(home.path(), 2026);
-    let engine = ProcessEngine::open(home.path());
+    let engine = open_engine(home.path());
     let obl = engine
         .obligations()
         .create(
@@ -259,7 +329,7 @@ fn must_seal_blocks_on_an_open_obligation() {
 fn a_d7_correction_must_be_sealed_before_approve_adjustments() {
     let home = init_home();
     setup_sealed_year(home.path(), 2026);
-    let engine = ProcessEngine::open(home.path());
+    let engine = open_engine(home.path());
     let mut input = base_input(2026);
     input.corrections = vec![CorrectionInput {
         correction_id: "reclass-1".into(),
@@ -342,7 +412,7 @@ fn a_d7_correction_must_be_sealed_before_approve_adjustments() {
 fn crash_across_gate_three_resumes_to_gate_three() {
     let home = init_home();
     setup_sealed_year(home.path(), 2026);
-    let engine = ProcessEngine::open(home.path());
+    let engine = open_engine(home.path());
     let started = engine
         .start_close_year(&base_input(2026), &PolicySet::default())
         .unwrap();
@@ -351,7 +421,7 @@ fn crash_across_gate_three_resumes_to_gate_three() {
     approve(&engine, &run_id, "ApproveTaseErittelyt");
     // Parked at gate 3 (ApproveLiitetiedot). Simulate a process restart.
     drop(engine);
-    let engine2 = ProcessEngine::open(home.path());
+    let engine2 = open_engine(home.path());
     let resumed = engine2.resume_close_year(&run_id).unwrap();
     assert_eq!(resumed.status, RunStatus::AwaitingGate);
     let open_gate = resumed.gates.iter().find(|g| g.answered.is_none()).unwrap();
@@ -366,7 +436,7 @@ fn crash_across_gate_three_resumes_to_gate_three() {
 fn approve_statements_refuses_tampered_statement_bytes() {
     let home = init_home();
     setup_sealed_year(home.path(), 2026);
-    let engine = ProcessEngine::open(home.path());
+    let engine = open_engine(home.path());
     let started = engine
         .start_close_year(&base_input(2026), &PolicySet::default())
         .unwrap();
@@ -402,7 +472,7 @@ fn approve_statements_refuses_tampered_statement_bytes() {
 fn a_sealed_year_refuses_a_second_close_year() {
     let home = init_home();
     setup_sealed_year(home.path(), 2026);
-    let engine = ProcessEngine::open(home.path());
+    let engine = open_engine(home.path());
     let started = engine
         .start_close_year(&base_input(2026), &PolicySet::default())
         .unwrap();
@@ -424,13 +494,13 @@ fn version_pin_resume_holds_for_its_own_version() {
     // tripping WORKFLOW_VERSION_MISMATCH (M1 version-pin, `workflow-migration §4`).
     let home = init_home();
     setup_sealed_year(home.path(), 2026);
-    let engine = ProcessEngine::open(home.path());
+    let engine = open_engine(home.path());
     let started = engine
         .start_close_year(&base_input(2026), &PolicySet::default())
         .unwrap();
     let run_id = started.run.run_id.clone();
     // A fresh engine of the same build resumes cleanly (no migrate needed).
-    let engine2 = ProcessEngine::open(home.path());
+    let engine2 = open_engine(home.path());
     let resumed = engine2.resume_close_year(&run_id).unwrap();
     assert_eq!(resumed.status, RunStatus::AwaitingGate);
 }
@@ -442,13 +512,16 @@ fn restart_from_fiscal_reconstructs_from_sealed_facts() {
     // (ledger natural_key), so nothing double-books.
     let home = init_home();
     setup_sealed_year(home.path(), 2026);
-    let engine = ProcessEngine::open(home.path());
+    let engine = open_engine(home.path());
 
-    // Drive the first Run partway (through sealing the adjustments), then abandon it.
+    // Drive the first Run partway (through sealing the adjustments), then decline it.
     let first = engine
         .start_close_year(&base_input(2026), &PolicySet::default())
         .unwrap();
     approve(&engine, &first.run.run_id, "ApproveAdjustments");
+    engine
+        .answer_close_year(&first.run.run_id, "ApproveTaseErittelyt", "reject")
+        .unwrap();
 
     // A brand-new Run (the process Run is disposable; fiscal facts are the truth).
     let second = engine
@@ -483,7 +556,7 @@ fn duplicate_asset_ids_are_refused() {
     // and silently drop the second — reject up front.
     let home = init_home();
     setup_sealed_year(home.path(), 2026);
-    let engine = ProcessEngine::open(home.path());
+    let engine = open_engine(home.path());
     let mut input = base_input(2026);
     input.assets = vec![asset(), asset()]; // same asset_id "kone-1"
     let err = engine
@@ -497,7 +570,7 @@ fn duplicate_asset_ids_are_refused() {
 fn rejecting_a_gate_declines_the_close() {
     let home = init_home();
     setup_sealed_year(home.path(), 2026);
-    let engine = ProcessEngine::open(home.path());
+    let engine = open_engine(home.path());
     let started = engine
         .start_close_year(&base_input(2026), &PolicySet::default())
         .unwrap();
@@ -518,6 +591,14 @@ fn rejecting_a_gate_declines_the_close() {
 fn monthly_year_uses_twelve_months_and_next_month_for_adjustments() {
     let home = init_home();
     let ledger = Ledger::open(home.path()).unwrap();
+    seal_voucher(
+        &ledger,
+        "2026-01-02",
+        "1150",
+        "1910",
+        "8000.00",
+        "asset-opening",
+    );
     for month in 1..=12 {
         let period = PeriodId::new_month(2026, month).unwrap();
         let authority = ledger
@@ -525,7 +606,7 @@ fn monthly_year_uses_twelve_months_and_next_month_for_adjustments() {
             .unwrap();
         ledger.seal_period(&period, &authority, "test").unwrap();
     }
-    let engine = ProcessEngine::open(home.path());
+    let engine = open_engine(home.path());
     let started = engine
         .start_close_year(&base_input(2026), &PolicySet::default())
         .unwrap();
@@ -572,6 +653,14 @@ fn monthly_year_uses_twelve_months_and_next_month_for_adjustments() {
 fn monthly_close_year_uses_the_target_years_active_quarter() {
     let home = init_home();
     let ledger = Ledger::open(home.path()).unwrap();
+    seal_voucher(
+        &ledger,
+        "2026-01-02",
+        "1150",
+        "1910",
+        "8000.00",
+        "asset-opening",
+    );
     for month in 1..=12 {
         let period = PeriodId::new_month(2026, month).unwrap();
         let authority = ledger.begin_close(&period, "monthly", "test").unwrap();
@@ -581,7 +670,7 @@ fn monthly_close_year_uses_the_target_years_active_quarter() {
     let authority = ledger.begin_close(&q1_2027, "q1-2027", "test").unwrap();
     ledger.seal_period(&q1_2027, &authority, "test").unwrap();
 
-    let engine = ProcessEngine::open(home.path());
+    let engine = open_engine(home.path());
     let started = engine
         .start_close_year(&base_input(2026), &PolicySet::default())
         .unwrap();
@@ -620,6 +709,14 @@ fn setup_sealed_july_year(home: &std::path::Path) {
             "test",
         )
         .unwrap();
+    seal_voucher(
+        &ledger,
+        "2026-07-02",
+        "1150",
+        "1910",
+        "8000.00",
+        "asset-opening",
+    );
     seal_voucher(&ledger, "2026-07-01", "1910", "2000", "5000.00", "cap");
     seal_voucher(&ledger, "2026-11-30", "1910", "3000", "10000.00", "sale");
     seal_voucher(&ledger, "2027-06-30", "7690", "1910", "2000.00", "exp");
@@ -635,7 +732,7 @@ fn setup_sealed_july_year(home: &std::path::Path) {
 fn a_july_to_june_year_closes_into_july() {
     let home = init_home();
     setup_sealed_july_year(home.path());
-    let engine = ProcessEngine::open(home.path());
+    let engine = open_engine(home.path());
 
     let started = engine
         .start_close_year(&base_input(2027), &PolicySet::default())
@@ -693,13 +790,21 @@ fn depreciation_in_a_short_fiscal_year_is_refused() {
             "test",
         )
         .unwrap();
+    seal_voucher(
+        &ledger,
+        "2026-08-01",
+        "1150",
+        "1910",
+        "1000.00",
+        "asset-opening",
+    );
     for period in ledger.year_close_periods(2026).unwrap() {
         let auth = ledger
             .begin_close(&period, &format!("cp-{period}"), "test")
             .unwrap();
         ledger.seal_period(&period, &auth, "test").unwrap();
     }
-    let engine = ProcessEngine::open(home.path());
+    let engine = open_engine(home.path());
     let err = engine
         .start_close_year(&base_input(2026), &PolicySet::default())
         .unwrap_err();
@@ -785,9 +890,17 @@ fn the_sealed_result_includes_depreciation_and_the_next_year_does_not_count_it_a
             },
         )
         .unwrap();
+    seal_voucher(
+        &ledger,
+        "2026-03-10",
+        "1150",
+        "1910",
+        "2000.00",
+        "asset-opening",
+    );
     seal_months(&ledger, 2026);
 
-    let engine = ProcessEngine::open(home.path());
+    let engine = open_engine(home.path());
     let input = CloseYearInput {
         year: 2026,
         assets: vec![AssetInput {
@@ -858,7 +971,7 @@ fn an_adjustment_sealed_but_not_attributed_is_attributed_when_the_run_continues(
     // seal and records the attribution before the statements are computed.
     let home = init_home();
     setup_sealed_year(home.path(), 2026);
-    let engine = ProcessEngine::open(home.path());
+    let engine = open_engine(home.path());
     let started = engine
         .start_close_year(&base_input(2026), &PolicySet::default())
         .unwrap();
@@ -912,7 +1025,7 @@ fn statements_are_not_bound_while_a_run_voucher_is_unattributed() {
     // computed) must not bind or seal those statements.
     let home = init_home();
     setup_sealed_year(home.path(), 2026);
-    let engine = ProcessEngine::open(home.path());
+    let engine = open_engine(home.path());
     let started = engine
         .start_close_year(&base_input(2026), &PolicySet::default())
         .unwrap();
@@ -954,27 +1067,14 @@ fn statements_are_not_bound_while_a_run_voucher_is_unattributed() {
 #[test]
 fn a_resumed_run_does_not_seal_statements_another_run_has_made_stale() {
     // Run A's statements are approved but SealYear fails (a subperiod was reopened).
-    // Meanwhile Run B for the same year seals and attributes a correction, so the
-    // year's figures no longer match A's approved statements. Resuming A must not
-    // seal them.
+    // Meanwhile another close-year entry for the same year is sealed and attributed,
+    // so the year's figures no longer match A's approved statements. Resuming A must
+    // not seal them.
     let home = init_home();
     setup_sealed_year(home.path(), 2026);
-    let engine = ProcessEngine::open(home.path());
+    let engine = open_engine(home.path());
     let a = engine
         .start_close_year(&base_input(2026), &PolicySet::default())
-        .unwrap()
-        .run
-        .run_id;
-    let mut b_input = base_input(2026);
-    b_input.corrections = vec![CorrectionInput {
-        correction_id: "myohainen".into(),
-        description: "myöhäinen oikaisu".into(),
-        debit_account: acct("7690"),
-        credit_account: acct("1910"),
-        amount: money("100.00"),
-    }];
-    let b = engine
-        .start_close_year(&b_input, &PolicySet::default())
         .unwrap()
         .run
         .run_id;
@@ -998,21 +1098,20 @@ fn a_resumed_run_does_not_seal_statements_another_run_has_made_stale() {
         .unwrap_err();
     ledger.seal_period(&q4, &authority, "test").unwrap();
 
-    engine.seal_close_year_correction(&b, "myohainen").unwrap();
+    let draft = correction_draft("7690", "1910", "100.00", "myöhäinen oikaisu");
+    seal_attributed_draft(
+        &ledger,
+        &draft,
+        "closeyear:2026:corr:myohainen",
+        2026,
+        "other-run",
+    );
     let err = engine.resume_close_year(&a).unwrap_err();
     assert_eq!(err.error_code(), "JOURNAL_CORRUPT", "{err}");
     assert_eq!(
         ledger.fiscal_year_view(2026).unwrap().state,
         FiscalYearState::Open
     );
-
-    // Run B, whose statements include the correction, completes the close.
-    assert_eq!(approve_all(&engine, &b).status, RunStatus::Completed);
-    let archive: serde_json::Value = serde_json::from_slice(
-        &fs::read(home.path().join("archive/2026/tilinpaatos.json")).unwrap(),
-    )
-    .unwrap();
-    assert_eq!(archive["statements"]["result"], "5600.00");
 }
 
 /// The gate's snapshot hash recomputed here, independently of the engine, from the
@@ -1072,7 +1171,7 @@ fn every_gate_shows_the_content_its_hash_binds_also_after_a_restart() {
         amount: money("150.00"),
     }];
     let run_id = {
-        let engine = ProcessEngine::open(home.path());
+        let engine = open_engine(home.path());
         engine
             .start_close_year(&input, &PolicySet::default())
             .unwrap()
@@ -1089,7 +1188,7 @@ fn every_gate_shows_the_content_its_hash_binds_also_after_a_restart() {
         "ApproveStatements",
     ];
     for expected in gates {
-        let engine = ProcessEngine::open(home.path());
+        let engine = open_engine(home.path());
         engine.resume_close_year(&run_id).unwrap();
         let shown = engine.show_close_year(&run_id).unwrap();
         assert_eq!(assert_shown_content_is_bound(&shown), expected);
@@ -1124,7 +1223,7 @@ fn every_gate_shows_the_content_its_hash_binds_also_after_a_restart() {
         approve(&engine, &run_id, expected);
     }
 
-    let engine = ProcessEngine::open(home.path());
+    let engine = open_engine(home.path());
     let done = engine.show_close_year(&run_id).unwrap();
     assert_eq!(done.run.status, RunStatus::Completed);
     assert!(done.open_gate.is_none());
@@ -1145,7 +1244,7 @@ fn every_gate_shows_the_content_its_hash_binds_also_after_a_restart() {
 fn shown_content_has_a_stable_json_shape() {
     let home = init_home();
     setup_sealed_year(home.path(), 2026);
-    let engine = ProcessEngine::open(home.path());
+    let engine = open_engine(home.path());
     let run_id = engine
         .start_close_year(&base_input(2026), &PolicySet::default())
         .unwrap()
@@ -1173,7 +1272,7 @@ fn shown_content_has_a_stable_json_shape() {
 fn changed_gate_content_is_neither_shown_nor_approved() {
     let home = init_home();
     setup_sealed_year(home.path(), 2026);
-    let engine = ProcessEngine::open(home.path());
+    let engine = open_engine(home.path());
     let run_id = engine
         .start_close_year(&base_input(2026), &PolicySet::default())
         .unwrap()
@@ -1204,7 +1303,7 @@ fn changed_gate_content_is_neither_shown_nor_approved() {
 fn a_run_started_before_content_was_persisted_shows_a_checked_rebuild() {
     let home = init_home();
     setup_sealed_year(home.path(), 2026);
-    let engine = ProcessEngine::open(home.path());
+    let engine = open_engine(home.path());
     let run_id = engine
         .start_close_year(&base_input(2026), &PolicySet::default())
         .unwrap()
@@ -1242,28 +1341,15 @@ fn a_run_started_before_content_was_persisted_shows_a_checked_rebuild() {
 
 #[test]
 fn approved_breakdowns_made_stale_by_another_run_are_not_sealed() {
-    // Run A has approved its tase-erittelyt. Run B for the same year then seals a
-    // correction between two cash accounts on the same balance-sheet row, so A's
-    // statements are unchanged but its approved breakdown no longer matches the
-    // books. A must not seal the year with that breakdown.
+    // Run A has approved its tase-erittelyt. Another close-year entry for the same
+    // year between two cash accounts on the same balance-sheet row leaves A's
+    // statements unchanged but its approved breakdown no longer matches the books.
+    // A must not seal the year with that breakdown.
     let home = init_home();
     setup_sealed_year(home.path(), 2026);
-    let engine = ProcessEngine::open(home.path());
+    let engine = open_engine(home.path());
     let a = engine
         .start_close_year(&base_input(2026), &PolicySet::default())
-        .unwrap()
-        .run
-        .run_id;
-    let mut b_input = base_input(2026);
-    b_input.corrections = vec![CorrectionInput {
-        correction_id: "siirto".into(),
-        description: "siirto pankkitilien välillä".into(),
-        debit_account: acct("1920"),
-        credit_account: acct("1910"),
-        amount: money("100.00"),
-    }];
-    let b = engine
-        .start_close_year(&b_input, &PolicySet::default())
         .unwrap()
         .run
         .run_id;
@@ -1271,13 +1357,20 @@ fn approved_breakdowns_made_stale_by_another_run_are_not_sealed() {
     approve(&engine, &a, "ApproveTaseErittelyt");
     approve(&engine, &a, "ApproveLiitetiedot");
 
-    engine.seal_close_year_correction(&b, "siirto").unwrap();
+    let draft = correction_draft("1920", "1910", "100.00", "siirto pankkitilien välillä");
+    let ledger = Ledger::open(home.path()).unwrap();
+    seal_attributed_draft(
+        &ledger,
+        &draft,
+        "closeyear:2026:corr:siirto",
+        2026,
+        "other-run",
+    );
     let err = engine
         .answer_close_year(&a, "ApproveStatements", "approve")
         .unwrap_err();
     assert_eq!(err.error_code(), "JOURNAL_CORRUPT", "{err}");
     assert!(err.to_string().contains("ApproveTaseErittelyt"), "{err}");
-    let ledger = Ledger::open(home.path()).unwrap();
     assert_eq!(
         ledger.fiscal_year_view(2026).unwrap().state,
         FiscalYearState::Open
@@ -1290,7 +1383,7 @@ fn approved_breakdowns_changed_in_the_run_state_are_not_sealed() {
     // the approval must not reach it even though the books still match.
     let home = init_home();
     setup_sealed_year(home.path(), 2026);
-    let engine = ProcessEngine::open(home.path());
+    let engine = open_engine(home.path());
     let run_id = engine
         .start_close_year(&base_input(2026), &PolicySet::default())
         .unwrap()
@@ -1320,28 +1413,14 @@ fn approved_breakdowns_changed_in_the_run_state_are_not_sealed() {
 
 #[test]
 fn resuming_a_superseded_run_leaves_the_sealing_runs_archive_alone() {
-    // Run A approves its breakdowns and stops. Run B seals a transfer between two
-    // cash accounts on the same balance-sheet row (equal statements, a different
-    // breakdown), completes and seals the year. Resuming A must not claim the seal
-    // or overwrite B's archive with A's stale breakdowns.
+    // Run A approves its breakdowns and stops. Another run seals the year, and its
+    // archive is in place. Resuming A must not claim the seal or overwrite that
+    // archive with A's stale breakdowns.
     let home = init_home();
     setup_sealed_year(home.path(), 2026);
-    let engine = ProcessEngine::open(home.path());
+    let engine = open_engine(home.path());
     let a = engine
         .start_close_year(&base_input(2026), &PolicySet::default())
-        .unwrap()
-        .run
-        .run_id;
-    let mut b_input = base_input(2026);
-    b_input.corrections = vec![CorrectionInput {
-        correction_id: "siirto".into(),
-        description: "siirto pankkitilien välillä".into(),
-        debit_account: acct("1920"),
-        credit_account: acct("1910"),
-        amount: money("100.00"),
-    }];
-    let b = engine
-        .start_close_year(&b_input, &PolicySet::default())
         .unwrap()
         .run
         .run_id;
@@ -1349,28 +1428,14 @@ fn resuming_a_superseded_run_leaves_the_sealing_runs_archive_alone() {
     approve(&engine, &a, "ApproveTaseErittelyt");
     approve(&engine, &a, "ApproveLiitetiedot");
 
-    engine.seal_close_year_correction(&b, "siirto").unwrap();
-    for gate in [
-        "ApproveAdjustments",
-        "ApproveTaseErittelyt",
-        "ApproveLiitetiedot",
-        "ApproveStatements",
-    ] {
-        approve(&engine, &b, gate);
-    }
+    seal_year_by_other_run(home.path(), 2026, "other-run");
     let archive_path = home.path().join("archive/2026/tilinpaatos.json");
-    let sealed_by_b = fs::read(&archive_path).unwrap();
-    let a_state: serde_json::Value =
-        serde_json::from_slice(&fs::read(state_path(home.path(), &a)).unwrap()).unwrap();
-    let b_archive: serde_json::Value = serde_json::from_slice(&sealed_by_b).unwrap();
-    assert_eq!(
-        a_state["statements"]["result"],
-        b_archive["statements"]["result"]
-    );
-    assert_ne!(a_state["tase_erittelyt"], b_archive["tase_erittelyt"]);
+    fs::create_dir_all(archive_path.parent().unwrap()).unwrap();
+    let sealed_by_other = b"other run archive".to_vec();
+    fs::write(&archive_path, &sealed_by_other).unwrap();
 
     engine.resume_close_year(&a).unwrap();
-    assert_eq!(fs::read(&archive_path).unwrap(), sealed_by_b);
+    assert_eq!(fs::read(&archive_path).unwrap(), sealed_by_other);
     // A can only be ended, and says so.
     let n = engine.close_year_next(&a, CloseYearNextFor::Show).unwrap();
     assert!(
@@ -1378,28 +1443,10 @@ fn resuming_a_superseded_run_leaves_the_sealing_runs_archive_alone() {
         "{}",
         n.message
     );
-    assert_eq!(
-        n.next_command,
-        Some(format!(
-            "aggountant close-year answer --run-id {a} --gate ApproveStatements --answer reject"
-        ))
-    );
-    let ledger = Ledger::open(home.path()).unwrap();
-    assert_eq!(
-        ledger
-            .fiscal_year_view(2026)
-            .unwrap()
-            .sealed_by_run_id
-            .as_deref(),
-        Some(b.as_str())
-    );
-}
-
-fn second_asset() -> AssetInput {
-    AssetInput {
-        asset_id: "kone-2".into(),
-        ..asset()
-    }
+    let rejected = engine
+        .answer_close_year(&a, "ApproveStatements", "reject")
+        .unwrap();
+    assert_eq!(rejected.status, RunStatus::Rejected);
 }
 
 /// The vouchers in the books for `year` and the attributions to `year`, so a test
@@ -1416,25 +1463,18 @@ fn books_of(ledger: &Ledger, year: i32) -> (usize, usize) {
 
 #[test]
 fn approving_adjustments_after_another_run_sealed_the_year_books_nothing() {
-    // Run A (kone-1 and kone-2) stops at ApproveAdjustments; Run B (kone-1 only)
-    // completes and seals 2026. Approving A must not seal kone-2's depreciation into
-    // 2027, where it could no longer be attributed to the sealed 2026.
+    // Run A stops at ApproveAdjustments; another run then seals the year. Approving
+    // A must not seal its adjustments into the next year, where they could no longer
+    // be attributed to the sealed year.
     let home = init_home();
     setup_sealed_year(home.path(), 2026);
-    let engine = ProcessEngine::open(home.path());
-    let mut a_input = base_input(2026);
-    a_input.assets.push(second_asset());
+    let engine = open_engine(home.path());
     let a = engine
-        .start_close_year(&a_input, &PolicySet::default())
-        .unwrap()
-        .run
-        .run_id;
-    let b = engine
         .start_close_year(&base_input(2026), &PolicySet::default())
         .unwrap()
         .run
         .run_id;
-    assert_eq!(approve_all(&engine, &b).status, RunStatus::Completed);
+    seal_year_by_other_run(home.path(), 2026, "other-run");
 
     let ledger = Ledger::open(home.path()).unwrap();
     let before = books_of(&ledger, 2027);
@@ -1443,7 +1483,6 @@ fn approving_adjustments_after_another_run_sealed_the_year_books_nothing() {
         .unwrap_err();
     assert_eq!(err.error_code(), "CLOSE_YEAR_BLOCKED", "{err}");
     assert!(err.to_string().contains("already sealed"), "{err}");
-    assert!(err.to_string().contains(&b), "names the sealing run: {err}");
     assert_eq!(books_of(&ledger, 2027), before);
 
     // The gate stays open, so the Run can still be declined.
@@ -1458,10 +1497,10 @@ fn approving_adjustments_after_another_run_sealed_the_year_books_nothing() {
 fn sealing_a_correction_after_another_run_sealed_the_year_books_nothing() {
     let home = init_home();
     setup_sealed_year(home.path(), 2026);
-    let engine = ProcessEngine::open(home.path());
+    let engine = open_engine(home.path());
     let mut a_input = base_input(2026);
     a_input.corrections = vec![CorrectionInput {
-        correction_id: "myohassa".into(),
+        correction_id: "myöhässä".into(),
         description: "myöhässä tullut oikaisu".into(),
         debit_account: acct("7690"),
         credit_account: acct("1910"),
@@ -1472,22 +1511,17 @@ fn sealing_a_correction_after_another_run_sealed_the_year_books_nothing() {
         .unwrap()
         .run
         .run_id;
-    let b = engine
-        .start_close_year(&base_input(2026), &PolicySet::default())
-        .unwrap()
-        .run
-        .run_id;
-    assert_eq!(approve_all(&engine, &b).status, RunStatus::Completed);
+    seal_year_by_other_run(home.path(), 2026, "other-run");
 
     let ledger = Ledger::open(home.path()).unwrap();
     let before = books_of(&ledger, 2027);
     let err = engine
-        .seal_close_year_correction(&a, "myohassa")
+        .seal_close_year_correction(&a, "myöhässä")
         .unwrap_err();
     assert_eq!(err.error_code(), "CLOSE_YEAR_BLOCKED", "{err}");
     assert_eq!(books_of(&ledger, 2027), before);
     let view = engine.show_close_year(&a).unwrap().run;
-    assert_eq!(eff(&view, "correction:myohassa"), EffectStatus::Planned);
+    assert_eq!(eff(&view, "correction:myöhässä"), EffectStatus::Planned);
 }
 
 #[test]
@@ -1497,7 +1531,7 @@ fn a_rejected_run_does_not_seal_its_correction() {
     // result without any of its gates naming the entry.
     let home = init_home();
     setup_sealed_year(home.path(), 2026);
-    let engine = ProcessEngine::open(home.path());
+    let engine = open_engine(home.path());
     let mut a_input = base_input(2026);
     a_input.corrections = vec![CorrectionInput {
         correction_id: "hylatty".into(),
@@ -1542,17 +1576,20 @@ fn only_asset_input(year: i32) -> CloseYearInput {
 #[test]
 fn a_run_without_depreciation_another_run_booked_is_refused_at_start() {
     // Run A (kone-1) approves ApproveAdjustments, so its 2,000.00 depreciation is
-    // sealed and attributed to 2026, and is then abandoned. A run without kone-1
+    // sealed and attributed to 2026, and is then declined. A run without kone-1
     // would seal statements carrying that depreciation with empty notes.
     let home = init_home();
     setup_sealed_year(home.path(), 2026);
-    let engine = ProcessEngine::open(home.path());
+    let engine = open_engine(home.path());
     let a = engine
         .start_close_year(&only_asset_input(2026), &PolicySet::default())
         .unwrap()
         .run
         .run_id;
     approve(&engine, &a, "ApproveAdjustments");
+    engine
+        .answer_close_year(&a, "ApproveTaseErittelyt", "reject")
+        .unwrap();
 
     let mut without = only_asset_input(2026);
     without.assets.clear();
@@ -1598,32 +1635,33 @@ fn a_run_without_depreciation_another_run_booked_is_refused_at_start() {
 
 #[test]
 fn approving_adjustments_is_refused_while_another_runs_entry_is_outside_the_plan() {
-    // Run B (no assets) starts before Run A (kone-1) books its depreciation. B's
-    // approval must not go on to compute statements whose notes miss it, and the
-    // gate stays open so B can be declined.
+    // Run B starts with base_input; then another close-year entry for 2026 that B's
+    // plan does not have is sealed and attributed. B's approval must not go on to
+    // compute statements whose notes miss it, and the gate stays open.
     let home = init_home();
     setup_sealed_year(home.path(), 2026);
-    let engine = ProcessEngine::open(home.path());
-    let a = engine
-        .start_close_year(&only_asset_input(2026), &PolicySet::default())
-        .unwrap()
-        .run
-        .run_id;
-    let mut without = only_asset_input(2026);
-    without.assets.clear();
+    let engine = open_engine(home.path());
     let b = engine
-        .start_close_year(&without, &PolicySet::default())
+        .start_close_year(&base_input(2026), &PolicySet::default())
         .unwrap()
         .run
         .run_id;
-    approve(&engine, &a, "ApproveAdjustments");
+    let ledger = Ledger::open(home.path()).unwrap();
+    let draft = correction_draft("7690", "1910", "100.00", "myöhäinen oikaisu");
+    seal_attributed_draft(
+        &ledger,
+        &draft,
+        "closeyear:2026:corr:myohainen",
+        2026,
+        "other-run",
+    );
 
     let err = engine
         .answer_close_year(&b, "ApproveAdjustments", "approve")
         .unwrap_err();
     assert_eq!(err.error_code(), "CLOSE_YEAR_BLOCKED", "{err}");
     assert!(
-        err.to_string().contains("closeyear:2026:dep:kone-1"),
+        err.to_string().contains("closeyear:2026:corr:myohainen"),
         "{err}"
     );
     let shown = engine.show_close_year(&b).unwrap();
@@ -1640,32 +1678,20 @@ fn approving_adjustments_is_refused_while_another_runs_entry_is_outside_the_plan
 #[test]
 fn a_resumed_run_with_an_entry_outside_its_plan_can_still_be_rejected() {
     // Run A's ApproveAdjustments approval is recorded, then the process stops before
-    // the statements are computed. Meanwhile Run B seals a correction A's plan does
-    // not have. Resuming A must reach a gate that can be rejected, and A must not
-    // seal statements whose approvals never named the correction.
+    // the statements are computed. Meanwhile another close-year correction A's plan
+    // does not have is sealed and attributed. Resuming A must reach a gate that can
+    // be rejected, and A must not seal statements whose approvals never named the
+    // correction.
     let home = init_home();
     setup_sealed_year(home.path(), 2026);
-    let engine = ProcessEngine::open(home.path());
+    let engine = open_engine(home.path());
     let a = engine
         .start_close_year(&base_input(2026), &PolicySet::default())
         .unwrap()
         .run
         .run_id;
-    let mut b_input = base_input(2026);
-    b_input.corrections = vec![CorrectionInput {
-        correction_id: "myohainen".into(),
-        description: "myöhäinen oikaisu".into(),
-        debit_account: acct("7690"),
-        credit_account: acct("1910"),
-        amount: money("100.00"),
-    }];
-    let b = engine
-        .start_close_year(&b_input, &PolicySet::default())
-        .unwrap()
-        .run
-        .run_id;
-    approve(&engine, &a, "ApproveAdjustments");
     // Drop A's journal events after the recorded answer: the crash point.
+    approve(&engine, &a, "ApproveAdjustments");
     let events = home.path().join("process/runs").join(&a).join("events");
     let mut files: Vec<_> = fs::read_dir(&events)
         .unwrap()
@@ -1682,7 +1708,15 @@ fn a_resumed_run_with_an_entry_outside_its_plan_can_still_be_rejected() {
     for path in &files[answered + 1..] {
         fs::remove_file(path).unwrap();
     }
-    engine.seal_close_year_correction(&b, "myohainen").unwrap();
+    let ledger = Ledger::open(home.path()).unwrap();
+    let draft = correction_draft("7690", "1910", "100.00", "myöhäinen oikaisu");
+    seal_attributed_draft(
+        &ledger,
+        &draft,
+        "closeyear:2026:corr:myohainen",
+        2026,
+        "other-run",
+    );
 
     let resumed = engine.resume_close_year(&a).unwrap();
     assert_eq!(resumed.status, RunStatus::AwaitingGate);
@@ -1700,7 +1734,6 @@ fn a_resumed_run_with_an_entry_outside_its_plan_can_still_be_rejected() {
         .answer_close_year(&a, "ApproveStatements", "reject")
         .unwrap();
     assert_eq!(rejected.status, RunStatus::Rejected);
-    let ledger = Ledger::open(home.path()).unwrap();
     assert_eq!(
         ledger.fiscal_year_view(2026).unwrap().state,
         FiscalYearState::Open
@@ -1743,12 +1776,15 @@ fn a_run_without_a_voucher_an_abandoned_run_never_attributed_is_refused_at_start
     // would seal 2026 without the depreciation and leave it in 2027's result.
     let home = init_home();
     setup_sealed_year(home.path(), 2026);
-    let engine = ProcessEngine::open(home.path());
+    let engine = open_engine(home.path());
     let a = engine
         .start_close_year(&only_asset_input(2026), &PolicySet::default())
         .unwrap();
     let ledger = Ledger::open(home.path()).unwrap();
     let number = seal_depreciation_without_attribution(&ledger, &a.depreciation[0]);
+    engine
+        .answer_close_year(&a.run.run_id, "ApproveAdjustments", "reject")
+        .unwrap();
 
     let mut without = only_asset_input(2026);
     without.assets.clear();
@@ -1788,20 +1824,15 @@ fn a_run_without_a_voucher_an_abandoned_run_never_attributed_is_refused_at_start
 
 #[test]
 fn statements_are_not_sealed_while_another_runs_voucher_is_unattributed() {
-    // Run B (no assets) has its statements computed, then Run A (kone-1) seals its
-    // depreciation and stops before attributing it. B's statements are unchanged by
-    // a 2027 voucher, so only the unattributed close-year voucher can stop B from
-    // sealing 2026 without it; B's last gate stays open so it can be declined.
+    // Run B has its statements computed, then another close-year entry for 2026 is
+    // sealed without attribution. Its statements are unchanged by a 2027 voucher, so
+    // only the unattributed close-year voucher can stop B from sealing 2026 without
+    // it; B's last gate stays open so it can be declined.
     let home = init_home();
     setup_sealed_year(home.path(), 2026);
-    let engine = ProcessEngine::open(home.path());
-    let a = engine
-        .start_close_year(&only_asset_input(2026), &PolicySet::default())
-        .unwrap();
-    let mut without = only_asset_input(2026);
-    without.assets.clear();
+    let engine = open_engine(home.path());
     let b = engine
-        .start_close_year(&without, &PolicySet::default())
+        .start_close_year(&base_input(2026), &PolicySet::default())
         .unwrap()
         .run
         .run_id;
@@ -1809,14 +1840,36 @@ fn statements_are_not_sealed_while_another_runs_voucher_is_unattributed() {
     approve(&engine, &b, "ApproveTaseErittelyt");
     approve(&engine, &b, "ApproveLiitetiedot");
     let ledger = Ledger::open(home.path()).unwrap();
-    seal_depreciation_without_attribution(&ledger, &a.depreciation[0]);
+    let late = AccrualInput {
+        accrual_id: "myohainen".into(),
+        description: "myöhäinen jaksotus".into(),
+        debit_account: acct("7010"),
+        credit_account: acct("2760"),
+        amount: money("100.00"),
+    };
+    let draft = accrual_voucher(
+        &late,
+        Date::parse("2026-12-31").unwrap(),
+        Date::parse("2027-01-01").unwrap(),
+    )
+    .unwrap();
+    ledger
+        .seal(
+            &draft,
+            &SealRequest {
+                natural_key: "closeyear:2026:acc:myohainen".into(),
+                actor: "test".into(),
+                policy_set: PolicySet::default(),
+            },
+        )
+        .unwrap();
 
     let err = engine
         .answer_close_year(&b, "ApproveStatements", "approve")
         .unwrap_err();
     assert_eq!(err.error_code(), "CLOSE_YEAR_BLOCKED", "{err}");
     assert!(
-        err.to_string().contains("closeyear:2026:dep:kone-1"),
+        err.to_string().contains("closeyear:2026:acc:myohainen"),
         "{err}"
     );
     assert_eq!(
@@ -1837,7 +1890,7 @@ fn next(engine: &ProcessEngine, run_id: &str, reported_by: CloseYearNextFor) -> 
 fn every_step_names_the_open_gate_what_it_seals_and_the_next_command() {
     let home = init_home();
     setup_sealed_year(home.path(), 2026);
-    let engine = ProcessEngine::open(home.path());
+    let engine = open_engine(home.path());
     let mut input = base_input(2026);
     input.corrections = vec![CorrectionInput {
         correction_id: "reclass-1".into(),
@@ -1934,7 +1987,7 @@ fn every_step_names_the_open_gate_what_it_seals_and_the_next_command() {
 fn the_answer_placeholder_in_next_command_is_not_a_valid_answer() {
     let home = init_home();
     setup_sealed_year(home.path(), 2026);
-    let engine = ProcessEngine::open(home.path());
+    let engine = open_engine(home.path());
     let run_id = engine
         .start_close_year(&base_input(2026), &PolicySet::default())
         .unwrap()
@@ -1960,7 +2013,7 @@ fn the_answer_placeholder_in_next_command_is_not_a_valid_answer() {
 fn a_rejected_run_has_no_next_command() {
     let home = init_home();
     setup_sealed_year(home.path(), 2026);
-    let engine = ProcessEngine::open(home.path());
+    let engine = open_engine(home.path());
     let run_id = engine
         .start_close_year(&base_input(2026), &PolicySet::default())
         .unwrap()
@@ -1978,7 +2031,7 @@ fn a_rejected_run_has_no_next_command() {
 fn a_failed_archive_write_is_reported_and_resume_rewrites_it() {
     let home = init_home();
     setup_sealed_year(home.path(), 2026);
-    let engine = ProcessEngine::open(home.path());
+    let engine = open_engine(home.path());
     let run_id = engine
         .start_close_year(&base_input(2026), &PolicySet::default())
         .unwrap()
@@ -2029,7 +2082,7 @@ fn a_failed_archive_write_is_reported_and_resume_rewrites_it() {
 fn a_failing_archive_rewrite_on_resume_is_an_error() {
     let home = init_home();
     setup_sealed_year(home.path(), 2026);
-    let engine = ProcessEngine::open(home.path());
+    let engine = open_engine(home.path());
     let run_id = engine
         .start_close_year(&base_input(2026), &PolicySet::default())
         .unwrap()
@@ -2064,7 +2117,7 @@ fn seal_quarters(ledger: &Ledger, year: i32) {
 /// quarters of 2027, so 2027 can be closed next.
 fn close_2026_with_the_machine(home: &std::path::Path) -> ProcessEngine {
     setup_sealed_year(home, 2026);
-    let engine = ProcessEngine::open(home);
+    let engine = open_engine(home);
     let started = engine
         .start_close_year(&only_asset_input(2026), &PolicySet::default())
         .unwrap();
@@ -2073,7 +2126,6 @@ fn close_2026_with_the_machine(home: &std::path::Path) -> ProcessEngine {
         approve_all(&engine, &started.run.run_id).status,
         RunStatus::Completed
     );
-    seal_quarters(&Ledger::open(home).unwrap(), 2027);
     engine
 }
 
@@ -2092,6 +2144,7 @@ fn the_next_close_opens_each_asset_at_the_sealed_closing_book_value() {
     let home = init_home();
     let engine = close_2026_with_the_machine(home.path());
     let ledger = Ledger::open(home.path()).unwrap();
+    seal_quarters(&ledger, 2027);
 
     // The sealed year holds the register, and its archive a copy.
     let sealed = ledger.asset_register(2026).unwrap().expect("2026 register");
@@ -2143,6 +2196,7 @@ fn the_next_close_opens_each_asset_at_the_sealed_closing_book_value() {
 fn a_typed_opening_value_that_disagrees_with_the_sealed_year_is_refused() {
     let home = init_home();
     let engine = close_2026_with_the_machine(home.path());
+    seal_quarters(&Ledger::open(home.path()).unwrap(), 2027);
 
     // Restating the carried asset exactly is accepted and changes nothing.
     let mut input = no_assets_input(2027);
@@ -2182,6 +2236,15 @@ fn a_removed_asset_leaves_the_register_and_can_be_given_again() {
     let home = init_home();
     let engine = close_2026_with_the_machine(home.path());
     let ledger = Ledger::open(home.path()).unwrap();
+    seal_voucher(
+        &ledger,
+        "2027-03-01",
+        "1910",
+        "1150",
+        "6000.00",
+        "asset-disposal",
+    );
+    seal_quarters(&ledger, 2027);
 
     // Removing something the register does not hold is refused.
     let mut input = no_assets_input(2027);
@@ -2225,7 +2288,7 @@ fn a_dry_run_shows_the_computation_and_the_blockers_and_writes_nothing() {
     let home = init_home();
     let runs = home.path().join("process/runs");
     let run_count = |runs: &std::path::Path| fs::read_dir(runs).map_or(0, |d| d.count());
-    let engine = ProcessEngine::open(home.path());
+    let engine = open_engine(home.path());
 
     // Months not sealed yet: the depreciation is still shown, with what blocks.
     let preview = engine
@@ -2282,7 +2345,7 @@ fn a_dry_run_shows_the_computation_and_the_blockers_and_writes_nothing() {
 fn a_run_started_before_the_register_existed_still_seals_one() {
     let home = init_home();
     setup_sealed_year(home.path(), 2026);
-    let engine = ProcessEngine::open(home.path());
+    let engine = open_engine(home.path());
     let run_id = engine
         .start_close_year(&only_asset_input(2026), &PolicySet::default())
         .unwrap()
@@ -2317,7 +2380,7 @@ fn a_close_does_not_start_while_the_previous_year_is_open() {
     seal_voucher(&ledger, "2025-06-30", "7690", "1910", "100.00", "exp-2025");
     seal_quarters(&ledger, 2025);
     seal_quarters(&ledger, 2026);
-    let engine = ProcessEngine::open(home.path());
+    let engine = open_engine(home.path());
 
     let preview = engine
         .preview_close_year(&only_asset_input(2026), &PolicySet::default())
@@ -2332,5 +2395,584 @@ fn a_close_does_not_start_while_the_previous_year_is_open() {
     assert!(
         err.to_string().contains("previous-year-not-sealed:2025"),
         "{err}"
+    );
+}
+
+// --- year-end blocking checks ----------------------------------------------
+
+#[test]
+fn a_year_cannot_close_before_its_last_day_has_passed() {
+    let home = init_home();
+    setup_sealed_year(home.path(), 2026);
+    let last_day = ProcessEngine::open_at(
+        home.path(),
+        FixedClock::on_date(Date::parse("2026-12-31").unwrap()),
+    );
+    let err = last_day
+        .start_close_year(&base_input(2026), &PolicySet::default())
+        .unwrap_err();
+    assert_eq!(err.error_code(), "CLOSE_YEAR_BLOCKED");
+    assert!(err.to_string().contains("2027-01-01"), "{err}");
+    let preview = last_day
+        .preview_close_year(&base_input(2026), &PolicySet::default())
+        .unwrap();
+    assert!(!preview.would_start);
+    assert!(
+        preview
+            .blockers
+            .iter()
+            .any(|b| b.contains("year-not-ended") && b.contains("2027-01-01")),
+        "{:?}",
+        preview.blockers
+    );
+
+    let next_day = ProcessEngine::open_at(
+        home.path(),
+        FixedClock::on_date(Date::parse("2027-01-01").unwrap()),
+    );
+    assert!(next_day
+        .start_close_year(&base_input(2026), &PolicySet::default())
+        .is_ok());
+}
+
+#[test]
+fn a_non_calendar_year_cannot_close_before_its_last_day_has_passed() {
+    let home = init_home();
+    setup_sealed_july_year(home.path());
+    let last_day = ProcessEngine::open_at(
+        home.path(),
+        FixedClock::on_date(Date::parse("2027-06-30").unwrap()),
+    );
+    let err = last_day
+        .start_close_year(&base_input(2027), &PolicySet::default())
+        .unwrap_err();
+    assert_eq!(err.error_code(), "CLOSE_YEAR_BLOCKED");
+    assert!(err.to_string().contains("2027-07-01"), "{err}");
+    let next_day = ProcessEngine::open_at(
+        home.path(),
+        FixedClock::on_date(Date::parse("2027-07-01").unwrap()),
+    );
+    assert!(next_day
+        .start_close_year(&base_input(2027), &PolicySet::default())
+        .is_ok());
+}
+
+fn machine(asset_id: &str, acquisition_cost: &str, book_value_start: &str) -> AssetInput {
+    AssetInput {
+        asset_id: asset_id.into(),
+        asset_class: "koneet-ja-kalusto".into(),
+        expense_account: acct("6000"),
+        accumulated_account: acct("1160"),
+        acquisition_cost: money(acquisition_cost),
+        book_value_start: money(book_value_start),
+    }
+}
+
+#[test]
+fn a_disposal_not_named_as_removed_is_refused_before_anything_is_sealed() {
+    // The issue example: machines C 4 000.00 and D 2 000.00 bought in 2025 and
+    // carried into 2026; D is sold on 30 June 2026, but the 2026 input does not
+    // name it as removed. The register still carries D and says 3 375.00 while the
+    // books have 1 875.00 after the planned depreciation.
+    let home = init_home();
+    let ledger = Ledger::open(home.path()).unwrap();
+    seal_voucher(&ledger, "2025-01-10", "1150", "2000", "6000.00", "machines");
+    seal_quarters(&ledger, 2025);
+    let engine_2025 = ProcessEngine::open_at(
+        home.path(),
+        FixedClock::on_date(Date::parse("2026-01-02").unwrap()),
+    );
+    let input_2025 = CloseYearInput {
+        year: 2025,
+        assets: vec![
+            machine("C", "4000.00", "4000.00"),
+            machine("D", "2000.00", "2000.00"),
+        ],
+        removed_assets: vec![],
+        accruals: vec![],
+        corrections: vec![],
+    };
+    let started_2025 = engine_2025
+        .start_close_year(&input_2025, &PolicySet::default())
+        .unwrap();
+    assert_eq!(
+        approve_all(&engine_2025, &started_2025.run.run_id).status,
+        RunStatus::Completed
+    );
+
+    seal_voucher(&ledger, "2026-06-30", "1910", "1150", "1500.00", "sale-D");
+    seal_quarters(&ledger, 2026);
+    let engine_2026 = ProcessEngine::open_at(
+        home.path(),
+        FixedClock::on_date(Date::parse("2027-01-02").unwrap()),
+    );
+    let carried = CloseYearInput {
+        year: 2026,
+        assets: vec![],
+        removed_assets: vec![],
+        accruals: vec![],
+        corrections: vec![],
+    };
+    let runs_path = home.path().join("process/runs");
+    let runs_before = fs::read_dir(&runs_path).unwrap().count();
+    let err = engine_2026
+        .start_close_year(&carried, &PolicySet::default())
+        .unwrap_err();
+    assert_eq!(err.error_code(), "CLOSE_YEAR_BLOCKED", "{err}");
+    let message = err.to_string();
+    for needle in [
+        "asset-register-mismatch",
+        "1150",
+        "1160",
+        "1875.00",
+        "3375.00",
+        "-1500.00",
+        "removed_assets",
+        "check",
+    ] {
+        assert!(message.contains(needle), "missing {needle}: {message}");
+    }
+    assert_eq!(
+        fs::read_dir(&runs_path).unwrap().count(),
+        runs_before,
+        "a refused start creates no run"
+    );
+    assert!(!ledger
+        .adjustment_attributions_for_year(2026)
+        .unwrap()
+        .iter()
+        .any(|a| a.owning_run_id != started_2025.run.run_id));
+
+    // Naming D as removed makes the register and the books agree; the year seals.
+    let mut removed = carried;
+    removed.removed_assets = vec!["D".into()];
+    let started = engine_2026
+        .start_close_year(&removed, &PolicySet::default())
+        .unwrap();
+    assert_eq!(
+        approve_all(&engine_2026, &started.run.run_id).status,
+        RunStatus::Completed
+    );
+    assert_eq!(
+        ledger.fiscal_year_view(2026).unwrap().state,
+        FiscalYearState::Sealed
+    );
+    assert_eq!(
+        ledger.asset_register(2026).unwrap().unwrap().assets[0].book_value_end,
+        money("2250.00")
+    );
+}
+
+#[test]
+fn fixed_asset_balances_without_a_register_are_refused_with_guidance() {
+    let home = init_home();
+    let ledger = Ledger::open(home.path()).unwrap();
+    seal_voucher(
+        &ledger,
+        "2026-03-01",
+        "1150",
+        "1910",
+        "1000.00",
+        "machine-in-books",
+    );
+    seal_quarters(&ledger, 2026);
+    let engine = open_engine(home.path());
+    let input = CloseYearInput {
+        year: 2026,
+        assets: vec![],
+        removed_assets: vec![],
+        accruals: vec![],
+        corrections: vec![],
+    };
+    let preview = engine
+        .preview_close_year(&input, &PolicySet::default())
+        .unwrap();
+    assert!(!preview.would_start);
+    let blocker = preview
+        .blockers
+        .iter()
+        .find(|b| b.contains("asset-register-mismatch"))
+        .unwrap();
+    assert!(blocker.contains("1150"), "{blocker}");
+    assert!(blocker.contains("no asset register"), "{blocker}");
+    assert!(blocker.contains("`assets`"), "{blocker}");
+    let err = engine
+        .start_close_year(&input, &PolicySet::default())
+        .unwrap_err();
+    assert_eq!(err.error_code(), "CLOSE_YEAR_BLOCKED");
+    assert!(err.to_string().contains("no asset register"), "{err}");
+}
+
+#[test]
+fn negative_equity_and_unfiled_vat_periods_are_warnings_not_blockers() {
+    let home = init_home();
+    let ledger = Ledger::open(home.path()).unwrap();
+    seal_voucher(&ledger, "2026-01-05", "1910", "2000", "100.00", "capital");
+    seal_voucher(&ledger, "2026-06-30", "7690", "1910", "1000.00", "expense");
+    seal_quarters(&ledger, 2026);
+    let engine = open_engine(home.path());
+    let input = CloseYearInput {
+        year: 2026,
+        assets: vec![],
+        removed_assets: vec![],
+        accruals: vec![],
+        corrections: vec![],
+    };
+    let preview = engine
+        .preview_close_year(&input, &PolicySet::default())
+        .unwrap();
+    assert!(preview.would_start, "{:?}", preview.blockers);
+    let codes: Vec<&str> = preview.warnings.iter().map(|w| w.code.as_str()).collect();
+    assert!(codes.contains(&WARNING_NEGATIVE_EQUITY), "{codes:?}");
+    assert!(codes.contains(&WARNING_VAT_UNFILED), "{codes:?}");
+    let vat = preview
+        .warnings
+        .iter()
+        .find(|w| w.code == WARNING_VAT_UNFILED)
+        .unwrap();
+    assert!(vat.message.contains("2026-Q1"), "{}", vat.message);
+
+    let started = engine
+        .start_close_year(&input, &PolicySet::default())
+        .unwrap();
+    assert_eq!(started.warnings, preview.warnings);
+    let shown = engine.show_close_year(&started.run.run_id).unwrap();
+    assert_eq!(shown.open_gate.unwrap().warnings, preview.warnings);
+    // The warnings do not stop the close.
+    assert_eq!(
+        approve_all(&engine, &started.run.run_id).status,
+        RunStatus::Completed
+    );
+}
+
+// --- rerun after a rejected year close -------------------------------------
+
+fn close_quarter(ledger: &Ledger, period: &str) {
+    let period = PeriodId::parse(period).unwrap();
+    let auth = ledger
+        .begin_close(&period, &format!("close-{period}"), "test")
+        .unwrap();
+    ledger.seal_period(&period, &auth, "test").unwrap();
+}
+
+#[test]
+fn a_new_run_reuses_the_posting_date_of_adjustments_sealed_by_a_rejected_run() {
+    let home = init_home();
+    setup_sealed_year(home.path(), 2026);
+    let engine = open_engine(home.path());
+    let a = engine
+        .start_close_year(&base_input(2026), &PolicySet::default())
+        .unwrap()
+        .run
+        .run_id;
+    approve(&engine, &a, "ApproveAdjustments");
+    assert_eq!(
+        engine
+            .answer_close_year(&a, "ApproveTaseErittelyt", "reject")
+            .unwrap()
+            .status,
+        RunStatus::Rejected
+    );
+
+    // The first month of the next year is closed between the runs (for its VAT).
+    let ledger = Ledger::open(home.path()).unwrap();
+    close_quarter(&ledger, "2027-Q1");
+    let before = ledger.adjustment_attributions_for_year(2026).unwrap().len();
+    assert_eq!(before, 2);
+
+    let b = engine
+        .start_close_year(&base_input(2026), &PolicySet::default())
+        .unwrap()
+        .run
+        .run_id;
+    let state: serde_json::Value =
+        serde_json::from_slice(&fs::read(state_path(home.path(), &b)).unwrap()).unwrap();
+    assert_eq!(state["next_open_period"], "2027-Q2");
+    assert_eq!(state["posting_date"], "2027-04-01");
+    assert_eq!(approve_all(&engine, &b).status, RunStatus::Completed);
+    assert_eq!(
+        ledger.adjustment_attributions_for_year(2026).unwrap().len(),
+        before,
+        "the earlier vouchers are reused, not duplicated"
+    );
+    assert_eq!(
+        ledger
+            .period_vouchers(&PeriodId::parse("2027-Q1").unwrap())
+            .unwrap()
+            .len(),
+        2
+    );
+    assert!(ledger
+        .period_vouchers(&PeriodId::parse("2027-Q2").unwrap())
+        .unwrap()
+        .is_empty());
+    assert_eq!(
+        ledger.fiscal_year_view(2026).unwrap().state,
+        FiscalYearState::Sealed
+    );
+}
+
+#[test]
+fn a_rerun_can_add_an_adjustment_alongside_the_sealed_ones() {
+    let home = init_home();
+    setup_sealed_year(home.path(), 2026);
+    let engine = open_engine(home.path());
+    let a = engine
+        .start_close_year(&base_input(2026), &PolicySet::default())
+        .unwrap()
+        .run
+        .run_id;
+    approve(&engine, &a, "ApproveAdjustments");
+    engine
+        .answer_close_year(&a, "ApproveTaseErittelyt", "reject")
+        .unwrap();
+
+    let ledger = Ledger::open(home.path()).unwrap();
+    close_quarter(&ledger, "2027-Q1");
+    let mut input = base_input(2026);
+    input.accruals.push(AccrualInput {
+        accrual_id: "bonus".into(),
+        description: "lisäjaksotus".into(),
+        debit_account: acct("7010"),
+        credit_account: acct("2760"),
+        amount: money("50.00"),
+    });
+    let b = engine
+        .start_close_year(&input, &PolicySet::default())
+        .unwrap()
+        .run
+        .run_id;
+    assert_eq!(approve_all(&engine, &b).status, RunStatus::Completed);
+    assert_eq!(
+        ledger.adjustment_attributions_for_year(2026).unwrap().len(),
+        3
+    );
+    assert_eq!(
+        ledger
+            .period_vouchers(&PeriodId::parse("2027-Q1").unwrap())
+            .unwrap()
+            .len(),
+        2
+    );
+    let q2 = ledger
+        .period_vouchers(&PeriodId::parse("2027-Q2").unwrap())
+        .unwrap();
+    assert_eq!(q2.len(), 1);
+    assert!(q2[0]
+        .postings()
+        .iter()
+        .any(|p| p.amount.amount_str() == "50.00"));
+    assert_eq!(
+        ledger.fiscal_year_view(2026).unwrap().state,
+        FiscalYearState::Sealed
+    );
+}
+
+#[test]
+fn a_changed_amount_on_an_already_sealed_adjustment_is_refused_before_a_gate_opens() {
+    let home = init_home();
+    setup_sealed_year(home.path(), 2026);
+    let engine = open_engine(home.path());
+    let a = engine
+        .start_close_year(&base_input(2026), &PolicySet::default())
+        .unwrap()
+        .run
+        .run_id;
+    approve(&engine, &a, "ApproveAdjustments");
+    engine
+        .answer_close_year(&a, "ApproveTaseErittelyt", "reject")
+        .unwrap();
+    let ledger = Ledger::open(home.path()).unwrap();
+    let accrual_voucher_number = ledger
+        .adjustment_attributions_for_year(2026)
+        .unwrap()
+        .into_iter()
+        .map(|a| ledger.voucher(a.voucher_number).unwrap())
+        .find(|v| v.provenance.natural_key == "closeyear:2026:acc:sahko")
+        .unwrap()
+        .number;
+
+    let mut changed = base_input(2026);
+    changed.accruals[0].amount = money("350.00");
+    let runs_before = fs::read_dir(home.path().join("process/runs"))
+        .unwrap()
+        .count();
+    let err = engine
+        .start_close_year(&changed, &PolicySet::default())
+        .unwrap_err();
+    assert_eq!(err.error_code(), "CLOSE_YEAR_ADJUSTMENT_CHANGED", "{err}");
+    let message = err.to_string();
+    assert!(
+        message.contains(&format!("voucher {accrual_voucher_number}")),
+        "{message}"
+    );
+    assert!(message.contains("add a new"), "{message}");
+    assert_eq!(
+        fs::read_dir(home.path().join("process/runs"))
+            .unwrap()
+            .count(),
+        runs_before,
+        "the changed input leaves no new run"
+    );
+    let preview = engine
+        .preview_close_year(&changed, &PolicySet::default())
+        .unwrap();
+    assert!(!preview.would_start);
+    assert!(
+        preview
+            .blockers
+            .iter()
+            .any(|b| b.contains("sealed-adjustment-changed")),
+        "{:?}",
+        preview.blockers
+    );
+
+    // The original input still seals the year afterwards.
+    let b = engine
+        .start_close_year(&base_input(2026), &PolicySet::default())
+        .unwrap()
+        .run
+        .run_id;
+    assert_eq!(approve_all(&engine, &b).status, RunStatus::Completed);
+    assert_eq!(
+        ledger.fiscal_year_view(2026).unwrap().state,
+        FiscalYearState::Sealed
+    );
+}
+
+#[test]
+fn a_changed_amount_while_the_gate_is_open_leaves_it_answerable() {
+    let home = init_home();
+    setup_sealed_year(home.path(), 2026);
+    let engine = open_engine(home.path());
+    let a = engine
+        .start_close_year(&base_input(2026), &PolicySet::default())
+        .unwrap()
+        .run
+        .run_id;
+    approve(&engine, &a, "ApproveAdjustments");
+    engine
+        .answer_close_year(&a, "ApproveTaseErittelyt", "reject")
+        .unwrap();
+    let b = engine
+        .start_close_year(&base_input(2026), &PolicySet::default())
+        .unwrap()
+        .run
+        .run_id;
+    // Change the plan in the persisted state behind the open gate.
+    let path = state_path(home.path(), &b);
+    let mut state: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    state["input"]["accruals"][0]["amount"]["amount"] = serde_json::json!("350.00");
+    fs::write(&path, serde_json::to_vec_pretty(&state).unwrap()).unwrap();
+    let err = engine
+        .answer_close_year(&b, "ApproveAdjustments", "approve")
+        .unwrap_err();
+    assert_eq!(err.error_code(), "CLOSE_YEAR_ADJUSTMENT_CHANGED");
+    let view = engine.show(&b).unwrap();
+    assert!(
+        view.gates
+            .iter()
+            .any(|g| g.gate_id == "ApproveAdjustments" && g.answered.is_none()),
+        "the gate is still open: {view:?}"
+    );
+    let rejected = engine
+        .answer_close_year(&b, "ApproveAdjustments", "reject")
+        .unwrap();
+    assert_eq!(rejected.status, RunStatus::Rejected);
+}
+
+#[test]
+fn one_open_year_close_per_fiscal_year() {
+    let home = init_home();
+    setup_sealed_year(home.path(), 2026);
+    let engine = open_engine(home.path());
+    let a = engine
+        .start_close_year(&base_input(2026), &PolicySet::default())
+        .unwrap()
+        .run
+        .run_id;
+    let err = engine
+        .start_close_year(&base_input(2026), &PolicySet::default())
+        .unwrap_err();
+    assert_eq!(err.error_code(), "CLOSE_YEAR_ALREADY_OPEN", "{err}");
+    let message = err.to_string();
+    assert!(message.contains(&a), "{message}");
+    assert!(message.contains("resume"), "{message}");
+    assert!(message.contains("reject"), "{message}");
+    let preview = engine
+        .preview_close_year(&base_input(2026), &PolicySet::default())
+        .unwrap();
+    assert!(!preview.would_start);
+    assert!(
+        preview
+            .blockers
+            .iter()
+            .any(|b| b.contains("open-run:") && b.contains(&a)),
+        "{:?}",
+        preview.blockers
+    );
+
+    let rejected = engine
+        .answer_close_year(&a, "ApproveAdjustments", "reject")
+        .unwrap();
+    assert_eq!(rejected.status, RunStatus::Rejected);
+    let b = engine
+        .start_close_year(&base_input(2026), &PolicySet::default())
+        .unwrap()
+        .run
+        .run_id;
+    assert_eq!(approve_all(&engine, &b).status, RunStatus::Completed);
+}
+
+#[test]
+fn a_crash_between_gate_answer_and_sealing_can_still_be_resumed() {
+    let home = init_home();
+    setup_sealed_year(home.path(), 2026);
+    let engine = open_engine(home.path());
+    let run_id = engine
+        .start_close_year(&base_input(2026), &PolicySet::default())
+        .unwrap()
+        .run
+        .run_id;
+    approve(&engine, &run_id, "ApproveAdjustments");
+    // Drop the journal events after the recorded answer: the crash point.
+    let events = home
+        .path()
+        .join("process/runs")
+        .join(&run_id)
+        .join("events");
+    let mut files: Vec<_> = fs::read_dir(&events)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .collect();
+    files.sort();
+    let answered = files
+        .iter()
+        .position(|p| {
+            let event: serde_json::Value = serde_json::from_slice(&fs::read(p).unwrap()).unwrap();
+            event["event_type"] == "gate_answered"
+        })
+        .unwrap();
+    for path in &files[answered + 1..] {
+        fs::remove_file(path).unwrap();
+    }
+
+    let resumed = engine.resume_close_year(&run_id).unwrap();
+    assert_eq!(resumed.status, RunStatus::AwaitingGate);
+    let open_gate = resumed.gates.iter().find(|g| g.answered.is_none()).unwrap();
+    assert_eq!(open_gate.gate_id, "ApproveTaseErittelyt");
+    approve(&engine, &run_id, "ApproveTaseErittelyt");
+    approve(&engine, &run_id, "ApproveLiitetiedot");
+    assert_eq!(
+        approve(&engine, &run_id, "ApproveStatements").status,
+        RunStatus::Completed
+    );
+    assert_eq!(
+        Ledger::open(home.path())
+            .unwrap()
+            .fiscal_year_view(2026)
+            .unwrap()
+            .state,
+        FiscalYearState::Sealed
     );
 }
