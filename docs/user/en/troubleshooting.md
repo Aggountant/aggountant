@@ -80,6 +80,23 @@ refuses (`VAT_FILING_UNRESOLVED`) and names `file-vat status`.
 send a filing to an authority again on its own, and you should not send one
 by hand either until you know whether the first one got through.
 
+## A run directory has no journal
+
+**What probably happened.** A directory under `process/runs` holds run state but
+no journal `events` directory. A crash between saving a run's state and its
+first journal event can leave one, or a stray file can end up in an empty
+directory. aggountant refuses with `JOURNAL_CORRUPT` and stops VAT commands
+until it is moved away, because the directory may belong to a filing whose
+outcome is unknown.
+
+**Do this.** Keep the directory as evidence and move it out of `process/runs`,
+for example to a backup outside the company home, and run the command again.
+A directory whose only entries are `lease` and dotfiles such as `.DS_Store` is
+treated as an empty leftover and ignored.
+
+**Do not** delete the directory instead of keeping it. If a filing may have
+been sent, check OmaVero first.
+
 ## A month is stuck in closing
 
 **What probably happened.** The month's close is still waiting for your

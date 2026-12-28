@@ -327,7 +327,7 @@ fn runs(ctx: &mut Context<'_>) -> Check {
         Ok(diagnostics) => {
             let check = if diagnostics.unreadable > 0 {
                 Check::problem(ID, Status::Fail, format!("{} unfinished runs; {} unreadable run journals.", diagnostics.open, diagnostics.unreadable),
-                    "Run `aggountant run list --open` locally to identify the journals; preserve and inspect them before continuing." )
+                    "Run `aggountant run list --open` locally to identify the unreadable journals. Keep a run directory without a journal as evidence and move it out of `process/runs` (for example to a backup outside the company home), then run doctor again." )
             } else if diagnostics.open > 0 {
                 Check::problem(
                     ID,

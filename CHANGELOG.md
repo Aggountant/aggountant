@@ -434,6 +434,14 @@ While the version is 0.x, a minor version bump may contain breaking changes.
   refused. The guide, help and `tuntipalkka` skill state the partial-week
   method, the divisor an agreement may require, how paid absence is entered and
   that a week split over two months is a partial week in each month.
+- **An incomplete run directory is refused with a next step, and dotfiles do
+  not make one.** A directory under `process/runs` holding only `lease` and
+  dotfiles such as `.DS_Store` is treated as an empty leftover and ignored. A
+  directory with other state but no journal is still reported as
+  `JOURNAL_CORRUPT` and still blocks a new VAT filing, because a filing whose
+  outcome is unknown may belong to it; the refusal now names the directory and
+  says to keep it as evidence and move it out of `process/runs`. The
+  `JOURNAL_CORRUPT` entry in the error-code guide gives the same next step.
 - Primary and secondary workplaces now use official Finnish municipality
   codes: Helsinki and Helsingfors no longer count as different places. If an
   trip needs an older workplace's municipality for comparison and the name

@@ -1470,15 +1470,22 @@ impl ProcessEngine {
         if journal.exists()? {
             return Ok(journal);
         }
-        // A refused lease can leave an empty directory. Other files are
-        // evidence of Run state, not permission to assume no dispatch happened.
-        match fs::read_dir(dir) {
+        // A refused lease can leave an empty directory, and opening the runs
+        // directory in a file manager can add a dotfile such as `.DS_Store`.
+        // Other files are evidence of Run state, not permission to assume no
+        // dispatch happened.
+        match fs::read_dir(&dir) {
             Ok(entries) => {
                 for entry in entries {
                     let entry = entry.map_err(|e| ProcessError::Store(e.to_string()))?;
-                    if entry.file_name() != "lease" {
+                    let name = entry.file_name();
+                    let ignorable =
+                        name == "lease" || name.to_str().is_some_and(|name| name.starts_with('.'));
+                    if !ignorable {
                         return Err(ProcessError::JournalCorrupt(format!(
-                            "Run {run_id} has state files but no journal"
+                            "Run {run_id} has state files but no journal in process/runs/{run_id}; \
+                             keep the directory as evidence and move it out of process/runs \
+                             (for example to a backup outside the company home) before trying again"
                         )));
                     }
                 }
@@ -1994,6 +2001,42 @@ mod run_list_tests {
         }
         assert!(!engine.run_dir(id).exists());
         assert!(engine.list_entries().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_run_directory_without_journal_names_itself_and_dotfiles_are_ignored() {
+        let home = tempfile::tempdir().unwrap();
+        let engine = ProcessEngine::open(home.path());
+
+        for (run_id, entries) in [
+            ("rp-0000-lone-dotfile", vec![".DS_Store"]),
+            ("rp-0000-lease-and-dotfile", vec!["lease", ".DS_Store"]),
+        ] {
+            let dir = engine.run_dir(run_id);
+            fs::create_dir_all(&dir).unwrap();
+            for entry in entries {
+                fs::write(dir.join(entry), b"\n").unwrap();
+            }
+            assert!(engine.list().unwrap().is_empty(), "{run_id}");
+            assert!(matches!(
+                engine.show(run_id),
+                Err(ProcessError::RunNotFound(_))
+            ));
+        }
+
+        let dir = engine.run_dir("rp-0000-synthetic");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("payroll_intent.json"), b"{}").unwrap();
+        assert_eq!(engine.list().unwrap(), ["rp-0000-synthetic"]);
+        let error = engine.show("rp-0000-synthetic").unwrap_err();
+        assert_eq!(error.error_code(), "JOURNAL_CORRUPT");
+        let message = error.to_string();
+        assert!(
+            message.contains("process/runs/rp-0000-synthetic"),
+            "{message}"
+        );
+        assert!(message.contains("evidence"), "{message}");
+        assert!(message.contains("move it out of process/runs"), "{message}");
     }
 
     #[test]

@@ -3,7 +3,7 @@ created: 2026-12-28
 updated: 2026-12-28
 type: bug
 reporter: akonan
-status: open
+status: in-progress
 priority: high
 related: ['@run-lease-before-journal-check']
 lane: process-runs
@@ -52,7 +52,7 @@ From the review: the error says what to do (keep the directory as evidence, move
 
 ## Acceptance criteria
 
-- [ ] `JOURNAL_CORRUPT` for a run directory without a journal names the directory and a next step that keeps it as evidence.
-- [ ] A run directory whose only entries are `lease` and dotfiles is treated as an empty directory, not as a Run.
-- [ ] `error-codes.md` (en and fi) describes the case and the next step.
-- [ ] Tests cover a state file without a journal and a lone `.DS_Store`, for `file-vat status`, `file-vat start` and `doctor`.
+- [x] `JOURNAL_CORRUPT` for a run directory without a journal names the directory and a next step that keeps it as evidence.
+- [x] A run directory whose only entries are `lease` and dotfiles is treated as an empty directory, not as a Run.
+- [x] `error-codes.md` (en and fi) describes the case and the next step.
+- [x] Tests cover a state file without a journal and a lone `.DS_Store`, for `file-vat status`, `file-vat start` and `doctor`.
