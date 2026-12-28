@@ -1,13 +1,13 @@
-//! Editable-voucher journal (R4a): reversals, slots, reserved numbers,
+//! Editable-voucher journal (R4a): reversals, slots, immutable numbers,
 //! document lineage, signed effects, verifier tampering and gate-off safety.
 
 use aggountant_domain::PolicySet;
 use aggountant_ledger::VoucherEntryBodyView;
 use aggountant_ledger::{
     AttachEvidenceRequest, CreateVoucherRequest, EditVoucherRequest, EditableVouchersGate,
-    JournalRange, Ledger, LockNumberForArtifactRequest, LockNumberRequest, MergeVoucherRequest,
-    MonthlyReportOptions, RebookVoucherRequest, SplitVoucherRequest, UndoChangesetRequest,
-    VoidVoucherRequest, VoucherChangeActor, VoucherChangeMeta,
+    JournalRange, Ledger, MergeVoucherRequest, MonthlyReportOptions, RebookVoucherRequest,
+    SplitVoucherRequest, UndoChangesetRequest, VoidVoucherRequest, VoucherChangeActor,
+    VoucherChangeMeta,
 };
 use aggountant_model::{
     AccountId, Currency, Date, DocumentId, Hash, Money, PeriodId, Posting, Side, SlotId,
@@ -145,7 +145,6 @@ fn lifecycle_reverses_retires_posts_fresh_and_document_lineage() {
     assert_eq!(first_view.state, "live");
     assert_eq!(first_view.version, 1);
     assert_eq!(first_view.number, Some(1));
-    assert_eq!(first_view.number_status.as_deref(), Some("reserved"));
     assert_eq!(first_view.slot_id.as_deref(), Some(first.as_str()));
     assert_eq!(first_view.document_id.len(), 34);
     assert!(first_view.document_id.starts_with("d-"));
@@ -204,7 +203,7 @@ fn lifecycle_reverses_retires_posts_fresh_and_document_lineage() {
     assert_eq!(void.created.len(), 0);
     assert_eq!(void.retired.len(), 1);
     assert_eq!(void.reversals.len(), 1);
-    assert_eq!(void.number_changes[0].new_number, None);
+    assert_eq!(void.retired[0].number, Some(1));
     assert_eq!(ledger.list_journal_live().unwrap().len(), 0);
     let doc_empty = ledger.journal_document(&document).unwrap().unwrap();
     assert!(doc_empty.live_entries.is_empty());
@@ -290,11 +289,12 @@ fn split_and_merge_conserve_net_and_nested_undo() {
     assert_eq!(undo_split.created.len(), 1);
     let recreated = VoucherId::parse(&undo_split.created[0].id).unwrap();
     assert_eq!(undo_split.created[0].number, Some(1));
-    // The split's new slot was retired and its number 2 released.
+    // The split's new slot was retired but keeps number 2 in history.
     let series = ledger.journal_number_series().unwrap();
-    assert!(series
-        .iter()
-        .any(|e| e.number == 2 && e.holder_slot_id.is_none()));
+    let two = series.iter().find(|e| e.number == 2).unwrap();
+    assert_eq!(two.holder_slot_id.as_deref(), Some(part40.as_str()));
+    assert!(!two.live);
+    assert!(two.history.iter().any(|e| e.kind == "voucher.retire"));
     assert!(ledger.verify_journal().unwrap().ok);
 
     // Undoing the edit restores the original 100 entry in the slot; undo of
@@ -345,7 +345,7 @@ fn split_and_merge_conserve_net_and_nested_undo() {
         .unwrap();
     let p60 = VoucherId::parse(&split2.created[0].id).unwrap();
     let p40 = VoucherId::parse(&split2.created[1].id).unwrap();
-    assert_eq!(split2.created[1].number, Some(2));
+    assert_eq!(split2.created[1].number, Some(3));
     let merge = ledger
         .merge_vouchers(&MergeVoucherRequest {
             change: meta("r7", "merge parts back"),
@@ -358,14 +358,11 @@ fn split_and_merge_conserve_net_and_nested_undo() {
     assert_eq!(merge.created.len(), 1);
     assert_eq!(merge.created[0].number, Some(1));
     assert_eq!(merge.created[0].document_id, doc);
-    assert_eq!(
-        merge
-            .number_changes
-            .iter()
-            .filter(|c| c.new_number.is_none())
-            .count(),
-        1
-    );
+    let series = ledger.journal_number_series().unwrap();
+    let three = series.iter().find(|e| e.number == 3).unwrap();
+    assert_eq!(three.holder_slot_id.as_deref(), Some(p40.as_str()));
+    assert!(!three.live);
+    assert!(three.history.iter().any(|e| e.kind == "voucher.retire"));
     assert!(ledger.verify_journal().unwrap().ok);
 
     // Merge refuses non-conserving output.
@@ -404,7 +401,6 @@ fn numbers_survive_edits_date_moves_and_any_closing_order() {
     let a = create(&ledger, "r1", "a", "10.00");
     let b = create(&ledger, "r2", "b", "20.00");
     let c = create(&ledger, "r3", "c", "30.00");
-    let _ = c;
     // Edit a and move its posting date to another period: number stays 1.
     let edit_a = ledger
         .edit_voucher(&EditVoucherRequest {
@@ -416,23 +412,32 @@ fn numbers_survive_edits_date_moves_and_any_closing_order() {
         .unwrap();
     let a2 = VoucherId::parse(&edit_a.created[0].id).unwrap();
     assert_eq!(edit_a.created[0].number, Some(1));
-    // Void b; c keeps 3, a keeps 1, and number 2 is released.
-    let void_b = ledger
+    // Void b; its number 2 stays owned by b's slot in history.
+    ledger
         .void_voucher(&VoidVoucherRequest {
             change: meta("r5", "void b"),
             snapshot: snapshot(&ledger, &b),
         })
         .unwrap();
-    assert_eq!(void_b.number_changes[0].old_number, Some(2));
     assert_eq!(ledger.journal_voucher(&c).unwrap().unwrap().number, Some(3));
     assert_eq!(
         ledger.journal_voucher(&a2).unwrap().unwrap().number,
         Some(1)
     );
-    // A new posting takes the smallest free number 2, not 4.
+    let series = ledger.journal_number_series().unwrap();
+    let b_slot = ledger
+        .journal_voucher(&b)
+        .unwrap()
+        .unwrap()
+        .slot_id
+        .unwrap();
+    let two = series.iter().find(|e| e.number == 2).unwrap();
+    assert_eq!(two.holder_slot_id.as_deref(), Some(b_slot.as_str()));
+    assert!(!two.live);
+    // A new posting takes the next number 4, never the hole 2.
     let d = create(&ledger, "r6", "d", "40.00");
-    assert_eq!(ledger.journal_voucher(&d).unwrap().unwrap().number, Some(2));
-    // No two live slots share a number, and the series is complete.
+    assert_eq!(ledger.journal_voucher(&d).unwrap().unwrap().number, Some(4));
+    // No two live slots share a number.
     let live = ledger.list_journal_live().unwrap();
     let mut seen = std::collections::BTreeSet::new();
     for v in &live {
@@ -447,7 +452,10 @@ fn numbers_survive_edits_date_moves_and_any_closing_order() {
     let jan = PeriodId::parse("2026-01").unwrap();
     let feb_auth = ledger.begin_close(&feb, "feb-run", "closer").unwrap();
     let feb_approval = ledger.period_close_approval(&feb).unwrap();
-    let feb_close = ledger
+    assert_eq!(feb_approval.members.len(), 1);
+    assert_eq!(feb_approval.members[0].entry_id, a2.as_str());
+    assert_eq!(feb_approval.members[0].number, 1);
+    ledger
         .seal_period_with_approval(
             &feb,
             &feb_auth,
@@ -455,12 +463,18 @@ fn numbers_survive_edits_date_moves_and_any_closing_order() {
             &meta("close-feb", "close feb"),
         )
         .unwrap();
-    assert_eq!(feb_close.locks.len(), 1);
-    assert_eq!(feb_close.locks[0].number, 1);
-    assert_eq!(feb_close.locks[0].entry_id, a2.as_str());
     let jan_auth = ledger.begin_close(&jan, "jan-run", "closer").unwrap();
     let jan_approval = ledger.period_close_approval(&jan).unwrap();
-    let jan_close = ledger
+    let mut closed_numbers: Vec<(String, u64)> = jan_approval
+        .members
+        .iter()
+        .map(|m| (m.entry_id.clone(), m.number))
+        .collect();
+    closed_numbers.sort();
+    let mut expected_numbers = vec![(c.to_string(), 3), (d.to_string(), 4)];
+    expected_numbers.sort();
+    assert_eq!(closed_numbers, expected_numbers);
+    ledger
         .seal_period_with_approval(
             &jan,
             &jan_auth,
@@ -468,23 +482,9 @@ fn numbers_survive_edits_date_moves_and_any_closing_order() {
             &meta("close-jan", "close jan"),
         )
         .unwrap();
-    let mut lock_numbers: Vec<u64> = jan_close.locks.iter().map(|l| l.number).collect();
-    lock_numbers.sort();
-    assert_eq!(lock_numbers, vec![2, 3]);
-    assert!(jan_close
-        .locks
-        .iter()
-        .any(|l| l.slot_id == d.to_string() && l.number == 2));
-    assert_eq!(
-        ledger
-            .journal_voucher(&d)
-            .unwrap()
-            .unwrap()
-            .number_status
-            .as_deref(),
-        Some("locked")
-    );
-    // Reopen keeps locks; reclose writes an empty newly locked subset.
+    assert_eq!(ledger.journal_voucher(&d).unwrap().unwrap().number, Some(4));
+    assert_eq!(ledger.journal_voucher(&c).unwrap().unwrap().number, Some(3));
+    // Reopen and reclose binds the same ordered members and numbers.
     ledger
         .reopen_period(
             &feb,
@@ -493,31 +493,28 @@ fn numbers_survive_edits_date_moves_and_any_closing_order() {
             "closer",
         )
         .unwrap();
-    assert_eq!(
-        ledger
-            .journal_voucher(&a2)
-            .unwrap()
-            .unwrap()
-            .number_status
-            .as_deref(),
-        Some("locked")
-    );
     let rec = ledger.begin_close(&feb, "feb-run-2", "closer").unwrap();
     let approval2 = ledger.period_close_approval(&feb).unwrap();
-    let closed2 = ledger
+    assert_eq!(approval2.members, feb_approval.members);
+    ledger
         .seal_period_with_approval(&feb, &rec, &approval2, &meta("close-feb-2", "reclose feb"))
         .unwrap();
-    assert!(closed2.locks.is_empty());
     assert!(ledger.verify_journal().unwrap().ok);
 }
 
 #[test]
-fn released_number_reuse_conflict_and_locked_retired_input() {
+fn voided_number_stays_in_history_and_undo_restores_same_number() {
     let home = tempfile::tempdir().unwrap();
     let ledger = init_journal(home.path());
     let _ = create(&ledger, "r1", "a", "10.00");
     let b = create(&ledger, "r2", "b", "20.00");
-    // Void b (number 2 released), then post c which takes 2.
+    let b_slot = ledger
+        .journal_voucher(&b)
+        .unwrap()
+        .unwrap()
+        .slot_id
+        .unwrap();
+    // Void b: number 2 stays b's forever.
     let void_b = ledger
         .void_voucher(&VoidVoucherRequest {
             change: meta("r3", "void b"),
@@ -525,9 +522,13 @@ fn released_number_reuse_conflict_and_locked_retired_input() {
         })
         .unwrap();
     let c = create(&ledger, "r4", "c", "30.00");
-    assert_eq!(ledger.journal_voucher(&c).unwrap().unwrap().number, Some(2));
-    // Undo b's void: slot returns, former number 2 is occupied, so it gets 3
-    // and reports old 2 -> new 3 with the conflict reason.
+    assert_eq!(ledger.journal_voucher(&c).unwrap().unwrap().number, Some(3));
+    let series = ledger.journal_number_series().unwrap();
+    let two = series.iter().find(|e| e.number == 2).unwrap();
+    assert_eq!(two.holder_slot_id.as_deref(), Some(b_slot.as_str()));
+    assert!(!two.live);
+
+    // Undo b's void: same slot and same number 2, fresh entry ID.
     let undo = ledger
         .undo_changeset(&UndoChangesetRequest {
             change: meta("r5", "undo void b"),
@@ -536,188 +537,24 @@ fn released_number_reuse_conflict_and_locked_retired_input() {
         })
         .unwrap();
     assert_eq!(undo.created.len(), 1);
-    assert_eq!(undo.created[0].number, Some(3));
-    let change = &undo.number_changes[0];
-    assert_eq!(change.old_number, Some(2));
-    assert_eq!(change.new_number, Some(3));
-    assert!(change.reason.contains("conflict"), "{:?}", change);
-    assert!(ledger.verify_journal().unwrap().ok);
-
-    // Lock a slot by citation, void it: its number stays held.
-    let locked_entry = create(&ledger, "r6", "locked", "40.00");
-    let locked_view = ledger.journal_voucher(&locked_entry).unwrap().unwrap();
-    let slot = SlotId::parse(locked_view.slot_id.as_deref().unwrap()).unwrap();
-    let tenure = locked_view.tenure.clone().unwrap();
-    let number = locked_view.number.unwrap();
-    let artifact = Hash::parse_hex(&"ab".repeat(32)).unwrap();
-    ledger
-        .lock_number_for_artifact(&LockNumberForArtifactRequest {
-            change: meta("r7", "export artifact"),
-            slot_id: slot.clone(),
-            snapshot: snapshot(&ledger, &locked_entry),
-            expected_number: number,
-            expected_tenure: tenure.clone(),
-            artifact_digest: artifact,
-            reference_id: "export:2026-01:1".into(),
-            pending_delivery: "staged journal pdf".into(),
-        })
-        .unwrap();
-    // Already locked citation adds evidence only, without moving the number.
-    ledger
-        .lock_number_for_artifact(&LockNumberForArtifactRequest {
-            change: meta("r8", "second export artifact"),
-            slot_id: slot.clone(),
-            snapshot: snapshot(&ledger, &locked_entry),
-            expected_number: number,
-            expected_tenure: tenure.clone(),
-            artifact_digest: artifact,
-            reference_id: "export:2026-01:2".into(),
-            pending_delivery: "second staged journal pdf".into(),
-        })
-        .unwrap();
-    ledger
-        .void_voucher(&VoidVoucherRequest {
-            change: meta("r9", "void locked"),
-            snapshot: snapshot(&ledger, &locked_entry),
-        })
-        .unwrap();
+    assert_eq!(undo.created[0].number, Some(2));
+    assert_eq!(undo.created[0].slot_id.as_deref(), Some(b_slot.as_str()));
+    assert_ne!(undo.created[0].id.as_str(), b.as_str());
     let series = ledger.journal_number_series().unwrap();
-    let held = series.iter().find(|e| e.number == number).unwrap();
-    assert_eq!(held.holder_slot_id.as_deref(), Some(slot.as_str()));
-    assert!(held.locked);
-    assert!(held.current_entry_id.is_none());
-    let history = ledger.journal_slot_number_history(&slot).unwrap();
-    assert!(history.iter().any(|e| e.kind == "number.citation"));
-    assert!(ledger.verify_journal().unwrap().ok);
-}
-
-#[test]
-fn manual_lock_late_lock_vs_reuse_and_citation_during_close_approval() {
-    let home = tempfile::tempdir().unwrap();
-    let ledger = init_journal(home.path());
-    let a = create(&ledger, "r1", "a", "10.00");
-    let av = ledger.journal_voucher(&a).unwrap().unwrap();
-    let slot_a = SlotId::parse(av.slot_id.as_deref().unwrap()).unwrap();
-    let tenure_a = av.tenure.clone().unwrap();
-    let number_a = av.number.unwrap();
-
-    // Manual lock of the continuing live tenure.
-    ledger
-        .lock_number(&LockNumberRequest {
-            change: meta("r2", "written on paper"),
-            slot_id: slot_a.clone(),
-            snapshot: snapshot(&ledger, &a),
-            expected_number: number_a,
-            expected_tenure: tenure_a.clone(),
-            reference: "paper-book-2026".into(),
-        })
-        .unwrap();
+    let two = series.iter().find(|e| e.number == 2).unwrap();
+    assert_eq!(two.holder_slot_id.as_deref(), Some(b_slot.as_str()));
+    assert!(two.live);
     assert_eq!(
-        ledger
-            .journal_voucher(&a)
-            .unwrap()
-            .unwrap()
-            .number_status
-            .as_deref(),
-        Some("locked")
+        two.current_entry_id.as_deref(),
+        Some(undo.created[0].id.as_str())
     );
-
-    // A released latest tenure can be late-locked while free.
-    let b = create(&ledger, "r3", "b", "20.00");
-    let bv = ledger.journal_voucher(&b).unwrap().unwrap();
-    let slot_b = SlotId::parse(bv.slot_id.as_deref().unwrap()).unwrap();
-    let tenure_b = bv.tenure.clone().unwrap();
-    let number_b = bv.number.unwrap();
-    ledger
-        .void_voucher(&VoidVoucherRequest {
-            change: meta("r4", "void b"),
-            snapshot: snapshot(&ledger, &b),
-        })
-        .unwrap();
-    ledger
-        .lock_number(&LockNumberRequest {
-            change: meta("r5", "late report for b"),
-            slot_id: slot_b.clone(),
-            snapshot: snapshot(&ledger, &b),
-            expected_number: number_b,
-            expected_tenure: tenure_b.clone(),
-            reference: "late-report:2".into(),
-        })
-        .unwrap();
-    let series = ledger.journal_number_series().unwrap();
     assert_eq!(
-        series
+        two.history
             .iter()
-            .find(|e| e.number == number_b)
-            .unwrap()
-            .holder_slot_id
-            .as_deref(),
-        Some(slot_b.as_str())
+            .filter(|e| e.kind == "number.assign")
+            .count(),
+        1
     );
-
-    // If the released number was reused, a late lock refuses and shows no
-    // fabricated owner: it cannot steal another slot's number.
-    let c = create(&ledger, "r6", "c", "30.00");
-    let cv = ledger.journal_voucher(&c).unwrap().unwrap();
-    let slot_c = SlotId::parse(cv.slot_id.as_deref().unwrap()).unwrap();
-    let tenure_c = cv.tenure.clone().unwrap();
-    let number_c = cv.number.unwrap();
-    let create_c = ledger
-        .journal_history(&c)
-        .unwrap()
-        .into_iter()
-        .find(|e| e.kind == "voucher.create")
-        .unwrap();
-    let undo_c = ledger
-        .undo_changeset(&UndoChangesetRequest {
-            change: meta("r7b", "undo c creation"),
-            target_changeset_seq: create_c.changeset_seq,
-            target_changeset_hash: create_c.changeset_hash.clone(),
-        })
-        .unwrap();
-    assert_eq!(undo_c.created.len(), 0);
-    let d = create(&ledger, "r8", "d", "40.00");
-    assert_eq!(
-        ledger.journal_voucher(&d).unwrap().unwrap().number,
-        Some(number_c)
-    );
-    // Late lock of c's released number now refuses: the number belongs to d.
-    let err = ledger
-        .lock_number(&LockNumberRequest {
-            change: meta("r9", "late lock reused number"),
-            slot_id: slot_c,
-            snapshot: snapshot(&ledger, &c),
-            expected_number: number_c,
-            expected_tenure: tenure_c,
-            reference: "late-reused".into(),
-        })
-        .unwrap_err();
-    assert_eq!(err.error_code(), "NUMBER_ASSIGNMENT_CONFLICT");
-
-    // Citation lock during a close approval does not change the approval; the
-    // close skips the already locked member and locks the rest.
-    let e = create(&ledger, "r10", "e", "50.00");
-    let ev = ledger.journal_voucher(&e).unwrap().unwrap();
-    let slot_e = SlotId::parse(ev.slot_id.as_deref().unwrap()).unwrap();
-    let jan = PeriodId::parse("2026-01").unwrap();
-    let auth = ledger.begin_close(&jan, "run-jan", "closer").unwrap();
-    let approval = ledger.period_close_approval(&jan).unwrap();
-    ledger
-        .lock_number_for_artifact(&LockNumberForArtifactRequest {
-            change: meta("r11", "artifact during approval"),
-            slot_id: slot_e.clone(),
-            snapshot: snapshot(&ledger, &e),
-            expected_number: ev.number.unwrap(),
-            expected_tenure: ev.tenure.clone().unwrap(),
-            artifact_digest: Hash::parse_hex(&"cd".repeat(32)).unwrap(),
-            reference_id: "artifact-during-approval".into(),
-            pending_delivery: "staged".into(),
-        })
-        .unwrap();
-    let closed = ledger
-        .seal_period_with_approval(&jan, &auth, &approval, &meta("r12", "close with citation"))
-        .unwrap();
-    assert!(!closed.locks.iter().any(|l| l.slot_id == slot_e.as_str()));
     assert!(ledger.verify_journal().unwrap().ok);
 }
 
@@ -1020,7 +857,7 @@ fn verifier_rejects_tampered_reversal_numbers_and_lineage() {
     let home = tempfile::tempdir().unwrap();
     let ledger = init_journal(home.path());
     let a = create(&ledger, "r1", "a", "10.00");
-    let b = create(&ledger, "r2", "b", "20.00");
+    let _b = create(&ledger, "r2", "b", "20.00");
     let edit = ledger
         .edit_voucher(&EditVoucherRequest {
             change: meta("r3", "edit a"),
@@ -1046,23 +883,15 @@ fn verifier_rejects_tampered_reversal_numbers_and_lineage() {
     let err = opened.verify_journal().unwrap_err();
     assert_eq!(err.error_code(), "HASH_CHAIN_BROKEN");
 
-    // Unlocking a locked number is refused.
+    // Moving a number off its slot in the projection is refused, and the
+    // immutable-number trigger refuses it before tampering too.
     let tampered2 = tempfile::tempdir().unwrap();
     copy_home(home.path(), tampered2.path());
-    let ledger2 = Ledger::open_with_gate(tampered2.path(), EditableVouchersGate::Enabled).unwrap();
-    let view = ledger2.journal_voucher(&b).unwrap().unwrap();
-    ledger2
-        .lock_number(&LockNumberRequest {
-            change: meta("r4", "lock b"),
-            slot_id: SlotId::parse(view.slot_id.as_deref().unwrap()).unwrap(),
-            snapshot: snapshot(&ledger2, &b),
-            expected_number: view.number.unwrap(),
-            expected_tenure: view.tenure.clone().unwrap(),
-            reference: "manual".into(),
-        })
-        .unwrap();
     let conn = Connection::open(tampered2.path().join("fiscal.sqlite")).unwrap();
-    conn.execute_batch("DROP TRIGGER voucher_slot_immutable; UPDATE voucher_slot SET locked = 0, lock_kind = NULL, lock_ref = NULL, lock_cs = NULL, lock_idx = NULL WHERE slot_id = (SELECT slot_id FROM voucher_slot WHERE number = 2);").unwrap();
+    assert!(conn
+        .execute("UPDATE voucher_slot SET number = 9 WHERE number = 2", [])
+        .is_err());
+    conn.execute_batch("DROP TRIGGER voucher_slot_immutable; UPDATE voucher_slot SET number = NULL WHERE number = 2;").unwrap();
     drop(conn);
     let opened = Ledger::open_with_gate(tampered2.path(), EditableVouchersGate::Enabled).unwrap();
     let err = opened.verify_journal().unwrap_err();
@@ -1376,7 +1205,7 @@ fn gate_off_keeps_v9_and_gate_on_refuses_v9_without_converting() {
 }
 
 #[test]
-fn randomized_source_document_sequence_checks_net_reservations_locks_and_lineage() {
+fn randomized_source_document_sequence_checks_net_numbers_and_lineage() {
     #[derive(Clone)]
     struct ModelEntry {
         slot_id: String,
@@ -1384,18 +1213,15 @@ fn randomized_source_document_sequence_checks_net_reservations_locks_and_lineage
         cents: i64,
         date: String,
         number: u64,
-        locked: bool,
         live: bool,
     }
     #[derive(Clone)]
-    #[allow(dead_code)]
     struct PriorInput {
         cents: i64,
         date: String,
         slot_id: String,
         document_id: String,
-        preferred_number: Option<u64>,
-        locked: bool,
+        number: u64,
     }
     #[derive(Clone)]
     #[allow(dead_code)]
@@ -1403,7 +1229,6 @@ fn randomized_source_document_sequence_checks_net_reservations_locks_and_lineage
         document_id: String,
         current: Option<String>,
         number: Option<u64>,
-        locked: bool,
     }
     #[derive(Clone)]
     struct ChangeRecord {
@@ -1423,9 +1248,6 @@ fn randomized_source_document_sequence_checks_net_reservations_locks_and_lineage
             .wrapping_add(1442695040888963407);
         (*seed >> 33) & 0x7fff_ffff
     }
-    fn order(slot: &ModelSlot) -> u64 {
-        slot.number.unwrap_or(u64::MAX)
-    }
     let home = tempfile::tempdir().unwrap();
     let ledger = init_journal(home.path());
     let mut seed = 0x5eed_c0de_u64;
@@ -1434,26 +1256,16 @@ fn randomized_source_document_sequence_checks_net_reservations_locks_and_lineage
     let mut slots: std::collections::BTreeMap<String, ModelSlot> =
         std::collections::BTreeMap::new();
     let mut records: Vec<ChangeRecord> = Vec::new();
-    let mut locked_owner: std::collections::BTreeMap<u64, String> =
-        std::collections::BTreeMap::new();
     let mut request_counter = 0u64;
+    let mut next_number = 1u64;
     let jan = PeriodId::parse("2026-01").unwrap();
     let mut sealed = false;
     let mut auth: Option<aggountant_ledger::ClosingAuthority> = None;
 
-    fn smallest_free(slots: &std::collections::BTreeMap<String, ModelSlot>) -> u64 {
-        let used: std::collections::BTreeSet<u64> =
-            slots.values().filter_map(|s| s.number).collect();
-        let mut n = 1u64;
-        while used.contains(&n) {
-            n += 1;
-        }
-        n
-    }
     let check = |ledger: &Ledger,
                  entries: &std::collections::BTreeMap<String, ModelEntry>,
                  slots: &std::collections::BTreeMap<String, ModelSlot>,
-                 locked_owner: &std::collections::BTreeMap<u64, String>,
+                 next_number: u64,
                  step: u64| {
         assert!(ledger.verify_journal().unwrap().ok, "step {step}: verify");
         let live = ledger.list_journal_live().unwrap();
@@ -1472,6 +1284,11 @@ fn randomized_source_document_sequence_checks_net_reservations_locks_and_lineage
                 .unwrap();
             assert_eq!(view.number, Some(entry.number), "step {step}: number");
             assert_eq!(view.document_id, entry.document_id, "step {step}: doc");
+            assert_eq!(
+                view.slot_id.as_deref(),
+                Some(entry.slot_id.as_str()),
+                "step {step}: slot"
+            );
             match &view.body {
                 VoucherEntryBodyView::Ordinary(body) => {
                     let debit = body
@@ -1487,25 +1304,64 @@ fn randomized_source_document_sequence_checks_net_reservations_locks_and_lineage
                 }
                 _ => panic!("live entry is reversal"),
             }
+        }
+        for (slot_id, slot) in slots {
+            assert!(slot.number.is_some(), "step {step}: assigned number");
+            let holder = ledger
+                .journal_slot(&SlotId::parse(slot_id).unwrap())
+                .unwrap()
+                .unwrap();
+            assert_eq!(holder.number, slot.number, "step {step}: slot number");
             assert_eq!(
-                view.number_status.as_deref() == Some("locked"),
-                entry.locked,
-                "step {step}: lock status"
+                holder.current_entry_id.as_deref(),
+                slot.current.as_deref(),
+                "step {step}: slot current"
+            );
+            assert_eq!(
+                holder.document_id, slot.document_id,
+                "step {step}: slot doc"
             );
         }
-        let held: Vec<u64> = slots.values().filter_map(|s| s.number).collect();
-        let unique: std::collections::BTreeSet<u64> = held.iter().copied().collect();
-        assert_eq!(held.len(), unique.len(), "step {step}: unique reservations");
-        for (number, slot_id) in locked_owner {
-            let slot = slots.get(slot_id).unwrap();
+        let series = ledger.journal_number_series().unwrap();
+        assert_eq!(
+            series.len() as u64,
+            next_number - 1,
+            "step {step}: register length"
+        );
+        for (idx, item) in series.iter().enumerate() {
+            let number = idx as u64 + 1;
+            assert_eq!(item.number, number, "step {step}: series order");
+            let holders: Vec<(&String, &ModelSlot)> = slots
+                .iter()
+                .filter(|(_, s)| s.number == Some(number))
+                .collect();
+            assert_eq!(holders.len(), 1, "step {step}: unique owner for {number}");
+            let (slot_id, slot) = holders[0];
             assert_eq!(
-                slot.number,
-                Some(*number),
-                "step {step}: locked number moved"
+                item.holder_slot_id.as_deref(),
+                Some(slot_id.as_str()),
+                "step {step}: holder"
             );
-            assert!(slot.locked, "step {step}: locked slot unlocked");
+            assert_eq!(
+                item.current_entry_id, slot.current,
+                "step {step}: current entry"
+            );
+            assert_eq!(item.live, slot.current.is_some(), "step {step}: live flag");
+            assert_eq!(
+                item.history
+                    .iter()
+                    .filter(|e| e.kind == "number.assign")
+                    .count(),
+                1,
+                "step {step}: one assignment for {number}"
+            );
+            if slot.current.is_none() {
+                assert!(
+                    item.history.iter().any(|e| e.kind == "voucher.retire"),
+                    "step {step}: retired number {number} has no explanation"
+                );
+            }
         }
-        // Raw signed effect net equals the live source-document total.
         let raw = ledger.journal_signed_effects().unwrap();
         let live_eff = ledger.journal_live_signed_effects().unwrap();
         for account in ["7690", "1910"] {
@@ -1559,7 +1415,7 @@ fn randomized_source_document_sequence_checks_net_reservations_locks_and_lineage
                 .unwrap();
             sealed = false;
             auth = None;
-            check(&ledger, &entries, &slots, &locked_owner, step);
+            check(&ledger, &entries, &slots, next_number, step);
             continue;
         }
         let live_ids: Vec<String> = entries
@@ -1579,7 +1435,6 @@ fn randomized_source_document_sequence_checks_net_reservations_locks_and_lineage
         request_counter += 1;
         let rid = format!("rand-{request_counter}");
         if op < 20 {
-            // create in January or February
             let date = if next(&mut seed) % 2 == 0 {
                 "2026-01-15"
             } else {
@@ -1597,8 +1452,9 @@ fn randomized_source_document_sequence_checks_net_reservations_locks_and_lineage
                 })
                 .unwrap();
             let id = result.created[0].id.clone();
-            let number = smallest_free(&slots);
-            assert_eq!(result.created[0].number, Some(number), "step {step}");
+            assert_eq!(result.created[0].number, Some(next_number), "step {step}");
+            next_number += 1;
+            let number = result.created[0].number.unwrap();
             let doc = result.created[0].document_id.clone();
             slots.insert(
                 id.clone(),
@@ -1606,7 +1462,6 @@ fn randomized_source_document_sequence_checks_net_reservations_locks_and_lineage
                     document_id: doc.clone(),
                     current: Some(id.clone()),
                     number: Some(number),
-                    locked: false,
                 },
             );
             entries.insert(
@@ -1617,7 +1472,6 @@ fn randomized_source_document_sequence_checks_net_reservations_locks_and_lineage
                     cents,
                     date: date.into(),
                     number,
-                    locked: false,
                     live: true,
                 },
             );
@@ -1630,7 +1484,6 @@ fn randomized_source_document_sequence_checks_net_reservations_locks_and_lineage
                 undone: false,
             });
         } else if op < 40 {
-            // edit 1->1
             let pick = next(&mut seed) as usize % live_ids.len();
             let id = live_ids[pick].clone();
             let old = entries[&id].clone();
@@ -1662,7 +1515,6 @@ fn randomized_source_document_sequence_checks_net_reservations_locks_and_lineage
                     cents,
                     date: date.into(),
                     number: old.number,
-                    locked: old.locked,
                     live: true,
                 },
             );
@@ -1676,14 +1528,12 @@ fn randomized_source_document_sequence_checks_net_reservations_locks_and_lineage
                     date: old.date.clone(),
                     slot_id: old.slot_id,
                     document_id: old.document_id,
-                    preferred_number: Some(old.number),
-                    locked: old.locked,
+                    number: old.number,
                 }],
                 is_undo: false,
                 undone: false,
             });
         } else if op < 55 {
-            // split 1->2
             let pick = next(&mut seed) as usize % live_ids.len();
             let id = live_ids[pick].clone();
             let old = entries[&id].clone();
@@ -1705,15 +1555,13 @@ fn randomized_source_document_sequence_checks_net_reservations_locks_and_lineage
                     policy_set: PolicySet::default(),
                 })
                 .unwrap();
-            let mut new_slot_expected = smallest_free(&slots);
             entries.get_mut(&id).unwrap().live = false;
-            let mut prior_inputs = vec![PriorInput {
+            let prior_inputs = vec![PriorInput {
                 cents: old.cents,
                 date: old.date.clone(),
                 slot_id: old.slot_id.clone(),
                 document_id: old.document_id.clone(),
-                preferred_number: Some(old.number),
-                locked: old.locked,
+                number: old.number,
             }];
             let mut touched = vec![old.slot_id.clone()];
             for (idx, cents) in [first, second].iter().enumerate() {
@@ -1722,8 +1570,8 @@ fn randomized_source_document_sequence_checks_net_reservations_locks_and_lineage
                 let (slot_id, number) = if idx == continuing {
                     (old.slot_id.clone(), old.number)
                 } else {
-                    let n = new_slot_expected;
-                    new_slot_expected += 1;
+                    let n = next_number;
+                    next_number += 1;
                     (out_id.clone(), n)
                 };
                 assert_eq!(
@@ -1739,7 +1587,6 @@ fn randomized_source_document_sequence_checks_net_reservations_locks_and_lineage
                             document_id: old.document_id.clone(),
                             current: Some(out_id.clone()),
                             number: Some(number),
-                            locked: false,
                         },
                     );
                     touched.push(slot_id.clone());
@@ -1754,11 +1601,9 @@ fn randomized_source_document_sequence_checks_net_reservations_locks_and_lineage
                         cents: *cents,
                         date: old.date.clone(),
                         number,
-                        locked: if idx == continuing { old.locked } else { false },
                         live: true,
                     },
                 );
-                prior_inputs[0].preferred_number = Some(old.number);
             }
             records.push(ChangeRecord {
                 seq: result.changeset_seq,
@@ -1769,7 +1614,6 @@ fn randomized_source_document_sequence_checks_net_reservations_locks_and_lineage
                 undone: false,
             });
         } else if op < 68 {
-            // merge two entries of one document
             let mut picked: Option<(String, String)> = None;
             for (i, a) in live_ids.iter().enumerate() {
                 for b in live_ids.iter().skip(i + 1) {
@@ -1821,15 +1665,11 @@ fn randomized_source_document_sequence_checks_net_reservations_locks_and_lineage
                     cents,
                     date: surv.date.clone(),
                     number: surv.number,
-                    locked: surv.locked,
                     live: true,
                 },
             );
             slots.get_mut(&surv.slot_id).unwrap().current = Some(out_id);
             slots.get_mut(&absorbed.slot_id).unwrap().current = None;
-            if !absorbed.locked {
-                slots.get_mut(&absorbed.slot_id).unwrap().number = None;
-            }
             records.push(ChangeRecord {
                 seq: result.changeset_seq,
                 hash: result.changeset_hash.clone(),
@@ -1840,23 +1680,20 @@ fn randomized_source_document_sequence_checks_net_reservations_locks_and_lineage
                         date: ea.date.clone(),
                         slot_id: ea.slot_id.clone(),
                         document_id: ea.document_id.clone(),
-                        preferred_number: Some(ea.number),
-                        locked: ea.locked,
+                        number: ea.number,
                     },
                     PriorInput {
                         cents: eb.cents,
                         date: eb.date.clone(),
                         slot_id: eb.slot_id.clone(),
                         document_id: eb.document_id.clone(),
-                        preferred_number: Some(eb.number),
-                        locked: eb.locked,
+                        number: eb.number,
                     },
                 ],
                 is_undo: false,
                 undone: false,
             });
         } else if op < 78 {
-            // void 1->0
             let pick = next(&mut seed) as usize % live_ids.len();
             let id = live_ids[pick].clone();
             let old = entries[&id].clone();
@@ -1868,9 +1705,6 @@ fn randomized_source_document_sequence_checks_net_reservations_locks_and_lineage
                 .unwrap();
             entries.get_mut(&id).unwrap().live = false;
             slots.get_mut(&old.slot_id).unwrap().current = None;
-            if !old.locked {
-                slots.get_mut(&old.slot_id).unwrap().number = None;
-            }
             records.push(ChangeRecord {
                 seq: result.changeset_seq,
                 hash: result.changeset_hash.clone(),
@@ -1880,56 +1714,12 @@ fn randomized_source_document_sequence_checks_net_reservations_locks_and_lineage
                     date: old.date.clone(),
                     slot_id: old.slot_id,
                     document_id: old.document_id,
-                    preferred_number: Some(old.number),
-                    locked: old.locked,
+                    number: old.number,
                 }],
                 is_undo: false,
                 undone: false,
             });
-        } else if op < 85 {
-            // manual or citation lock on a live unlocked slot
-            let unlocked: Vec<&String> =
-                live_ids.iter().filter(|id| !entries[*id].locked).collect();
-            if unlocked.is_empty() {
-                continue;
-            }
-            let id = unlocked[(next(&mut seed) as usize) % unlocked.len()].clone();
-            let old = entries[&id].clone();
-            let view = ledger
-                .journal_voucher(&id.parse().unwrap())
-                .unwrap()
-                .unwrap();
-            let slot = SlotId::parse(view.slot_id.as_deref().unwrap()).unwrap();
-            if next(&mut seed) % 2 == 0 {
-                ledger
-                    .lock_number(&LockNumberRequest {
-                        change: meta(&rid, "random manual lock"),
-                        slot_id: slot,
-                        snapshot: snapshot(&ledger, &id.parse().unwrap()),
-                        expected_number: old.number,
-                        expected_tenure: view.tenure.clone().unwrap(),
-                        reference: format!("manual-{request_counter}"),
-                    })
-                    .unwrap();
-            } else {
-                ledger
-                    .lock_number_for_artifact(&LockNumberForArtifactRequest {
-                        change: meta(&rid, "random citation lock"),
-                        slot_id: slot,
-                        snapshot: snapshot(&ledger, &id.parse().unwrap()),
-                        expected_number: old.number,
-                        expected_tenure: view.tenure.clone().unwrap(),
-                        artifact_digest: Hash::from_bytes([request_counter as u8; 32]),
-                        reference_id: format!("citation-{request_counter}"),
-                        pending_delivery: "staged".into(),
-                    })
-                    .unwrap();
-            }
-            entries.get_mut(&id).unwrap().locked = true;
-            slots.get_mut(&old.slot_id).unwrap().locked = true;
-            locked_owner.insert(old.number, old.slot_id);
         } else if op < 93 {
-            // close then reopen the January period
             if sealed {
                 ledger
                     .reopen_period(
@@ -1946,31 +1736,29 @@ fn randomized_source_document_sequence_checks_net_reservations_locks_and_lineage
                     .begin_close(&jan, &format!("run-{request_counter}"), "rand")
                     .unwrap();
                 let approval = ledger.period_close_approval(&jan).unwrap();
-                let expected: std::collections::BTreeSet<String> = entries
+                let expected: std::collections::BTreeMap<String, (String, u64)> = entries
                     .iter()
-                    .filter(|(_, e)| e.live && e.date.starts_with("2026-01") && !e.locked)
-                    .map(|(_, e)| e.slot_id.clone())
+                    .filter(|(_, e)| e.live && e.date.starts_with("2026-01"))
+                    .map(|(id, e)| (e.slot_id.clone(), (id.clone(), e.number)))
                     .collect();
-                let closed = ledger
+                assert_eq!(
+                    approval.members.len(),
+                    expected.len(),
+                    "step {step}: close member count"
+                );
+                let actual: std::collections::BTreeMap<String, (String, u64)> = approval
+                    .members
+                    .iter()
+                    .map(|m| (m.slot_id.clone(), (m.entry_id.clone(), m.number)))
+                    .collect();
+                assert_eq!(actual, expected, "step {step}: close membership");
+                ledger
                     .seal_period_with_approval(&jan, &a, &approval, &meta(&rid, "random close"))
                     .unwrap();
-                let actual: std::collections::BTreeSet<String> =
-                    closed.locks.iter().map(|l| l.slot_id.clone()).collect();
-                assert_eq!(actual, expected, "step {step}: close lock subset");
-                for (id, entry) in entries.iter_mut() {
-                    if entry.live && entry.date.starts_with("2026-01") {
-                        entry.locked = true;
-                        slots.get_mut(&entry.slot_id).unwrap().locked = true;
-                        locked_owner.insert(entry.number, entry.slot_id.clone());
-                        let _ = id;
-                    }
-                }
                 sealed = true;
                 auth = Some(a);
             }
         } else {
-            // undo a recent non-undo changeset (nested undo works after newer
-            // logical origins are restored)
             let Some(target_index) = records
                 .iter()
                 .enumerate()
@@ -1987,23 +1775,14 @@ fn randomized_source_document_sequence_checks_net_reservations_locks_and_lineage
                 target_changeset_hash: target.hash.clone(),
             }) {
                 Ok(result) => {
-                    // Current live representatives of touched slots are retired.
                     let touched: std::collections::BTreeSet<String> =
                         target.touched_slots.iter().cloned().collect();
-                    let prior_slots: std::collections::BTreeSet<String> = target
-                        .prior_inputs
-                        .iter()
-                        .map(|p| p.slot_id.clone())
-                        .collect();
                     for slot_id in &touched {
                         let Some(current) = slots[slot_id].current.clone() else {
                             continue;
                         };
                         entries.get_mut(&current).unwrap().live = false;
                         slots.get_mut(slot_id).unwrap().current = None;
-                        if !slots[slot_id].locked && !prior_slots.contains(slot_id) {
-                            slots.get_mut(slot_id).unwrap().number = None;
-                        }
                     }
                     assert_eq!(
                         result.created.len(),
@@ -2013,23 +1792,12 @@ fn randomized_source_document_sequence_checks_net_reservations_locks_and_lineage
                     for (idx, prior) in target.prior_inputs.iter().enumerate() {
                         let out = &result.created[idx];
                         let out_id = out.id.clone();
-                        let slot = slots.get_mut(&prior.slot_id).unwrap();
-                        let number = if let Some(n) = slot.number {
-                            n
-                        } else {
-                            let chosen = match prior.preferred_number {
-                                Some(preferred)
-                                    if !slots.values().any(|s| s.number == Some(preferred)) =>
-                                {
-                                    preferred
-                                }
-                                _ => smallest_free(&slots),
-                            };
-                            slots.get_mut(&prior.slot_id).unwrap().number = Some(chosen);
-                            chosen
-                        };
-                        assert_eq!(out.number, Some(number), "step {step}: undo number");
-                        let locked = slots[&prior.slot_id].locked;
+                        assert_eq!(out.number, Some(prior.number), "step {step}: undo number");
+                        assert_eq!(
+                            out.slot_id.as_deref(),
+                            Some(prior.slot_id.as_str()),
+                            "step {step}: undo slot"
+                        );
                         slots.get_mut(&prior.slot_id).unwrap().current = Some(out_id.clone());
                         entries.insert(
                             out_id,
@@ -2038,12 +1806,10 @@ fn randomized_source_document_sequence_checks_net_reservations_locks_and_lineage
                                 document_id: prior.document_id.clone(),
                                 cents: prior.cents,
                                 date: prior.date.clone(),
-                                number,
-                                locked,
+                                number: prior.number,
                                 live: true,
                             },
                         );
-                        let _ = locked;
                     }
                     records[target_index].undone = true;
                     records.push(ChangeRecord {
@@ -2066,9 +1832,8 @@ fn randomized_source_document_sequence_checks_net_reservations_locks_and_lineage
                 }
             }
         }
-        check(&ledger, &entries, &slots, &locked_owner, step);
+        check(&ledger, &entries, &slots, next_number, step);
     }
-    // Finish with a fresh close/reopen to prove every state still verifies.
     if sealed {
         ledger
             .reopen_period(
@@ -2376,17 +2141,6 @@ fn randomized_source_document_sequence_checks_net_reservations_locks_and_lineage
         }
         bank_check(&ledger, &bank_model, bank_step);
     }
-    let _ = entries.values().map(|e| {
-        (
-            e.cents,
-            order(&ModelSlot {
-                document_id: e.document_id.clone(),
-                current: None,
-                number: Some(e.number),
-                locked: e.locked,
-            }),
-        )
-    });
 }
 
 fn assert_reversal_cancels(ledger: &Ledger, name: &str, draft: VoucherDraft) {
@@ -2758,41 +2512,15 @@ fn close_retry_replays_and_other_period_close_leaves_siblings() {
         .seal_period_with_approval(&jan, &auth, &approval, &change)
         .unwrap();
     assert!(retry.replayed);
-    assert_eq!(retry.locks, first.locks);
-    assert_eq!(
-        ledger
-            .journal_voucher(&a)
-            .unwrap()
-            .unwrap()
-            .number_status
-            .as_deref(),
-        Some("locked")
-    );
-    assert_eq!(
-        ledger
-            .journal_voucher(&b)
-            .unwrap()
-            .unwrap()
-            .number_status
-            .as_deref(),
-        Some("locked")
-    );
+    assert_eq!(retry.changeset_seq, first.changeset_seq);
+    assert_eq!(retry.changeset_hash, first.changeset_hash);
+    assert_eq!(ledger.journal_voucher(&a).unwrap().unwrap().number, Some(1));
+    assert_eq!(ledger.journal_voucher(&b).unwrap().unwrap().number, Some(2));
     assert!(ledger.verify_journal().unwrap().ok);
 }
 
 #[test]
-fn verifier_rejects_forged_close_lock_subset_and_slot_number_tampering() {
-    use sha2::{Digest, Sha256};
-    fn frame(tag: &str, parts: &[&[u8]]) -> Vec<u8> {
-        let mut h = Sha256::new();
-        h.update((tag.len() as u64).to_be_bytes());
-        h.update(tag.as_bytes());
-        for part in parts {
-            h.update((part.len() as u64).to_be_bytes());
-            h.update(part);
-        }
-        h.finalize().to_vec()
-    }
+fn verifier_rejects_number_tampering_and_forged_close_membership() {
     fn copy_home(from: &std::path::Path, to: &std::path::Path) {
         std::fs::create_dir_all(to).unwrap();
         for entry in std::fs::read_dir(from).unwrap() {
@@ -2809,16 +2537,14 @@ fn verifier_rejects_forged_close_lock_subset_and_slot_number_tampering() {
     let base = tempfile::tempdir().unwrap();
     let ledger = init_journal(base.path());
     let jan = PeriodId::parse("2026-01").unwrap();
-    let a = create(&ledger, "r1", "a", "10.00");
-    let b = create(&ledger, "r2", "b", "20.00");
+    let _a = create(&ledger, "r1", "a", "10.00");
+    let _b = create(&ledger, "r2", "b", "20.00");
     let auth = ledger.begin_close(&jan, "run-jan", "closer").unwrap();
     let approval = ledger.period_close_approval(&jan).unwrap();
     let closed = ledger
         .seal_period_with_approval(&jan, &auth, &approval, &meta("close-jan", "close"))
         .unwrap();
-    assert_eq!(closed.locks.len(), 2);
 
-    // Tamper a reserved number in the projection: rejected by tenure replay.
     let t1 = tempfile::tempdir().unwrap();
     copy_home(base.path(), t1.path());
     let conn = Connection::open(t1.path().join("fiscal.sqlite")).unwrap();
@@ -2834,28 +2560,9 @@ fn verifier_rejects_forged_close_lock_subset_and_slot_number_tampering() {
         "HASH_CHAIN_BROKEN"
     );
 
-    // Tamper lock evidence on a locked slot: rejected by projection equality.
     let t2 = tempfile::tempdir().unwrap();
     copy_home(base.path(), t2.path());
-    let conn = Connection::open(t2.path().join("fiscal.sqlite")).unwrap();
-    conn.execute_batch(
-        "DROP TRIGGER voucher_slot_immutable;
-         UPDATE voucher_slot SET lock_ref = 'forged' WHERE slot_id = (SELECT slot_id FROM voucher_slot WHERE locked = 1 LIMIT 1);",
-    )
-    .unwrap();
-    drop(conn);
-    let opened = Ledger::open_with_gate(t2.path(), EditableVouchersGate::Enabled).unwrap();
-    assert_eq!(
-        opened.verify_journal().unwrap_err().error_code(),
-        "HASH_CHAIN_BROKEN"
-    );
-
-    // Self-consistently rewrite the close changeset and checkpoint so only one
-    // of the two live members is locked: the verifier must recompute the exact
-    // close subset and refuse the forged header/log, not just the projection.
-    let t3 = tempfile::tempdir().unwrap();
-    copy_home(base.path(), t3.path());
-    let db = t3.path().join("fiscal.sqlite");
+    let db = t2.path().join("fiscal.sqlite");
     let conn = Connection::open(&db).unwrap();
     let close_seq = closed.changeset_seq;
     let (header_blob, prev_blob): (Vec<u8>, Vec<u8>) = conn
@@ -2866,442 +2573,114 @@ fn verifier_rejects_forged_close_lock_subset_and_slot_number_tampering() {
         )
         .unwrap();
     let mut header: serde_json::Value = serde_json::from_slice(&header_blob).unwrap();
-    let ops: Vec<(u64, String, Option<String>, Vec<u8>)> = conn
-        .prepare("SELECT idx, kind, id, payload FROM changeset_op WHERE cs = ?1 ORDER BY idx")
-        .unwrap()
-        .query_map([close_seq as i64], |r| {
-            Ok((r.get::<_, i64>(0)? as u64, r.get(1)?, r.get(2)?, r.get(3)?))
-        })
-        .unwrap()
-        .collect::<Result<Vec<_>, _>>()
-        .unwrap();
-    let mut values: Vec<(String, Option<String>, serde_json::Value)> = ops
-        .iter()
-        .map(|(_, kind, id, payload)| {
-            (
-                kind.clone(),
-                id.clone(),
-                serde_json::from_slice::<serde_json::Value>(payload).unwrap(),
-            )
-        })
-        .collect();
-    // Drop the last close lock and trim both newly_locked arrays to the first.
-    let dropped_slot = values
-        .last()
-        .unwrap()
-        .2
-        .get("slot_id")
-        .and_then(|v| v.as_str())
-        .unwrap()
-        .to_string();
-    values.pop();
-    let first_locked = values
-        .get(1)
-        .unwrap()
-        .2
-        .get("slot_id")
-        .and_then(|v| v.as_str())
-        .unwrap()
-        .to_string();
-    if let Some(arr) = values[0]
-        .2
-        .get_mut("newly_locked")
-        .and_then(|v| v.as_array_mut())
-    {
-        arr.retain(|x| x.get("slot_id").and_then(|v| v.as_str()) == Some(first_locked.as_str()));
-    }
-    let arr = header
-        .get_mut("period_transition")
-        .and_then(|v| v.get_mut("newly_locked"))
-        .and_then(|v| v.as_array_mut())
-        .unwrap();
-    arr.retain(|x| x.get("slot_id").and_then(|v| v.as_str()) == Some(first_locked.as_str()));
-    conn.execute_batch("DROP TRIGGER changeset_no_update; DROP TRIGGER changeset_op_no_delete; DROP TRIGGER changeset_op_no_update;")
-        .unwrap();
-    conn.execute(
-        "DELETE FROM changeset_op WHERE cs = ?1 AND idx = ?2",
-        rusqlite::params![close_seq as i64, values.len() as i64],
-    )
-    .unwrap();
-    let mut digests: Vec<Vec<u8>> = Vec::new();
-    for (idx, (kind, id, payload)) in values.iter().enumerate() {
-        let canonical = aggountant_wire::canonical_bytes(payload).unwrap();
-        conn.execute(
-            "UPDATE changeset_op SET payload = ?1 WHERE cs = ?2 AND idx = ?3",
-            rusqlite::params![canonical, close_seq as i64, idx as i64],
+    let payload_blob: Vec<u8> = conn
+        .query_row(
+            "SELECT payload FROM changeset_op WHERE cs = ?1 AND idx = 0",
+            [close_seq as i64],
+            |r| r.get(0),
         )
         .unwrap();
-        let present = if id.is_some() {
-            b"1".as_slice()
-        } else {
-            b"0".as_slice()
-        };
-        digests.push(frame(
-            "aggountant-journal-op-v1",
-            &[
-                kind.as_bytes(),
-                present,
-                id.as_deref().unwrap_or("").as_bytes(),
-                &canonical,
-            ],
-        ));
+    let mut payload: serde_json::Value = serde_json::from_slice(&payload_blob).unwrap();
+    for value in [
+        payload
+            .get_mut("close_members")
+            .and_then(|v| v.as_array_mut())
+            .unwrap(),
+        header
+            .get_mut("period_transition")
+            .and_then(|v| v.get_mut("close_members"))
+            .and_then(|v| v.as_array_mut())
+            .unwrap(),
+    ] {
+        value.pop();
+        assert_eq!(value.len(), 1);
     }
+    let payload_bytes = aggountant_wire::canonical_bytes(&payload).unwrap();
     let header_bytes = aggountant_wire::canonical_bytes(&header).unwrap();
-    let cs_seq_bytes = close_seq.to_be_bytes();
-    let op_count = (digests.len() as u64).to_be_bytes();
-    let mut parts: Vec<&[u8]> = vec![&prev_blob, &cs_seq_bytes, &header_bytes, &op_count];
-    for d in &digests {
-        parts.push(d);
-    }
-    let new_hash = frame("aggountant-journal-changeset-v1", &parts);
+    conn.execute_batch(
+        "DROP TRIGGER changeset_no_update;
+         DROP TRIGGER changeset_op_no_delete;
+         DROP TRIGGER changeset_op_no_update;",
+    )
+    .unwrap();
+    conn.execute(
+        "UPDATE changeset_op SET payload = ?1 WHERE cs = ?2 AND idx = 0",
+        rusqlite::params![payload_bytes, close_seq as i64],
+    )
+    .unwrap();
+    let digest = test_frame_hash(
+        "aggountant-journal-op-v1",
+        &[b"period.transition", b"0", b"", payload_bytes.as_slice()],
+    );
+    let seq_bytes = close_seq.to_be_bytes();
+    let count = 1u64.to_be_bytes();
+    let new_hash = test_frame_hash(
+        "aggountant-journal-changeset-v1",
+        &[&prev_blob, &seq_bytes, &header_bytes, &count, &digest],
+    );
     conn.execute(
         "UPDATE changeset SET header = ?1, hash = ?2 WHERE seq = ?3",
         rusqlite::params![header_bytes, new_hash, close_seq as i64],
     )
     .unwrap();
-    // Unlock the dropped slot in the materialized table too so only the
-    // close-subset replay (not mere projection equality) can catch the forgery.
-    conn.execute_batch("DROP TRIGGER voucher_slot_immutable;")
-        .unwrap();
-    conn.execute(
-        "UPDATE voucher_slot SET locked = 0, lock_kind = NULL, lock_ref = NULL, lock_cs = NULL, lock_idx = NULL WHERE slot_id = ?1",
-        [dropped_slot],
-    )
-    .unwrap();
     drop(conn);
-    // Update the trusted checkpoint head to the forged changeset hash.
     let cp_path = base.path().join("fiscal.sqlite.journal-checkpoint");
     let mut cp: serde_json::Value =
         serde_json::from_slice(&std::fs::read(&cp_path).unwrap()).unwrap();
     cp["changeset_seq"] = serde_json::json!(close_seq);
     cp["changeset_head"] = serde_json::json!(hex::encode(new_hash));
     std::fs::write(
-        t3.path().join("fiscal.sqlite.journal-checkpoint"),
+        t2.path().join("fiscal.sqlite.journal-checkpoint"),
         serde_json::to_vec(&cp).unwrap(),
     )
     .unwrap();
-    let opened = Ledger::open_with_gate(t3.path(), EditableVouchersGate::Enabled).unwrap();
+    let opened = Ledger::open_with_gate(t2.path(), EditableVouchersGate::Enabled).unwrap();
     let err = opened.verify_journal().unwrap_err();
     assert_eq!(err.error_code(), "HASH_CHAIN_BROKEN", "{err}");
-    let _ = (a, b);
 }
 
 #[test]
-fn artifact_lock_locks_all_citations_atomically_or_none() {
+fn merge_keeps_absorbed_number_in_history_and_new_posting_takes_next() {
     let home = tempfile::tempdir().unwrap();
     let ledger = init_journal(home.path());
-    let a = create(&ledger, "r1", "a", "10.00");
-    let b = create(&ledger, "r2", "b", "20.00");
-    let av = ledger.journal_voucher(&a).unwrap().unwrap();
-    let bv = ledger.journal_voucher(&b).unwrap().unwrap();
-    let ca = aggountant_ledger::NumberCitation {
-        slot_id: SlotId::parse(av.slot_id.as_deref().unwrap()).unwrap(),
-        snapshot: snapshot(&ledger, &a),
-        expected_number: av.number.unwrap(),
-        expected_tenure: av.tenure.clone().unwrap(),
-    };
-    let cb = aggountant_ledger::NumberCitation {
-        slot_id: SlotId::parse(bv.slot_id.as_deref().unwrap()).unwrap(),
-        snapshot: snapshot(&ledger, &b),
-        expected_number: bv.number.unwrap(),
-        expected_tenure: bv.tenure.clone().unwrap(),
-    };
-    // One bad citation rolls back the whole artifact lock changeset.
-    let mut bad_b = cb.clone();
-    bad_b.expected_number += 100;
-    let changesets = ledger.verify_journal().unwrap().changeset_count;
-    let err = ledger
-        .lock_numbers_for_artifact(&aggountant_ledger::LockNumbersForArtifactRequest {
-            change: meta("artifact-bad", "bad artifact lock"),
-            citations: vec![ca.clone(), bad_b],
-            artifact_digest: Hash::from_bytes([4; 32]),
-            reference_id: "artifact-bad".into(),
-            pending_delivery: "staged".into(),
-        })
-        .unwrap_err();
-    assert_eq!(err.error_code(), "STALE_BASE_VERSION");
-    assert_eq!(ledger.verify_journal().unwrap().changeset_count, changesets);
-    assert_eq!(
-        ledger
-            .journal_voucher(&a)
-            .unwrap()
-            .unwrap()
-            .number_status
-            .as_deref(),
-        Some("reserved")
-    );
-    // All good citations commit together; a repeated artifact adds evidence.
-    let result = ledger
-        .lock_numbers_for_artifact(&aggountant_ledger::LockNumbersForArtifactRequest {
-            change: meta("artifact-good", "good artifact lock"),
-            citations: vec![ca.clone(), cb.clone()],
-            artifact_digest: Hash::from_bytes([5; 32]),
-            reference_id: "artifact-good".into(),
-            pending_delivery: "staged".into(),
-        })
-        .unwrap();
-    assert_eq!(result.number_changes.len(), 2);
-    for id in [&a, &b] {
-        assert_eq!(
-            ledger
-                .journal_voucher(id)
-                .unwrap()
-                .unwrap()
-                .number_status
-                .as_deref(),
-            Some("locked")
-        );
-    }
-    let repeat = ledger
-        .lock_numbers_for_artifact(&aggountant_ledger::LockNumbersForArtifactRequest {
-            change: meta("artifact-repeat", "repeat artifact"),
-            citations: vec![ca, cb],
-            artifact_digest: Hash::from_bytes([6; 32]),
-            reference_id: "artifact-repeat".into(),
-            pending_delivery: "staged".into(),
-        })
-        .unwrap();
-    assert!(repeat
-        .number_changes
-        .iter()
-        .all(|c| c.reason == "citation_evidence"));
-    assert!(ledger.verify_journal().unwrap().ok);
-}
-
-#[test]
-fn late_manual_lock_requires_the_snapshot_to_belong_to_that_tenure() {
-    let home = tempfile::tempdir().unwrap();
-    let ledger = init_journal(home.path());
-    let a = create(&ledger, "r1", "a", "10.00");
-    let void1 = ledger
-        .void_voucher(&VoidVoucherRequest {
-            change: meta("r2", "void first"),
-            snapshot: snapshot(&ledger, &a),
-        })
-        .unwrap();
-    let undo = ledger
-        .undo_changeset(&UndoChangesetRequest {
-            change: meta("r3", "restore"),
-            target_changeset_seq: void1.changeset_seq,
-            target_changeset_hash: void1.changeset_hash.clone(),
-        })
-        .unwrap();
-    let a2 = VoucherId::parse(&undo.created[0].id).unwrap();
-    let a2_view = ledger.journal_voucher(&a2).unwrap().unwrap();
-    let tenure2 = a2_view.tenure.clone().unwrap();
-    let number2 = a2_view.number.unwrap();
-    let slot = SlotId::parse(a2_view.slot_id.as_deref().unwrap()).unwrap();
-    ledger
-        .void_voucher(&VoidVoucherRequest {
-            change: meta("r4", "void second"),
-            snapshot: snapshot(&ledger, &a2),
-        })
-        .unwrap();
-    // The old entry from the first tenure is not a valid snapshot for the
-    // released second tenure, even though it belongs to the same slot.
-    let err = ledger
-        .lock_number(&LockNumberRequest {
-            change: meta("r5", "wrong tenure snapshot"),
-            slot_id: slot.clone(),
-            snapshot: snapshot(&ledger, &a),
-            expected_number: number2,
-            expected_tenure: tenure2.clone(),
-            reference: "wrong-tenure".into(),
-        })
-        .unwrap_err();
-    assert_eq!(err.error_code(), "NUMBER_ASSIGNMENT_CONFLICT");
-    // The second tenure's own entry is accepted for the late lock.
-    ledger
-        .lock_number(&LockNumberRequest {
-            change: meta("r6", "right tenure snapshot"),
-            slot_id: slot,
-            snapshot: snapshot(&ledger, &a2),
-            expected_number: number2,
-            expected_tenure: tenure2,
-            reference: "right-tenure".into(),
-        })
-        .unwrap();
-    assert!(ledger.verify_journal().unwrap().ok);
-}
-
-#[test]
-fn rebook_refuses_absorbed_merge_input_and_bank_dismissed_void() {
-    let home = tempfile::tempdir().unwrap();
-    let ledger = init_journal(home.path());
-    let a = create(&ledger, "r1", "a", "100.00");
+    let a = create(&ledger, "r1", "a", "60.00");
     let split = ledger
         .split_voucher(&SplitVoucherRequest {
             change: meta("r2", "split"),
             snapshot: snapshot(&ledger, &a),
             drafts: vec![
-                draft_desc("part a", "60.00", "2026-01-15"),
-                draft_desc("part b", "40.00", "2026-01-15"),
+                draft_desc("part a", "40.00", "2026-01-15"),
+                draft_desc("part b", "20.00", "2026-01-15"),
             ],
             continuing_index: 0,
             policy_set: PolicySet::default(),
         })
         .unwrap();
-    let p60 = VoucherId::parse(&split.created[0].id).unwrap();
-    let p40 = VoucherId::parse(&split.created[1].id).unwrap();
+    let p40 = VoucherId::parse(&split.created[0].id).unwrap();
+    let p20 = VoucherId::parse(&split.created[1].id).unwrap();
+    assert_eq!(split.created[0].number, Some(1));
+    assert_eq!(split.created[1].number, Some(2));
+    let p20_slot = split.created[1].slot_id.clone().unwrap();
     let merge = ledger
         .merge_vouchers(&MergeVoucherRequest {
             change: meta("r3", "merge"),
-            snapshots: vec![snapshot(&ledger, &p60), snapshot(&ledger, &p40)],
-            survivor_entry_id: p60.clone(),
-            draft: draft_desc("merged", "100.00", "2026-01-15"),
+            snapshots: vec![snapshot(&ledger, &p40), snapshot(&ledger, &p20)],
+            survivor_entry_id: p40.clone(),
+            draft: draft_desc("merged", "60.00", "2026-01-15"),
             policy_set: PolicySet::default(),
         })
         .unwrap();
-    // The absorbed 40 is void only as part of a merge changeset, not a
-    // stand-alone void; rebooking it would duplicate 40.
-    let err = ledger
-        .rebook_voucher(&RebookVoucherRequest {
-            change: meta("r4", "bad rebook absorbed"),
-            retired: snapshot(&ledger, &p40),
-            siblings: vec![snapshot(
-                &ledger,
-                &VoucherId::parse(&merge.created[0].id).unwrap(),
-            )],
-            draft: draft_doc_post("2026-01-15", "2026-01-16", "40.00"),
-            missing_amount: Money::parse("40.00", eur()).unwrap(),
-            policy_set: PolicySet::default(),
-        })
-        .unwrap_err();
-    assert_eq!(err.error_code(), "VOUCHER_STATE_CONFLICT");
-
-    // A bank-dismissed owner is also not a standalone void for rebook.
-    let statement = ledger.attach_artifact(b"<rebook dismiss/>").unwrap();
-    let entries = [aggountant_ledger::BankEventEntry {
-        event_key: "bank-import:test:holvi:FI2112345600000785:REF-RB".into(),
-        source_fingerprint: "fp-rb".into(),
-        facts: aggountant_ledger::BankEntryFacts {
-            bank_ref: "REF-RB".into(),
-            bank_account: AccountId::new("1910").unwrap(),
-            amount: Money::parse("25.00", eur()).unwrap(),
-            bank_side: Side::Credit,
-            booking_date: Date::parse("2026-01-15").unwrap(),
-            value_date: None,
-        },
-        booking: aggountant_ledger::BankEventBooking::New {
-            draft: VoucherDraft::new(
-                Date::parse("2026-01-15").unwrap(),
-                Date::parse("2026-01-15").unwrap(),
-                "bank rebook target".into(),
-                vec![
-                    posting("7690", "25.00", Side::Debit),
-                    posting("1910", "25.00", Side::Credit),
-                ],
-                Some(statement),
-            )
-            .unwrap(),
-            not_booked_by: Vec::new(),
-            not_booked_by_snapshots: Vec::new(),
-            not_imported_bank_accounts: Vec::new(),
-        },
-    }];
-    let change = meta("bank-rb-import", "import");
-    let report = ledger
-        .seal_bank_batch(&aggountant_ledger::BankBatch {
-            artifact: statement,
-            entries: &entries,
-            unbooked: &[],
-            backfill: &[],
-            actor: &change.actor.id,
-            policy_set: "fi.core.2026-01@stub",
-            event_key_prefix: "bank-import:test:",
-            change: Some(&change),
-        })
-        .unwrap();
-    let owner = VoucherId::parse(
-        report.results[0]
-            .voucher
-            .as_ref()
-            .unwrap()
-            .voucher_id
-            .as_deref()
-            .unwrap(),
-    )
-    .unwrap();
-    let human = VoucherChangeMeta {
-        request_id: "bank-rb-dismiss".into(),
-        actor: VoucherChangeActor {
-            kind: "human".into(),
-            id: "fictional-person".into(),
-        },
-        principal: "Esimerkki Oy".into(),
-        reason: "dismiss".into(),
-    };
-    ledger
-        .dismiss_bank_event(&aggountant_ledger::BankExceptionRequest {
-            change: human,
-            event_key: "bank-import:test:holvi:FI2112345600000785:REF-RB".into(),
-            voucher: snapshot(&ledger, &owner),
-        })
-        .unwrap();
-    let err = ledger
-        .rebook_voucher(&RebookVoucherRequest {
-            change: meta("r5", "bad rebook dismissed"),
-            retired: snapshot(&ledger, &owner),
-            siblings: vec![],
-            draft: draft_doc_post("2026-01-15", "2026-01-16", "25.00"),
-            missing_amount: Money::parse("25.00", eur()).unwrap(),
-            policy_set: PolicySet::default(),
-        })
-        .unwrap_err();
-    assert_eq!(err.error_code(), "VOUCHER_STATE_CONFLICT");
-    assert!(ledger.verify_journal().unwrap().ok);
-}
-
-#[test]
-fn manual_citation_on_locked_retired_slot_checks_slot_membership() {
-    let home = tempfile::tempdir().unwrap();
-    let ledger = init_journal(home.path());
-    let a = create(&ledger, "r1", "a", "10.00");
-    let b = create(&ledger, "r2", "b", "20.00");
-    let av = ledger.journal_voucher(&a).unwrap().unwrap();
-    let slot_a = SlotId::parse(av.slot_id.as_deref().unwrap()).unwrap();
-    let number_a = av.number.unwrap();
-    let tenure_a = av.tenure.clone().unwrap();
-    ledger
-        .lock_number(&LockNumberRequest {
-            change: meta("r3", "lock a"),
-            slot_id: slot_a.clone(),
-            snapshot: snapshot(&ledger, &a),
-            expected_number: number_a,
-            expected_tenure: tenure_a.clone(),
-            reference: "first-lock".into(),
-        })
-        .unwrap();
-    ledger
-        .void_voucher(&VoidVoucherRequest {
-            change: meta("r4", "void a"),
-            snapshot: snapshot(&ledger, &a),
-        })
-        .unwrap();
-    // Another entry's snapshot cannot be attached to a's locked slot.
-    let err = ledger
-        .lock_number(&LockNumberRequest {
-            change: meta("r5", "wrong slot citation"),
-            slot_id: slot_a.clone(),
-            snapshot: snapshot(&ledger, &b),
-            expected_number: number_a,
-            expected_tenure: tenure_a.clone(),
-            reference: "wrong-slot".into(),
-        })
-        .unwrap_err();
-    assert_eq!(err.error_code(), "STALE_BASE_VERSION");
-    // a's own historical snapshot is accepted and adds citation evidence.
-    let result = ledger
-        .lock_number(&LockNumberRequest {
-            change: meta("r6", "right slot citation"),
-            slot_id: slot_a,
-            snapshot: snapshot(&ledger, &a),
-            expected_number: number_a,
-            expected_tenure: tenure_a,
-            reference: "right-slot".into(),
-        })
-        .unwrap();
-    assert_eq!(result.number_changes[0].reason, "manual_lock_evidence");
+    assert_eq!(merge.created[0].number, Some(1));
+    let series = ledger.journal_number_series().unwrap();
+    let two = series.iter().find(|e| e.number == 2).unwrap();
+    assert_eq!(two.holder_slot_id.as_deref(), Some(p20_slot.as_str()));
+    assert!(!two.live);
+    assert!(two.history.iter().any(|e| e.kind == "voucher.retire"));
+    let next = create(&ledger, "r4", "next", "5.00");
+    assert_eq!(
+        ledger.journal_voucher(&next).unwrap().unwrap().number,
+        Some(3)
+    );
     assert!(ledger.verify_journal().unwrap().ok);
 }
 
@@ -3454,151 +2833,110 @@ fn rewrite_last_changeset(
 }
 
 #[test]
-fn verifier_requires_reserve_release_completeness_and_immutable_locked_tenure() {
-    // Omitted reservation: a live slot left unnumbered in a self-consistent log.
+fn verifier_requires_sequential_assignment_and_explained_retirements() {
     let base = tempfile::tempdir().unwrap();
     let ledger = init_journal(base.path());
-    let a = create(&ledger, "r1", "a", "10.00");
+    let _a = create(&ledger, "r1", "a", "10.00");
+    let b = create(&ledger, "r2", "b", "20.00");
+    let last_seq = ledger.verify_journal().unwrap().changeset_count;
     drop(ledger);
-    for label in ["omitted_reserve", "omitted_release", "locked_tenure_tamper"] {
+
+    for label in ["omitted_assign", "skipped_number"] {
         let dir = tempfile::tempdir().unwrap();
         copy_home_dir(base.path(), dir.path());
         let db = dir.path().join("fiscal.sqlite");
         let conn = Connection::open(&db).unwrap();
-        let seq: u64 = conn
-            .query_row("SELECT MAX(seq) FROM changeset", [], |r| r.get::<_, i64>(0))
-            .unwrap() as u64;
         let ops: Vec<(String, Option<String>, Vec<u8>)> = conn
             .prepare("SELECT kind, id, payload FROM changeset_op WHERE cs = ?1 ORDER BY idx")
             .unwrap()
-            .query_map([seq as i64], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .query_map([last_seq as i64], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
             .unwrap()
             .collect::<Result<Vec<_>, _>>()
             .unwrap();
-        if label == "omitted_reserve" {
-            let kept = vec![ops[0].clone()];
-            rewrite_last_changeset(dir.path(), seq, &kept);
-            conn.execute(
-                "UPDATE voucher_slot SET number = NULL, tenure_cs = NULL, tenure_idx = NULL WHERE slot_id = ?1",
-                [a.as_str()],
-            )
-            .unwrap();
-        } else if label == "omitted_release" {
-            let void = ledger_void(dir.path(), &a);
-            let _ = void;
-            let conn = Connection::open(&db).unwrap();
-            let seq: u64 = conn
-                .query_row("SELECT MAX(seq) FROM changeset", [], |r| r.get::<_, i64>(0))
-                .unwrap() as u64;
-            let ops: Vec<(String, Option<String>, Vec<u8>)> = conn
-                .prepare("SELECT kind, id, payload FROM changeset_op WHERE cs = ?1 ORDER BY idx")
-                .unwrap()
-                .query_map([seq as i64], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
-                .unwrap()
-                .collect::<Result<Vec<_>, _>>()
-                .unwrap();
-            let release_idx = ops
+        if label == "omitted_assign" {
+            let kept: Vec<_> = ops
                 .iter()
-                .position(|(kind, _, _)| kind == "number.release")
-                .unwrap();
-            let release_payload: serde_json::Value =
-                serde_json::from_slice(&ops[release_idx].2).unwrap();
-            let number = release_payload["number"].as_u64().unwrap();
-            let tenure_cs = release_payload["tenure_cs"].as_u64().unwrap();
-            let tenure_idx = release_payload["tenure_idx"].as_u64().unwrap();
-            let mut kept = ops.clone();
-            kept.remove(release_idx);
-            rewrite_last_changeset(dir.path(), seq, &kept);
+                .filter(|(kind, _, _)| kind != "number.assign")
+                .cloned()
+                .collect();
+            rewrite_last_changeset(dir.path(), last_seq, &kept);
             conn.execute_batch("DROP TRIGGER IF EXISTS voucher_slot_immutable;")
                 .unwrap();
             conn.execute(
-                "UPDATE voucher_slot SET number = ?1, tenure_cs = ?2, tenure_idx = ?3, locked = 0 WHERE slot_id = ?4",
-                rusqlite::params![number as i64, tenure_cs as i64, tenure_idx as i64, a.as_str()],
+                "UPDATE voucher_slot SET number = NULL WHERE slot_id = ?1",
+                [b.as_str()],
             )
             .unwrap();
         } else {
-            // Build a locked home from scratch for this case instead of reusing base.
-            drop(conn);
-            let locked_home = tempfile::tempdir().unwrap();
-            let ledger = init_journal(locked_home.path());
-            let l = create(&ledger, "r1", "a", "10.00");
-            let v = ledger.journal_voucher(&l).unwrap().unwrap();
-            ledger
-                .lock_number(&LockNumberRequest {
-                    change: meta("lock", "lock for tamper"),
-                    slot_id: SlotId::parse(v.slot_id.as_deref().unwrap()).unwrap(),
-                    snapshot: snapshot(&ledger, &l),
-                    expected_number: v.number.unwrap(),
-                    expected_tenure: v.tenure.clone().unwrap(),
-                    reference: "tamper".into(),
-                })
-                .unwrap();
-            let void = ledger
-                .void_voucher(&VoidVoucherRequest {
-                    change: meta("void", "void locked"),
-                    snapshot: snapshot(&ledger, &l),
-                })
-                .unwrap();
-            drop(ledger);
-            let conn = Connection::open(locked_home.path().join("fiscal.sqlite")).unwrap();
-            let mut ops: Vec<(String, Option<String>, Vec<u8>)> = conn
-                .prepare("SELECT kind, id, payload FROM changeset_op WHERE cs = ?1 ORDER BY idx")
-                .unwrap()
-                .query_map([void.changeset_seq as i64], |r| {
-                    Ok((r.get(0)?, r.get(1)?, r.get(2)?))
-                })
-                .unwrap()
-                .collect::<Result<Vec<_>, _>>()
-                .unwrap();
-            let retire_idx = ops
+            let mut changed = ops.clone();
+            let idx = changed
                 .iter()
-                .position(|(kind, id, _)| {
-                    kind == "voucher.retire" && id.as_deref() == Some(l.as_str())
-                })
+                .position(|(kind, _, _)| kind == "number.assign")
                 .unwrap();
-            let mut payload: serde_json::Value =
-                serde_json::from_slice(&ops[retire_idx].2).unwrap();
-            let old_tenure = payload["slot_after"]["tenure_cs"].as_u64().unwrap();
-            let new_tenure = old_tenure + 1000;
-            payload["slot_after"]["tenure_cs"] = serde_json::json!(new_tenure);
+            let mut payload: serde_json::Value = serde_json::from_slice(&changed[idx].2).unwrap();
+            assert_eq!(payload["number"].as_u64(), Some(2));
+            payload["number"] = serde_json::json!(3);
             let canonical = aggountant_wire::canonical_bytes(&payload).unwrap();
-            ops[retire_idx].2 = canonical;
-            rewrite_last_changeset(locked_home.path(), void.changeset_seq, &ops);
+            changed[idx].2 = canonical;
+            rewrite_last_changeset(dir.path(), last_seq, &changed);
             conn.execute_batch("DROP TRIGGER IF EXISTS voucher_slot_immutable;")
                 .unwrap();
             conn.execute(
-                "UPDATE voucher_slot SET tenure_cs = ?1 WHERE slot_id = ?2",
-                rusqlite::params![new_tenure as i64, l.as_str()],
+                "UPDATE voucher_slot SET number = 3 WHERE slot_id = ?1",
+                [b.as_str()],
             )
             .unwrap();
-            drop(conn);
-            let opened =
-                Ledger::open_with_gate(locked_home.path(), EditableVouchersGate::Enabled).unwrap();
-            let err = opened.verify_journal().unwrap_err();
-            assert_eq!(err.error_code(), "HASH_CHAIN_BROKEN", "{label}: {err}");
-            continue;
         }
         drop(conn);
         let opened = Ledger::open_with_gate(dir.path(), EditableVouchersGate::Enabled).unwrap();
         let err = opened.verify_journal().unwrap_err();
         assert_eq!(err.error_code(), "HASH_CHAIN_BROKEN", "{label}: {err}");
     }
-    fn ledger_void(
-        home: &std::path::Path,
-        id: &VoucherId,
-    ) -> aggountant_ledger::JournalChangeResult {
-        let ledger = Ledger::open_with_gate(home, EditableVouchersGate::Enabled).unwrap();
-        ledger
-            .void_voucher(&VoidVoucherRequest {
-                change: meta("void", "void for completeness"),
-                snapshot: snapshot(&ledger, id),
-            })
-            .unwrap()
-    }
+
+    // A retirement that changes the slot's number is refused.
+    let void_home = tempfile::tempdir().unwrap();
+    let ledger = init_journal(void_home.path());
+    let x = create(&ledger, "r1", "x", "10.00");
+    let void = ledger
+        .void_voucher(&VoidVoucherRequest {
+            change: meta("r2", "void x"),
+            snapshot: snapshot(&ledger, &x),
+        })
+        .unwrap();
+    let seq = void.changeset_seq;
+    drop(ledger);
+    let conn = Connection::open(void_home.path().join("fiscal.sqlite")).unwrap();
+    let mut ops: Vec<(String, Option<String>, Vec<u8>)> = conn
+        .prepare("SELECT kind, id, payload FROM changeset_op WHERE cs = ?1 ORDER BY idx")
+        .unwrap()
+        .query_map([seq as i64], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    let retire_idx = ops
+        .iter()
+        .position(|(kind, id, _)| kind == "voucher.retire" && id.as_deref() == Some(x.as_str()))
+        .unwrap();
+    let mut payload: serde_json::Value = serde_json::from_slice(&ops[retire_idx].2).unwrap();
+    payload["slot_after"]["number"] = serde_json::json!(7);
+    let canonical = aggountant_wire::canonical_bytes(&payload).unwrap();
+    ops[retire_idx].2 = canonical;
+    rewrite_last_changeset(void_home.path(), seq, &ops);
+    conn.execute_batch("DROP TRIGGER IF EXISTS voucher_slot_immutable;")
+        .unwrap();
+    conn.execute(
+        "UPDATE voucher_slot SET number = 7 WHERE slot_id = ?1",
+        [x.as_str()],
+    )
+    .unwrap();
+    drop(conn);
+    let opened = Ledger::open_with_gate(void_home.path(), EditableVouchersGate::Enabled).unwrap();
+    let err = opened.verify_journal().unwrap_err();
+    assert_eq!(err.error_code(), "HASH_CHAIN_BROKEN", "{err}");
 }
 
 #[test]
-fn noop_edit_is_refused_and_historical_snapshot_keeps_current_tenure() {
+fn noop_edit_is_refused_and_number_survives_edit_and_undo() {
     let home = tempfile::tempdir().unwrap();
     let ledger = init_journal(home.path());
     let a = create(&ledger, "r1", "a", "10.00");
@@ -3615,8 +2953,6 @@ fn noop_edit_is_refused_and_historical_snapshot_keeps_current_tenure() {
     assert_eq!(err.error_code(), "VOUCHER_STATE_CONFLICT");
     assert_eq!(ledger.verify_journal().unwrap().changeset_count, changesets);
 
-    // Edit once in the same tenure, then cite the first snapshot for a manual
-    // lock: the historical snapshot belongs to the continuing tenure.
     let edit = ledger
         .edit_voucher(&EditVoucherRequest {
             change: meta("r3", "edit"),
@@ -3626,26 +2962,20 @@ fn noop_edit_is_refused_and_historical_snapshot_keeps_current_tenure() {
         })
         .unwrap();
     let b = VoucherId::parse(&edit.created[0].id).unwrap();
-    let bv = ledger.journal_voucher(&b).unwrap().unwrap();
-    ledger
-        .lock_number(&LockNumberRequest {
-            change: meta("r4", "historical snapshot citation"),
-            slot_id: SlotId::parse(bv.slot_id.as_deref().unwrap()).unwrap(),
-            snapshot: snapshot(&ledger, &a),
-            expected_number: bv.number.unwrap(),
-            expected_tenure: bv.tenure.clone().unwrap(),
-            reference: "paper-old-snapshot".into(),
+    assert_eq!(edit.created[0].number, Some(1));
+    assert_eq!(edit.created[0].slot_id.as_deref(), Some(a.as_str()));
+    let undo = ledger
+        .undo_changeset(&UndoChangesetRequest {
+            change: meta("r4", "undo edit"),
+            target_changeset_seq: edit.changeset_seq,
+            target_changeset_hash: edit.changeset_hash.clone(),
         })
         .unwrap();
-    assert_eq!(
-        ledger
-            .journal_voucher(&b)
-            .unwrap()
-            .unwrap()
-            .number_status
-            .as_deref(),
-        Some("locked")
-    );
+    assert_eq!(undo.created[0].number, Some(1));
+    assert_eq!(undo.created[0].slot_id.as_deref(), Some(a.as_str()));
+    assert_ne!(undo.created[0].id.as_str(), a.as_str());
+    assert_ne!(undo.created[0].id.as_str(), b.as_str());
+    assert_eq!(ledger.journal_voucher(&a).unwrap().unwrap().number, Some(1));
     assert!(ledger.verify_journal().unwrap().ok);
 }
 

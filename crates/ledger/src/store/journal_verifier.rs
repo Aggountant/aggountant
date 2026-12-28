@@ -918,11 +918,7 @@ fn replay_all(
         let header_kind = expect_str(&header_value, "kind")?.to_string();
         if !matches!(
             header_kind.as_str(),
-            "voucher_change"
-                | "period_change"
-                | "changeset_undo"
-                | "number_lock"
-                | "evidence_attachment"
+            "voucher_change" | "period_change" | "changeset_undo" | "evidence_attachment"
         ) {
             return Err(verify_error(format!(
                 "changeset {} header has wrong kind {header_kind:?}",
@@ -1710,8 +1706,6 @@ fn replay_all(
                     for op in &target.ops {
                         if (op.kind.starts_with("bank.") && op.kind != "bank.transfer")
                             || op.kind.starts_with("period.")
-                            || op.kind == "number.lock"
-                            || op.kind == "number.citation"
                             || op.kind == "evidence.attached"
                             || op.kind == "changeset.undo"
                         {
@@ -1788,7 +1782,6 @@ fn replay_all(
                                 }
                                 reverse_count += 1;
                             }
-                            "number.release" => {}
                             _ => {
                                 return Err(verify_error(
                                     "rebook void changeset is not a standalone void",
@@ -1927,17 +1920,11 @@ fn replay_all(
                         return Err(verify_error("evidence attached twice"));
                     }
                 }
-                "period.transition" | "number.reserve" | "number.release" | "number.lock"
-                | "number.citation" | "bank.record" | "bank.dismiss" | "bank.reinstate"
-                | "bank.transfer" => {
+                "period.transition" | "number.assign" | "bank.record" | "bank.dismiss"
+                | "bank.reinstate" | "bank.transfer" => {
                     if matches!(
                         op.kind.as_str(),
-                        "period.transition"
-                            | "number.reserve"
-                            | "number.release"
-                            | "number.lock"
-                            | "number.citation"
-                            | "bank.transfer"
+                        "period.transition" | "number.assign" | "bank.transfer"
                     ) && op.id.is_some()
                     {
                         return Err(verify_error(format!(

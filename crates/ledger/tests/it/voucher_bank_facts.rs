@@ -641,7 +641,7 @@ fn dismissal_reverses_sole_owner_and_reinstatement_recreates_fresh_entry() {
 }
 
 #[test]
-fn reinstatement_can_bind_existing_live_or_report_reused_number_conflict() {
+fn reinstatement_can_bind_existing_live_or_restore_same_number() {
     let home = tempfile::tempdir().unwrap();
     let ledger = init_journal(home.path());
     let statement = ledger.attach_artifact(b"<statement conflict/>").unwrap();
@@ -671,19 +671,20 @@ fn reinstatement_can_bind_existing_live_or_report_reused_number_conflict() {
             voucher: snapshot_of(&ledger, &owner),
         })
         .unwrap();
-    // Another posting takes the released number 1.
+    // The dismissed slot keeps number 1; another posting takes the next
+    // number 2, never the retired slot's number.
     let manual = manual_voucher(
         &ledger,
-        "req-take-1",
-        "manual:take1",
+        "req-take-2",
+        "manual:take2",
         draft_at("2026-01-15", "30.00", statement),
     );
     assert_eq!(
         ledger.journal_voucher(&manual).unwrap().unwrap().number,
-        Some(1)
+        Some(2)
     );
-    // Recreating the dismissed owner restores it in its old slot but number 1
-    // is occupied, so it gets 2 and reports the conflict.
+    // Recreating the dismissed owner restores it in its old slot with its
+    // original number 1 and a fresh entry ID.
     let reinstated = ledger
         .reinstate_bank_event(&BankExceptionRequest {
             change: human_meta("bank-c-reinstate", "ours after all"),
@@ -694,14 +695,13 @@ fn reinstatement_can_bind_existing_live_or_report_reused_number_conflict() {
     let new_id = VoucherId::parse(&reinstated.event.voucher_id.clone().unwrap()).unwrap();
     assert_eq!(
         ledger.journal_voucher(&new_id).unwrap().unwrap().number,
-        Some(2)
+        Some(1)
     );
-    let conflict = reinstated
-        .number_changes
-        .iter()
-        .find(|c| c.old_number == Some(1) && c.new_number == Some(2))
-        .expect("conflict reported");
-    assert!(conflict.reason.contains("conflict"), "{conflict:?}");
+    assert_eq!(
+        ledger.journal_voucher(&new_id).unwrap().unwrap().slot_id,
+        ledger.journal_voucher(&owner).unwrap().unwrap().slot_id
+    );
+    assert_ne!(new_id, owner);
 
     // Binding to an existing live matching voucher leaves the retired slot
     // untouched and never creates a new entry for that slot.

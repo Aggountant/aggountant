@@ -80,14 +80,12 @@ pub use store::voucher_journal::{
     AttachEvidenceRequest, CreateVoucherRequest, EditVoucherRequest, EditableVouchersGate,
     JournalChangeResult, JournalCorrectionTarget, JournalDocumentView, JournalEvidenceView,
     JournalReversalInfo, JournalSlotView, JournalVoucherEvent, JournalVoucherView,
-    LockNumberForArtifactRequest, LockNumberRequest, LockNumbersForArtifactRequest,
-    MergeVoucherRequest, NumberChange, NumberCitation, NumberTenure, RebookVoucherRequest,
-    SplitVoucherRequest, UndoChangesetRequest, VoidVoucherRequest, VoucherChangeActor,
-    VoucherChangeMeta, VoucherEntryBodyView,
+    MergeVoucherRequest, RebookVoucherRequest, SplitVoucherRequest, UndoChangesetRequest,
+    VoidVoucherRequest, VoucherChangeActor, VoucherChangeMeta, VoucherEntryBodyView,
 };
 pub use store::voucher_numbering::{
-    JournalNumberEvent, JournalNumberSeriesEntry, JournalPeriodChangeResult, NumberLock,
-    PeriodCloseApproval, PeriodCloseMember, PeriodClosePreview, PeriodClosePreviewMember,
+    JournalNumberEvent, JournalNumberSeriesEntry, JournalPeriodChangeResult, PeriodCloseApproval,
+    PeriodCloseMember, PeriodClosePreview, PeriodClosePreviewMember,
 };
 pub use voucher_read::{
     VoucherListQuery, VoucherListView, VoucherProvenanceView, VoucherSummary, VoucherView,
@@ -832,7 +830,7 @@ impl Ledger {
 
     /// Create a voucher (document + slot) through the one journal writer. The
     /// entry ID and document ID are generated inside the writer lock and the
-    /// slot reserves its number at posting.
+    /// new slot gets the next number of the series at posting.
     pub fn create_voucher(
         &self,
         req: &CreateVoucherRequest,
@@ -1089,60 +1087,6 @@ impl Ledger {
         store::voucher_journal::apply_change(&self.fiscal, change, &validate)
     }
 
-    /// Lock a slot's current or latest released tenure manually with a
-    /// reference (for user or agent numbering before paper or other use).
-    pub fn lock_number(&self, req: &LockNumberRequest) -> Result<JournalChangeResult, LedgerError> {
-        self.require_journal()?;
-        let validate = |_draft: &VoucherDraft, _policy: &str, _chart: &str| Ok(());
-        let change = store::voucher_journal::JournalInternalChange::LockNumber {
-            change: &req.change,
-            slot_id: &req.slot_id,
-            snapshot: &req.snapshot,
-            expected_number: req.expected_number,
-            expected_tenure: &req.expected_tenure,
-            reference: &req.reference,
-        };
-        store::voucher_journal::apply_change(&self.fiscal, change, &validate)
-    }
-
-    /// Stage the durable citation lock for an artifact before any bytes leave:
-    /// lock all cited current tenures and record artifact digest, reference and
-    /// pending delivery together. An already locked tenure adds evidence only.
-    pub fn lock_numbers_for_artifact(
-        &self,
-        req: &LockNumbersForArtifactRequest,
-    ) -> Result<JournalChangeResult, LedgerError> {
-        self.require_journal()?;
-        let validate = |_draft: &VoucherDraft, _policy: &str, _chart: &str| Ok(());
-        let change = store::voucher_journal::JournalInternalChange::LockNumbersForArtifact {
-            change: &req.change,
-            citations: &req.citations,
-            artifact_digest: &req.artifact_digest,
-            reference_id: &req.reference_id,
-            pending_delivery: &req.pending_delivery,
-        };
-        store::voucher_journal::apply_change(&self.fiscal, change, &validate)
-    }
-
-    /// Single-citation convenience for [`Self::lock_numbers_for_artifact`].
-    pub fn lock_number_for_artifact(
-        &self,
-        req: &LockNumberForArtifactRequest,
-    ) -> Result<JournalChangeResult, LedgerError> {
-        self.lock_numbers_for_artifact(&LockNumbersForArtifactRequest {
-            change: req.change.clone(),
-            citations: vec![NumberCitation {
-                slot_id: req.slot_id.clone(),
-                snapshot: req.snapshot.clone(),
-                expected_number: req.expected_number,
-                expected_tenure: req.expected_tenure.clone(),
-            }],
-            artifact_digest: req.artifact_digest,
-            reference_id: req.reference_id.clone(),
-            pending_delivery: req.pending_delivery.clone(),
-        })
-    }
-
     /// Read one entry (live, void or reversal) by full ID.
     pub fn journal_voucher(
         &self,
@@ -1212,7 +1156,7 @@ impl Ledger {
         store::voucher_numbering::number_series(&self.fiscal)
     }
 
-    /// Live membership and newly-locked subset preview for closing one period.
+    /// Ordered live membership with snapshots and numbers for closing one period.
     pub fn period_close_preview(
         &self,
         period: &PeriodId,
@@ -1249,7 +1193,7 @@ impl Ledger {
     }
 
     /// Approval binding for a `Closing → Sealed` close: period predecessor and
-    /// ordered live `(slot, entry snapshot, number, tenure)`.
+    /// ordered live `(slot, entry snapshot, number)`.
     pub fn period_close_approval(
         &self,
         period: &PeriodId,
@@ -1259,8 +1203,8 @@ impl Ledger {
     }
 
     /// Seal a Closing period on a journal home with the caller's approval. The
-    /// close locks the exact newly locked subset atomically; no number is
-    /// allocated or moved.
+    /// close binds the exact ordered live membership atomically; no number is
+    /// allocated, changed or released.
     pub fn seal_period_with_approval(
         &self,
         period: &PeriodId,

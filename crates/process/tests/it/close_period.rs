@@ -901,7 +901,7 @@ fn a_full_previous_year_gives_balances_with_no_opening_note() {
 }
 
 #[test]
-fn journal_close_gate_binds_the_preview_and_assigns_permanent_numbers() {
+fn journal_close_gate_binds_the_preview_and_keeps_numbers() {
     let home = tempfile::tempdir().unwrap();
     let ledger = aggountant_ledger::Ledger::init_with_gate(
         home.path(),
@@ -966,7 +966,6 @@ fn journal_close_gate_binds_the_preview_and_assigns_permanent_numbers() {
     assert_eq!(numbering.members.len(), 1);
     assert_eq!(numbering.members[0].entry_id, id);
     assert_eq!(numbering.members[0].number, 1);
-    assert!(!numbering.members[0].locked);
     let done = engine
         .answer(&started.run_id, "ApproveClose", "approve")
         .unwrap();
@@ -976,7 +975,6 @@ fn journal_close_gate_binds_the_preview_and_assigns_permanent_numbers() {
         .unwrap()
         .unwrap();
     assert_eq!(view.number, Some(1));
-    assert_eq!(view.number_status.as_deref(), Some("locked"));
     assert!(ledger.verify_journal().unwrap().ok);
 }
 
@@ -1185,7 +1183,6 @@ fn journal_close_gate_ignores_unrelated_posting_and_hides_bridge_numbers() {
         .unwrap()
         .unwrap();
     assert_eq!(feb_view.number, Some(2));
-    assert_eq!(feb_view.number_status.as_deref(), Some("reserved"));
     assert!(ledger.verify_journal().unwrap().ok);
 }
 
@@ -1218,7 +1215,7 @@ fn legacy_approved_crash_still_refuses_reject_and_resume_seals() {
 }
 
 #[test]
-fn journal_close_approval_survives_an_intervening_citation_lock() {
+fn journal_close_approval_survives_an_unrelated_period_posting() {
     let home = tempfile::tempdir().unwrap();
     let ledger = aggountant_ledger::Ledger::init_with_gate(
         home.path(),
@@ -1226,7 +1223,7 @@ fn journal_close_approval_survives_an_intervening_citation_lock() {
     )
     .unwrap();
     let jan = PeriodId::parse("2026-01").unwrap();
-    let jan_id = create_journal_voucher(&ledger, "c1", "journal:citation", "2026-01-15", "12.40");
+    let jan_id = create_journal_voucher(&ledger, "c1", "journal:unrelated", "2026-01-15", "12.40");
     let engine = ProcessEngine::open_with_gate(
         home.path(),
         aggountant_ledger::EditableVouchersGate::Enabled,
@@ -1240,45 +1237,34 @@ fn journal_close_approval_survives_an_intervening_citation_lock() {
         .open_gate
         .unwrap()
         .content;
-    assert!(!before.numbering.as_ref().unwrap().members[0].locked);
-    let id = aggountant_model::VoucherId::parse(&jan_id).unwrap();
-    let view = ledger.journal_voucher(&id).unwrap().unwrap();
-    ledger
-        .lock_number_for_artifact(&aggountant_ledger::LockNumberForArtifactRequest {
-            change: aggountant_ledger::VoucherChangeMeta {
-                request_id: "citation-during-close".into(),
-                actor: aggountant_ledger::VoucherChangeActor {
-                    kind: "agent".into(),
-                    id: "fictional-agent".into(),
-                },
-                principal: "Esimerkki Oy".into(),
-                reason: "artifact staged during approval".into(),
-            },
-            slot_id: aggountant_model::SlotId::parse(view.slot_id.as_deref().unwrap()).unwrap(),
-            snapshot: aggountant_model::VoucherSnapshot::new(
-                id,
-                view.version,
-                aggountant_model::Hash::parse_hex(&view.content_hash).unwrap(),
-            )
-            .unwrap(),
-            expected_number: view.number.unwrap(),
-            expected_tenure: view.tenure.clone().unwrap(),
-            artifact_digest: aggountant_model::Hash::from_bytes([3; 32]),
-            reference_id: "artifact-during-close".into(),
-            pending_delivery: "staged journal".into(),
-        })
-        .unwrap();
+    assert_eq!(before.numbering.as_ref().unwrap().members.len(), 1);
+    let feb_id = create_journal_voucher(&ledger, "c2", "journal:other", "2026-02-15", "5.00");
     let after = engine
         .close_period_view(engine.show(&started.run_id).unwrap())
         .unwrap()
         .open_gate
         .unwrap()
         .content;
-    assert!(after.numbering.as_ref().unwrap().members[0].locked);
     assert_eq!(before.content_hash(), after.content_hash());
     let done = engine
         .answer(&started.run_id, "ApproveClose", "approve")
         .unwrap();
     assert_eq!(done.status, RunStatus::Completed);
+    assert_eq!(
+        ledger
+            .journal_voucher(&aggountant_model::VoucherId::parse(&jan_id).unwrap())
+            .unwrap()
+            .unwrap()
+            .number,
+        Some(1)
+    );
+    assert_eq!(
+        ledger
+            .journal_voucher(&aggountant_model::VoucherId::parse(&feb_id).unwrap())
+            .unwrap()
+            .unwrap()
+            .number,
+        Some(2)
+    );
     assert!(ledger.verify_journal().unwrap().ok);
 }

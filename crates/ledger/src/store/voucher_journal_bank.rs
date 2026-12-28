@@ -322,7 +322,6 @@ pub struct JournalBankChangeResult {
     pub replayed: bool,
     pub event: JournalBankEventView,
     pub voucher: Option<JournalVoucherView>,
-    pub number_changes: Vec<NumberChange>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -2059,10 +2058,9 @@ fn resolve_entry_in_batch(
                 }
             })?;
             builder
-                .reserve_slot_number(
+                .assign_slot_number(
                     created.slot_id.as_str(),
                     created.entry_id.as_str(),
-                    None,
                     "new_posting",
                 )
                 .map_err(|r| {
@@ -2347,54 +2345,6 @@ fn parse_bank_link_value(v: &Value) -> Result<BankLinkRow, LedgerError> {
     })
 }
 
-fn number_changes_from_ops(ops: &[super::PendingOp]) -> Vec<NumberChange> {
-    let mut out = Vec::new();
-    for op in ops {
-        let Some(reports) = op.payload.get("number_reports").and_then(Value::as_array) else {
-            continue;
-        };
-        for report in reports {
-            out.push(NumberChange {
-                slot_id: report
-                    .get("slot_id")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_string(),
-                entry_id: report
-                    .get("entry_id")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_string(),
-                old_number: report.get("old_number").and_then(Value::as_u64),
-                new_number: report.get("new_number").and_then(Value::as_u64),
-                reason: report
-                    .get("reason")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_string(),
-            });
-        }
-    }
-    out
-}
-
-fn number_changes_from_changeset(
-    _tx: &Connection,
-    cs: &StoredChangeset,
-) -> Result<Vec<NumberChange>, LedgerError> {
-    let mut ops = Vec::new();
-    for op in &cs.ops {
-        let payload: Value = serde_json::from_slice(&op.payload)
-            .map_err(|e| LedgerError::Store(format!("op payload is not JSON: {e}")))?;
-        ops.push(super::PendingOp {
-            id: op.id.clone(),
-            kind: "op",
-            payload,
-        });
-    }
-    Ok(number_changes_from_ops(&ops))
-}
-
 fn replay_exception_outcome(
     tx: &Connection,
     existing: &StoredChangeset,
@@ -2480,7 +2430,6 @@ fn replay_exception_outcome(
         replayed: true,
         event,
         voucher: Some(voucher_view),
-        number_changes: number_changes_from_changeset(tx, existing)?,
     })
 }
 
@@ -2560,7 +2509,6 @@ fn apply_exception(
         refuse_bank_with_rejection(tx, &store_path, meta, &intent_digest, reject)?;
         unreachable!("refuse_bank_with_rejection always returns Err");
     }
-    let number_changes = number_changes_from_ops(&ops);
     let cs_hash = record_ops_and_changeset(
         &savepoint,
         &store_path,
@@ -2593,7 +2541,6 @@ fn apply_exception(
         replayed: false,
         event,
         voucher,
-        number_changes,
     })
 }
 
@@ -2625,39 +2572,6 @@ fn entry_from_fact(
         projection_hash: fact.projection_hash.clone(),
         booking: JournalBankBooking::Existing { snapshot },
     })
-}
-
-fn registry_number_preference(
-    tx: &Connection,
-    entry_id: &str,
-) -> Result<Option<(u64, Option<NumberTenure>)>, LedgerError> {
-    let raw: Option<Vec<u8>> = tx
-        .query_row(
-            "SELECT payload FROM changeset_op
-             WHERE id = ?1 AND kind = 'voucher.retire'
-             ORDER BY cs DESC, idx DESC LIMIT 1",
-            params![entry_id],
-            |r| r.get(0),
-        )
-        .optional()?;
-    let Some(bytes) = raw else {
-        return Ok(None);
-    };
-    let payload: Value = serde_json::from_slice(&bytes)
-        .map_err(|e| LedgerError::Store(format!("retire payload is not JSON: {e}")))?;
-    let slot_before = payload.get("slot_before").unwrap_or(&Value::Null);
-    let number = slot_before.get("number").and_then(Value::as_u64);
-    let tenure = match (
-        slot_before.get("tenure_cs").and_then(Value::as_u64),
-        slot_before.get("tenure_idx").and_then(Value::as_u64),
-    ) {
-        (Some(reserve_cs), Some(reserve_idx)) => Some(NumberTenure {
-            reserve_cs,
-            reserve_idx,
-        }),
-        _ => None,
-    };
-    Ok(number.map(|n| (n, tenure)))
 }
 
 fn build_dismiss_ops(
@@ -2769,11 +2683,6 @@ fn build_dismiss_ops(
     builder
         .reverse_entry(&retired, reversal_id)
         .map_err(|r| bank_reject(r.error, format!("fiscal:voucher:{owner_id}")))?;
-    if let Some(slot) = &retired.slot_id {
-        builder
-            .release_slot(slot.as_str(), &owner_id, "bank_dismissal")
-            .map_err(|r| bank_reject(r.error, format!("fiscal:voucher:{owner_id}")))?;
-    }
     let (before, after) = builder
         .ops
         .iter()
@@ -3007,8 +2916,6 @@ fn build_reinstate_ops(
             format!("fiscal:voucher:{}", owner.id),
         ));
     }
-    let preferred = registry_number_preference(tx, &owner.id)
-        .map_err(|e| bank_reject(e, format!("fiscal:voucher:{}", owner.id)))?;
     let policy = policy_set_from_id(&owner.content.policy_set);
     let draft = body.draft();
     let noop_validate = |_d: &VoucherDraft, _p: &str, _c: &str| Ok(());
@@ -3052,14 +2959,12 @@ fn build_reinstate_ops(
             )
         })?;
     if slot_after.number.is_none() {
-        builder
-            .reserve_slot_number(
-                &slot_id,
-                created.entry_id.as_str(),
-                preferred,
-                "bank_reinstate_restore",
-            )
-            .map_err(|r| bank_reject(r.error, format!("fiscal:voucher:{}", owner.id)))?;
+        return Err(bank_reject(
+            LedgerError::HashChainBroken(format!(
+                "dismissed slot {slot_id} lost its assigned number"
+            )),
+            format!("fiscal:voucher:{}", owner.id),
+        ));
     }
     let new_owner_id = created.entry_id.as_str().to_string();
     let new_link = BankLinkRow {

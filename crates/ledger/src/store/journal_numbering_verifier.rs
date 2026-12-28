@@ -1,8 +1,9 @@
-//! Independent replay of journal period boundaries, slot tenures and number
-//! locks (R4a). Reads the SQLite rows itself and shares no replay helper with
-//! the writer; it proves reservations are the smallest free numbers at posting,
-//! releases only unlocked tenures, locks never move a number, and every close
-//! locks exactly the newly locked live membership its changeset binds.
+//! Independent replay of period boundaries and voucher number assignments
+//! (R4a). Reads the SQLite rows itself and shares no replay helper with the
+//! writer; it proves each number is assigned once as the next number of the
+//! series to one slot for ever, every retired number is explained by a
+//! retirement, no two live vouchers share a number, and each close transition
+//! binds its exact ordered live membership with snapshots and numbers.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -75,38 +76,32 @@ struct SlotState {
     origin_cs: u64,
     current_entry_id: Option<String>,
     number: Option<u64>,
-    tenure_cs: Option<u64>,
-    tenure_idx: Option<u64>,
-    locked: bool,
-    lock_kind: Option<String>,
-    lock_ref: Option<String>,
-    lock_cs: Option<u64>,
-    lock_idx: Option<u64>,
 }
 
 impl SlotState {
     fn from_value(v: &Value) -> Result<Self, LedgerError> {
+        for key in [
+            "tenure_cs",
+            "tenure_idx",
+            "locked",
+            "lock_kind",
+            "lock_ref",
+            "lock_cs",
+            "lock_idx",
+        ] {
+            if v.get(key).is_some() {
+                return Err(verify_error(format!(
+                    "slot payload carries removed number lock field {key}"
+                )));
+            }
+        }
         Ok(SlotState {
             slot_id: expect_str(v, "slot_id")?.to_string(),
             document_id: expect_str(v, "document_id")?.to_string(),
             origin_cs: expect_u64(v, "origin_cs")?,
             current_entry_id: expect_opt_str(v, "current_entry_id")?.map(str::to_string),
             number: v.get("number").and_then(Value::as_u64),
-            tenure_cs: v.get("tenure_cs").and_then(Value::as_u64),
-            tenure_idx: v.get("tenure_idx").and_then(Value::as_u64),
-            locked: v.get("locked").and_then(Value::as_bool).unwrap_or(false),
-            lock_kind: expect_opt_str(v, "lock_kind")?.map(str::to_string),
-            lock_ref: expect_opt_str(v, "lock_ref")?.map(str::to_string),
-            lock_cs: v.get("lock_cs").and_then(Value::as_u64),
-            lock_idx: v.get("lock_idx").and_then(Value::as_u64),
         })
-    }
-
-    fn tenure(&self) -> Option<(u64, u64)> {
-        match (self.tenure_cs, self.tenure_idx) {
-            (Some(a), Some(b)) => Some((a, b)),
-            _ => None,
-        }
     }
 }
 
@@ -119,13 +114,15 @@ struct EntryState {
     slot_id: Option<String>,
     created_cs: u64,
     created_idx: u64,
+    retired_cs: Option<u64>,
 }
 
 struct Replay {
     slots: BTreeMap<String, SlotState>,
     entries: BTreeMap<String, EntryState>,
-    last_for_slot: BTreeMap<String, (u64, u64, String, u64, u64, u64)>,
-    last_for_number: BTreeMap<u64, (u64, u64, String, String)>,
+    highest_assigned: u64,
+    number_owners: BTreeMap<u64, String>,
+    retired_slots: BTreeSet<String>,
     claimed_pt: BTreeSet<u64>,
     per_period_last: BTreeMap<String, (u64, Hash)>,
     last_pt_seq: u64,
@@ -274,8 +271,7 @@ fn read_period_transitions(conn: &Connection) -> Result<BTreeMap<u64, Value>, Le
 
 fn read_actual_slots(conn: &Connection) -> Result<BTreeMap<String, SlotState>, LedgerError> {
     let mut stmt = conn.prepare(
-        "SELECT slot_id, document_id, origin_cs, current_entry_id, number,
-                tenure_cs, tenure_idx, locked, lock_kind, lock_ref, lock_cs, lock_idx
+        "SELECT slot_id, document_id, origin_cs, current_entry_id, number
          FROM voucher_slot ORDER BY slot_id",
     )?;
     let rows = stmt
@@ -286,13 +282,6 @@ fn read_actual_slots(conn: &Connection) -> Result<BTreeMap<String, SlotState>, L
                 origin_cs: r.get::<_, i64>(2)? as u64,
                 current_entry_id: r.get(3)?,
                 number: r.get::<_, Option<i64>>(4)?.map(|v| v as u64),
-                tenure_cs: r.get::<_, Option<i64>>(5)?.map(|v| v as u64),
-                tenure_idx: r.get::<_, Option<i64>>(6)?.map(|v| v as u64),
-                locked: r.get::<_, i64>(7)? != 0,
-                lock_kind: r.get(8)?,
-                lock_ref: r.get(9)?,
-                lock_cs: r.get::<_, Option<i64>>(10)?.map(|v| v as u64),
-                lock_idx: r.get::<_, Option<i64>>(11)?.map(|v| v as u64),
             })
         })?
         .collect::<Result<Vec<_>, _>>()?;
@@ -301,15 +290,6 @@ fn read_actual_slots(conn: &Connection) -> Result<BTreeMap<String, SlotState>, L
         out.insert(row.slot_id.clone(), row);
     }
     Ok(out)
-}
-
-fn smallest_free(slots: &BTreeMap<String, SlotState>) -> u64 {
-    let used: BTreeSet<u64> = slots.values().filter_map(|s| s.number).collect();
-    let mut n = 1;
-    while used.contains(&n) {
-        n += 1;
-    }
-    n
 }
 
 fn expected_close_members(
@@ -332,33 +312,18 @@ fn expected_close_members(
                 entry.content_seq
             )));
         };
-        if slot.current_entry_id.as_deref()
-            != Some(
-                contents
-                    .get(&entry.content_seq)
-                    .map(|c| c.id.as_str())
-                    .unwrap_or(""),
-            )
-        {
-            continue;
-        }
         let Some(content) = contents.get(&entry.content_seq) else {
             continue;
         };
+        if slot.current_entry_id.as_deref() != Some(content.id.as_str()) {
+            continue;
+        }
         if !period_id.contains(content.posting_date) {
             continue;
         }
-        if slot.locked {
-            continue;
-        }
-        let (tenure_cs, tenure_idx) = slot.tenure().ok_or_else(|| {
-            verify_error(format!(
-                "unlocked live slot {slot_id} has no tenure at close of {period}"
-            ))
-        })?;
         let number = slot.number.ok_or_else(|| {
             verify_error(format!(
-                "unlocked live slot {slot_id} has no number at close of {period}"
+                "live slot {slot_id} has no number at close of {period}"
             ))
         })?;
         rows.push((
@@ -372,8 +337,6 @@ fn expected_close_members(
                 "version": entry.version,
                 "content_hash": entry.content_hash.to_hex(),
                 "number": number,
-                "tenure_cs": tenure_cs,
-                "tenure_idx": tenure_idx,
             }),
         ));
     }
@@ -389,8 +352,9 @@ pub(crate) fn verify_numbering(conn: &Connection) -> Result<u64, LedgerError> {
     let mut replay = Replay {
         slots: BTreeMap::new(),
         entries: BTreeMap::new(),
-        last_for_slot: BTreeMap::new(),
-        last_for_number: BTreeMap::new(),
+        highest_assigned: 0,
+        number_owners: BTreeMap::new(),
+        retired_slots: BTreeSet::new(),
         claimed_pt: BTreeSet::new(),
         per_period_last: BTreeMap::new(),
         last_pt_seq: 0,
@@ -399,8 +363,6 @@ pub(crate) fn verify_numbering(conn: &Connection) -> Result<u64, LedgerError> {
     };
 
     for cs in &changesets {
-        // Header period head must equal the exact transition head left by all
-        // preceding changesets (R3 review C1).
         let period_head = cs
             .header
             .get("period_head")
@@ -413,11 +375,6 @@ pub(crate) fn verify_numbering(conn: &Connection) -> Result<u64, LedgerError> {
                 cs.seq, head_seq, head_hash, replay.last_pt_seq, replay.last_pt_hash
             )));
         }
-
-        // A seal's newly locked subset is part of the period.transition op and header.
-        let mut allowed_new_locks: Option<Vec<Value>> = None;
-        let mut seen_new_locks = 0usize;
-        let mut close_period: Option<String> = None;
 
         for op in &cs.ops {
             let payload = &op.payload;
@@ -445,6 +402,7 @@ pub(crate) fn verify_numbering(conn: &Connection) -> Result<u64, LedgerError> {
                         slot_id: slot_id.clone(),
                         created_cs: expect_u64(after, "created_cs")?,
                         created_idx: expect_u64(after, "created_idx")?,
+                        retired_cs: None,
                     };
                     if replay.entries.contains_key(&id) {
                         return Err(verify_error(format!(
@@ -472,18 +430,9 @@ pub(crate) fn verify_numbering(conn: &Connection) -> Result<u64, LedgerError> {
                                 "new slot {slot_id} does not point at its creating entry {id}"
                             )));
                         }
-                        if after_slot.number.is_some()
-                            || after_slot.tenure_cs.is_some()
-                            || after_slot.tenure_idx.is_some()
-                            || after_slot.locked
-                            || after_slot.lock_kind.is_some()
-                            || after_slot.lock_ref.is_some()
-                            || after_slot.lock_cs.is_some()
-                            || after_slot.lock_idx.is_some()
-                            || after_slot.current_entry_id.as_deref() != Some(id.as_str())
-                        {
+                        if after_slot.number.is_some() {
                             return Err(verify_error(format!(
-                                "new slot {slot_id} already carries a number, lock or wrong representative"
+                                "new slot {slot_id} already carries a number"
                             )));
                         }
                         replay.slots.insert(slot_id, after_slot);
@@ -508,7 +457,7 @@ pub(crate) fn verify_numbering(conn: &Connection) -> Result<u64, LedgerError> {
                             || after_slot.current_entry_id.as_deref() != Some(id.as_str())
                         {
                             return Err(verify_error(format!(
-                                "changeset {} create on slot {slot_id} changes immutable slot/tenure/lock fields",
+                                "changeset {} create on slot {slot_id} changes immutable slot/number fields",
                                 cs.seq
                             )));
                         }
@@ -551,12 +500,13 @@ pub(crate) fn verify_numbering(conn: &Connection) -> Result<u64, LedgerError> {
                             cs.seq
                         )));
                     }
-                    entry.state = "void".into();
-                    entry.version += 1;
                     let slot_id = entry
                         .slot_id
                         .clone()
                         .ok_or_else(|| verify_error(format!("ordinary entry {id} has no slot")))?;
+                    entry.state = "void".into();
+                    entry.version += 1;
+                    entry.retired_cs = Some(cs.seq);
                     let before = payload
                         .get("slot_before")
                         .ok_or_else(|| verify_error("voucher.retire lacks slot_before"))?;
@@ -592,12 +542,13 @@ pub(crate) fn verify_numbering(conn: &Connection) -> Result<u64, LedgerError> {
                     let mut expected_after = expected_before.clone();
                     expected_after.current_entry_id = None;
                     expected_after.origin_cs = after_slot.origin_cs;
-                    if after_slot != expected_after {
+                    if after_slot != expected_after || after_slot.number != expected_before.number {
                         return Err(verify_error(format!(
                             "changeset {} retire changes slot {slot_id} beyond its representative/origin",
                             cs.seq
                         )));
                     }
+                    replay.retired_slots.insert(slot_id.clone());
                     replay.slots.insert(slot_id, after_slot);
                 }
                 "voucher.reverse" => {
@@ -625,6 +576,7 @@ pub(crate) fn verify_numbering(conn: &Connection) -> Result<u64, LedgerError> {
                     })?;
                     if target_entry.state != "void"
                         || target_entry.version != 2
+                        || target_entry.retired_cs != Some(cs.seq)
                         || target_entry.content_hash
                             != parse_hash(
                                 expect_str(target, "content_hash")?,
@@ -655,338 +607,71 @@ pub(crate) fn verify_numbering(conn: &Connection) -> Result<u64, LedgerError> {
                             slot_id: None,
                             created_cs: cs.seq,
                             created_idx: op.idx,
+                            retired_cs: None,
                         },
                     );
                 }
-                "number.reserve" => {
+                "number.assign" => {
                     let slot_id = expect_str(payload, "slot_id")?.to_string();
                     let number = expect_u64(payload, "number")?;
-                    let tenure_cs = expect_u64(payload, "tenure_cs")?;
-                    let tenure_idx = expect_u64(payload, "tenure_idx")?;
-                    if tenure_cs != cs.seq || tenure_idx != op.idx {
+                    let entry_id = expect_str(payload, "entry_id")?.to_string();
+                    if number == 0 {
                         return Err(verify_error(format!(
-                            "changeset {} op {} reserves tenure ({tenure_cs}, {tenure_idx})",
-                            cs.seq, op.idx
-                        )));
-                    }
-                    let free_now = |n: u64| replay.slots.values().all(|s| s.number != Some(n));
-                    let former_free = replay.last_for_slot.get(&slot_id).and_then(
-                        |(_, _, kind, old_number, _, _)| {
-                            (kind == "number.release" && free_now(*old_number))
-                                .then_some(*old_number)
-                        },
-                    );
-                    let expected = former_free.unwrap_or_else(|| smallest_free(&replay.slots));
-                    if number != expected {
-                        return Err(verify_error(format!(
-                            "changeset {} reserves number {number} for slot {slot_id}, expected {expected} (former free number or smallest free)",
+                            "changeset {} assigns number 0 to slot {slot_id}",
                             cs.seq
                         )));
                     }
-                    let slot = replay.slots.get_mut(&slot_id).ok_or_else(|| {
-                        verify_error(format!("reserve names missing slot {slot_id}"))
+                    let expected = replay.highest_assigned.checked_add(1).ok_or_else(|| {
+                        verify_error("number assignment overflow while verifying")
                     })?;
-                    if slot.number.is_some() || slot.locked {
+                    if number != expected {
                         return Err(verify_error(format!(
-                            "changeset {} reserves a number on slot {slot_id} that already holds one",
+                            "changeset {} assigns number {number} to slot {slot_id}, expected next number {expected} without a skip or reuse",
+                            cs.seq
+                        )));
+                    }
+                    if replay.number_owners.contains_key(&number) {
+                        return Err(verify_error(format!(
+                            "changeset {} reassigns number {number} already owned by slot {}",
+                            cs.seq, replay.number_owners[&number]
+                        )));
+                    }
+                    if payload.get("document_id").and_then(Value::as_str).is_none() {
+                        return Err(verify_error("number.assign lacks document_id"));
+                    }
+                    let slot = replay.slots.get_mut(&slot_id).ok_or_else(|| {
+                        verify_error(format!("number.assign names missing slot {slot_id}"))
+                    })?;
+                    if slot.number.is_some() {
+                        return Err(verify_error(format!(
+                            "changeset {} assigns a second number to slot {slot_id}",
+                            cs.seq
+                        )));
+                    }
+                    if slot.current_entry_id.as_deref() != Some(entry_id.as_str()) {
+                        return Err(verify_error(format!(
+                            "changeset {} assigns number {number} to slot {slot_id} whose live entry is not {entry_id}",
+                            cs.seq
+                        )));
+                    }
+                    let entry = replay.entries.get(&entry_id).ok_or_else(|| {
+                        verify_error(format!(
+                            "changeset {} assigns number {number} to unknown entry {entry_id}",
+                            cs.seq
+                        ))
+                    })?;
+                    if entry.state != "live"
+                        || entry.created_cs != cs.seq
+                        || entry.slot_id.as_deref() != Some(slot_id.as_str())
+                    {
+                        return Err(verify_error(format!(
+                            "changeset {} assigns number {number} to entry {entry_id} not created in this posting for slot {slot_id}",
                             cs.seq
                         )));
                     }
                     slot.number = Some(number);
-                    slot.tenure_cs = Some(tenure_cs);
-                    slot.tenure_idx = Some(tenure_idx);
-                    replay.last_for_slot.insert(
-                        slot_id.clone(),
-                        (
-                            cs.seq,
-                            op.idx,
-                            "number.reserve".into(),
-                            number,
-                            tenure_cs,
-                            tenure_idx,
-                        ),
-                    );
-                    replay
-                        .last_for_number
-                        .insert(number, (cs.seq, op.idx, "number.reserve".into(), slot_id));
-                }
-                "number.release" => {
-                    let slot_id = expect_str(payload, "slot_id")?.to_string();
-                    let number = expect_u64(payload, "number")?;
-                    let tenure_cs = expect_u64(payload, "tenure_cs")?;
-                    let tenure_idx = expect_u64(payload, "tenure_idx")?;
-                    let slot = replay.slots.get_mut(&slot_id).ok_or_else(|| {
-                        verify_error(format!("release names missing slot {slot_id}"))
-                    })?;
-                    if slot.locked {
-                        return Err(verify_error(format!(
-                            "changeset {} releases locked number {number} of slot {slot_id}",
-                            cs.seq
-                        )));
-                    }
-                    if slot.number != Some(number) || slot.tenure() != Some((tenure_cs, tenure_idx))
-                    {
-                        return Err(verify_error(format!(
-                            "changeset {} releases tenure ({tenure_cs}, {tenure_idx}) from slot {slot_id}, which holds {:?}/{:?}",
-                            cs.seq,
-                            slot.number,
-                            slot.tenure()
-                        )));
-                    }
-                    slot.number = None;
-                    slot.tenure_cs = None;
-                    slot.tenure_idx = None;
-                    replay.last_for_slot.insert(
-                        slot_id.clone(),
-                        (
-                            cs.seq,
-                            op.idx,
-                            "number.release".into(),
-                            number,
-                            tenure_cs,
-                            tenure_idx,
-                        ),
-                    );
-                    replay
-                        .last_for_number
-                        .insert(number, (cs.seq, op.idx, "number.release".into(), slot_id));
-                }
-                "number.lock" => {
-                    let slot_id = expect_str(payload, "slot_id")?.to_string();
-                    let number = expect_u64(payload, "number")?;
-                    let tenure_cs = expect_u64(payload, "tenure_cs")?;
-                    let tenure_idx = expect_u64(payload, "tenure_idx")?;
-                    let kind = expect_str(payload, "kind")?;
-                    if !matches!(kind, "close" | "citation" | "manual") {
-                        return Err(verify_error(format!(
-                            "changeset {} has unknown lock kind {kind:?}",
-                            cs.seq
-                        )));
-                    }
-                    let snapshot = payload
-                        .get("snapshot")
-                        .ok_or_else(|| verify_error("number.lock lacks snapshot"))?;
-                    let snap_id = expect_str(snapshot, "id")?.to_string();
-                    let snap_hash =
-                        parse_hash(expect_str(snapshot, "content_hash")?, "lock snapshot hash")?;
-                    let slot_before = replay.slots.get(&slot_id).cloned().ok_or_else(|| {
-                        verify_error(format!("lock names missing slot {slot_id}"))
-                    })?;
-                    if kind == "close" {
-                        let allowed = allowed_new_locks.as_ref().ok_or_else(|| {
-                            verify_error(format!(
-                                "changeset {} closes a tenure outside a Closing→Sealed transition",
-                                cs.seq
-                            ))
-                        })?;
-                        let expected = allowed.get(seen_new_locks).ok_or_else(|| {
-                            verify_error(format!(
-                                "changeset {} locks more slots than its close subset names",
-                                cs.seq
-                            ))
-                        })?;
-                        seen_new_locks += 1;
-                        if expect_str(expected, "slot_id")? != slot_id
-                            || expect_u64(expected, "number")? != number
-                            || expect_u64(expected, "tenure_cs")? != tenure_cs
-                            || expect_u64(expected, "tenure_idx")? != tenure_idx
-                            || expect_str(expected, "entry_id")? != snap_id
-                        {
-                            return Err(verify_error(format!(
-                                "changeset {} close lock does not match its bound newly_locked subset",
-                                cs.seq
-                            )));
-                        }
-                    }
-                    let late = payload
-                        .get("late")
-                        .and_then(Value::as_bool)
-                        .unwrap_or(false);
-                    let mut expected_slot = slot_before.clone();
-                    if late {
-                        if slot_before.current_entry_id.is_some()
-                            || slot_before.number.is_some()
-                            || slot_before.locked
-                        {
-                            return Err(verify_error(format!(
-                                "changeset {} late-locks slot {slot_id} that is not retired and free",
-                                cs.seq
-                            )));
-                        }
-                        let Some((last_cs, last_idx, last_kind, old_number, old_tcs, old_tidx)) =
-                            replay.last_for_slot.get(&slot_id).cloned()
-                        else {
-                            return Err(verify_error(format!(
-                                "changeset {} late-locks slot {slot_id} with no tenure history",
-                                cs.seq
-                            )));
-                        };
-                        if last_kind != "number.release"
-                            || old_number != number
-                            || old_tcs != tenure_cs
-                            || old_tidx != tenure_idx
-                        {
-                            return Err(verify_error(format!(
-                                "changeset {} late-lock for slot {slot_id} is not its latest released tenure",
-                                cs.seq
-                            )));
-                        }
-                        let Some((ncs, nidx, nkind, nslot)) =
-                            replay.last_for_number.get(&number).cloned()
-                        else {
-                            return Err(verify_error(format!(
-                                "changeset {} late-lock names number {number} with no history",
-                                cs.seq
-                            )));
-                        };
-                        if ncs != last_cs
-                            || nidx != last_idx
-                            || nkind != "number.release"
-                            || nslot != slot_id
-                        {
-                            return Err(verify_error(format!(
-                                "changeset {} late-lock number {number} is not the latest released tenure for the number",
-                                cs.seq
-                            )));
-                        }
-                        let entry = replay.entries.get(&snap_id).ok_or_else(|| {
-                            verify_error(format!(
-                                "changeset {} late-lock cites unknown entry {snap_id}",
-                                cs.seq
-                            ))
-                        })?;
-                        if entry.slot_id.as_deref() != Some(slot_id.as_str())
-                            || entry.content_hash != snap_hash
-                            || entry.created_cs < tenure_cs
-                            || entry.created_cs > last_cs
-                        {
-                            return Err(verify_error(format!(
-                                "changeset {} late-lock snapshot {snap_id} did not belong to slot {slot_id}'s released tenure",
-                                cs.seq
-                            )));
-                        }
-                        expected_slot.number = Some(number);
-                        expected_slot.tenure_cs = Some(tenure_cs);
-                        expected_slot.tenure_idx = Some(tenure_idx);
-                    } else {
-                        if slot_before.locked
-                            || slot_before.number != Some(number)
-                            || slot_before.tenure() != Some((tenure_cs, tenure_idx))
-                        {
-                            return Err(verify_error(format!(
-                                "changeset {} locks slot {slot_id} not holding tenure ({tenure_cs}, {tenure_idx}) number {number}",
-                                cs.seq
-                            )));
-                        }
-                        let entry = replay.entries.get(&snap_id).ok_or_else(|| {
-                            verify_error(format!(
-                                "changeset {} lock cites unknown entry {snap_id}",
-                                cs.seq
-                            ))
-                        })?;
-                        if entry.slot_id.as_deref() != Some(slot_id.as_str())
-                            || entry.content_hash != snap_hash
-                            || entry.created_cs < tenure_cs
-                            || entry.created_cs > cs.seq
-                        {
-                            return Err(verify_error(format!(
-                                "changeset {} lock snapshot {snap_id} does not belong to slot {slot_id}'s current tenure",
-                                cs.seq
-                            )));
-                        }
-                    }
-                    expected_slot.locked = true;
-                    expected_slot.lock_kind = Some(kind.to_string());
-                    expected_slot.lock_ref = payload
-                        .get("reference")
-                        .and_then(Value::as_str)
-                        .or_else(|| payload.get("reference_id").and_then(Value::as_str))
-                        .map(str::to_string);
-                    expected_slot.lock_cs = Some(cs.seq);
-                    expected_slot.lock_idx = Some(op.idx);
-                    let after = SlotState::from_value(
-                        payload
-                            .get("after_slot")
-                            .ok_or_else(|| verify_error("number.lock lacks after_slot"))?,
-                    )?;
-                    if after != expected_slot {
-                        return Err(verify_error(format!(
-                            "changeset {} lock after_slot disagrees with replayed slot state",
-                            cs.seq
-                        )));
-                    }
-                    replay.slots.insert(slot_id.clone(), expected_slot);
-                    replay.last_for_slot.insert(
-                        slot_id.clone(),
-                        (
-                            cs.seq,
-                            op.idx,
-                            "number.lock".into(),
-                            number,
-                            tenure_cs,
-                            tenure_idx,
-                        ),
-                    );
-                    replay
-                        .last_for_number
-                        .insert(number, (cs.seq, op.idx, "number.lock".into(), slot_id));
-                }
-                "number.citation" => {
-                    let slot_id = expect_str(payload, "slot_id")?.to_string();
-                    let number = expect_u64(payload, "number")?;
-                    let tenure_cs = expect_u64(payload, "tenure_cs")?;
-                    let tenure_idx = expect_u64(payload, "tenure_idx")?;
-                    let slot = replay.slots.get(&slot_id).ok_or_else(|| {
-                        verify_error(format!("citation names missing slot {slot_id}"))
-                    })?;
-                    if !slot.locked
-                        || slot.number != Some(number)
-                        || slot.tenure() != Some((tenure_cs, tenure_idx))
-                    {
-                        return Err(verify_error(format!(
-                            "changeset {} citation evidence names slot {slot_id} not locked to that tenure",
-                            cs.seq
-                        )));
-                    }
-                    let snapshot = payload
-                        .get("snapshot")
-                        .ok_or_else(|| verify_error("number.citation lacks snapshot"))?;
-                    let snap_id = expect_str(snapshot, "id")?;
-                    let snap_hash =
-                        parse_hash(expect_str(snapshot, "content_hash")?, "citation hash")?;
-                    let entry = replay.entries.get(snap_id).ok_or_else(|| {
-                        verify_error(format!(
-                            "changeset {} citation names unknown entry {snap_id}",
-                            cs.seq
-                        ))
-                    })?;
-                    let tenure_start = slot.tenure_cs.ok_or_else(|| {
-                        verify_error(format!("citation slot {slot_id} has no tenure"))
-                    })?;
-                    if entry.content_hash != snap_hash
-                        || entry.slot_id.as_deref() != Some(slot_id.as_str())
-                        || entry.created_cs < tenure_start
-                        || entry.created_cs > cs.seq
-                    {
-                        return Err(verify_error(format!(
-                            "changeset {} citation snapshot {snap_id} does not belong to slot {slot_id}'s tenure",
-                            cs.seq
-                        )));
-                    }
-                    replay.last_for_slot.insert(
-                        slot_id.clone(),
-                        (
-                            cs.seq,
-                            op.idx,
-                            "number.citation".into(),
-                            number,
-                            tenure_cs,
-                            tenure_idx,
-                        ),
-                    );
-                    replay
-                        .last_for_number
-                        .insert(number, (cs.seq, op.idx, "number.citation".into(), slot_id));
+                    replay.highest_assigned = number;
+                    replay.number_owners.insert(number, slot_id);
                 }
                 "period.transition" => {
                     if op.idx != 0 {
@@ -1083,36 +768,49 @@ pub(crate) fn verify_numbering(conn: &Connection) -> Result<u64, LedgerError> {
                             cs.seq
                         )));
                     }
-                    let newly_locked = payload
-                        .get("newly_locked")
+                    let close_members = payload
+                        .get("close_members")
                         .and_then(Value::as_array)
                         .cloned()
                         .unwrap_or_default();
-                    let header_locked = header_pt
-                        .get("newly_locked")
+                    let header_members = header_pt
+                        .get("close_members")
                         .and_then(Value::as_array)
                         .cloned()
                         .unwrap_or_default();
-                    if newly_locked != header_locked {
+                    if close_members != header_members {
                         return Err(verify_error(format!(
-                            "changeset {} header newly_locked disagrees with period.transition",
+                            "changeset {} header close_members disagrees with period.transition",
                             cs.seq
                         )));
                     }
-                    let expected_locked = if from == "Closing" && to == "Sealed" {
-                        expected_close_members(&replay, &contents, period)?
-                    } else {
-                        Vec::new()
-                    };
-                    if newly_locked != expected_locked {
+                    let payload_inputs = expect_opt_str(payload, "close_inputs_hash")?;
+                    let header_inputs = expect_opt_str(header_pt, "close_inputs_hash")?;
+                    if payload_inputs != header_inputs {
                         return Err(verify_error(format!(
-                            "changeset {} close newly_locked set is not the exact unlocked live membership of {period}",
+                            "changeset {} header close_inputs_hash disagrees with period.transition",
+                            cs.seq
+                        )));
+                    }
+                    if payload_inputs.is_some_and(|v| v.trim().is_empty()) {
+                        return Err(verify_error(format!(
+                            "changeset {} has blank close_inputs_hash",
                             cs.seq
                         )));
                     }
                     if from == "Closing" && to == "Sealed" {
-                        allowed_new_locks = Some(newly_locked);
-                        close_period = Some(period.to_string());
+                        let expected = expected_close_members(&replay, &contents, period)?;
+                        if close_members != expected {
+                            return Err(verify_error(format!(
+                                "changeset {} close_members is not the exact ordered live membership of {period} with snapshots and numbers",
+                                cs.seq
+                            )));
+                        }
+                    } else if !close_members.is_empty() || payload_inputs.is_some() {
+                        return Err(verify_error(format!(
+                            "changeset {} non-seal transition carries close approval fields",
+                            cs.seq
+                        )));
                     }
                     replay
                         .per_period_last
@@ -1130,47 +828,54 @@ pub(crate) fn verify_numbering(conn: &Connection) -> Result<u64, LedgerError> {
                 }
             }
         }
+
         for (slot_id, slot) in &replay.slots {
-            if slot.current_entry_id.is_some() {
-                if slot.number.is_none() || slot.tenure().is_none() {
-                    return Err(verify_error(format!(
-                        "changeset {} leaves live slot {slot_id} with no reserved number/tenure",
-                        cs.seq
-                    )));
-                }
-            } else if slot.locked {
-                if slot.number.is_none()
-                    || slot.tenure().is_none()
-                    || slot.lock_kind.is_none()
-                    || slot.lock_cs.is_none()
-                    || slot.lock_idx.is_none()
-                {
-                    return Err(verify_error(format!(
-                        "changeset {} leaves retired locked slot {slot_id} without its kept tenure/lock",
-                        cs.seq
-                    )));
-                }
-            } else if slot.number.is_some() || slot.tenure().is_some() {
+            if slot.number.is_none() {
                 return Err(verify_error(format!(
-                    "changeset {} leaves retired unlocked slot {slot_id} holding an unreleased number",
+                    "changeset {} leaves slot {slot_id} without an assigned number at posting",
+                    cs.seq
+                )));
+            }
+            if let Some(number) = slot.number {
+                if replay.number_owners.get(&number).map(String::as_str) != Some(slot_id.as_str()) {
+                    return Err(verify_error(format!(
+                        "changeset {} number {number} of slot {slot_id} is not the unique assignment owner",
+                        cs.seq
+                    )));
+                }
+            }
+            if slot.current_entry_id.is_some() {
+                let entry_id = slot.current_entry_id.as_deref().unwrap_or("");
+                let entry = replay.entries.get(entry_id).ok_or_else(|| {
+                    verify_error(format!(
+                        "changeset {} live slot {slot_id} points at unknown entry {entry_id}",
+                        cs.seq
+                    ))
+                })?;
+                if entry.state != "live" || entry.slot_id.as_deref() != Some(slot_id.as_str()) {
+                    return Err(verify_error(format!(
+                        "changeset {} live slot {slot_id} points at non-live or foreign entry {entry_id}",
+                        cs.seq
+                    )));
+                }
+            } else if !replay.retired_slots.contains(slot_id) {
+                return Err(verify_error(format!(
+                    "changeset {} retired slot {slot_id} has no retirement explanation",
                     cs.seq
                 )));
             }
         }
-        if let Some(allowed) = allowed_new_locks {
-            if seen_new_locks != allowed.len() {
-                return Err(verify_error(format!(
-                    "changeset {} close locks {} slots but binds {}",
-                    cs.seq,
-                    seen_new_locks,
-                    allowed.len()
-                )));
-            }
-            if close_period.is_none() {
-                return Err(verify_error(format!(
-                    "changeset {} carries close locks without a close transition",
-                    cs.seq
-                )));
+        let mut live_numbers = BTreeSet::new();
+        for slot in replay.slots.values() {
+            if slot.current_entry_id.is_some() {
+                if let Some(number) = slot.number {
+                    if !live_numbers.insert(number) {
+                        return Err(verify_error(format!(
+                            "changeset {} has two live vouchers sharing number {number}",
+                            cs.seq
+                        )));
+                    }
+                }
             }
         }
     }
@@ -1195,18 +900,43 @@ pub(crate) fn verify_numbering(conn: &Connection) -> Result<u64, LedgerError> {
             .filter(|k| !actual.contains_key(*k))
             .collect();
         return Err(verify_error(format!(
-            "voucher_slot projection disagrees with replayed tenures (store-only {:?}, log-only {:?})",
+            "voucher_slot projection disagrees with replayed number assignments (store-only {:?}, log-only {:?})",
             missing, extra
         )));
     }
-    for (slot_id, actual_slot) in &actual {
+    let mut assigned: BTreeSet<u64> = BTreeSet::new();
+    for (slot_id, slot) in &actual {
         let expected = &replay.slots[slot_id];
-        if actual_slot != expected {
+        if slot != expected {
             return Err(verify_error(format!(
-                "slot {slot_id} stored row disagrees with replayed tenure state"
+                "slot {slot_id} stored row disagrees with replayed number assignment"
+            )));
+        }
+        if let Some(number) = slot.number {
+            if number == 0 || number > replay.highest_assigned {
+                return Err(verify_error(format!(
+                    "slot {slot_id} holds out-of-series number {number}"
+                )));
+            }
+            if !assigned.insert(number) {
+                return Err(verify_error(format!(
+                    "number {number} is held by two slots"
+                )));
+            }
+        }
+        if slot.current_entry_id.is_none() && !replay.retired_slots.contains(slot_id) {
+            return Err(verify_error(format!(
+                "retired slot {slot_id} holds number {:?} without a retirement explanation",
+                slot.number
             )));
         }
     }
-    let _ = BTreeSet::<u8>::new();
+    if assigned.len() as u64 != replay.highest_assigned {
+        return Err(verify_error(format!(
+            "number series has {} assigned numbers but highest assigned is {}",
+            assigned.len(),
+            replay.highest_assigned
+        )));
+    }
     Ok(replay.slots.len() as u64)
 }

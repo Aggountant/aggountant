@@ -85,7 +85,7 @@ pub struct ClosePeriodContent {
     /// The monthly report with the same figures and their vouchers (months only).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub report_command: Option<String>,
-    /// Live membership and newly locked slot subset preview for closing on the
+    /// Live membership preview with snapshots and numbers for closing on the
     /// gated journal store. Absent on legacy homes, so their content and gate
     /// hashes stay byte-identical.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -100,14 +100,10 @@ impl ClosePeriodContent {
     pub fn content_hash(&self) -> String {
         let mut bound = self.clone();
         if let Some(numbering) = bound.numbering.as_mut() {
-            // Informational lock status and the newly-locked subset are derived
-            // transactionally at seal; an intervening citation lock alone does
-            // not change the approved entries, numbers or tenures.
+            // The snapshot head is informational; any unrelated journal
+            // changeset moves it without changing this period's approved
+            // ordered live membership, snapshots or numbers.
             numbering.snapshot_head.clear();
-            numbering.newly_locked.clear();
-            for member in &mut numbering.members {
-                member.locked = false;
-            }
         }
         let bytes = serde_json::to_vec(&bound).expect("close-period content serializes");
         hex::encode(Sha256::digest(bytes))
@@ -274,8 +270,8 @@ impl ProcessEngine {
         .map_err(map_domain)?;
 
         let (first_number, last_number) = if ledger.journal_enabled() {
-            // The compatible snapshot's number is a creation ordinal, not a
-            // permanent number; journal homes use the preview/approval image.
+            // Bridge numbers are hidden from journal close content; journal
+            // homes use the preview/approval image with the slot's number.
             (None, None)
         } else {
             let numbers: Vec<u64> = in_period.iter().map(|v| v.number()).collect();

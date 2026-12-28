@@ -1,8 +1,8 @@
 //! Editable-voucher journal store (schema v11, slice R4a).
 //!
 //! Every accepted entry is kept. A change reverses its inputs and posts fresh
-//! entries in one changeset; a logical slot holds its reserved number from
-//! posting on. The independent verifier lives in `journal_verifier.rs`.
+//! entries in one changeset; a logical slot gets the next number of the series
+//! at posting and keeps it for ever. The independent verifier lives in `journal_verifier.rs`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, OpenOptions};
@@ -146,7 +146,7 @@ impl Drop for JournalLock {
 }
 
 // ---------------------------------------------------------------------------
-// Schema v11: reversals, slots and reserved numbers
+// Schema v11: reversals, slots and immutable numbers
 // ---------------------------------------------------------------------------
 
 const JOURNAL_SCHEMA_SQL: &str = r#"
@@ -220,15 +220,6 @@ CREATE TABLE IF NOT EXISTS voucher_slot(
     origin_cs INTEGER NOT NULL,
     current_entry_id TEXT UNIQUE,
     number INTEGER UNIQUE CHECK(number IS NULL OR number >= 1),
-    tenure_cs INTEGER,
-    tenure_idx INTEGER,
-    locked INTEGER NOT NULL DEFAULT 0 CHECK(locked IN (0,1)),
-    lock_kind TEXT CHECK(lock_kind IS NULL OR lock_kind IN ('close','citation','manual')),
-    lock_ref TEXT,
-    lock_cs INTEGER,
-    lock_idx INTEGER,
-    CHECK((number IS NULL) = (tenure_cs IS NULL AND tenure_idx IS NULL)),
-    CHECK(locked = 0 OR (number IS NOT NULL AND lock_kind IS NOT NULL AND lock_cs IS NOT NULL AND lock_idx IS NOT NULL)),
     FOREIGN KEY(slot_id) REFERENCES voucher_registry(id) DEFERRABLE INITIALLY DEFERRED,
     FOREIGN KEY(current_entry_id) REFERENCES voucher_registry(id) DEFERRABLE INITIALLY DEFERRED,
     FOREIGN KEY(origin_cs) REFERENCES changeset(seq) DEFERRABLE INITIALLY DEFERRED
@@ -422,15 +413,7 @@ BEGIN SELECT RAISE(ABORT, 'voucher_slot identity cannot be deleted'); END;
 CREATE TRIGGER IF NOT EXISTS voucher_slot_immutable BEFORE UPDATE ON voucher_slot
 WHEN NEW.slot_id IS NOT OLD.slot_id
   OR NEW.document_id IS NOT OLD.document_id
-  OR (OLD.locked = 1 AND (
-       NEW.number IS NOT OLD.number
-    OR NEW.tenure_cs IS NOT OLD.tenure_cs
-    OR NEW.tenure_idx IS NOT OLD.tenure_idx
-    OR NEW.locked IS NOT 1
-    OR NEW.lock_kind IS NOT OLD.lock_kind
-    OR NEW.lock_ref IS NOT OLD.lock_ref
-    OR NEW.lock_cs IS NOT OLD.lock_cs
-    OR NEW.lock_idx IS NOT OLD.lock_idx))
+  OR (OLD.number IS NOT NULL AND NEW.number IS NOT OLD.number)
 BEGIN SELECT RAISE(ABORT, 'voucher_slot immutable columns cannot change'); END;
 
 CREATE TRIGGER IF NOT EXISTS reversal_of_no_update BEFORE UPDATE ON reversal_of
@@ -557,55 +540,6 @@ pub struct AttachEvidenceRequest {
     pub reference: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct NumberTenure {
-    pub reserve_cs: u64,
-    pub reserve_idx: u64,
-}
-
-#[derive(Debug, Clone)]
-pub struct LockNumberRequest {
-    pub change: VoucherChangeMeta,
-    pub slot_id: SlotId,
-    pub snapshot: VoucherSnapshot,
-    pub expected_number: u64,
-    pub expected_tenure: NumberTenure,
-    pub reference: String,
-}
-
-#[derive(Debug, Clone)]
-pub struct NumberCitation {
-    pub slot_id: SlotId,
-    pub snapshot: VoucherSnapshot,
-    pub expected_number: u64,
-    pub expected_tenure: NumberTenure,
-}
-
-#[derive(Debug, Clone)]
-pub struct LockNumberForArtifactRequest {
-    pub change: VoucherChangeMeta,
-    pub slot_id: SlotId,
-    pub snapshot: VoucherSnapshot,
-    pub expected_number: u64,
-    pub expected_tenure: NumberTenure,
-    pub artifact_digest: Hash,
-    pub reference_id: String,
-    pub pending_delivery: String,
-}
-
-/// Lock all cited current snapshots and tenures for one artifact in a single
-/// changeset, recording the artifact digest, reference ID and pending delivery
-/// together before any bytes leave. An already locked tenure adds evidence only.
-#[derive(Debug, Clone)]
-pub struct LockNumbersForArtifactRequest {
-    pub change: VoucherChangeMeta,
-    pub citations: Vec<NumberCitation>,
-    pub artifact_digest: Hash,
-    pub reference_id: String,
-    pub pending_delivery: String,
-}
-
 /// The recorded result of one changeset.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct JournalChangeResult {
@@ -617,16 +551,6 @@ pub struct JournalChangeResult {
     pub created: Vec<JournalVoucherView>,
     pub retired: Vec<JournalVoucherView>,
     pub reversals: Vec<JournalVoucherView>,
-    pub number_changes: Vec<NumberChange>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct NumberChange {
-    pub slot_id: String,
-    pub entry_id: String,
-    pub old_number: Option<u64>,
-    pub new_number: Option<u64>,
-    pub reason: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -651,11 +575,6 @@ pub struct JournalSlotView {
     pub origin_changeset: u64,
     pub current_entry_id: Option<String>,
     pub number: Option<u64>,
-    pub number_status: Option<String>,
-    pub tenure: Option<NumberTenure>,
-    pub locked: bool,
-    pub lock_kind: Option<String>,
-    pub lock_ref: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -666,8 +585,6 @@ pub struct JournalVoucherView {
     pub state: String,
     pub version: u64,
     pub number: Option<u64>,
-    pub number_status: Option<String>,
-    pub tenure: Option<NumberTenure>,
     pub content_seq: u64,
     pub content_hash: String,
     pub producer: String,
@@ -1174,26 +1091,9 @@ pub(crate) struct SlotRow {
     pub origin_cs: u64,
     pub current_entry_id: Option<String>,
     pub number: Option<u64>,
-    pub tenure_cs: Option<u64>,
-    pub tenure_idx: Option<u64>,
-    pub locked: bool,
-    pub lock_kind: Option<String>,
-    pub lock_ref: Option<String>,
-    pub lock_cs: Option<u64>,
-    pub lock_idx: Option<u64>,
 }
 
 impl SlotRow {
-    pub(crate) fn tenure(&self) -> Option<NumberTenure> {
-        match (self.tenure_cs, self.tenure_idx) {
-            (Some(reserve_cs), Some(reserve_idx)) => Some(NumberTenure {
-                reserve_cs,
-                reserve_idx,
-            }),
-            _ => None,
-        }
-    }
-
     pub(crate) fn to_value(&self) -> Value {
         json!({
             "slot_id": self.slot_id,
@@ -1201,13 +1101,6 @@ impl SlotRow {
             "origin_cs": self.origin_cs,
             "current_entry_id": self.current_entry_id,
             "number": self.number,
-            "tenure_cs": self.tenure_cs,
-            "tenure_idx": self.tenure_idx,
-            "locked": self.locked,
-            "lock_kind": self.lock_kind,
-            "lock_ref": self.lock_ref,
-            "lock_cs": self.lock_cs,
-            "lock_idx": self.lock_idx,
         })
     }
 
@@ -1218,13 +1111,6 @@ impl SlotRow {
             origin_cs: expect_u64(v, "origin_cs")?,
             current_entry_id: expect_opt_str(v, "current_entry_id")?.map(str::to_string),
             number: v.get("number").and_then(Value::as_u64),
-            tenure_cs: v.get("tenure_cs").and_then(Value::as_u64),
-            tenure_idx: v.get("tenure_idx").and_then(Value::as_u64),
-            locked: v.get("locked").and_then(Value::as_bool).unwrap_or(false),
-            lock_kind: expect_opt_str(v, "lock_kind")?.map(str::to_string),
-            lock_ref: expect_opt_str(v, "lock_ref")?.map(str::to_string),
-            lock_cs: v.get("lock_cs").and_then(Value::as_u64),
-            lock_idx: v.get("lock_idx").and_then(Value::as_u64),
         })
     }
 
@@ -1235,15 +1121,6 @@ impl SlotRow {
             origin_changeset: self.origin_cs,
             current_entry_id: self.current_entry_id.clone(),
             number: self.number,
-            number_status: match (self.number, self.locked) {
-                (Some(_), true) => Some("locked".into()),
-                (Some(_), false) => Some("reserved".into()),
-                _ => None,
-            },
-            tenure: self.tenure(),
-            locked: self.locked,
-            lock_kind: self.lock_kind.clone(),
-            lock_ref: self.lock_ref.clone(),
         }
     }
 }
@@ -1451,8 +1328,7 @@ pub(crate) fn read_slot_opt(
 ) -> Result<Option<SlotRow>, LedgerError> {
     Ok(conn
         .query_row(
-            "SELECT slot_id, document_id, origin_cs, current_entry_id, number,
-                    tenure_cs, tenure_idx, locked, lock_kind, lock_ref, lock_cs, lock_idx
+            "SELECT slot_id, document_id, origin_cs, current_entry_id, number
              FROM voucher_slot WHERE slot_id = ?1",
             params![slot_id],
             |r| {
@@ -1462,13 +1338,6 @@ pub(crate) fn read_slot_opt(
                     origin_cs: r.get::<_, i64>(2)? as u64,
                     current_entry_id: r.get(3)?,
                     number: r.get::<_, Option<i64>>(4)?.map(|v| v as u64),
-                    tenure_cs: r.get::<_, Option<i64>>(5)?.map(|v| v as u64),
-                    tenure_idx: r.get::<_, Option<i64>>(6)?.map(|v| v as u64),
-                    locked: r.get::<_, i64>(7)? != 0,
-                    lock_kind: r.get(8)?,
-                    lock_ref: r.get(9)?,
-                    lock_cs: r.get::<_, Option<i64>>(10)?.map(|v| v as u64),
-                    lock_idx: r.get::<_, Option<i64>>(11)?.map(|v| v as u64),
                 })
             },
         )
@@ -1477,8 +1346,7 @@ pub(crate) fn read_slot_opt(
 
 pub(crate) fn read_slots(conn: &Connection) -> Result<Vec<SlotRow>, LedgerError> {
     let mut stmt = conn.prepare(
-        "SELECT slot_id, document_id, origin_cs, current_entry_id, number,
-                tenure_cs, tenure_idx, locked, lock_kind, lock_ref, lock_cs, lock_idx
+        "SELECT slot_id, document_id, origin_cs, current_entry_id, number
          FROM voucher_slot ORDER BY slot_id",
     )?;
     let rows = stmt
@@ -1489,13 +1357,6 @@ pub(crate) fn read_slots(conn: &Connection) -> Result<Vec<SlotRow>, LedgerError>
                 origin_cs: r.get::<_, i64>(2)? as u64,
                 current_entry_id: r.get(3)?,
                 number: r.get::<_, Option<i64>>(4)?.map(|v| v as u64),
-                tenure_cs: r.get::<_, Option<i64>>(5)?.map(|v| v as u64),
-                tenure_idx: r.get::<_, Option<i64>>(6)?.map(|v| v as u64),
-                locked: r.get::<_, i64>(7)? != 0,
-                lock_kind: r.get(8)?,
-                lock_ref: r.get(9)?,
-                lock_cs: r.get::<_, Option<i64>>(10)?.map(|v| v as u64),
-                lock_idx: r.get::<_, Option<i64>>(11)?.map(|v| v as u64),
             })
         })?
         .collect::<Result<Vec<_>, _>>()?;
@@ -2034,7 +1895,6 @@ pub(crate) struct OpBuilder<'a> {
     pub(crate) intent_digest: &'a str,
     pub(crate) validate: &'a dyn Fn(&VoucherDraft, &str, &str) -> Result<(), LedgerError>,
     pub(crate) ops: Vec<PendingOp>,
-    pub(crate) number_changes: Vec<NumberChange>,
     pub(crate) meta_actor_id: &'a str,
 }
 
@@ -2052,7 +1912,6 @@ impl<'a> OpBuilder<'a> {
             intent_digest,
             validate,
             ops: Vec::new(),
-            number_changes: Vec::new(),
             meta_actor_id,
         }
     }
@@ -2372,13 +2231,6 @@ impl<'a> OpBuilder<'a> {
                 origin_cs: logical_origin_cs,
                 current_entry_id: Some(entry_id.as_str().to_string()),
                 number: None,
-                tenure_cs: None,
-                tenure_idx: None,
-                locked: false,
-                lock_kind: None,
-                lock_ref: None,
-                lock_cs: None,
-                lock_idx: None,
             };
             // Insert the registry row first so deferred FKs resolve at commit.
             self.tx
@@ -2722,18 +2574,6 @@ impl<'a> OpBuilder<'a> {
                 params![slot_after.origin_cs as i64, slot_id, id.as_str()],
             )
             .map_err(|e| self.reject(e.into(), target.clone()))?;
-        let mut number_report = Vec::new();
-        if !continuing_slot && slot_before.locked {
-            if let Some(number) = slot_before.number {
-                number_report.push(json!({
-                    "slot_id": slot_id,
-                    "entry_id": id.as_str(),
-                    "old_number": number,
-                    "new_number": number,
-                    "reason": "retired_locked_kept",
-                }));
-            }
-        }
         let payload = json!({
             "format_version": FORMAT_VERSION,
             "id": id.as_str(),
@@ -2748,7 +2588,6 @@ impl<'a> OpBuilder<'a> {
             "after": after.to_value(),
             "slot_before": slot_before.to_value(),
             "slot_after": slot_after.to_value(),
-            "number_reports": number_report,
             "closing_authority": closing_authority.map(|a| json!({
                 "run_id": a.run_id(),
                 "period": a.period().to_string(),
@@ -2905,76 +2744,10 @@ impl<'a> OpBuilder<'a> {
         }))
     }
 
-    pub(crate) fn release_slot(
+    pub(crate) fn assign_slot_number(
         &mut self,
         slot_id: &str,
         entry_id: &str,
-        reason: &str,
-    ) -> Result<(), Reject> {
-        let target = format!("fiscal:slot:{slot_id}");
-        let slot = read_slot_opt(self.tx, slot_id)
-            .map_err(|e| self.reject(e, target.clone()))?
-            .ok_or_else(|| {
-                self.reject(
-                    LedgerError::Store(format!("slot {slot_id} does not exist")),
-                    target.clone(),
-                )
-            })?;
-        if slot.locked {
-            return Ok(());
-        }
-        let Some(number) = slot.number else {
-            return Ok(());
-        };
-        let Some(tenure) = slot.tenure() else {
-            return Err(self.reject(
-                LedgerError::HashChainBroken(format!(
-                    "slot {slot_id} holds number {number} without a tenure"
-                )),
-                target,
-            ));
-        };
-        self.tx
-            .execute(
-                "UPDATE voucher_slot SET number = NULL, tenure_cs = NULL, tenure_idx = NULL
-                 WHERE slot_id = ?1 AND number = ?2 AND locked = 0",
-                params![slot_id, number as i64],
-            )
-            .map_err(|e| self.reject(e.into(), target.clone()))?;
-        let report = json!({
-            "slot_id": slot_id,
-            "entry_id": entry_id,
-            "old_number": number,
-            "new_number": Value::Null,
-            "reason": reason,
-        });
-        self.number_changes.push(NumberChange {
-            slot_id: slot_id.to_string(),
-            entry_id: entry_id.to_string(),
-            old_number: Some(number),
-            new_number: None,
-            reason: reason.to_string(),
-        });
-        let op_idx = self.next_idx();
-        let payload = json!({
-            "format_version": FORMAT_VERSION,
-            "slot_id": slot_id,
-            "number": number,
-            "tenure_cs": tenure.reserve_cs,
-            "tenure_idx": tenure.reserve_idx,
-            "reason": reason,
-            "number_reports": [report],
-            "op_idx": op_idx,
-        });
-        self.push_op(None, "number.release", payload);
-        Ok(())
-    }
-
-    pub(crate) fn reserve_slot_number(
-        &mut self,
-        slot_id: &str,
-        entry_id: &str,
-        preferred: Option<(u64, Option<NumberTenure>)>,
         reason: &str,
     ) -> Result<u64, Reject> {
         let target = format!("fiscal:slot:{slot_id}");
@@ -2995,123 +2768,56 @@ impl<'a> OpBuilder<'a> {
                 target.clone(),
             ));
         }
-        let mut report_reason = reason.to_string();
-        let (old_number, chosen) = match preferred {
-            Some((old, _tenure)) => {
-                if number_is_free(self.tx, old).map_err(|e| self.reject(e, target.clone()))? {
-                    report_reason = format!("{reason}:reclaimed");
-                    (Some(old), old)
-                } else {
-                    report_reason = format!("{reason}:conflict");
-                    (
-                        Some(old),
-                        allocate_smallest_free_number(self.tx)
-                            .map_err(|e| self.reject(e, target.clone()))?,
-                    )
-                }
-            }
-            None => (
-                None,
-                allocate_smallest_free_number(self.tx)
-                    .map_err(|e| self.reject(e, target.clone()))?,
-            ),
-        };
-        let tenure_idx = self.next_idx();
-        let tenure = NumberTenure {
-            reserve_cs: self.cs_seq,
-            reserve_idx: tenure_idx,
-        };
-        let updated = self
+        let max: i64 = self
             .tx
-            .execute(
-                "UPDATE voucher_slot SET number = ?1, tenure_cs = ?2, tenure_idx = ?3
-                 WHERE slot_id = ?4 AND number IS NULL AND locked = 0",
-                params![
-                    chosen as i64,
-                    tenure.reserve_cs as i64,
-                    tenure.reserve_idx as i64,
-                    slot_id
-                ],
+            .query_row(
+                "SELECT COALESCE(MAX(number), 0) FROM voucher_slot",
+                [],
+                |r| r.get(0),
             )
             .map_err(|e| self.reject(e.into(), target.clone()))?;
-        if updated != 1 {
+        let chosen = (max as u64).checked_add(1).ok_or_else(|| {
+            self.reject(
+                LedgerError::NumberAssignmentConflict("voucher number space exhausted".into()),
+                target.clone(),
+            )
+        })?;
+        if chosen > i64::MAX as u64 {
             return Err(self.reject(
-                LedgerError::CasConflict(format!(
-                    "slot {slot_id} changed under the writer lock while reserving {chosen}"
-                )),
+                LedgerError::NumberAssignmentConflict("voucher number space exhausted".into()),
                 target,
             ));
         }
-        let report = json!({
-            "slot_id": slot_id,
-            "entry_id": entry_id,
-            "old_number": old_number,
-            "new_number": chosen,
-            "reason": report_reason,
-        });
-        self.number_changes.push(NumberChange {
-            slot_id: slot_id.to_string(),
-            entry_id: entry_id.to_string(),
-            old_number,
-            new_number: Some(chosen),
-            reason: report_reason.clone(),
-        });
+        let updated = self
+            .tx
+            .execute(
+                "UPDATE voucher_slot SET number = ?1 WHERE slot_id = ?2 AND number IS NULL",
+                params![chosen as i64, slot_id],
+            )
+            .map_err(|e| self.reject(e.into(), format!("fiscal:slot:{slot_id}")))?;
+        if updated != 1 {
+            return Err(self.reject(
+                LedgerError::CasConflict(format!(
+                    "slot {slot_id} changed under the writer lock while assigning {chosen}"
+                )),
+                format!("fiscal:slot:{slot_id}"),
+            ));
+        }
         let payload = json!({
             "format_version": FORMAT_VERSION,
             "slot_id": slot_id,
             "document_id": slot.document_id,
             "entry_id": entry_id,
             "number": chosen,
-            "tenure_cs": tenure.reserve_cs,
-            "tenure_idx": tenure.reserve_idx,
-            "reason": report_reason,
-            "number_reports": [report],
-            "op_idx": tenure_idx,
+            "reason": reason,
         });
-        self.push_op(None, "number.reserve", payload);
+        self.push_op(None, "number.assign", payload);
         Ok(chosen)
     }
 
     fn meta_actor_hint(&self, _target: &VoucherId) -> String {
         self.meta_actor_id.to_string()
     }
-}
-
-pub(crate) fn number_is_free(conn: &Connection, number: u64) -> Result<bool, LedgerError> {
-    let count: i64 = conn.query_row(
-        "SELECT COUNT(*) FROM voucher_slot WHERE number = ?1",
-        params![number as i64],
-        |r| r.get(0),
-    )?;
-    Ok(count == 0)
-}
-
-pub(crate) fn allocate_smallest_free_number(conn: &Connection) -> Result<u64, LedgerError> {
-    let mut stmt =
-        conn.prepare("SELECT number FROM voucher_slot WHERE number IS NOT NULL ORDER BY number")?;
-    let used = stmt
-        .query_map([], |r| r.get::<_, i64>(0))?
-        .collect::<Result<Vec<_>, _>>()?;
-    let mut candidate: u64 = 1;
-    for number in used {
-        let number = number as u64;
-        if number < candidate {
-            continue;
-        }
-        if number == candidate {
-            candidate = candidate.checked_add(1).ok_or_else(|| {
-                LedgerError::NumberAssignmentConflict("voucher number space exhausted".into())
-            })?;
-        } else {
-            break;
-        }
-    }
-    if candidate > i64::MAX as u64 {
-        return Err(LedgerError::NumberAssignmentConflict(
-            "voucher number space exhausted".to_string(),
-        ));
-    }
-    Ok(candidate)
 }
 
 fn insert_link(tx: &Connection, link: &LinkRow) -> Result<(), LedgerError> {
@@ -3218,21 +2924,6 @@ pub(crate) enum JournalInternalChange<'a> {
         evidence_hash: &'a Hash,
         reference: &'a str,
     },
-    LockNumber {
-        change: &'a VoucherChangeMeta,
-        slot_id: &'a SlotId,
-        snapshot: &'a VoucherSnapshot,
-        expected_number: u64,
-        expected_tenure: &'a NumberTenure,
-        reference: &'a str,
-    },
-    LockNumbersForArtifact {
-        change: &'a VoucherChangeMeta,
-        citations: &'a [NumberCitation],
-        artifact_digest: &'a Hash,
-        reference_id: &'a str,
-        pending_delivery: &'a str,
-    },
 }
 
 impl JournalInternalChange<'_> {
@@ -3245,9 +2936,7 @@ impl JournalInternalChange<'_> {
             | JournalInternalChange::Void { change, .. }
             | JournalInternalChange::Undo { change, .. }
             | JournalInternalChange::Rebook { change, .. }
-            | JournalInternalChange::AttachEvidence { change, .. }
-            | JournalInternalChange::LockNumber { change, .. }
-            | JournalInternalChange::LockNumbersForArtifact { change, .. } => change,
+            | JournalInternalChange::AttachEvidence { change, .. } => change,
         }
     }
 
@@ -3429,56 +3118,6 @@ impl JournalInternalChange<'_> {
                 obj.insert("reference".to_string(), json!(reference));
                 v
             }
-            JournalInternalChange::LockNumber {
-                slot_id,
-                snapshot: s,
-                expected_number,
-                expected_tenure,
-                reference,
-                ..
-            } => {
-                let mut v = base("voucher.number_lock");
-                let obj = v.as_object_mut().expect("object");
-                obj.insert("slot_id".to_string(), json!(slot_id.as_str()));
-                obj.insert("snapshot".to_string(), snap_json(s));
-                obj.insert("expected_number".to_string(), json!(expected_number));
-                obj.insert(
-                    "expected_tenure".to_string(),
-                    serde_json::to_value(expected_tenure)
-                        .map_err(|e| LedgerError::Store(e.to_string()))?,
-                );
-                obj.insert("reference".to_string(), json!(reference));
-                v
-            }
-            JournalInternalChange::LockNumbersForArtifact {
-                citations,
-                artifact_digest,
-                reference_id,
-                pending_delivery,
-                ..
-            } => {
-                let mut v = base("voucher.number_citation_lock");
-                let obj = v.as_object_mut().expect("object");
-                obj.insert(
-                    "citations".to_string(),
-                    json!(citations
-                        .iter()
-                        .map(|citation| json!({
-                            "slot_id": citation.slot_id.as_str(),
-                            "snapshot": snap_json(&citation.snapshot),
-                            "expected_number": citation.expected_number,
-                            "expected_tenure": citation.expected_tenure,
-                        }))
-                        .collect::<Vec<_>>()),
-                );
-                obj.insert(
-                    "artifact_digest".to_string(),
-                    json!(artifact_digest.to_hex()),
-                );
-                obj.insert("reference_id".to_string(), json!(reference_id));
-                obj.insert("pending_delivery".to_string(), json!(pending_delivery));
-                v
-            }
         })
     }
 
@@ -3638,10 +3277,9 @@ fn build_command(
                 retiring_ids: &empty_retiring,
             };
             let created = builder.create_entry(&spec)?;
-            builder.reserve_slot_number(
+            builder.assign_slot_number(
                 created.slot_id.as_str(),
                 created.entry_id.as_str(),
-                None,
                 "new_posting",
             )?;
         }
@@ -3781,10 +3419,9 @@ fn build_command(
                 };
                 let created = builder.create_entry(&spec)?;
                 if !is_continuing {
-                    builder.reserve_slot_number(
+                    builder.assign_slot_number(
                         created.slot_id.as_str(),
                         created.entry_id.as_str(),
-                        None,
                         "new_split_part",
                     )?;
                 }
@@ -3906,11 +3543,6 @@ fn build_command(
                     is_survivor,
                 )?;
                 builder.reverse_entry(&retired, reversal_id)?;
-                if !is_survivor {
-                    if let Some(slot) = &retired.slot_id {
-                        builder.release_slot(slot.as_str(), id.as_str(), "absorbed_part")?;
-                    }
-                }
                 retired_ids.push(id.as_str().to_string());
                 retired_entries.push(retired);
             }
@@ -3980,9 +3612,6 @@ fn build_command(
                 .map_err(|e| builder.reject(e, format!("fiscal:voucher:{id}")))?;
             let retired = builder.retire_entry(&id, snapshot, &reversal_id, None, false)?;
             builder.reverse_entry(&retired, reversal_id)?;
-            if let Some(slot) = &retired.slot_id {
-                builder.release_slot(slot.as_str(), id.as_str(), "void")?;
-            }
         }
         JournalInternalChange::Undo {
             target_changeset_seq,
@@ -4036,8 +3665,6 @@ fn build_command(
             for op in &target.ops {
                 if (op.kind.starts_with("bank.") && op.kind != "bank.transfer")
                     || op.kind.starts_with("period.")
-                    || op.kind == "number.lock"
-                    || op.kind == "number.citation"
                     || op.kind == "evidence.attached"
                     || op.kind == "changeset.undo"
                 {
@@ -4081,17 +3708,10 @@ fn build_command(
                     ));
                 }
             }
-            type PriorInfo = (
-                String,
-                RegistryRow,
-                ContentRow,
-                VoucherBodyV2,
-                String,
-                Option<(u64, Option<NumberTenure>)>,
-            );
+            type PriorInfo = (String, RegistryRow, ContentRow, VoucherBodyV2, String);
             let mut prior_slots = BTreeSet::new();
             let mut prior_info: Vec<PriorInfo> = Vec::new();
-            for (id, payload) in &prior_payloads {
+            for (id, _payload) in &prior_payloads {
                 let id = id.clone().ok_or_else(|| {
                     builder.reject(
                         LedgerError::Store("retire op lacks id".into()),
@@ -4123,20 +3743,7 @@ fn build_command(
                     )
                 })?;
                 prior_slots.insert(slot_id.clone());
-                let slot_before = payload.get("slot_before").cloned().unwrap_or(Value::Null);
-                let old_number = slot_before.get("number").and_then(Value::as_u64);
-                let old_tenure = match (
-                    slot_before.get("tenure_cs").and_then(Value::as_u64),
-                    slot_before.get("tenure_idx").and_then(Value::as_u64),
-                ) {
-                    (Some(reserve_cs), Some(reserve_idx)) => Some(NumberTenure {
-                        reserve_cs,
-                        reserve_idx,
-                    }),
-                    _ => None,
-                };
-                let preferred = old_number.map(|n| (n, old_tenure));
-                prior_info.push((id, registry, content, body, slot_id, preferred));
+                prior_info.push((id, registry, content, body, slot_id));
             }
             // Touched slots are every slot named by the target's entry ops. Each
             // must still have the target as its logical origin; a later change or
@@ -4239,7 +3846,7 @@ fn build_command(
             builder.push_op(None, "changeset.undo", undo_op_payload);
             let mut prior_evidence_keys: BTreeSet<(String, String)> = BTreeSet::new();
             let mut prior_evidence_by_id: BTreeMap<String, Vec<EvidenceRow>> = BTreeMap::new();
-            for (id, _, _, _, _, _) in &prior_info {
+            for (id, _, _, _, _) in &prior_info {
                 let rows = read_evidence_for_entry(builder.tx, id)
                     .map_err(|e| builder.reject(e, format!("fiscal:voucher:{id}")))?;
                 for row in &rows {
@@ -4292,16 +3899,9 @@ fn build_command(
                 let retired =
                     builder.retire_entry(&snap_id, &snapshot, &reversal_id, None, *continuing)?;
                 builder.reverse_entry(&retired, reversal_id)?;
-                if !*continuing {
-                    if let Some(slot) = &retired.slot_id {
-                        builder.release_slot(slot.as_str(), output_id, "undo_retired_output")?;
-                    }
-                }
             }
-            type PendingReserve = (String, String, Option<(u64, Option<NumberTenure>)>);
-            let mut pending_reserves: Vec<PendingReserve> = Vec::new();
             let mut recreated: Vec<(String, VoucherBodyV2)> = Vec::new();
-            for (id, registry, content, body, slot_id, preferred) in &prior_info {
+            for (id, registry, content, body, slot_id) in &prior_info {
                 let policy = PolicySet {
                     id: content.policy_set.clone(),
                 };
@@ -4343,34 +3943,13 @@ fn build_command(
                         )
                     })?;
                 if slot_after.number.is_none() {
-                    pending_reserves.push((
-                        slot_id.clone(),
-                        created.entry_id.as_str().to_string(),
-                        preferred.clone(),
+                    return Err(builder.reject(
+                        LedgerError::HashChainBroken(format!(
+                            "restored slot {slot_id} has no assigned number"
+                        )),
+                        format!("fiscal:slot:{slot_id}"),
                     ));
                 }
-            }
-            // Free former numbers are reclaimed first in prior-slot order before
-            // an occupied slot allocates the smallest free number, so an earlier
-            // occupied slot can never take a later returning slot's own number.
-            let mut deferred = Vec::new();
-            for item in pending_reserves {
-                let reclaimable = item.2.as_ref().is_some_and(|(number, _)| {
-                    number_is_free(builder.tx, *number).unwrap_or(false)
-                });
-                if reclaimable {
-                    builder.reserve_slot_number(
-                        &item.0,
-                        &item.1,
-                        item.2.clone(),
-                        "undo_restore",
-                    )?;
-                } else {
-                    deferred.push(item);
-                }
-            }
-            for (slot_id, entry_id, preferred) in deferred {
-                builder.reserve_slot_number(&slot_id, &entry_id, preferred, "undo_restore")?;
             }
             let mut restore_origins: BTreeMap<String, u64> = BTreeMap::new();
             for op in &target.ops {
@@ -4625,10 +4204,9 @@ fn build_command(
                 retiring_ids: &BTreeSet::new(),
             };
             let created = builder.create_entry(&spec)?;
-            builder.reserve_slot_number(
+            builder.assign_slot_number(
                 created.slot_id.as_str(),
                 created.entry_id.as_str(),
-                None,
                 "rebook",
             )?;
             let claim_payload = json!({
@@ -4735,499 +4313,6 @@ fn build_command(
             });
             builder.push_op(None, "evidence.attached", payload);
         }
-        JournalInternalChange::LockNumber {
-            slot_id,
-            snapshot,
-            expected_number,
-            expected_tenure,
-            reference,
-            ..
-        } => {
-            header_kind = "number_lock";
-            validate_meta(change)
-                .map_err(|e| builder.reject(e, format!("fiscal:slot:{slot_id}")))?;
-            if reference.trim().is_empty() || reference.len() > 500 {
-                return Err(builder.reject(
-                    LedgerError::InvalidChangeRequest(
-                        "number lock reference must be non-blank and at most 500 bytes".to_string(),
-                    ),
-                    format!("fiscal:slot:{slot_id}"),
-                ));
-            }
-            let slot = read_slot_opt(builder.tx, slot_id.as_str())
-                .map_err(|e| builder.reject(e, format!("fiscal:slot:{slot_id}")))?
-                .ok_or_else(|| {
-                    builder.reject(
-                        LedgerError::VoucherNotFound(format!("no slot exists with id {slot_id}")),
-                        format!("fiscal:slot:{slot_id}"),
-                    )
-                })?;
-            let current_live_snapshot = match &slot.current_entry_id {
-                Some(entry_id) => {
-                    let (reg, content) = read_registry_opt(builder.tx, entry_id)
-                        .map_err(|e| builder.reject(e, format!("fiscal:voucher:{entry_id}")))?
-                        .zip(
-                            read_content_opt(
-                                builder.tx,
-                                read_registry_opt(builder.tx, entry_id)
-                                    .map_err(|e| {
-                                        builder.reject(e, format!("fiscal:voucher:{entry_id}"))
-                                    })?
-                                    .ok_or_else(|| {
-                                        builder.reject(
-                                            LedgerError::VoucherNotFound(format!(
-                                                "no voucher {entry_id}"
-                                            )),
-                                            format!("fiscal:voucher:{entry_id}"),
-                                        )
-                                    })?
-                                    .content_seq,
-                            )
-                            .map_err(|e| builder.reject(e, format!("fiscal:voucher:{entry_id}")))?,
-                        )
-                        .ok_or_else(|| {
-                            builder.reject(
-                                LedgerError::VoucherNotFound(format!("no voucher {entry_id}")),
-                                format!("fiscal:voucher:{entry_id}"),
-                            )
-                        })?;
-                    Some(
-                        VoucherSnapshot::new(
-                            VoucherId::parse(entry_id).map_err(|e| {
-                                builder.reject(e.into(), format!("fiscal:voucher:{entry_id}"))
-                            })?,
-                            reg.version,
-                            content.hash,
-                        )
-                        .map_err(|e| {
-                            builder.reject(e.into(), format!("fiscal:voucher:{entry_id}"))
-                        })?,
-                    )
-                }
-                None => None,
-            };
-            let snapshot_matches_contents = registry_content_matches(builder.tx, snapshot)
-                .map_err(|e| builder.reject(e, format!("fiscal:voucher:{}", snapshot.id())))?;
-            let snapshot_belongs = snapshot_belongs_to_slot(builder.tx, &slot.slot_id, snapshot)
-                .map_err(|e| builder.reject(e, format!("fiscal:slot:{slot_id}")))?;
-            let snapshot_in_tenure = snapshot_belongs
-                && snapshot_matches_contents
-                && read_registry_opt(builder.tx, snapshot.id().as_str())
-                    .map_err(|e| builder.reject(e, format!("fiscal:voucher:{}", snapshot.id())))?
-                    .is_some_and(|reg| reg.created_cs >= expected_tenure.reserve_cs);
-            let op_idx = builder.next_idx();
-            if slot.locked
-                && slot.number == Some(*expected_number)
-                && slot.tenure().as_ref() == Some(expected_tenure)
-            {
-                if !snapshot_in_tenure {
-                    return Err(builder.reject(
-                        LedgerError::StaleBaseVersion(format!(
-                            "citation snapshot {} does not belong to slot {slot_id}'s locked tenure",
-                            snapshot.id()
-                        )),
-                        format!("fiscal:slot:{slot_id}"),
-                    ));
-                }
-                let report = json!({
-                    "slot_id": slot.slot_id,
-                    "entry_id": snapshot.id().as_str(),
-                    "old_number": *expected_number,
-                    "new_number": *expected_number,
-                    "reason": "manual_lock_evidence",
-                });
-                builder.number_changes.push(NumberChange {
-                    slot_id: slot.slot_id.clone(),
-                    entry_id: snapshot.id().as_str().to_string(),
-                    old_number: Some(*expected_number),
-                    new_number: Some(*expected_number),
-                    reason: "manual_lock_evidence".to_string(),
-                });
-                let payload = json!({
-                    "format_version": FORMAT_VERSION,
-                    "slot_id": slot.slot_id,
-                    "number": expected_number,
-                    "tenure_cs": expected_tenure.reserve_cs,
-                    "tenure_idx": expected_tenure.reserve_idx,
-                    "kind": "manual",
-                    "reference": reference,
-                    "snapshot": {
-                        "id": snapshot.id().as_str(),
-                        "version": snapshot.version(),
-                        "content_hash": snapshot.content_hash().to_hex(),
-                    },
-                    "number_reports": [report],
-                    "op_idx": op_idx,
-                });
-                builder.push_op(None, "number.citation", payload);
-                return Ok(BuiltChange {
-                    ops: std::mem::take(&mut builder.ops),
-                    header_kind,
-                    header_extra,
-                });
-            }
-            if slot.number.is_none()
-                && !slot.locked
-                && slot.current_entry_id.is_none()
-                && snapshot_matches_contents
-                && snapshot_belongs_to_slot(builder.tx, &slot.slot_id, snapshot)
-                    .map_err(|e| builder.reject(e, format!("fiscal:slot:{slot_id}")))?
-                && late_lock_is_latest(
-                    builder.tx,
-                    &slot.slot_id,
-                    *expected_number,
-                    expected_tenure,
-                    snapshot,
-                )
-                .map_err(|e| builder.reject(e, format!("fiscal:slot:{slot_id}")))?
-            {
-                // Late lock retains the retired slot, not a posting.
-                let mut after = slot.clone();
-                after.number = Some(*expected_number);
-                after.tenure_cs = Some(expected_tenure.reserve_cs);
-                after.tenure_idx = Some(expected_tenure.reserve_idx);
-                after.locked = true;
-                after.lock_kind = Some("manual".into());
-                after.lock_ref = Some(reference.to_string());
-                after.lock_cs = Some(cs_seq);
-                after.lock_idx = Some(op_idx);
-                builder
-                    .tx
-                    .execute(
-                        "UPDATE voucher_slot SET number = ?1, tenure_cs = ?2, tenure_idx = ?3,
-                            locked = 1, lock_kind = 'manual', lock_ref = ?4, lock_cs = ?5,
-                            lock_idx = ?6
-                         WHERE slot_id = ?7 AND number IS NULL AND locked = 0",
-                        params![
-                            *expected_number as i64,
-                            expected_tenure.reserve_cs as i64,
-                            expected_tenure.reserve_idx as i64,
-                            reference,
-                            cs_seq as i64,
-                            op_idx as i64,
-                            slot.slot_id
-                        ],
-                    )
-                    .map_err(|e| builder.reject(e.into(), format!("fiscal:slot:{slot_id}")))?;
-                let report = json!({
-                    "slot_id": slot.slot_id,
-                    "entry_id": snapshot.id().as_str(),
-                    "old_number": Value::Null,
-                    "new_number": *expected_number,
-                    "reason": "late_manual_lock",
-                });
-                builder.number_changes.push(NumberChange {
-                    slot_id: slot.slot_id.clone(),
-                    entry_id: snapshot.id().as_str().to_string(),
-                    old_number: None,
-                    new_number: Some(*expected_number),
-                    reason: "late_manual_lock".to_string(),
-                });
-                let payload = json!({
-                    "format_version": FORMAT_VERSION,
-                    "slot_id": slot.slot_id,
-                    "number": expected_number,
-                    "tenure_cs": expected_tenure.reserve_cs,
-                    "tenure_idx": expected_tenure.reserve_idx,
-                    "kind": "manual",
-                    "late": true,
-                    "reference": reference,
-                    "snapshot": {
-                        "id": snapshot.id().as_str(),
-                        "version": snapshot.version(),
-                        "content_hash": snapshot.content_hash().to_hex(),
-                    },
-                    "snapshot_before": slot.to_value(),
-                    "after_slot": after.to_value(),
-                    "number_reports": [report],
-                    "op_idx": op_idx,
-                });
-                builder.push_op(None, "number.lock", payload);
-                return Ok(BuiltChange {
-                    ops: std::mem::take(&mut builder.ops),
-                    header_kind,
-                    header_extra,
-                });
-            }
-            // Current live tenure: lock it.
-            if slot.number == Some(*expected_number)
-                && slot.tenure().as_ref() == Some(expected_tenure)
-                && !slot.locked
-                && current_live_snapshot.is_some()
-                && snapshot_in_tenure
-            {
-                let mut after = slot.clone();
-                after.locked = true;
-                after.lock_kind = Some("manual".into());
-                after.lock_ref = Some(reference.to_string());
-                after.lock_cs = Some(cs_seq);
-                after.lock_idx = Some(op_idx);
-                builder
-                    .tx
-                    .execute(
-                        "UPDATE voucher_slot SET locked = 1, lock_kind = 'manual', lock_ref = ?1,
-                            lock_cs = ?2, lock_idx = ?3
-                         WHERE slot_id = ?4 AND locked = 0 AND number = ?5",
-                        params![
-                            reference,
-                            cs_seq as i64,
-                            op_idx as i64,
-                            slot.slot_id,
-                            *expected_number as i64
-                        ],
-                    )
-                    .map_err(|e| builder.reject(e.into(), format!("fiscal:slot:{slot_id}")))?;
-                let report = json!({
-                    "slot_id": slot.slot_id,
-                    "entry_id": snapshot.id().as_str(),
-                    "old_number": *expected_number,
-                    "new_number": *expected_number,
-                    "reason": "manual_lock",
-                });
-                builder.number_changes.push(NumberChange {
-                    slot_id: slot.slot_id.clone(),
-                    entry_id: snapshot.id().as_str().to_string(),
-                    old_number: Some(*expected_number),
-                    new_number: Some(*expected_number),
-                    reason: "manual_lock".to_string(),
-                });
-                let payload = json!({
-                    "format_version": FORMAT_VERSION,
-                    "slot_id": slot.slot_id,
-                    "number": expected_number,
-                    "tenure_cs": expected_tenure.reserve_cs,
-                    "tenure_idx": expected_tenure.reserve_idx,
-                    "kind": "manual",
-                    "reference": reference,
-                    "snapshot": {
-                        "id": snapshot.id().as_str(),
-                        "version": snapshot.version(),
-                        "content_hash": snapshot.content_hash().to_hex(),
-                    },
-                    "snapshot_before": slot.to_value(),
-                    "after_slot": after.to_value(),
-                    "number_reports": [report],
-                    "op_idx": op_idx,
-                });
-                builder.push_op(None, "number.lock", payload);
-                return Ok(BuiltChange {
-                    ops: std::mem::take(&mut builder.ops),
-                    header_kind,
-                    header_extra,
-                });
-            }
-            return Err(builder.reject(
-                LedgerError::NumberAssignmentConflict(format!(
-                    "cannot lock a number for slot {slot_id}: cited snapshot/number/tenure is not \
-                     the continuing tenure or the latest free released tenure; reconcile from the \
-                     number history"
-                )),
-                format!("fiscal:slot:{slot_id}"),
-            ));
-        }
-        JournalInternalChange::LockNumbersForArtifact {
-            citations,
-            artifact_digest,
-            reference_id,
-            pending_delivery,
-            ..
-        } => {
-            header_kind = "number_lock";
-            if reference_id.trim().is_empty() || reference_id.len() > 500 {
-                return Err(builder.reject(
-                    LedgerError::InvalidChangeRequest(
-                        "citation reference_id must be non-blank and at most 500 bytes".to_string(),
-                    ),
-                    "fiscal:number_lock".to_string(),
-                ));
-            }
-            if pending_delivery.trim().is_empty() {
-                return Err(builder.reject(
-                    LedgerError::InvalidChangeRequest(
-                        "pending_delivery must name the staged artifact/delivery".to_string(),
-                    ),
-                    "fiscal:number_lock".to_string(),
-                ));
-            }
-            if citations.is_empty() {
-                return Err(builder.reject(
-                    LedgerError::InvalidChangeRequest(
-                        "artifact lock requires at least one cited voucher".to_string(),
-                    ),
-                    "fiscal:number_lock".to_string(),
-                ));
-            }
-            let mut seen_slots = BTreeSet::new();
-            for citation in *citations {
-                let slot_id = &citation.slot_id;
-                let snapshot = &citation.snapshot;
-                let expected_number = citation.expected_number;
-                let expected_tenure = &citation.expected_tenure;
-                if !seen_slots.insert(slot_id.as_str().to_string()) {
-                    return Err(builder.reject(
-                        LedgerError::InvalidChangeRequest(format!(
-                            "citation lists slot {slot_id} twice"
-                        )),
-                        format!("fiscal:slot:{slot_id}"),
-                    ));
-                }
-                let slot = read_slot_opt(builder.tx, slot_id.as_str())
-                    .map_err(|e| builder.reject(e, format!("fiscal:slot:{slot_id}")))?
-                    .ok_or_else(|| {
-                        builder.reject(
-                            LedgerError::VoucherNotFound(format!(
-                                "no slot exists with id {slot_id}"
-                            )),
-                            format!("fiscal:slot:{slot_id}"),
-                        )
-                    })?;
-                let current_id = slot.current_entry_id.clone().ok_or_else(|| {
-                    builder.reject(
-                        LedgerError::StaleBaseVersion(format!(
-                            "slot {slot_id} has no live entry to cite"
-                        )),
-                        format!("fiscal:slot:{slot_id}"),
-                    )
-                })?;
-                let registry = read_registry_opt(builder.tx, &current_id)
-                    .map_err(|e| builder.reject(e, format!("fiscal:voucher:{current_id}")))?
-                    .ok_or_else(|| {
-                        builder.reject(
-                            LedgerError::VoucherNotFound(format!("no voucher {current_id}")),
-                            format!("fiscal:voucher:{current_id}"),
-                        )
-                    })?;
-                let content = read_content_opt(builder.tx, registry.content_seq)
-                    .map_err(|e| builder.reject(e, format!("fiscal:voucher:{current_id}")))?
-                    .ok_or_else(|| {
-                        builder.reject(
-                            LedgerError::Store(format!("missing content for {current_id}")),
-                            format!("fiscal:voucher:{current_id}"),
-                        )
-                    })?;
-                let current_snapshot = VoucherSnapshot::new(
-                    VoucherId::parse(&current_id).map_err(|e| {
-                        builder.reject(e.into(), format!("fiscal:voucher:{current_id}"))
-                    })?,
-                    registry.version,
-                    content.hash,
-                )
-                .map_err(|e| builder.reject(e.into(), format!("fiscal:voucher:{current_id}")))?;
-                if &current_snapshot != snapshot {
-                    return Err(builder.reject(
-                        LedgerError::StaleBaseVersion(format!(
-                            "citation snapshot {} is not the current live entry of slot {slot_id}",
-                            snapshot.id()
-                        )),
-                        format!("fiscal:slot:{slot_id}"),
-                    ));
-                }
-                if slot.number != Some(expected_number)
-                    || slot.tenure().as_ref() != Some(expected_tenure)
-                {
-                    return Err(builder.reject(
-                        LedgerError::StaleBaseVersion(format!(
-                            "citation number/tenure does not match slot {slot_id}'s current tenure"
-                        )),
-                        format!("fiscal:slot:{slot_id}"),
-                    ));
-                }
-                let op_idx = builder.next_idx();
-                if slot.locked {
-                    let report = json!({
-                        "slot_id": slot.slot_id,
-                        "entry_id": snapshot.id().as_str(),
-                        "old_number": expected_number,
-                        "new_number": expected_number,
-                        "reason": "citation_evidence",
-                    });
-                    builder.number_changes.push(NumberChange {
-                        slot_id: slot.slot_id.clone(),
-                        entry_id: snapshot.id().as_str().to_string(),
-                        old_number: Some(expected_number),
-                        new_number: Some(expected_number),
-                        reason: "citation_evidence".to_string(),
-                    });
-                    let payload = json!({
-                        "format_version": FORMAT_VERSION,
-                        "slot_id": slot.slot_id,
-                        "number": expected_number,
-                        "tenure_cs": expected_tenure.reserve_cs,
-                        "tenure_idx": expected_tenure.reserve_idx,
-                        "kind": "citation",
-                        "already_locked": true,
-                        "artifact_digest": artifact_digest.to_hex(),
-                        "reference_id": reference_id,
-                        "pending_delivery": pending_delivery,
-                        "snapshot": {
-                            "id": snapshot.id().as_str(),
-                            "version": snapshot.version(),
-                            "content_hash": snapshot.content_hash().to_hex(),
-                        },
-                        "number_reports": [report],
-                        "op_idx": op_idx,
-                    });
-                    builder.push_op(None, "number.citation", payload);
-                    continue;
-                }
-                let mut after = slot.clone();
-                after.locked = true;
-                after.lock_kind = Some("citation".to_string());
-                after.lock_ref = Some(reference_id.to_string());
-                after.lock_cs = Some(cs_seq);
-                after.lock_idx = Some(op_idx);
-                builder
-                    .tx
-                    .execute(
-                        "UPDATE voucher_slot SET locked = 1, lock_kind = 'citation',
-                            lock_ref = ?1, lock_cs = ?2, lock_idx = ?3
-                         WHERE slot_id = ?4 AND locked = 0 AND number = ?5",
-                        params![
-                            reference_id,
-                            cs_seq as i64,
-                            op_idx as i64,
-                            slot.slot_id,
-                            expected_number as i64
-                        ],
-                    )
-                    .map_err(|e| builder.reject(e.into(), format!("fiscal:slot:{slot_id}")))?;
-                let report = json!({
-                    "slot_id": slot.slot_id,
-                    "entry_id": snapshot.id().as_str(),
-                    "old_number": expected_number,
-                    "new_number": expected_number,
-                    "reason": "citation_lock",
-                });
-                builder.number_changes.push(NumberChange {
-                    slot_id: slot.slot_id.clone(),
-                    entry_id: snapshot.id().as_str().to_string(),
-                    old_number: Some(expected_number),
-                    new_number: Some(expected_number),
-                    reason: "citation_lock".to_string(),
-                });
-                let payload = json!({
-                    "format_version": FORMAT_VERSION,
-                    "slot_id": slot.slot_id,
-                    "number": expected_number,
-                    "tenure_cs": expected_tenure.reserve_cs,
-                    "tenure_idx": expected_tenure.reserve_idx,
-                    "kind": "citation",
-                    "artifact_digest": artifact_digest.to_hex(),
-                    "reference_id": reference_id,
-                    "pending_delivery": pending_delivery,
-                    "snapshot": {
-                        "id": snapshot.id().as_str(),
-                        "version": snapshot.version(),
-                        "content_hash": snapshot.content_hash().to_hex(),
-                    },
-                    "snapshot_before": slot.to_value(),
-                    "after_slot": after.to_value(),
-                    "number_reports": [report],
-                    "op_idx": op_idx,
-                });
-                builder.push_op(None, "number.lock", payload);
-            }
-        }
     }
     Ok(BuiltChange {
         ops: std::mem::take(&mut builder.ops),
@@ -5297,7 +4382,6 @@ fn is_standalone_void_changeset(
                 }
                 reverse_ops += 1;
             }
-            "number.release" => {}
             _ => return Ok(false),
         }
     }
@@ -5318,107 +4402,6 @@ fn changeset_has_rebook_claim(conn: &Connection, retired_id: &str) -> Result<boo
         }
     }
     Ok(false)
-}
-
-fn registry_content_matches(
-    conn: &Connection,
-    snapshot: &VoucherSnapshot,
-) -> Result<bool, LedgerError> {
-    let Some(registry) = read_registry_opt(conn, snapshot.id().as_str())? else {
-        return Ok(false);
-    };
-    let Some(content) = read_content_opt(conn, registry.content_seq)? else {
-        return Ok(false);
-    };
-    Ok(content.hash == snapshot.content_hash())
-}
-
-fn snapshot_belongs_to_slot(
-    conn: &Connection,
-    slot_id: &str,
-    snapshot: &VoucherSnapshot,
-) -> Result<bool, LedgerError> {
-    let Some(registry) = read_registry_opt(conn, snapshot.id().as_str())? else {
-        return Ok(false);
-    };
-    Ok(registry.slot_id.as_deref() == Some(slot_id))
-}
-
-fn late_lock_is_latest(
-    conn: &Connection,
-    slot_id: &str,
-    number: u64,
-    tenure: &NumberTenure,
-    snapshot: &VoucherSnapshot,
-) -> Result<bool, LedgerError> {
-    if !number_is_free(conn, number)? {
-        return Ok(false);
-    }
-    let mut stmt = conn.prepare(
-        "SELECT cs, idx, kind, payload FROM changeset_op
-         WHERE kind IN ('number.reserve','number.release','number.lock','number.citation')
-         ORDER BY cs, idx",
-    )?;
-    let rows = stmt
-        .query_map([], |r| {
-            Ok((
-                r.get::<_, i64>(0)? as u64,
-                r.get::<_, i64>(1)? as u64,
-                r.get::<_, String>(2)?,
-                r.get::<_, Vec<u8>>(3)?,
-            ))
-        })?
-        .collect::<Result<Vec<_>, _>>()?;
-    let mut last_for_slot: Option<(u64, u64, String, Value)> = None;
-    let mut last_for_number: Option<(u64, u64, String, Value)> = None;
-    for (cs, idx, kind, bytes) in rows {
-        let payload: Value = serde_json::from_slice(&bytes)
-            .map_err(|e| LedgerError::Store(format!("number op payload is not JSON: {e}")))?;
-        let p_slot = payload.get("slot_id").and_then(Value::as_str).unwrap_or("");
-        let p_number = payload.get("number").and_then(Value::as_u64);
-        if p_slot == slot_id {
-            last_for_slot = Some((cs, idx, kind.clone(), payload.clone()));
-        }
-        if p_number == Some(number) {
-            last_for_number = Some((cs, idx, kind.clone(), payload.clone()));
-        }
-    }
-    let Some((cs, idx, kind, payload)) = last_for_slot else {
-        return Ok(false);
-    };
-    if kind != "number.release" {
-        return Ok(false);
-    }
-    if payload.get("number").and_then(Value::as_u64) != Some(number)
-        || payload.get("tenure_cs").and_then(Value::as_u64) != Some(tenure.reserve_cs)
-        || payload.get("tenure_idx").and_then(Value::as_u64) != Some(tenure.reserve_idx)
-    {
-        return Ok(false);
-    }
-    let Some((ncs, nidx, nkind, _)) = last_for_number else {
-        return Ok(false);
-    };
-    if !(ncs == cs && nidx == idx && nkind == "number.release") {
-        return Ok(false);
-    }
-    // The cited snapshot must have been an entry of this slot created inside
-    // the released tenure's lifetime, not merely any past entry of the slot.
-    let Some(registry) = read_registry_opt(conn, snapshot.id().as_str())? else {
-        return Ok(false);
-    };
-    if registry.slot_id.as_deref() != Some(slot_id) {
-        return Ok(false);
-    }
-    let Some(content) = read_content_opt(conn, registry.content_seq)? else {
-        return Ok(false);
-    };
-    if content.hash != snapshot.content_hash() {
-        return Ok(false);
-    }
-    if registry.created_cs < tenure.reserve_cs || registry.created_cs > cs {
-        return Ok(false);
-    }
-    Ok(true)
 }
 
 // ---------------------------------------------------------------------------
@@ -5551,7 +4534,6 @@ pub(crate) fn apply_change(
             result.created = vec![current];
             result.retired.clear();
             result.reversals.clear();
-            result.number_changes.clear();
             result.changeset_seq = cs_seq;
             result.changeset_hash = cs_hash;
             tx.commit()?;
@@ -5736,8 +4718,6 @@ fn view_from_rows(
     };
     let slot_view = slot.map(SlotRow::view);
     let number = slot_view.as_ref().and_then(|s| s.number);
-    let number_status = slot_view.as_ref().and_then(|s| s.number_status.clone());
-    let tenure = slot_view.as_ref().and_then(|s| s.tenure.clone());
     let document_live_entries = document_live_ids(conn, &registry.document_id)?;
     Ok(JournalVoucherView {
         id: registry.id.clone(),
@@ -5746,8 +4726,6 @@ fn view_from_rows(
         state: registry.state.clone(),
         version: registry.version,
         number,
-        number_status,
-        tenure,
         content_seq: registry.content_seq,
         content_hash: content.hash.to_hex(),
         producer: registry.producer.clone(),
@@ -5799,38 +4777,6 @@ fn parse_slot_value(value: &Value) -> Result<SlotRow, LedgerError> {
     SlotRow::from_value(value)
 }
 
-fn parse_number_reports(value: &Value, out: &mut Vec<NumberChange>) {
-    let Some(reports) = value.get("number_reports").and_then(Value::as_array) else {
-        return;
-    };
-    for report in reports {
-        let old_number = report.get("old_number").and_then(Value::as_u64);
-        let new_number = report.get("new_number").and_then(Value::as_u64);
-        let slot_id = report
-            .get("slot_id")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string();
-        let entry_id = report
-            .get("entry_id")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string();
-        let reason = report
-            .get("reason")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string();
-        out.push(NumberChange {
-            slot_id,
-            entry_id,
-            old_number,
-            new_number,
-            reason,
-        });
-    }
-}
-
 pub(crate) fn result_from_changeset(
     conn: &Connection,
     cs: &StoredChangeset,
@@ -5847,12 +4793,10 @@ pub(crate) fn result_from_changeset(
         .map(str::to_owned);
     let mut slot_states: BTreeMap<String, SlotRow> = BTreeMap::new();
     let mut touched: Vec<(String, String, Value)> = Vec::new();
-    let mut number_changes = Vec::new();
     for op in &cs.ops {
         let payload: Value = serde_json::from_slice(&op.payload).map_err(|error| {
             LedgerError::Store(format!("changeset op payload is not JSON: {error}"))
         })?;
-        parse_number_reports(&payload, &mut number_changes);
         match op.kind.as_str() {
             "voucher.create" => {
                 if let Some(slot) = payload.get("slot_after").filter(|v| !v.is_null()) {
@@ -5874,26 +4818,10 @@ pub(crate) fn result_from_changeset(
                 let id = op.id.clone().unwrap_or_default();
                 touched.push(("voucher.reverse".to_string(), id, payload));
             }
-            "number.reserve" => {
+            "number.assign" => {
                 let slot_id = payload.get("slot_id").and_then(Value::as_str).unwrap_or("");
                 if let Some(row) = slot_states.get_mut(slot_id) {
                     row.number = payload.get("number").and_then(Value::as_u64);
-                    row.tenure_cs = payload.get("tenure_cs").and_then(Value::as_u64);
-                    row.tenure_idx = payload.get("tenure_idx").and_then(Value::as_u64);
-                }
-            }
-            "number.release" => {
-                let slot_id = payload.get("slot_id").and_then(Value::as_str).unwrap_or("");
-                if let Some(row) = slot_states.get_mut(slot_id) {
-                    row.number = None;
-                    row.tenure_cs = None;
-                    row.tenure_idx = None;
-                }
-            }
-            "number.lock" | "number.citation" => {
-                if let Some(slot) = payload.get("after_slot").filter(|v| !v.is_null()) {
-                    let row = parse_slot_value(slot)?;
-                    slot_states.insert(row.slot_id.clone(), row);
                 }
             }
             _ => {}
@@ -5947,7 +4875,6 @@ pub(crate) fn result_from_changeset(
         created,
         retired,
         reversals,
-        number_changes,
     })
 }
 
@@ -6245,7 +5172,7 @@ pub(crate) fn load_mapped_snapshot(conn: &Connection) -> Result<FiscalSnapshot, 
     let mut vouchers = Vec::new();
     {
         // A journal home's projected legacy voucher number is the live slot's
-        // real reserved/locked number, never a synthetic creation rank. The
+        // real assigned number, never a synthetic creation rank. The
         // legacy body adapter only feeds the existing pure domain calculations
         // until R6 moves consumer formats to IDs and snapshots.
         let mut stmt = conn.prepare(
@@ -6992,14 +5919,14 @@ mod crash_and_checkpoint_tests {
                     crate::PeriodState::Closing,
                     "point {point}"
                 );
-                assert_eq!(view.number_status.as_deref(), Some("reserved"));
+                assert_eq!(view.number, Some(1));
             } else {
                 assert_eq!(
                     reopened.period_view(&period).unwrap().state,
                     crate::PeriodState::Sealed,
                     "point {point}"
                 );
-                assert_eq!(view.number_status.as_deref(), Some("locked"));
+                assert_eq!(view.number, Some(1));
             }
         }
     }
