@@ -129,6 +129,31 @@ fn run_with_filing_rejection(home: &std::path::Path, error_code: &str) {
 }
 
 #[test]
+fn unresolved_submissions_names_a_legacy_receiptless_success() {
+    for code in [
+        "MALFORMED: HTTP 200 omitted a complete FileVATReturn receipt",
+        "HTTP_204: unexpected FileVATReturn response",
+    ] {
+        let home = sealed_july();
+        run_with_filing_rejection(home.path(), code);
+        let engine = ProcessEngine::open(home.path());
+        let unresolved = engine.unresolved_submissions().unwrap();
+        assert_eq!(unresolved.len(), 1, "{code}: {unresolved:?}");
+        let row = &unresolved[0];
+        assert_eq!(row.workflow, "file-vat");
+        assert_eq!(row.period, "2026-07");
+        assert_eq!(row.effect_key, EFFECT_SUBMIT_FILING);
+        assert_eq!(row.error_code.as_deref(), Some(code));
+        assert!(row.message.to_lowercase().contains("unknown") || !row.message.is_empty());
+        assert!(row
+            .next_command
+            .as_deref()
+            .unwrap()
+            .contains("file-vat reconcile"));
+    }
+}
+
+#[test]
 fn an_older_receiptless_success_journal_blocks_manual_completion() {
     for code in [
         "MALFORMED: HTTP 200 omitted a complete FileVATReturn receipt",

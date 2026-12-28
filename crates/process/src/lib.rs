@@ -321,6 +321,23 @@ impl RunListEntry {
     }
 }
 
+/// One journal-recorded submission whose outcome is not settled, found by the
+/// same classification as `run show` and `doctor` without consulting fiscal.
+#[derive(Debug, Clone, Serialize)]
+pub struct UnresolvedSubmission {
+    pub run_id: String,
+    pub workflow: String,
+    pub period: String,
+    pub effect_key: String,
+    pub effect_type: String,
+    pub status: EffectStatus,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error_code: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next_command: Option<String>,
+    pub message: String,
+}
+
 /// Offline counts from Run journals, with no receipt, payload or identifier data.
 #[derive(Debug, Default)]
 pub struct RunDiagnostics {
@@ -1115,6 +1132,39 @@ impl ProcessEngine {
             }
         }
         Ok(diagnostics)
+    }
+
+    /// Name every filing effect whose local journal leaves its submission
+    /// outcome unsettled, using the same `journal_authority_outcome`
+    /// classification as `doctor` and `run show`. No fiscal read and no write;
+    /// unreadable journals are left to the Run inventory.
+    pub fn unresolved_submissions(&self) -> Result<Vec<UnresolvedSubmission>, ProcessError> {
+        let mut out = Vec::new();
+        for run_id in self.list()? {
+            let Ok(run) = self.read_run_fold(&run_id) else {
+                continue;
+            };
+            for effect in &run.effects {
+                if let Ok(Some(AuthorityOutcome::OutcomeUnknown {
+                    next_command,
+                    message,
+                })) = self.journal_authority_outcome(&run, effect)
+                {
+                    out.push(UnresolvedSubmission {
+                        run_id: run.run_id.clone(),
+                        workflow: run.workflow.clone(),
+                        period: run.period.clone(),
+                        effect_key: effect.key.clone(),
+                        effect_type: effect.effect_type.clone(),
+                        status: effect.status,
+                        error_code: effect.error_code.clone(),
+                        next_command,
+                        message,
+                    });
+                }
+            }
+        }
+        Ok(out)
     }
 
     /// `run migrate` — record a workflow-version migration so the Run resumes

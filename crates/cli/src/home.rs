@@ -41,7 +41,7 @@ STORE_MIGRATION_REQUIRED and names this command.
 --dry-run reads the home through the same private-copy inspection as `doctor`
 and writes nothing. Its output lists the pending schema steps (version, kind
 and description), the backup destination, the unfinished runs by id, and the
-unresolved submission attempts in the delivery outbox.
+unresolved submission attempts in the delivery outbox and in run journals.
 
 --apply does the same inspection, backs up the whole company home, verifies
 the backup, then runs all pending migrations in one transaction with foreign
@@ -268,6 +268,7 @@ pub(crate) fn run(cmd: &HomeCmd, home: &Path) -> Result<Value, CliError> {
             value["backup"]["verified"] = json!(true);
             value["status"] = json!("migrated");
             value["migrated"] = json!(true);
+            value["needs_migration"] = json!(false);
             value["fiscal"]["from_version"] = json!(applied.from_version);
             value["fiscal"]["to_version"] = json!(applied.to_version);
             value["fiscal"]["steps"] =
@@ -316,24 +317,39 @@ fn unfinished_runs(home: &Path) -> Result<Vec<Value>, CliError> {
 }
 
 fn unresolved_submissions(home: &Path) -> Result<Vec<Value>, CliError> {
+    let engine = ProcessEngine::open(home);
+    let mut out = Vec::new();
+    for row in engine.unresolved_submissions()? {
+        out.push(json!({
+            "source": "run",
+            "run_id": row.run_id,
+            "workflow": row.workflow,
+            "period": row.period,
+            "effect_key": row.effect_key,
+            "effect_type": row.effect_type,
+            "status": row.status,
+            "outcome": "unknown",
+            "code": row.error_code,
+            "next_command": row.next_command,
+            "message": row.message,
+        }));
+    }
     let rows = doctor::probe_outbox_unresolved(home).map_err(|problem| {
         problem
             .cli_error()
             .with_details(json!({"stage": "inspect"}))
     })?;
-    Ok(rows
-        .into_iter()
-        .map(|row| {
-            json!({
-                "source": "outbox",
-                "service": row.service,
-                "effect_key": row.effect_key,
-                "attempt": row.attempt,
-                "outcome": row.outcome,
-                "code": row.code,
-            })
-        })
-        .collect())
+    for row in rows {
+        out.push(json!({
+            "source": "outbox",
+            "service": row.service,
+            "effect_key": row.effect_key,
+            "attempt": row.attempt,
+            "outcome": row.outcome,
+            "code": row.code,
+        }));
+    }
+    Ok(out)
 }
 
 pub(crate) fn human_line(cmd: &HomeCmd, value: &Value) -> String {
@@ -413,14 +429,24 @@ pub(crate) fn human_line(cmd: &HomeCmd, value: &Value) -> String {
                     .into_iter()
                     .flatten()
                 {
-                    lines.push(format!(
-                        "unresolved submission {}/{} attempt {}: {} ({})",
-                        submission["service"].as_str().unwrap_or("?"),
-                        submission["effect_key"].as_str().unwrap_or("?"),
-                        submission["attempt"],
-                        submission["outcome"].as_str().unwrap_or("?"),
-                        submission["code"].as_str().unwrap_or("?"),
-                    ));
+                    if submission["source"] == "run" {
+                        lines.push(format!(
+                            "unresolved submission in run {}: {} {} ({})",
+                            submission["run_id"].as_str().unwrap_or("?"),
+                            submission["effect_key"].as_str().unwrap_or("?"),
+                            submission["outcome"].as_str().unwrap_or("?"),
+                            submission["code"].as_str().unwrap_or("?"),
+                        ));
+                    } else {
+                        lines.push(format!(
+                            "unresolved submission {}/{} attempt {}: {} ({})",
+                            submission["service"].as_str().unwrap_or("?"),
+                            submission["effect_key"].as_str().unwrap_or("?"),
+                            submission["attempt"],
+                            submission["outcome"].as_str().unwrap_or("?"),
+                            submission["code"].as_str().unwrap_or("?"),
+                        ));
+                    }
                 }
             }
             lines.join("\n")

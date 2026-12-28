@@ -218,6 +218,7 @@ fn apply_backs_up_the_whole_home_migrates_and_is_idempotent() {
     assert_eq!(applied["dry_run"], false);
     assert_eq!(applied["status"], "migrated");
     assert_eq!(applied["migrated"], true);
+    assert_eq!(applied["needs_migration"], false);
     assert_eq!(applied["fiscal"]["from_version"], 8);
     assert_eq!(applied["fiscal"]["to_version"], 9);
     assert_eq!(applied["fiscal"]["steps"].as_array().unwrap().len(), 1);
