@@ -733,3 +733,69 @@ fn preview_uses_active_quarter_not_an_inactive_month_remnant() {
     );
     assert!(ledger.verify_journal().unwrap().ok);
 }
+
+#[test]
+fn journal_seal_period_without_explicit_approval_refuses() {
+    let home = tempfile::tempdir().unwrap();
+    let ledger = init_journal(home.path());
+    let jan = PeriodId::parse("2026-01").unwrap();
+    let id = create_on(&ledger, "r1", "k:jan", "2026-01-10", "10.00");
+    let auth = ledger.begin_close(&jan, "close-jan", "closer").unwrap();
+    let err = ledger.seal_period(&jan, &auth, "closer").unwrap_err();
+    assert_eq!(err.error_code(), "NUMBER_ASSIGNMENT_CONFLICT");
+    assert_eq!(
+        ledger.period_view(&jan).unwrap().state,
+        PeriodState::Closing
+    );
+    assert_eq!(
+        ledger.journal_voucher(&id).unwrap().unwrap().final_number,
+        None
+    );
+    let approval = ledger.period_close_approval(&jan).unwrap();
+    let closed = seal_approved(&ledger, &jan, &auth, &approval, "close-jan");
+    assert_eq!(closed.assignments[0].number, 1);
+    assert!(ledger.verify_journal().unwrap().ok);
+}
+
+#[test]
+fn previews_follow_year_wide_active_coverage() {
+    // Q1 active (Sealed): April and May belong to the Q2 quarter preview.
+    let home = tempfile::tempdir().unwrap();
+    let ledger = init_journal(home.path());
+    let q1 = PeriodId::parse("2026-Q1").unwrap();
+    let _jan = create_on(&ledger, "r1", "k:jan", "2026-01-10", "10.00");
+    let apr = create_on(&ledger, "r2", "k:apr", "2026-04-10", "20.00");
+    let may = create_on(&ledger, "r3", "k:may", "2026-05-10", "30.00");
+    let auth = ledger.begin_close(&q1, "close-q1", "closer").unwrap();
+    let approval = ledger.period_close_approval(&q1).unwrap();
+    seal_approved(&ledger, &q1, &auth, &approval, "close-q1");
+    let apr_preview = ledger.journal_voucher(&apr).unwrap().unwrap().preview.unwrap();
+    let may_preview = ledger.journal_voucher(&may).unwrap().unwrap().preview.unwrap();
+    assert_eq!(apr_preview.period, "2026-Q2");
+    assert_eq!(apr_preview.label, "~2026-Q2:2");
+    assert_eq!(may_preview.period, "2026-Q2");
+    assert_eq!(may_preview.label, "~2026-Q2:3");
+
+    // Q1 reopened (inactive) then January closed as a month: February previews
+    // as the February month, not the inactive Q1 quarter row.
+    let home = tempfile::tempdir().unwrap();
+    let ledger = init_journal(home.path());
+    let q1 = PeriodId::parse("2026-Q1").unwrap();
+    let jan = PeriodId::parse("2026-01").unwrap();
+    let _jan_id = create_on(&ledger, "r4", "k:jan2", "2026-01-10", "10.00");
+    let q1_auth = ledger.begin_close(&q1, "close-q1-a", "closer").unwrap();
+    ledger.reject_close(&q1, &q1_auth, "closer").unwrap();
+    let jan_auth = ledger.begin_close(&jan, "close-jan", "closer").unwrap();
+    let jan_approval = ledger.period_close_approval(&jan).unwrap();
+    seal_approved(&ledger, &jan, &jan_auth, &jan_approval, "close-jan");
+    let feb_id = create_on(&ledger, "r5", "k:feb2", "2026-02-10", "20.00");
+    let feb_preview = ledger
+        .journal_voucher(&feb_id)
+        .unwrap()
+        .unwrap()
+        .preview
+        .unwrap();
+    assert_eq!(feb_preview.period, "2026-02");
+    assert_eq!(feb_preview.label, "~2026-02:2");
+    assert!(ledger.verify_journal().unwrap().ok);
+}

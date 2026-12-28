@@ -92,9 +92,16 @@ pub struct ClosePeriodContent {
 }
 
 impl ClosePeriodContent {
-    /// The hash of the exact content bytes; the gate's `snapshot_hash` covers it.
+    /// The hash of the content bytes the approval binds; the gate's
+    /// `snapshot_hash` covers it. The journal preview's `snapshot_head` is
+    /// informational and excluded, because any unrelated journal changeset
+    /// moves it without changing this period's approved image.
     pub fn content_hash(&self) -> String {
-        let bytes = serde_json::to_vec(self).expect("close-period content serializes");
+        let mut bound = self.clone();
+        if let Some(numbering) = bound.numbering.as_mut() {
+            numbering.snapshot_head.clear();
+        }
+        let bytes = serde_json::to_vec(&bound).expect("close-period content serializes");
         hex::encode(Sha256::digest(bytes))
     }
 }
@@ -258,7 +265,14 @@ impl ProcessEngine {
         )
         .map_err(map_domain)?;
 
-        let numbers = in_period.iter().map(|v| v.number());
+        let (first_number, last_number) = if ledger.journal_enabled() {
+            // The compatible snapshot's number is a creation ordinal, not a
+            // permanent number; journal homes use the preview/approval image.
+            (None, None)
+        } else {
+            let numbers: Vec<u64> = in_period.iter().map(|v| v.number()).collect();
+            (numbers.iter().copied().min(), numbers.iter().copied().max())
+        };
         let numbering = if ledger.journal_enabled() {
             Some(ledger.period_close_preview(period)?)
         } else {
@@ -271,8 +285,8 @@ impl ProcessEngine {
             last_date,
             vouchers: PeriodVouchers {
                 count: in_period.len(),
-                first_number: numbers.clone().min(),
-                last_number: numbers.max(),
+                first_number,
+                last_number,
             },
             income_statement: PeriodIncome {
                 rows: non_zero(period_statements.income),

@@ -868,7 +868,8 @@ impl ProcessEngine {
             let allowed = if stale_approved_reject {
                 let ledger = self.open_ledger()?;
                 let fiscal = ledger.period_view(&period)?;
-                fiscal.state == PeriodState::Closing
+                ledger.journal_enabled()
+                    && fiscal.state == PeriodState::Closing
                     && fiscal.owning_run_id.as_deref() == Some(run_id)
             } else {
                 false

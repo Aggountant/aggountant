@@ -390,7 +390,8 @@ pub(crate) fn verify_numbering(conn: &Connection) -> Result<(), LedgerError> {
         }
     }
     let mut vouchers: BTreeMap<String, VoucherState> = BTreeMap::new();
-    let mut period_heads: BTreeMap<String, (u64, Hash, Option<String>, String)> = BTreeMap::new();
+    let mut period_heads: BTreeMap<String, (u64, Hash, Option<String>, String, bool)> =
+        BTreeMap::new();
     let mut claimed_pts: BTreeSet<u64> = BTreeSet::new();
     let mut last_log_seq = 0u64;
     let mut last_log_hash = Hash::zero();
@@ -672,7 +673,7 @@ pub(crate) fn verify_numbering(conn: &Connection) -> Result<(), LedgerError> {
         let head = period_heads
             .get(&pt.period_id)
             .cloned()
-            .unwrap_or((0, Hash::zero(), None, "Open".into()));
+            .unwrap_or((0, Hash::zero(), None, "Open".into(), false));
         if pt.period_seq != head.0 + 1 || pt.prev_hash != head.1 {
             return Err(verify_error(format!(
                 "period {} transition {} does not chain from the previous period head",
@@ -741,9 +742,31 @@ pub(crate) fn verify_numbering(conn: &Connection) -> Result<(), LedgerError> {
                 pt.seq
             )));
         }
+        let new_filed = head.4 || (pt.from_state == "Sealed" && pt.to_state == "Sealed");
+        let after = payload
+            .get("after_period")
+            .ok_or_else(|| verify_error(format!("period transition {} lacks after_period", pt.seq)))?;
+        if expect_str(after, "period_id")? != pt.period_id
+            || expect_str(after, "state")? != pt.to_state
+            || expect_opt_str(after, "owning_run_id")? != pt.owning_run_id
+            || after.get("vat_filed").and_then(Value::as_bool) != Some(new_filed)
+            || expect_u64(after, "head_seq")? != pt.period_seq
+            || parse_hash(expect_str(after, "head_hash")?, "after_period head_hash")? != pt.hash
+        {
+            return Err(verify_error(format!(
+                "period transition {} after_period disagrees with the transition row",
+                pt.seq
+            )));
+        }
         period_heads.insert(
             pt.period_id.clone(),
-            (pt.period_seq, pt.hash, pt.owning_run_id.clone(), pt.to_state.clone()),
+            (
+                pt.period_seq,
+                pt.hash,
+                pt.owning_run_id.clone(),
+                pt.to_state.clone(),
+                new_filed,
+            ),
         );
         last_log_seq = pt.seq;
         last_log_hash = pt.hash;

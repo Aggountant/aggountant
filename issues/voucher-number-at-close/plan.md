@@ -59,11 +59,11 @@ checkpoint publication:
 Operations opened by this slice:
 
 - `begin_close` (`Open → Closing`): transition boundary, no numbers.
-- `seal_period` / `seal_period_with_approval` (`Closing → Sealed`): transition
-  boundary + exact ranked assignments. The existing `Ledger::seal_period` on a
-  journal home builds a fresh approval from the locked current state; the
-  explicit `seal_period_with_approval` requires the caller's preview-bound
-  approval and refuses a stale one.
+- `seal_period_with_approval` (`Closing → Sealed`): transition boundary +
+  exact ranked assignments. It requires the caller's preview-bound approval
+  and refuses a stale one. On a journal home the old `Ledger::seal_period`
+  path refuses this edge instead of silently building a fresh approval, so no
+  journal caller can assign numbers outside an approved image.
 - `reject_close` (`Closing → Open`): transition boundary, no numbers.
 - `reopen_period` (`Sealed → Open|Closing`): transition boundary, assignments
   retained.
@@ -86,13 +86,20 @@ Operations opened by this slice:
   returned as `final_number`. `JournalVoucherView.preview` is this separate
   read-only object for a live unnumbered voucher whose posting period is open or
   closing; history, exports, reports and content bodies never carry it.
-  Retained legacy quarters use the same `PeriodId::contains` resolver and
-  coverage rules, and already numbered members are never numbered again through
-  a month/quarter overlap.
+  Per-voucher previews resolve the calendar year's active coverage (month or
+  quarter) using the same overlap rules as period transitions, so an inactive
+  month remnant cannot split an active quarter and a new April voucher previews
+  in Q2 when Q1 is sealed. Already numbered members are never numbered again
+  through a month/quarter overlap. The preview also embeds the exact approval
+  binding from the same read; the close content hash binds that approval and the
+  period head but excludes the informational global changeset snapshot head, so
+  an unrelated posting elsewhere does not invalidate an approved image.
 - `Ledger::period_close_approval(period)`: binds period, expected transition
   predecessor `(state, owning run, period head seq/hash)`, `H`, ordered live
   `(id, version, content_hash, existing final number or null)` including already
-  numbered members, and optional existing close-inputs hash.
+  numbered members, and optional existing close-inputs hash. Process close uses
+  the approval embedded in the preview it checked against the gate, never a
+  fresh re-read.
 - `Closing → Sealed` rechecks ownership, the period CAS, verified journal
   (independent verifier inside the same transaction before mutation), approval
   equality, H, ordered members and overflow (`H + members <= i64::MAX`). Any
@@ -134,6 +141,10 @@ transitions and voucher content, then replays all changesets in order:
   `number.assigned` ops against exactly the live unnumbered members with numbers
   `H+1..`; this rejects omitted, duplicate, early, reassigned and swapped
   assignments even when the resulting number set is still a dense `1..N`;
+- each changeset's `period_head` equals the exact transition head left by all
+  preceding changesets, and each `period.transition` row is claimed once with
+  its exact sequence/hash, from-state continuity, legal edge, predecessor owner
+  for owner-bound edges and matching `after_period` view;
 - `number.assigned` updates only `final_no` on a live unnumbered voucher and may
   not appear outside a `Closing → Sealed` changeset; any later reclose assigns
   only new live unnumbered members and leaves old assignments intact;

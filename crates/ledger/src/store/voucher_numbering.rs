@@ -267,23 +267,52 @@ fn approval_from_members(
     }
 }
 
-fn membership_period_for_date(conn: &Connection, date: Date) -> Result<PeriodId, LedgerError> {
+fn membership_period_for_date(date: Date, rows: &[PeriodRow]) -> Result<PeriodId, LedgerError> {
     let month = PeriodId::month_containing(date);
     let quarter = PeriodId::containing(date);
-    let month_row = crate::store::sqlite_fiscal::read_period_row_opt(conn, &month.to_string())?;
-    let quarter_row =
-        crate::store::sqlite_fiscal::read_period_row_opt(conn, &quarter.to_string())?;
-    let active = |row: &Option<PeriodRow>| {
-        row.as_ref()
-            .is_some_and(|row| row.state != PeriodState::Open || row.vat_filed)
-    };
-    if active(&month_row) {
+    let mut active_month_in_year = false;
+    let mut active_quarter_in_year = false;
+    let mut month_row = false;
+    let mut quarter_row = false;
+    for row in rows {
+        let parsed = PeriodId::parse(&row.period_id).map_err(|error| {
+            LedgerError::Store(format!(
+                "invalid period_id {:?} in fiscal store: {error}",
+                row.period_id
+            ))
+        })?;
+        if parsed.year() != date.year() {
+            continue;
+        }
+        let active = row.state != PeriodState::Open || row.vat_filed;
+        if parsed.is_month() {
+            if active {
+                active_month_in_year = true;
+            }
+            if parsed == month {
+                month_row = true;
+            }
+        } else {
+            if active {
+                active_quarter_in_year = true;
+            }
+            if parsed == quarter {
+                quarter_row = true;
+            }
+        }
+    }
+    if active_quarter_in_year && !active_month_in_year {
+        return Ok(quarter);
+    }
+    if active_month_in_year && !active_quarter_in_year {
+        return Ok(month);
+    }
+    if active_month_in_year && active_quarter_in_year {
+        return Ok(month);
+    }
+    if month_row && !quarter_row {
         Ok(month)
-    } else if active(&quarter_row) {
-        Ok(quarter)
-    } else if month_row.is_some() && quarter_row.is_none() {
-        Ok(month)
-    } else if quarter_row.is_some() {
+    } else if quarter_row {
         Ok(quarter)
     } else {
         Ok(month)
@@ -417,9 +446,10 @@ pub(crate) fn attach_vouchers_previews(
             });
         }
     }
+    let period_rows = crate::store::sqlite_fiscal::read_all_period_rows(conn)?;
     let mut by_period: BTreeMap<PeriodId, Vec<Row>> = BTreeMap::new();
     for row in rows {
-        let period = membership_period_for_date(conn, row.posting_date)?;
+        let period = membership_period_for_date(row.posting_date, &period_rows)?;
         by_period.entry(period).or_default().push(row);
     }
     let mut previews: BTreeMap<String, VoucherNumberPreview> = BTreeMap::new();
@@ -463,7 +493,6 @@ pub(crate) fn attach_vouchers_previews(
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum ApprovalMode<'a> {
     None,
-    Fresh,
     Given(&'a PeriodCloseApproval),
 }
 
@@ -492,17 +521,19 @@ pub(crate) fn apply_period_transition_request(
             req.to.as_str()
         ),
     };
-    let approval = if req.from == PeriodState::Closing && req.to == PeriodState::Sealed {
-        ApprovalMode::Fresh
-    } else {
-        ApprovalMode::None
-    };
+    if req.from == PeriodState::Closing && req.to == PeriodState::Sealed {
+        return Err(LedgerError::NumberAssignmentConflict(
+            "a journal Closing→Sealed transition requires an explicit approved close image; \
+             use seal_period_with_approval with a fresh preview/approval"
+                .into(),
+        ));
+    }
     let result = apply_period_change(
         store,
         PeriodChangeRequest {
             change: &meta,
             req,
-            approval,
+            approval: ApprovalMode::None,
         },
     )?;
     period_row_from_view(&result.period)
@@ -534,7 +565,6 @@ fn intent_value(request: &PeriodChangeRequest<'_>) -> Result<Value, LedgerError>
     let req = request.req;
     let approval = match request.approval {
         ApprovalMode::None => Value::Null,
-        ApprovalMode::Fresh => json!({"mode": "fresh"}),
         ApprovalMode::Given(approval) => json!({
             "mode": "given",
             "approval": serde_json::to_value(approval)
@@ -630,9 +660,6 @@ fn build_period_change(
                     )));
                 }
                 expected
-            }
-            ApprovalMode::Fresh => {
-                approval_from_members(&req.period_id, &current_period, h, &members, None)
             }
             ApprovalMode::None => {
                 return Err(domain(LedgerError::NumberAssignmentConflict(

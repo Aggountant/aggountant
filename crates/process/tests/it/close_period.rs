@@ -1095,3 +1095,130 @@ fn a_stale_approved_journal_close_can_be_rejected_and_refreshed() {
     );
     assert!(ledger.verify_journal().unwrap().ok);
 }
+
+fn create_journal_voucher(
+    ledger: &aggountant_ledger::Ledger,
+    request_id: &str,
+    key: &str,
+    date: &str,
+    amount: &str,
+) -> String {
+    let eur = Currency::new("EUR").unwrap();
+    let posting = |acc: &str, side| Posting {
+        account: AccountId::new(acc).unwrap(),
+        amount: Money::parse(amount, eur.clone()).unwrap(),
+        side,
+        vat_code: None,
+    };
+    let d = Date::parse(date).unwrap();
+    let draft = VoucherDraft::new(
+        d,
+        d,
+        "Esimerkki Oy hosting".into(),
+        vec![posting("7690", Side::Debit), posting("1910", Side::Credit)],
+        None,
+    )
+    .unwrap();
+    ledger
+        .create_voucher(&aggountant_ledger::CreateVoucherRequest {
+            change: aggountant_ledger::VoucherChangeMeta {
+                request_id: request_id.into(),
+                actor: aggountant_ledger::VoucherChangeActor {
+                    kind: "agent".into(),
+                    id: "fictional-agent".into(),
+                },
+                principal: "Esimerkki Oy".into(),
+                reason: "create journal voucher".into(),
+            },
+            draft,
+            natural_keys: vec![key.into()],
+            producer: "voucher".into(),
+            policy_set: PolicySet::default(),
+            source_fingerprint: None,
+        })
+        .unwrap()
+        .vouchers[0]
+        .id
+        .clone()
+}
+
+#[test]
+fn journal_close_gate_ignores_unrelated_posting_and_hides_bridge_numbers() {
+    let home = tempfile::tempdir().unwrap();
+    let ledger = aggountant_ledger::Ledger::init_with_gate(
+        home.path(),
+        aggountant_ledger::EditableVouchersGate::Enabled,
+    )
+    .unwrap();
+    let jan = PeriodId::parse("2026-01").unwrap();
+    let jan_id = create_journal_voucher(&ledger, "c1", "journal:jan", "2026-01-15", "12.40");
+    let engine = ProcessEngine::open_with_gate(
+        home.path(),
+        aggountant_ledger::EditableVouchersGate::Enabled,
+    );
+    let started = engine
+        .start_close_period(&jan, &PolicySet::default())
+        .unwrap();
+    // An unrelated posting in February moves the global changeset head but not
+    // January's approved image.
+    let feb_id = create_journal_voucher(&ledger, "c2", "journal:feb", "2026-02-15", "20.00");
+    let view = engine
+        .close_period_view(engine.show(&started.run_id).unwrap())
+        .unwrap();
+    let content = &view.open_gate.as_ref().unwrap().content;
+    assert_eq!(content.vouchers.count, 1);
+    assert_eq!(content.vouchers.first_number, None);
+    assert_eq!(content.vouchers.last_number, None);
+    assert!(content.numbering.is_some());
+    let done = engine
+        .answer(&started.run_id, "ApproveClose", "approve")
+        .unwrap();
+    assert_eq!(done.status, RunStatus::Completed);
+    assert_eq!(
+        ledger
+            .journal_voucher(&aggountant_model::VoucherId::parse(&jan_id).unwrap())
+            .unwrap()
+            .unwrap()
+            .final_number,
+        Some(1)
+    );
+    assert_eq!(
+        ledger
+            .journal_voucher(&aggountant_model::VoucherId::parse(&feb_id).unwrap())
+            .unwrap()
+            .unwrap()
+            .preview
+            .unwrap()
+            .label,
+        "~2026-02:2"
+    );
+    assert!(ledger.verify_journal().unwrap().ok);
+}
+
+#[test]
+fn legacy_approved_crash_still_refuses_reject_and_resume_seals() {
+    let home = init_home();
+    let engine = ProcessEngine::open(home.path());
+    let started = engine
+        .start_close_period(&q1(), &PolicySet::default())
+        .unwrap();
+    engine
+        .answer_seam(
+            &started.run_id,
+            "ApproveClose",
+            "approve",
+            Seam::CrashAfterGateAnswer,
+        )
+        .unwrap();
+    let err = engine
+        .answer(&started.run_id, "ApproveClose", "reject")
+        .unwrap_err();
+    assert_eq!(err.error_code(), "GATE_NOT_OPEN");
+    let resumed = engine.resume(&started.run_id).unwrap();
+    assert_eq!(resumed.status, RunStatus::Completed);
+    let ledger = Ledger::open(home.path()).unwrap();
+    assert_eq!(
+        ledger.period_view(&q1()).unwrap().state,
+        PeriodState::Sealed
+    );
+}
