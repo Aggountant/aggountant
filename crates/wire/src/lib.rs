@@ -384,10 +384,7 @@ mod tests {
         .unwrap();
         let body = VoucherReversal::from_target(id.clone(), target, 3).unwrap();
         let (canonical, hash) = seal_voucher_reversal(&Hash::zero(), &body).unwrap();
-        assert_eq!(
-            decode_voucher_reversal(&canonical, &id).unwrap(),
-            body
-        );
+        assert_eq!(decode_voucher_reversal(&canonical, &id).unwrap(), body);
         let wrong = aggountant_model::VoucherId::from_entropy([6u8; 16]);
         assert!(matches!(
             decode_voucher_reversal(&canonical, &wrong),
@@ -403,5 +400,4 @@ mod tests {
         assert!(decode_voucher_reversal(spaced.as_bytes(), &id).is_err());
         assert!(verify_voucher_entry(&spaced.into_bytes(), &id, &Hash::zero(), &hash).is_err());
     }
-
 }

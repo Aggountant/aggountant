@@ -45,7 +45,9 @@ fn expect_opt_str<'a>(v: &'a Value, key: &str) -> Result<Option<&'a str>, Ledger
     match v.get(key) {
         Some(Value::Null) | None => Ok(None),
         Some(Value::String(s)) => Ok(Some(s)),
-        _ => Err(verify_error(format!("payload {key} is not a string or null"))),
+        _ => Err(verify_error(format!(
+            "payload {key} is not a string or null"
+        ))),
     }
 }
 
@@ -159,11 +161,7 @@ fn read_changesets(conn: &Connection) -> Result<Vec<RawCs>, LedgerError> {
             let payload: Value = serde_json::from_slice(&payload).map_err(|e| {
                 verify_error(format!("changeset {seq} op {idx} payload is not JSON: {e}"))
             })?;
-            parsed.push(RawOp {
-                idx,
-                kind,
-                payload,
-            });
+            parsed.push(RawOp { idx, kind, payload });
         }
         out.push(RawCs {
             seq,
@@ -175,9 +173,8 @@ fn read_changesets(conn: &Connection) -> Result<Vec<RawCs>, LedgerError> {
 }
 
 fn read_contents(conn: &Connection) -> Result<BTreeMap<u64, ContentInfo>, LedgerError> {
-    let mut stmt = conn.prepare(
-        "SELECT seq, id, hash, canonical_bytes FROM voucher_content ORDER BY seq ASC",
-    )?;
+    let mut stmt = conn
+        .prepare("SELECT seq, id, hash, canonical_bytes FROM voucher_content ORDER BY seq ASC")?;
     let rows = stmt
         .query_map([], |r| {
             Ok((
@@ -196,10 +193,7 @@ fn read_contents(conn: &Connection) -> Result<BTreeMap<u64, ContentInfo>, Ledger
             aggountant_model::VoucherEntryBody::Ordinary(body) => body.posting_date(),
             aggountant_model::VoucherEntryBody::Reversal(_) => Date::parse("1970-01-01").unwrap(),
         };
-        out.insert(
-            seq,
-            ContentInfo { id, posting_date },
-        );
+        out.insert(seq, ContentInfo { id, posting_date });
     }
     Ok(out)
 }
@@ -338,12 +332,14 @@ fn expected_close_members(
                 entry.content_seq
             )));
         };
-        if slot.current_entry_id.as_deref() != Some(
-            contents
-                .get(&entry.content_seq)
-                .map(|c| c.id.as_str())
-                .unwrap_or(""),
-        ) {
+        if slot.current_entry_id.as_deref()
+            != Some(
+                contents
+                    .get(&entry.content_seq)
+                    .map(|c| c.id.as_str())
+                    .unwrap_or(""),
+            )
+        {
             continue;
         }
         let Some(content) = contents.get(&entry.content_seq) else {
@@ -414,11 +410,7 @@ pub(crate) fn verify_numbering(conn: &Connection) -> Result<u64, LedgerError> {
         if head_seq != replay.last_pt_seq || head_hash != replay.last_pt_hash {
             return Err(verify_error(format!(
                 "changeset {} period_head is ({}, {}), but the preceding log head is ({}, {})",
-                cs.seq,
-                head_seq,
-                head_hash,
-                replay.last_pt_seq,
-                replay.last_pt_hash
+                cs.seq, head_seq, head_hash, replay.last_pt_seq, replay.last_pt_hash
             )));
         }
 
@@ -461,9 +453,8 @@ pub(crate) fn verify_numbering(conn: &Connection) -> Result<u64, LedgerError> {
                         )));
                     }
                     replay.entries.insert(id.clone(), entry);
-                    let slot_id = slot_id.ok_or_else(|| {
-                        verify_error(format!("voucher.create {id} has no slot"))
-                    })?;
+                    let slot_id = slot_id
+                        .ok_or_else(|| verify_error(format!("voucher.create {id} has no slot")))?;
                     let before = payload.get("slot_before").unwrap_or(&Value::Null);
                     let after_slot = payload
                         .get("slot_after")
@@ -521,10 +512,7 @@ pub(crate) fn verify_numbering(conn: &Connection) -> Result<u64, LedgerError> {
                 "voucher.retire" => {
                     let id = expect_str(payload, "id")?.to_string();
                     let entry = replay.entries.get_mut(&id).ok_or_else(|| {
-                        verify_error(format!(
-                            "changeset {} retires unknown entry {id}",
-                            cs.seq
-                        ))
+                        verify_error(format!("changeset {} retires unknown entry {id}", cs.seq))
                     })?;
                     if entry.state != "live" || entry.version != 1 {
                         return Err(verify_error(format!(
@@ -559,9 +547,10 @@ pub(crate) fn verify_numbering(conn: &Connection) -> Result<u64, LedgerError> {
                     }
                     entry.state = "void".into();
                     entry.version += 1;
-                    let slot_id = entry.slot_id.clone().ok_or_else(|| {
-                        verify_error(format!("ordinary entry {id} has no slot"))
-                    })?;
+                    let slot_id = entry
+                        .slot_id
+                        .clone()
+                        .ok_or_else(|| verify_error(format!("ordinary entry {id} has no slot")))?;
                     let before = payload
                         .get("slot_before")
                         .ok_or_else(|| verify_error("voucher.retire lacks slot_before"))?;
@@ -622,7 +611,10 @@ pub(crate) fn verify_numbering(conn: &Connection) -> Result<u64, LedgerError> {
                     if target_entry.state != "void"
                         || target_entry.version != 2
                         || target_entry.content_hash
-                            != parse_hash(expect_str(target, "content_hash")?, "reversal target hash")?
+                            != parse_hash(
+                                expect_str(target, "content_hash")?,
+                                "reversal target hash",
+                            )?
                     {
                         return Err(verify_error(format!(
                             "changeset {} reversal {id} does not target an entry retired in this set",
@@ -668,12 +660,11 @@ pub(crate) fn verify_numbering(conn: &Connection) -> Result<u64, LedgerError> {
                             .get("reason")
                             .and_then(Value::as_str)
                             .is_some_and(|r| r.ends_with(":reclaimed"));
-                        let was_former = replay
-                            .last_for_slot
-                            .get(&slot_id)
-                            .is_some_and(|(_, _, kind, old_number, _, _)| {
+                        let was_former = replay.last_for_slot.get(&slot_id).is_some_and(
+                            |(_, _, kind, old_number, _, _)| {
                                 kind == "number.release" && *old_number == number
-                            });
+                            },
+                        );
                         let free_now = replay.slots.values().all(|s| s.number != Some(number));
                         if !(reclaimed && was_former && free_now) {
                             return Err(verify_error(format!(
@@ -696,7 +687,14 @@ pub(crate) fn verify_numbering(conn: &Connection) -> Result<u64, LedgerError> {
                     slot.tenure_idx = Some(tenure_idx);
                     replay.last_for_slot.insert(
                         slot_id.clone(),
-                        (cs.seq, op.idx, "number.reserve".into(), number, tenure_cs, tenure_idx),
+                        (
+                            cs.seq,
+                            op.idx,
+                            "number.reserve".into(),
+                            number,
+                            tenure_cs,
+                            tenure_idx,
+                        ),
                     );
                     replay
                         .last_for_number
@@ -730,7 +728,14 @@ pub(crate) fn verify_numbering(conn: &Connection) -> Result<u64, LedgerError> {
                     slot.tenure_idx = None;
                     replay.last_for_slot.insert(
                         slot_id.clone(),
-                        (cs.seq, op.idx, "number.release".into(), number, tenure_cs, tenure_idx),
+                        (
+                            cs.seq,
+                            op.idx,
+                            "number.release".into(),
+                            number,
+                            tenure_cs,
+                            tenure_idx,
+                        ),
                     );
                     replay
                         .last_for_number
@@ -747,10 +752,8 @@ pub(crate) fn verify_numbering(conn: &Connection) -> Result<u64, LedgerError> {
                         .ok_or_else(|| verify_error("number.lock lacks snapshot"))?;
                     let snap_id = expect_str(snapshot, "id")?.to_string();
                     let snap_version = expect_u64(snapshot, "version")?;
-                    let snap_hash = parse_hash(
-                        expect_str(snapshot, "content_hash")?,
-                        "lock snapshot hash",
-                    )?;
+                    let snap_hash =
+                        parse_hash(expect_str(snapshot, "content_hash")?, "lock snapshot hash")?;
                     let slot = replay.slots.get_mut(&slot_id).ok_or_else(|| {
                         verify_error(format!("lock names missing slot {slot_id}"))
                     })?;
@@ -827,7 +830,11 @@ pub(crate) fn verify_numbering(conn: &Connection) -> Result<u64, LedgerError> {
                                 cs.seq
                             )));
                         };
-                        if ncs != last_cs || nidx != last_idx || nkind != "number.release" || nslot != slot_id {
+                        if ncs != last_cs
+                            || nidx != last_idx
+                            || nkind != "number.release"
+                            || nslot != slot_id
+                        {
                             return Err(verify_error(format!(
                                 "changeset {} late-lock number {number} is not the latest released tenure for the number",
                                 cs.seq
@@ -891,7 +898,14 @@ pub(crate) fn verify_numbering(conn: &Connection) -> Result<u64, LedgerError> {
                     replay.slots.insert(slot_id.clone(), after);
                     replay.last_for_slot.insert(
                         slot_id.clone(),
-                        (cs.seq, op.idx, "number.lock".into(), number, tenure_cs, tenure_idx),
+                        (
+                            cs.seq,
+                            op.idx,
+                            "number.lock".into(),
+                            number,
+                            tenure_cs,
+                            tenure_idx,
+                        ),
                     );
                     replay
                         .last_for_number
@@ -926,7 +940,9 @@ pub(crate) fn verify_numbering(conn: &Connection) -> Result<u64, LedgerError> {
                             cs.seq
                         ))
                     })?;
-                    if entry.content_hash != snap_hash || entry.slot_id.as_deref() != Some(slot_id.as_str()) {
+                    if entry.content_hash != snap_hash
+                        || entry.slot_id.as_deref() != Some(slot_id.as_str())
+                    {
                         return Err(verify_error(format!(
                             "changeset {} citation snapshot {snap_id} does not belong to slot {slot_id}",
                             cs.seq
@@ -934,7 +950,14 @@ pub(crate) fn verify_numbering(conn: &Connection) -> Result<u64, LedgerError> {
                     }
                     replay.last_for_slot.insert(
                         slot_id.clone(),
-                        (cs.seq, op.idx, "number.citation".into(), number, tenure_cs, tenure_idx),
+                        (
+                            cs.seq,
+                            op.idx,
+                            "number.citation".into(),
+                            number,
+                            tenure_cs,
+                            tenure_idx,
+                        ),
                     );
                     replay
                         .last_for_number
@@ -967,7 +990,8 @@ pub(crate) fn verify_numbering(conn: &Connection) -> Result<u64, LedgerError> {
                     let period_seq = expect_u64(payload, "period_seq")?;
                     let from = expect_str(payload, "from")?;
                     let to = expect_str(payload, "to")?;
-                    let prev_hash = parse_hash(expect_str(payload, "prev_hash")?, "transition prev")?;
+                    let prev_hash =
+                        parse_hash(expect_str(payload, "prev_hash")?, "transition prev")?;
                     let hash = parse_hash(expect_str(payload, "hash")?, "transition hash")?;
                     let run_id = expect_opt_str(payload, "run_id")?;
                     let sent_hash = expect_opt_str(payload, "sent_hash")?;
@@ -1021,10 +1045,9 @@ pub(crate) fn verify_numbering(conn: &Connection) -> Result<u64, LedgerError> {
                             cs.seq
                         )));
                     }
-                    let header_pt = cs
-                        .header
-                        .get("period_transition")
-                        .ok_or_else(|| verify_error("period_change header lacks period_transition"))?;
+                    let header_pt = cs.header.get("period_transition").ok_or_else(|| {
+                        verify_error("period_change header lacks period_transition")
+                    })?;
                     if expect_u64(header_pt, "log_seq")? != log_seq
                         || parse_hash(expect_str(header_pt, "hash")?, "header transition hash")?
                             != hash
@@ -1135,4 +1158,3 @@ pub(crate) fn verify_numbering(conn: &Connection) -> Result<u64, LedgerError> {
     let _ = BTreeSet::<u8>::new();
     Ok(replay.slots.len() as u64)
 }
-

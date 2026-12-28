@@ -678,7 +678,10 @@ fn reinstatement_can_bind_existing_live_or_report_reused_number_conflict() {
         "manual:take1",
         draft_at("2026-01-15", "30.00", statement),
     );
-    assert_eq!(ledger.journal_voucher(&manual).unwrap().unwrap().number, Some(1));
+    assert_eq!(
+        ledger.journal_voucher(&manual).unwrap().unwrap().number,
+        Some(1)
+    );
     // Recreating the dismissed owner restores it in its old slot but number 1
     // is occupied, so it gets 2 and reports the conflict.
     let reinstated = ledger
@@ -689,7 +692,10 @@ fn reinstatement_can_bind_existing_live_or_report_reused_number_conflict() {
         })
         .unwrap();
     let new_id = VoucherId::parse(&reinstated.event.voucher_id.clone().unwrap()).unwrap();
-    assert_eq!(ledger.journal_voucher(&new_id).unwrap().unwrap().number, Some(2));
+    assert_eq!(
+        ledger.journal_voucher(&new_id).unwrap().unwrap().number,
+        Some(2)
+    );
     let conflict = reinstated
         .number_changes
         .iter()
@@ -751,12 +757,15 @@ fn reinstatement_can_bind_existing_live_or_report_reused_number_conflict() {
     )
     .unwrap();
     assert_eq!(
-        ledger.journal_slot(&old_slot).unwrap().unwrap().current_entry_id,
+        ledger
+            .journal_slot(&old_slot)
+            .unwrap()
+            .unwrap()
+            .current_entry_id,
         None
     );
     assert!(ledger.verify_journal().unwrap().ok);
 }
-
 
 #[test]
 fn ordinary_edits_transfer_bank_links_and_failures_roll_back_everything() {
@@ -811,7 +820,10 @@ fn ordinary_edits_transfer_bank_links_and_failures_roll_back_everything() {
     assert_eq!(err.error_code(), "BANK_LINK_CONFLICT", "{err}");
     assert_eq!(ledger.verify_journal().unwrap().changeset_count, changesets);
     assert_eq!(ledger.rejection_count().unwrap(), rejections + 1);
-    assert_eq!(ledger.journal_voucher(&manual).unwrap().unwrap().state, "live");
+    assert_eq!(
+        ledger.journal_voucher(&manual).unwrap().unwrap().state,
+        "live"
+    );
     assert_eq!(
         ledger
             .journal_bank_event(&key("REF-OWN"))
@@ -1061,9 +1073,7 @@ fn differently_scaled_equal_amounts_match_and_gate_off_refuses_snapshots() {
     // Gate-off homes keep the legacy path and refuse snapshot decisions.
     let legacy_home = tempfile::tempdir().unwrap();
     let legacy = Ledger::init(legacy_home.path()).unwrap();
-    let statement = legacy
-        .attach_artifact(b"<statement gate off/>")
-        .unwrap();
+    let statement = legacy.attach_artifact(b"<statement gate off/>").unwrap();
     let snap =
         VoucherSnapshot::new(VoucherId::legacy(1).unwrap(), 1, Hash::from_bytes([1; 32])).unwrap();
     let entries = [entry(

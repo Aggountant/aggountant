@@ -73,9 +73,18 @@ fn close_locks_exact_period_membership_and_reopen_keeps_locks() {
     let jan1 = create_on(&ledger, "r1", "jan1", "2026-01-10", "10.00");
     let jan2 = create_on(&ledger, "r2", "jan2", "2026-01-20", "20.00");
     let feb1 = create_on(&ledger, "r3", "feb1", "2026-02-10", "30.00");
-    assert_eq!(ledger.journal_voucher(&jan1).unwrap().unwrap().number, Some(1));
-    assert_eq!(ledger.journal_voucher(&jan2).unwrap().unwrap().number, Some(2));
-    assert_eq!(ledger.journal_voucher(&feb1).unwrap().unwrap().number, Some(3));
+    assert_eq!(
+        ledger.journal_voucher(&jan1).unwrap().unwrap().number,
+        Some(1)
+    );
+    assert_eq!(
+        ledger.journal_voucher(&jan2).unwrap().unwrap().number,
+        Some(2)
+    );
+    assert_eq!(
+        ledger.journal_voucher(&feb1).unwrap().unwrap().number,
+        Some(3)
+    );
 
     let auth = ledger.begin_close(&jan, "run-jan", "closer").unwrap();
     let preview = ledger.period_close_preview(&jan).unwrap();
@@ -93,7 +102,15 @@ fn close_locks_exact_period_membership_and_reopen_keeps_locks() {
     assert_eq!(closed.locks[1].entry_id, jan2.as_str());
     let v2 = ledger.journal_voucher(&jan2).unwrap().unwrap();
     assert_eq!(v2.number_status.as_deref(), Some("locked"));
-    assert_eq!(ledger.journal_voucher(&feb1).unwrap().unwrap().number_status.as_deref(), Some("reserved"));
+    assert_eq!(
+        ledger
+            .journal_voucher(&feb1)
+            .unwrap()
+            .unwrap()
+            .number_status
+            .as_deref(),
+        Some("reserved")
+    );
 
     // Stale approval after another period's close cannot lock January again.
     let feb_auth = ledger.begin_close(&feb, "run-feb", "closer").unwrap();
@@ -110,7 +127,12 @@ fn close_locks_exact_period_membership_and_reopen_keeps_locks() {
         .reopen_period(&jan, &auth, aggountant_ledger::PeriodState::Open, "closer")
         .unwrap();
     assert_eq!(
-        ledger.journal_voucher(&jan1).unwrap().unwrap().number_status.as_deref(),
+        ledger
+            .journal_voucher(&jan1)
+            .unwrap()
+            .unwrap()
+            .number_status
+            .as_deref(),
         Some("locked")
     );
     let auth2 = ledger.begin_close(&jan, "run-jan-2", "closer").unwrap();
@@ -150,7 +172,12 @@ fn stale_approval_refuses_without_locking_or_moving_numbers() {
         .unwrap_err();
     assert_eq!(err.error_code(), "NUMBER_ASSIGNMENT_CONFLICT");
     assert_eq!(
-        ledger.journal_voucher(&a).unwrap().unwrap().number_status.as_deref(),
+        ledger
+            .journal_voucher(&a)
+            .unwrap()
+            .unwrap()
+            .number_status
+            .as_deref(),
         Some("reserved")
     );
     let fresh = ledger.period_close_approval(&jan).unwrap();

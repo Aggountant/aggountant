@@ -2,6 +2,7 @@
 //! document lineage, signed effects, verifier tampering and gate-off safety.
 
 use aggountant_domain::PolicySet;
+use aggountant_ledger::VoucherEntryBodyView;
 use aggountant_ledger::{
     AttachEvidenceRequest, CreateVoucherRequest, EditVoucherRequest, EditableVouchersGate,
     JournalRange, Ledger, LockNumberForArtifactRequest, LockNumberRequest, MergeVoucherRequest,
@@ -9,10 +10,9 @@ use aggountant_ledger::{
     VoidVoucherRequest, VoucherChangeActor, VoucherChangeMeta,
 };
 use aggountant_model::{
-    AccountId, Currency, Date, DocumentId, Hash, Money, PeriodId, Posting, Side, SlotId, VoucherDraft,
-    VoucherId, VoucherSnapshot,
+    AccountId, Currency, Date, DocumentId, Hash, Money, PeriodId, Posting, Side, SlotId,
+    VoucherDraft, VoucherId, VoucherSnapshot,
 };
-use aggountant_ledger::VoucherEntryBodyView;
 use rusqlite::Connection;
 
 fn eur() -> Currency {
@@ -129,7 +129,6 @@ fn reverse_id(ledger: &Ledger, id: &VoucherId) -> VoucherId {
         .unwrap_or_else(|| panic!("no reversal for {id}"))
 }
 
-
 #[test]
 fn lifecycle_reverses_retires_posts_fresh_and_document_lineage() {
     let home = tempfile::tempdir().unwrap();
@@ -167,10 +166,7 @@ fn lifecycle_reverses_retires_posts_fresh_and_document_lineage() {
         ledger.journal_voucher(&first).unwrap().unwrap().state,
         "void"
     );
-    assert_eq!(
-        ledger.journal_voucher(&first).unwrap().unwrap().version,
-        2
-    );
+    assert_eq!(ledger.journal_voucher(&first).unwrap().unwrap().version, 2);
     let reversal = reverse_id(&ledger, &first);
     let rv = ledger.journal_voucher(&reversal).unwrap().unwrap();
     assert_eq!(rv.state, "reversal");
@@ -241,11 +237,7 @@ fn split_and_merge_conserve_net_and_nested_undo() {
     let home = tempfile::tempdir().unwrap();
     let ledger = init_journal(home.path());
     let v100 = create(&ledger, "r1", "k100", "100.00");
-    let doc = ledger
-        .journal_voucher(&v100)
-        .unwrap()
-        .unwrap()
-        .document_id;
+    let doc = ledger.journal_voucher(&v100).unwrap().unwrap().document_id;
     let edit = ledger
         .edit_voucher(&EditVoucherRequest {
             change: meta("r2", "edit to 100.00 confirmed"),
@@ -274,10 +266,7 @@ fn split_and_merge_conserve_net_and_nested_undo() {
     assert_eq!(split.created[0].number, Some(1));
     assert_eq!(split.created[0].slot_id.as_deref(), Some(v100.as_str()));
     assert_eq!(split.created[1].number, Some(2));
-    assert_eq!(
-        split.created[1].slot_id.as_deref(),
-        Some(part40.as_str())
-    );
+    assert_eq!(split.created[1].slot_id.as_deref(), Some(part40.as_str()));
     assert!(ledger.verify_journal().unwrap().ok);
 
     // Nested undo: undo the split, then undo the edit that made `current`.
@@ -293,7 +282,9 @@ fn split_and_merge_conserve_net_and_nested_undo() {
     assert_eq!(undo_split.created[0].number, Some(1));
     // The split's new slot was retired and its number 2 released.
     let series = ledger.journal_number_series().unwrap();
-    assert!(series.iter().any(|e| e.number == 2 && e.holder_slot_id.is_none()));
+    assert!(series
+        .iter()
+        .any(|e| e.number == 2 && e.holder_slot_id.is_none()));
     assert!(ledger.verify_journal().unwrap().ok);
 
     // Undoing the edit restores the original 100 entry in the slot; undo of
@@ -357,7 +348,14 @@ fn split_and_merge_conserve_net_and_nested_undo() {
     assert_eq!(merge.created.len(), 1);
     assert_eq!(merge.created[0].number, Some(1));
     assert_eq!(merge.created[0].document_id, doc);
-    assert_eq!(merge.number_changes.iter().filter(|c| c.new_number.is_none()).count(), 1);
+    assert_eq!(
+        merge
+            .number_changes
+            .iter()
+            .filter(|c| c.new_number.is_none())
+            .count(),
+        1
+    );
     assert!(ledger.verify_journal().unwrap().ok);
 
     // Merge refuses non-conserving output.
@@ -417,7 +415,10 @@ fn numbers_survive_edits_date_moves_and_any_closing_order() {
         .unwrap();
     assert_eq!(void_b.number_changes[0].old_number, Some(2));
     assert_eq!(ledger.journal_voucher(&c).unwrap().unwrap().number, Some(3));
-    assert_eq!(ledger.journal_voucher(&a2).unwrap().unwrap().number, Some(1));
+    assert_eq!(
+        ledger.journal_voucher(&a2).unwrap().unwrap().number,
+        Some(1)
+    );
     // A new posting takes the smallest free number 2, not 4.
     let d = create(&ledger, "r6", "d", "40.00");
     assert_eq!(ledger.journal_voucher(&d).unwrap().unwrap().number, Some(2));
@@ -425,7 +426,10 @@ fn numbers_survive_edits_date_moves_and_any_closing_order() {
     let live = ledger.list_journal_live().unwrap();
     let mut seen = std::collections::BTreeSet::new();
     for v in &live {
-        assert!(seen.insert(v.number.unwrap()), "number shared by live entries");
+        assert!(
+            seen.insert(v.number.unwrap()),
+            "number shared by live entries"
+        );
     }
 
     // Close February first, then January: numbers never move.
@@ -434,7 +438,12 @@ fn numbers_survive_edits_date_moves_and_any_closing_order() {
     let feb_auth = ledger.begin_close(&feb, "feb-run", "closer").unwrap();
     let feb_approval = ledger.period_close_approval(&feb).unwrap();
     let feb_close = ledger
-        .seal_period_with_approval(&feb, &feb_auth, &feb_approval, &meta("close-feb", "close feb"))
+        .seal_period_with_approval(
+            &feb,
+            &feb_auth,
+            &feb_approval,
+            &meta("close-feb", "close feb"),
+        )
         .unwrap();
     assert_eq!(feb_close.locks.len(), 1);
     assert_eq!(feb_close.locks[0].number, 1);
@@ -442,12 +451,20 @@ fn numbers_survive_edits_date_moves_and_any_closing_order() {
     let jan_auth = ledger.begin_close(&jan, "jan-run", "closer").unwrap();
     let jan_approval = ledger.period_close_approval(&jan).unwrap();
     let jan_close = ledger
-        .seal_period_with_approval(&jan, &jan_auth, &jan_approval, &meta("close-jan", "close jan"))
+        .seal_period_with_approval(
+            &jan,
+            &jan_auth,
+            &jan_approval,
+            &meta("close-jan", "close jan"),
+        )
         .unwrap();
     let mut lock_numbers: Vec<u64> = jan_close.locks.iter().map(|l| l.number).collect();
     lock_numbers.sort();
     assert_eq!(lock_numbers, vec![2, 3]);
-    assert!(jan_close.locks.iter().any(|l| l.slot_id == d.to_string() && l.number == 2));
+    assert!(jan_close
+        .locks
+        .iter()
+        .any(|l| l.slot_id == d.to_string() && l.number == 2));
     assert_eq!(
         ledger
             .journal_voucher(&d)
@@ -459,7 +476,12 @@ fn numbers_survive_edits_date_moves_and_any_closing_order() {
     );
     // Reopen keeps locks; reclose writes an empty newly locked subset.
     ledger
-        .reopen_period(&feb, &feb_auth, aggountant_ledger::PeriodState::Open, "closer")
+        .reopen_period(
+            &feb,
+            &feb_auth,
+            aggountant_ledger::PeriodState::Open,
+            "closer",
+        )
         .unwrap();
     assert_eq!(
         ledger
@@ -581,7 +603,12 @@ fn manual_lock_late_lock_vs_reuse_and_citation_during_close_approval() {
         })
         .unwrap();
     assert_eq!(
-        ledger.journal_voucher(&a).unwrap().unwrap().number_status.as_deref(),
+        ledger
+            .journal_voucher(&a)
+            .unwrap()
+            .unwrap()
+            .number_status
+            .as_deref(),
         Some("locked")
     );
 
@@ -609,7 +636,12 @@ fn manual_lock_late_lock_vs_reuse_and_citation_during_close_approval() {
         .unwrap();
     let series = ledger.journal_number_series().unwrap();
     assert_eq!(
-        series.iter().find(|e| e.number == number_b).unwrap().holder_slot_id.as_deref(),
+        series
+            .iter()
+            .find(|e| e.number == number_b)
+            .unwrap()
+            .holder_slot_id
+            .as_deref(),
         Some(slot_b.as_str())
     );
 
@@ -635,7 +667,10 @@ fn manual_lock_late_lock_vs_reuse_and_citation_during_close_approval() {
         .unwrap();
     assert_eq!(undo_c.created.len(), 0);
     let d = create(&ledger, "r8", "d", "40.00");
-    assert_eq!(ledger.journal_voucher(&d).unwrap().unwrap().number, Some(number_c));
+    assert_eq!(
+        ledger.journal_voucher(&d).unwrap().unwrap().number,
+        Some(number_c)
+    );
     // Late lock of c's released number now refuses: the number belongs to d.
     let err = ledger
         .lock_number(&LockNumberRequest {
@@ -684,12 +719,37 @@ fn reversal_cancels_every_account_and_vat_field_for_all_shapes() {
     let home = tempfile::tempdir().unwrap();
     let ledger = init_journal(home.path());
     let treatments = [
-        ("tagged-sales", None, "sales-domestic-standard", Side::Credit),
-        ("tagged-purchase", None, "purchase-domestic-standard", Side::Debit),
-        ("tagged-partial", None, "purchase-domestic-standard-deduct50", Side::Debit),
+        (
+            "tagged-sales",
+            None,
+            "sales-domestic-standard",
+            Side::Credit,
+        ),
+        (
+            "tagged-purchase",
+            None,
+            "purchase-domestic-standard",
+            Side::Debit,
+        ),
+        (
+            "tagged-partial",
+            None,
+            "purchase-domestic-standard-deduct50",
+            Side::Debit,
+        ),
         ("tagged-zero", None, "sales-zero-rated", Side::Credit),
-        ("tagged-margin", None, "sales-margin-used-goods", Side::Credit),
-        ("tagged-credit", None, "sales-domestic-standard", Side::Debit),
+        (
+            "tagged-margin",
+            None,
+            "sales-margin-used-goods",
+            Side::Credit,
+        ),
+        (
+            "tagged-credit",
+            None,
+            "sales-domestic-standard",
+            Side::Debit,
+        ),
         ("expand-novat", Some(VatTreatment::NoVat), "", Side::Debit),
         (
             "expand-domestic",
@@ -786,8 +846,7 @@ fn reversal_cancels_every_account_and_vat_field_for_all_shapes() {
             .edit_voucher(&EditVoucherRequest {
                 change: meta(&format!("req-e-{name}"), "replacement"),
                 snapshot: snapshot(&ledger, &v),
-                draft: body_of(&ledger.journal_voucher(&v).unwrap().unwrap())
-                    .draft(),
+                draft: body_of(&ledger.journal_voucher(&v).unwrap().unwrap()).draft(),
                 policy_set: PolicySet::default(),
             })
             .unwrap();
@@ -857,7 +916,10 @@ fn reversal_cancels_every_account_and_vat_field_for_all_shapes() {
                 .or_default() += row.signed_amount;
             }
         }
-        assert!(net.values().all(|v| v.is_zero()), "{name} net not zero: {net:?}");
+        assert!(
+            net.values().all(|v| v.is_zero()),
+            "{name} net not zero: {net:?}"
+        );
         let _ = ordinary;
         assert!(ledger.verify_journal().unwrap().ok, "{name}");
         let _ = rv;
@@ -913,8 +975,12 @@ fn signed_rows_sum_to_live_totals_and_live_sources_from_live_only() {
         .sum();
     assert_eq!(debit, rust_decimal::Decimal::new(15000, 2));
     // VAT source lists only name live entries; voided a is absent.
-    let live_ids: std::collections::BTreeSet<String> =
-        ledger.list_journal_live().unwrap().into_iter().map(|v| v.id).collect();
+    let live_ids: std::collections::BTreeSet<String> = ledger
+        .list_journal_live()
+        .unwrap()
+        .into_iter()
+        .map(|v| v.id)
+        .collect();
     for effect in &live.vat {
         assert!(live_ids.contains(effect.entry_id.as_str()));
     }
@@ -1036,9 +1102,7 @@ fn correction_targets_are_exact_permanent_and_protected() {
     let err = ledger
         .create_voucher(&CreateVoucherRequest {
             change: meta("r3", "stale correction"),
-            draft: draft("10.00", "2026-01-16")
-                .with_corrects(stale)
-                .unwrap(),
+            draft: draft("10.00", "2026-01-16").with_corrects(stale).unwrap(),
             natural_keys: vec!["correction".into()],
             producer: "voucher".into(),
             policy_set: PolicySet::default(),
@@ -1242,7 +1306,11 @@ fn rebook_after_effective_void_and_stale_undo_prevented() {
     let new_id = VoucherId::parse(&rebook.created[0].id).unwrap();
     assert_ne!(new_id, a);
     assert_eq!(
-        ledger.journal_voucher(&new_id).unwrap().unwrap().document_id,
+        ledger
+            .journal_voucher(&new_id)
+            .unwrap()
+            .unwrap()
+            .document_id,
         ledger.journal_voucher(&a).unwrap().unwrap().document_id
     );
     // The void cannot be undone after rebooking (stale undo prevented).
@@ -1385,7 +1453,10 @@ fn randomized_source_document_sequence_checks_net_reservations_locks_and_lineage
             .collect();
         assert_eq!(live_ids, model_live, "step {step}: live set");
         for (id, entry) in entries.iter().filter(|(_, e)| e.live) {
-            let view = ledger.journal_voucher(&id.parse().unwrap()).unwrap().unwrap();
+            let view = ledger
+                .journal_voucher(&id.parse().unwrap())
+                .unwrap()
+                .unwrap();
             assert_eq!(view.number, Some(entry.number), "step {step}: number");
             assert_eq!(view.document_id, entry.document_id, "step {step}: doc");
             match &view.body {
@@ -1395,7 +1466,11 @@ fn randomized_source_document_sequence_checks_net_reservations_locks_and_lineage
                         .iter()
                         .find(|p| p.side == Side::Debit)
                         .unwrap();
-                    assert_eq!(debit.amount.amount_str(), amount(entry.cents), "step {step}");
+                    assert_eq!(
+                        debit.amount.amount_str(),
+                        amount(entry.cents),
+                        "step {step}"
+                    );
                 }
                 _ => panic!("live entry is reversal"),
             }
@@ -1410,7 +1485,11 @@ fn randomized_source_document_sequence_checks_net_reservations_locks_and_lineage
         assert_eq!(held.len(), unique.len(), "step {step}: unique reservations");
         for (number, slot_id) in locked_owner {
             let slot = slots.get(slot_id).unwrap();
-            assert_eq!(slot.number, Some(*number), "step {step}: locked number moved");
+            assert_eq!(
+                slot.number,
+                Some(*number),
+                "step {step}: locked number moved"
+            );
             assert!(slot.locked, "step {step}: locked slot unlocked");
         }
         // Raw signed effect net equals the live source-document total.
@@ -1448,13 +1527,22 @@ fn randomized_source_document_sequence_checks_net_reservations_locks_and_lineage
             .values()
             .filter(|e| e.live && e.date.starts_with("2026-01"))
             .count();
-        assert_eq!(report.sources.len(), expected_live_jan, "step {step}: report sources");
+        assert_eq!(
+            report.sources.len(),
+            expected_live_jan,
+            "step {step}: report sources"
+        );
     };
 
     for step in 0..50u64 {
         if sealed {
             ledger
-                .reopen_period(&jan, auth.as_ref().unwrap(), aggountant_ledger::PeriodState::Open, "rand")
+                .reopen_period(
+                    &jan,
+                    auth.as_ref().unwrap(),
+                    aggountant_ledger::PeriodState::Open,
+                    "rand",
+                )
                 .unwrap();
             sealed = false;
             auth = None;
@@ -1619,7 +1707,11 @@ fn randomized_source_document_sequence_checks_net_reservations_locks_and_lineage
                     new_slot_expected += 1;
                     (out_id.clone(), n)
                 };
-                assert_eq!(out.slot_id.as_deref(), Some(slot_id.as_str()), "step {step}");
+                assert_eq!(
+                    out.slot_id.as_deref(),
+                    Some(slot_id.as_str()),
+                    "step {step}"
+                );
                 assert_eq!(out.number, Some(number), "step {step}");
                 if idx != continuing {
                     slots.insert(
@@ -1675,7 +1767,11 @@ fn randomized_source_document_sequence_checks_net_reservations_locks_and_lineage
                 continue;
             };
             let (ea, eb) = (entries[&a].clone(), entries[&b].clone());
-            let survivor = if next(&mut seed) % 2 == 0 { a.clone() } else { b.clone() };
+            let survivor = if next(&mut seed) % 2 == 0 {
+                a.clone()
+            } else {
+                b.clone()
+            };
             let (surv, absorbed) = if survivor == a {
                 (ea.clone(), eb.clone())
             } else {
@@ -1773,16 +1869,17 @@ fn randomized_source_document_sequence_checks_net_reservations_locks_and_lineage
             });
         } else if op < 85 {
             // manual or citation lock on a live unlocked slot
-            let unlocked: Vec<&String> = live_ids
-                .iter()
-                .filter(|id| !entries[*id].locked)
-                .collect();
+            let unlocked: Vec<&String> =
+                live_ids.iter().filter(|id| !entries[*id].locked).collect();
             if unlocked.is_empty() {
                 continue;
             }
             let id = unlocked[(next(&mut seed) as usize) % unlocked.len()].clone();
             let old = entries[&id].clone();
-            let view = ledger.journal_voucher(&id.parse().unwrap()).unwrap().unwrap();
+            let view = ledger
+                .journal_voucher(&id.parse().unwrap())
+                .unwrap()
+                .unwrap();
             let slot = SlotId::parse(view.slot_id.as_deref().unwrap()).unwrap();
             if next(&mut seed) % 2 == 0 {
                 ledger
@@ -1816,12 +1913,19 @@ fn randomized_source_document_sequence_checks_net_reservations_locks_and_lineage
             // close then reopen the January period
             if sealed {
                 ledger
-                    .reopen_period(&jan, auth.as_ref().unwrap(), aggountant_ledger::PeriodState::Open, "rand")
+                    .reopen_period(
+                        &jan,
+                        auth.as_ref().unwrap(),
+                        aggountant_ledger::PeriodState::Open,
+                        "rand",
+                    )
                     .unwrap();
                 sealed = false;
                 auth = None;
             } else {
-                let a = ledger.begin_close(&jan, &format!("run-{request_counter}"), "rand").unwrap();
+                let a = ledger
+                    .begin_close(&jan, &format!("run-{request_counter}"), "rand")
+                    .unwrap();
                 let approval = ledger.period_close_approval(&jan).unwrap();
                 let expected: std::collections::BTreeSet<String> = entries
                     .iter()
@@ -1867,8 +1971,11 @@ fn randomized_source_document_sequence_checks_net_reservations_locks_and_lineage
                     // Current live representatives of touched slots are retired.
                     let touched: std::collections::BTreeSet<String> =
                         target.touched_slots.iter().cloned().collect();
-                    let prior_slots: std::collections::BTreeSet<String> =
-                        target.prior_inputs.iter().map(|p| p.slot_id.clone()).collect();
+                    let prior_slots: std::collections::BTreeSet<String> = target
+                        .prior_inputs
+                        .iter()
+                        .map(|p| p.slot_id.clone())
+                        .collect();
                     for slot_id in &touched {
                         let Some(current) = slots[slot_id].current.clone() else {
                             continue;
@@ -1879,7 +1986,11 @@ fn randomized_source_document_sequence_checks_net_reservations_locks_and_lineage
                             slots.get_mut(slot_id).unwrap().number = None;
                         }
                     }
-                    assert_eq!(result.created.len(), target.prior_inputs.len(), "step {step}");
+                    assert_eq!(
+                        result.created.len(),
+                        target.prior_inputs.len(),
+                        "step {step}"
+                    );
                     for (idx, prior) in target.prior_inputs.iter().enumerate() {
                         let out = &result.created[idx];
                         let out_id = out.id.clone();
@@ -1941,7 +2052,12 @@ fn randomized_source_document_sequence_checks_net_reservations_locks_and_lineage
     // Finish with a fresh close/reopen to prove every state still verifies.
     if sealed {
         ledger
-            .reopen_period(&jan, auth.as_ref().unwrap(), aggountant_ledger::PeriodState::Open, "rand")
+            .reopen_period(
+                &jan,
+                auth.as_ref().unwrap(),
+                aggountant_ledger::PeriodState::Open,
+                "rand",
+            )
             .unwrap();
     }
     assert!(ledger.verify().unwrap().ok);
@@ -1973,7 +2089,11 @@ fn randomized_source_document_sequence_checks_net_reservations_locks_and_lineage
     let bank_check = |ledger: &Ledger, model: &[BankModel], step: u64| {
         assert!(ledger.verify_journal().unwrap().ok, "bank step {step}");
         let verify = ledger.verify_journal().unwrap();
-        assert_eq!(verify.bank_event_count as usize, model.len(), "bank step {step}");
+        assert_eq!(
+            verify.bank_event_count as usize,
+            model.len(),
+            "bank step {step}"
+        );
         assert_eq!(
             verify.dismissed_count as usize,
             model.iter().filter(|m| !m.live).count(),
@@ -1986,7 +2106,11 @@ fn randomized_source_document_sequence_checks_net_reservations_locks_and_lineage
             let key = format!("{bank_prefix}holvi:FI2112345600000785:{}", item.bank_ref);
             let event = ledger.journal_bank_event(&key).unwrap().unwrap();
             if item.live {
-                assert_eq!(event.voucher_id.as_deref(), Some(item.owner.as_str()), "bank step {step}");
+                assert_eq!(
+                    event.voucher_id.as_deref(),
+                    Some(item.owner.as_str()),
+                    "bank step {step}"
+                );
                 assert!(live_ids.contains(&item.owner), "bank step {step}");
                 let view = ledger
                     .journal_voucher(&VoucherId::parse(&item.owner).unwrap())
@@ -2095,7 +2219,11 @@ fn randomized_source_document_sequence_checks_net_reservations_locks_and_lineage
                         change: Some(&change),
                     })
                     .unwrap();
-                assert!(report.written, "bank step {bank_step}: {:?}", report.conflicts);
+                assert!(
+                    report.written,
+                    "bank step {bank_step}: {:?}",
+                    report.conflicts
+                );
                 let owner = report.results[0]
                     .voucher
                     .as_ref()
@@ -2173,10 +2301,7 @@ fn randomized_source_document_sequence_checks_net_reservations_locks_and_lineage
                 )
                 .unwrap();
                 let entry = aggountant_ledger::BankEventEntry {
-                    event_key: format!(
-                        "{bank_prefix}holvi:FI2112345600000785:{}",
-                        item.bank_ref
-                    ),
+                    event_key: format!("{bank_prefix}holvi:FI2112345600000785:{}", item.bank_ref),
                     source_fingerprint: format!(
                         "fp-bank-rand-{}",
                         item.bank_ref.trim_start_matches("RAND-BANK-")
@@ -2210,7 +2335,11 @@ fn randomized_source_document_sequence_checks_net_reservations_locks_and_lineage
                         change: Some(&change),
                     })
                     .unwrap();
-                assert!(report.written, "bank step {bank_step}: {:?}", report.conflicts);
+                assert!(
+                    report.written,
+                    "bank step {bank_step}: {:?}",
+                    report.conflicts
+                );
                 if item.live {
                     assert_eq!(
                         report.results[0].outcome,
@@ -2228,12 +2357,17 @@ fn randomized_source_document_sequence_checks_net_reservations_locks_and_lineage
         }
         bank_check(&ledger, &bank_model, bank_step);
     }
-    let _ = entries.values().map(|e| (e.cents, order(&ModelSlot {
-        document_id: e.document_id.clone(),
-        current: None,
-        number: Some(e.number),
-        locked: e.locked,
-    })));
+    let _ = entries.values().map(|e| {
+        (
+            e.cents,
+            order(&ModelSlot {
+                document_id: e.document_id.clone(),
+                current: None,
+                number: Some(e.number),
+                locked: e.locked,
+            }),
+        )
+    });
 }
 
 fn assert_reversal_cancels(ledger: &Ledger, name: &str, draft: VoucherDraft) {
@@ -2285,7 +2419,11 @@ fn assert_reversal_cancels(ledger: &Ledger, name: &str, draft: VoucherDraft) {
     let tv = all.vat.iter().find(|e| e.entry_id == v).unwrap();
     let rv = all.vat.iter().find(|e| e.entry_id == reversal).unwrap();
     assert_eq!(rv.sales_vat.amount(), -tv.sales_vat.amount(), "{name}");
-    assert_eq!(rv.purchase_vat.amount(), -tv.purchase_vat.amount(), "{name}");
+    assert_eq!(
+        rv.purchase_vat.amount(),
+        -tv.purchase_vat.amount(),
+        "{name}"
+    );
     assert_eq!(
         tv.fields
             .iter()
@@ -2299,16 +2437,19 @@ fn assert_reversal_cancels(ledger: &Ledger, name: &str, draft: VoucherDraft) {
     );
     // field presence comes from live originals alone
     let live = ledger.journal_live_signed_effects().unwrap();
-    assert!(live.vat.iter().all(|e| e.entry_id != v && e.entry_id != reversal));
+    assert!(live
+        .vat
+        .iter()
+        .all(|e| e.entry_id != v && e.entry_id != reversal));
     assert!(ledger.verify_journal().unwrap().ok, "{name}");
 }
 
 #[test]
 fn reversal_cancels_partial_reverse_charge_and_multi_line_receipt() {
     use aggountant_domain::{
-        vat_expand_lines_with_role_table, vat_expand_with_role_table,
-        VatAccountRoleTable, VatDeductibility, VatDeductibilityProvenance, VatExpandInput,
-        VatExpandLine, VatExpandLinesInput, VatTreatment,
+        vat_expand_lines_with_role_table, vat_expand_with_role_table, VatAccountRoleTable,
+        VatDeductibility, VatDeductibilityProvenance, VatExpandInput, VatExpandLine,
+        VatExpandLinesInput, VatTreatment,
     };
     let home = tempfile::tempdir().unwrap();
     let ledger = init_journal(home.path());
@@ -2450,12 +2591,7 @@ fn corrupt_target_and_double_spend_are_refused() {
     let a = create(&ledger, "r1", "a", "10.00");
     let view = ledger.journal_voucher(&a).unwrap().unwrap();
     // Corrupt target snapshot (wrong content hash) refuses before writing.
-    let corrupt = VoucherSnapshot::new(
-        a.clone(),
-        view.version,
-        Hash::from_bytes([7; 32]),
-    )
-    .unwrap();
+    let corrupt = VoucherSnapshot::new(a.clone(), view.version, Hash::from_bytes([7; 32])).unwrap();
     let changesets = ledger.verify_journal().unwrap().changeset_count;
     let err = ledger
         .edit_voucher(&EditVoucherRequest {
@@ -2560,8 +2696,7 @@ fn competing_allocators_never_share_a_number() {
         .map(|i| {
             let path = path.clone();
             std::thread::spawn(move || {
-                let ledger =
-                    Ledger::open_with_gate(&path, EditableVouchersGate::Enabled).unwrap();
+                let ledger = Ledger::open_with_gate(&path, EditableVouchersGate::Enabled).unwrap();
                 let result = ledger
                     .create_voucher(&CreateVoucherRequest {
                         change: meta(&format!("thread-{i}"), "competing allocation"),
@@ -2606,11 +2741,21 @@ fn close_retry_replays_and_other_period_close_leaves_siblings() {
     assert!(retry.replayed);
     assert_eq!(retry.locks, first.locks);
     assert_eq!(
-        ledger.journal_voucher(&a).unwrap().unwrap().number_status.as_deref(),
+        ledger
+            .journal_voucher(&a)
+            .unwrap()
+            .unwrap()
+            .number_status
+            .as_deref(),
         Some("locked")
     );
     assert_eq!(
-        ledger.journal_voucher(&b).unwrap().unwrap().number_status.as_deref(),
+        ledger
+            .journal_voucher(&b)
+            .unwrap()
+            .unwrap()
+            .number_status
+            .as_deref(),
         Some("locked")
     );
     assert!(ledger.verify_journal().unwrap().ok);
@@ -2767,7 +2912,11 @@ fn verifier_rejects_forged_close_lock_subset_and_slot_number_tampering() {
             rusqlite::params![canonical, close_seq as i64, idx as i64],
         )
         .unwrap();
-        let present = if id.is_some() { b"1".as_slice() } else { b"0".as_slice() };
+        let present = if id.is_some() {
+            b"1".as_slice()
+        } else {
+            b"0".as_slice()
+        };
         digests.push(frame(
             "aggountant-journal-op-v1",
             &[
@@ -2793,7 +2942,8 @@ fn verifier_rejects_forged_close_lock_subset_and_slot_number_tampering() {
     .unwrap();
     // Unlock the dropped slot in the materialized table too so only the
     // close-subset replay (not mere projection equality) can catch the forgery.
-    conn.execute_batch("DROP TRIGGER voucher_slot_immutable;").unwrap();
+    conn.execute_batch("DROP TRIGGER voucher_slot_immutable;")
+        .unwrap();
     conn.execute(
         "UPDATE voucher_slot SET locked = 0, lock_kind = NULL, lock_ref = NULL, lock_cs = NULL, lock_idx = NULL WHERE slot_id = ?1",
         [dropped_slot],
@@ -2853,7 +3003,12 @@ fn artifact_lock_locks_all_citations_atomically_or_none() {
     assert_eq!(err.error_code(), "STALE_BASE_VERSION");
     assert_eq!(ledger.verify_journal().unwrap().changeset_count, changesets);
     assert_eq!(
-        ledger.journal_voucher(&a).unwrap().unwrap().number_status.as_deref(),
+        ledger
+            .journal_voucher(&a)
+            .unwrap()
+            .unwrap()
+            .number_status
+            .as_deref(),
         Some("reserved")
     );
     // All good citations commit together; a repeated artifact adds evidence.
@@ -2869,7 +3024,12 @@ fn artifact_lock_locks_all_citations_atomically_or_none() {
     assert_eq!(result.number_changes.len(), 2);
     for id in [&a, &b] {
         assert_eq!(
-            ledger.journal_voucher(id).unwrap().unwrap().number_status.as_deref(),
+            ledger
+                .journal_voucher(id)
+                .unwrap()
+                .unwrap()
+                .number_status
+                .as_deref(),
             Some("locked")
         );
     }

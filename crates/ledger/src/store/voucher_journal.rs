@@ -1342,10 +1342,7 @@ pub(crate) fn expect_str<'a>(v: &'a Value, key: &str) -> Result<&'a str, LedgerE
         .ok_or_else(|| LedgerError::Store(format!("payload lacks string {key}")))
 }
 
-pub(crate) fn expect_opt_str<'a>(
-    v: &'a Value,
-    key: &str,
-) -> Result<Option<&'a str>, LedgerError> {
+pub(crate) fn expect_opt_str<'a>(v: &'a Value, key: &str) -> Result<Option<&'a str>, LedgerError> {
     match v.get(key) {
         Some(Value::Null) | None => Ok(None),
         Some(Value::String(s)) => Ok(Some(s)),
@@ -1846,9 +1843,8 @@ pub(crate) fn read_changeset(conn: &Connection, seq: u64) -> Result<StoredChange
         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
     )?;
     let ops = {
-        let mut stmt = conn.prepare(
-            "SELECT id, kind, payload FROM changeset_op WHERE cs = ?1 ORDER BY idx",
-        )?;
+        let mut stmt =
+            conn.prepare("SELECT id, kind, payload FROM changeset_op WHERE cs = ?1 ORDER BY idx")?;
         let rows = stmt.query_map(params![seq], |r| {
             Ok(StoredOp {
                 id: r.get(0)?,
@@ -2279,8 +2275,8 @@ impl<'a> OpBuilder<'a> {
             authority: spec.closing_authority,
             corrects_vat_period: spec.draft.corrects_vat_period(),
         };
-        if let Some((refusal, t)) = posting_gate_refusal(self.tx, &gate)
-            .map_err(|e| self.reject(e, target.clone()))?
+        if let Some((refusal, t)) =
+            posting_gate_refusal(self.tx, &gate).map_err(|e| self.reject(e, target.clone()))?
         {
             return Err(self.reject(refusal, t));
         }
@@ -2302,10 +2298,11 @@ impl<'a> OpBuilder<'a> {
         } else {
             None
         };
-        let body = VoucherBodyV2::from_draft(spec.draft, entry_id.clone(), spec.chart_version.to_string())
-            .map_err(|e| self.reject(e.into(), target.clone()))?;
-        let (prev_seq, prev_hash) = content_chain_head(self.tx)
-            .map_err(|e| self.reject(e, target.clone()))?;
+        let body =
+            VoucherBodyV2::from_draft(spec.draft, entry_id.clone(), spec.chart_version.to_string())
+                .map_err(|e| self.reject(e.into(), target.clone()))?;
+        let (prev_seq, prev_hash) =
+            content_chain_head(self.tx).map_err(|e| self.reject(e, target.clone()))?;
         let seq = prev_seq + 1;
         let (canonical, hash) = aggountant_wire::seal_voucher_body_v2(&prev_hash, &body)
             .map_err(|e| self.reject(e.into(), target.clone()))?;
@@ -2328,9 +2325,12 @@ impl<'a> OpBuilder<'a> {
         let slot_id = if spec.new_slot {
             SlotId::from_voucher_id(entry_id.clone())
         } else {
-            spec.slot_id
-                .clone()
-                .ok_or_else(|| self.reject(LedgerError::Store("existing slot not named".into()), target.clone()))?
+            spec.slot_id.clone().ok_or_else(|| {
+                self.reject(
+                    LedgerError::Store("existing slot not named".into()),
+                    target.clone(),
+                )
+            })?
         };
         let op_idx = self.next_idx();
         let slot_before: Option<SlotRow> = if spec.new_slot {
@@ -2508,7 +2508,11 @@ impl<'a> OpBuilder<'a> {
             "link_after": link.as_ref().map(LinkRow::to_value).unwrap_or(Value::Null),
             "evidence_attached": evidence_rows.iter().map(EvidenceRow::to_value).collect::<Vec<_>>(),
         });
-        self.push_op(Some(entry_id.as_str().to_string()), "voucher.create", payload);
+        self.push_op(
+            Some(entry_id.as_str().to_string()),
+            "voucher.create",
+            payload,
+        );
         Ok(CreateOutcome {
             entry_id,
             slot_id,
@@ -2610,8 +2614,8 @@ impl<'a> OpBuilder<'a> {
             authority: closing_authority,
             corrects_vat_period: body.corrects_vat_period(),
         };
-        if let Some((refusal, t)) = posting_gate_refusal(self.tx, &gate)
-            .map_err(|e| self.reject(e, target.clone()))?
+        if let Some((refusal, t)) =
+            posting_gate_refusal(self.tx, &gate).map_err(|e| self.reject(e, target.clone()))?
         {
             return Err(self.reject(refusal, t));
         }
@@ -2659,7 +2663,12 @@ impl<'a> OpBuilder<'a> {
             .execute(
                 "UPDATE voucher_registry SET state = 'void', version = ?1, last_cs = ?2
                  WHERE id = ?3 AND version = ?4 AND state = 'live'",
-                params![new_version as i64, self.cs_seq as i64, id.as_str(), registry.version as i64],
+                params![
+                    new_version as i64,
+                    self.cs_seq as i64,
+                    id.as_str(),
+                    registry.version as i64
+                ],
             )
             .map_err(|e| self.reject(e.into(), target.clone()))?;
         if updated != 1 {
@@ -2749,8 +2758,8 @@ impl<'a> OpBuilder<'a> {
             retired.target_seq,
         )
         .map_err(|e| self.reject(e.into(), target.clone()))?;
-        let (prev_seq, prev_hash) = content_chain_head(self.tx)
-            .map_err(|e| self.reject(e, target.clone()))?;
+        let (prev_seq, prev_hash) =
+            content_chain_head(self.tx).map_err(|e| self.reject(e, target.clone()))?;
         let seq = prev_seq + 1;
         let (canonical, hash) = aggountant_wire::seal_voucher_reversal(&prev_hash, &body)
             .map_err(|e| self.reject(e.into(), target.clone()))?;
@@ -3047,7 +3056,8 @@ pub(crate) fn number_is_free(conn: &Connection, number: u64) -> Result<bool, Led
 }
 
 pub(crate) fn allocate_smallest_free_number(conn: &Connection) -> Result<u64, LedgerError> {
-    let mut stmt = conn.prepare("SELECT number FROM voucher_slot WHERE number IS NOT NULL ORDER BY number")?;
+    let mut stmt =
+        conn.prepare("SELECT number FROM voucher_slot WHERE number IS NOT NULL ORDER BY number")?;
     let used = stmt
         .query_map([], |r| r.get::<_, i64>(0))?
         .collect::<Result<Vec<_>, _>>()?;
@@ -3222,11 +3232,13 @@ impl JournalInternalChange<'_> {
                 "reason": change.reason,
             })
         };
-        let snap_json = |s: &VoucherSnapshot| json!({
-            "id": s.id().as_str(),
-            "version": s.version(),
-            "content_hash": s.content_hash().to_hex(),
-        });
+        let snap_json = |s: &VoucherSnapshot| {
+            json!({
+                "id": s.id().as_str(),
+                "version": s.version(),
+                "content_hash": s.content_hash().to_hex(),
+            })
+        };
         let authority = |a: Option<&ClosingAuthority>| match a {
             Some(a) => json!({"run_id": a.run_id(), "period": a.period().to_string()}),
             None => Value::Null,
@@ -3250,7 +3262,10 @@ impl JournalInternalChange<'_> {
                 obj.insert("producer".to_string(), json!(producer));
                 obj.insert("policy_set".to_string(), json!(policy_set.id));
                 obj.insert("source_fingerprint".to_string(), json!(source_fingerprint));
-                obj.insert("closing_authority".to_string(), authority(*closing_authority));
+                obj.insert(
+                    "closing_authority".to_string(),
+                    authority(*closing_authority),
+                );
                 obj.insert("draft".to_string(), draft_value(draft)?);
                 v
             }
@@ -3265,7 +3280,10 @@ impl JournalInternalChange<'_> {
                 let obj = v.as_object_mut().expect("object");
                 obj.insert("snapshot".to_string(), snap_json(snapshot));
                 obj.insert("policy_set".to_string(), json!(policy_set.id));
-                obj.insert("closing_authority".to_string(), authority(*closing_authority));
+                obj.insert(
+                    "closing_authority".to_string(),
+                    authority(*closing_authority),
+                );
                 obj.insert("draft".to_string(), draft_value(draft)?);
                 v
             }
@@ -3280,10 +3298,16 @@ impl JournalInternalChange<'_> {
                 let mut v = base("voucher.split");
                 let obj = v.as_object_mut().expect("object");
                 obj.insert("snapshot".to_string(), snap_json(snapshot));
-                obj.insert("drafts".to_string(), serde_json::to_value(drafts).map_err(|e| LedgerError::Store(e.to_string()))?);
+                obj.insert(
+                    "drafts".to_string(),
+                    serde_json::to_value(drafts).map_err(|e| LedgerError::Store(e.to_string()))?,
+                );
                 obj.insert("continuing_index".to_string(), json!(continuing_index));
                 obj.insert("policy_set".to_string(), json!(policy_set.id));
-                obj.insert("closing_authority".to_string(), authority(*closing_authority));
+                obj.insert(
+                    "closing_authority".to_string(),
+                    authority(*closing_authority),
+                );
                 v
             }
             JournalInternalChange::Merge {
@@ -3296,10 +3320,19 @@ impl JournalInternalChange<'_> {
             } => {
                 let mut v = base("voucher.merge");
                 let obj = v.as_object_mut().expect("object");
-                obj.insert("snapshots".to_string(), json!(snapshots.iter().map(snap_json).collect::<Vec<_>>()));
-                obj.insert("survivor_entry_id".to_string(), json!(survivor_entry_id.as_str()));
+                obj.insert(
+                    "snapshots".to_string(),
+                    json!(snapshots.iter().map(snap_json).collect::<Vec<_>>()),
+                );
+                obj.insert(
+                    "survivor_entry_id".to_string(),
+                    json!(survivor_entry_id.as_str()),
+                );
                 obj.insert("policy_set".to_string(), json!(policy_set.id));
-                obj.insert("closing_authority".to_string(), authority(*closing_authority));
+                obj.insert(
+                    "closing_authority".to_string(),
+                    authority(*closing_authority),
+                );
                 obj.insert("draft".to_string(), draft_value(draft)?);
                 v
             }
@@ -3316,8 +3349,14 @@ impl JournalInternalChange<'_> {
             } => {
                 let mut v = base("changeset.undo");
                 let obj = v.as_object_mut().expect("object");
-                obj.insert("target_changeset_seq".to_string(), json!(target_changeset_seq));
-                obj.insert("target_changeset_hash".to_string(), json!(target_changeset_hash));
+                obj.insert(
+                    "target_changeset_seq".to_string(),
+                    json!(target_changeset_seq),
+                );
+                obj.insert(
+                    "target_changeset_hash".to_string(),
+                    json!(target_changeset_hash),
+                );
                 v
             }
             JournalInternalChange::Rebook {
@@ -3331,9 +3370,16 @@ impl JournalInternalChange<'_> {
                 let mut v = base("voucher.rebook");
                 let obj = v.as_object_mut().expect("object");
                 obj.insert("retired".to_string(), snap_json(retired));
-                obj.insert("siblings".to_string(), json!(siblings.iter().map(snap_json).collect::<Vec<_>>()));
+                obj.insert(
+                    "siblings".to_string(),
+                    json!(siblings.iter().map(snap_json).collect::<Vec<_>>()),
+                );
                 obj.insert("draft".to_string(), draft_value(draft)?);
-                obj.insert("missing_amount".to_string(), serde_json::to_value(missing_amount).map_err(|e| LedgerError::Store(e.to_string()))?);
+                obj.insert(
+                    "missing_amount".to_string(),
+                    serde_json::to_value(missing_amount)
+                        .map_err(|e| LedgerError::Store(e.to_string()))?,
+                );
                 obj.insert("policy_set".to_string(), json!(policy_set.id));
                 v
             }
@@ -3365,7 +3411,11 @@ impl JournalInternalChange<'_> {
                 obj.insert("slot_id".to_string(), json!(slot_id.as_str()));
                 obj.insert("snapshot".to_string(), snap_json(s));
                 obj.insert("expected_number".to_string(), json!(expected_number));
-                obj.insert("expected_tenure".to_string(), serde_json::to_value(expected_tenure).map_err(|e| LedgerError::Store(e.to_string()))?);
+                obj.insert(
+                    "expected_tenure".to_string(),
+                    serde_json::to_value(expected_tenure)
+                        .map_err(|e| LedgerError::Store(e.to_string()))?,
+                );
                 obj.insert("reference".to_string(), json!(reference));
                 v
             }
@@ -3390,7 +3440,10 @@ impl JournalInternalChange<'_> {
                         }))
                         .collect::<Vec<_>>()),
                 );
-                obj.insert("artifact_digest".to_string(), json!(artifact_digest.to_hex()));
+                obj.insert(
+                    "artifact_digest".to_string(),
+                    json!(artifact_digest.to_hex()),
+                );
                 obj.insert("reference_id".to_string(), json!(reference_id));
                 obj.insert("pending_delivery".to_string(), json!(pending_delivery));
                 v
@@ -3404,8 +3457,10 @@ impl JournalInternalChange<'_> {
 }
 
 fn generate_reversal_id(conn: &Connection) -> Result<VoucherId, LedgerError> {
-    VoucherId::generate_unused(|candidate| registry_exists(conn, candidate.as_str()).unwrap_or(true))
-        .map_err(Into::into)
+    VoucherId::generate_unused(|candidate| {
+        registry_exists(conn, candidate.as_str()).unwrap_or(true)
+    })
+    .map_err(Into::into)
 }
 
 fn body_posting_net(body: &VoucherBodyV2) -> BTreeMap<(String, String), Decimal> {
@@ -3438,11 +3493,18 @@ fn check_net_conservation(
             *actual.entry(key).or_insert(Decimal::ZERO) += value;
         }
     }
-    let keys: BTreeSet<(String, String)> =
-        expected.keys().chain(actual.keys()).cloned().collect();
+    let keys: BTreeSet<(String, String)> = expected.keys().chain(actual.keys()).cloned().collect();
     for key in keys {
-        let left = expected.get(&key).copied().unwrap_or(Decimal::ZERO).normalize();
-        let right = actual.get(&key).copied().unwrap_or(Decimal::ZERO).normalize();
+        let left = expected
+            .get(&key)
+            .copied()
+            .unwrap_or(Decimal::ZERO)
+            .normalize();
+        let right = actual
+            .get(&key)
+            .copied()
+            .unwrap_or(Decimal::ZERO)
+            .normalize();
         if left != right {
             return Err(builder.reject(
                 LedgerError::VoucherStateConflict(format!(
@@ -3456,7 +3518,10 @@ fn check_net_conservation(
     Ok(())
 }
 
-fn read_body_of(conn: &Connection, id: &str) -> Result<(RegistryRow, ContentRow, VoucherBodyV2), LedgerError> {
+fn read_body_of(
+    conn: &Connection,
+    id: &str,
+) -> Result<(RegistryRow, ContentRow, VoucherBodyV2), LedgerError> {
     let registry = read_registry_opt(conn, id)?
         .ok_or_else(|| LedgerError::VoucherNotFound(format!("no voucher exists with id {id}")))?;
     let content = read_content_opt(conn, registry.content_seq)?.ok_or_else(|| {
@@ -3469,10 +3534,12 @@ fn read_body_of(conn: &Connection, id: &str) -> Result<(RegistryRow, ContentRow,
     Ok((registry, content, body))
 }
 
-fn active_bank_links_for_voucher(conn: &Connection, voucher_id: &str) -> Result<Vec<String>, LedgerError> {
-    let mut stmt = conn.prepare(
-        "SELECT event_key FROM bank_link WHERE voucher_id = ?1 ORDER BY event_key",
-    )?;
+fn active_bank_links_for_voucher(
+    conn: &Connection,
+    voucher_id: &str,
+) -> Result<Vec<String>, LedgerError> {
+    let mut stmt =
+        conn.prepare("SELECT event_key FROM bank_link WHERE voucher_id = ?1 ORDER BY event_key")?;
     let rows = stmt
         .query_map(params![voucher_id], |r| r.get::<_, String>(0))?
         .collect::<Result<Vec<_>, _>>()?;
@@ -3508,9 +3575,8 @@ fn build_command(
             }
             let mut seen = BTreeSet::new();
             for key in *natural_keys {
-                validate_natural_key(key).map_err(|e| {
-                    builder.reject(e, "fiscal:voucher:create".to_string())
-                })?;
+                validate_natural_key(key)
+                    .map_err(|e| builder.reject(e, "fiscal:voucher:create".to_string()))?;
                 if !seen.insert(key.as_str()) {
                     return Err(builder.reject(
                         LedgerError::InvalidChangeRequest(format!(
@@ -3558,23 +3624,20 @@ fn build_command(
             let id = snapshot.id().clone();
             let reversal_id = generate_reversal_id(builder.tx)
                 .map_err(|e| builder.reject(e, format!("fiscal:voucher:{id}")))?;
-            let retired = builder.retire_entry(
-                &id,
-                snapshot,
-                &reversal_id,
-                *closing_authority,
-                true,
-            )?;
+            let retired =
+                builder.retire_entry(&id, snapshot, &reversal_id, *closing_authority, true)?;
             builder.reverse_entry(&retired, reversal_id)?;
             let mut retiring = BTreeSet::new();
             retiring.insert(id.as_str().to_string());
             let replaces = vec![id.as_str().to_string()];
             let evidence_sources = replaces.clone();
             let document_id = retired.document_id.clone();
-            let slot_id = retired
-                .slot_id
-                .clone()
-                .ok_or_else(|| builder.reject(LedgerError::Store("entry has no slot".into()), format!("fiscal:voucher:{id}")))?;
+            let slot_id = retired.slot_id.clone().ok_or_else(|| {
+                builder.reject(
+                    LedgerError::Store("entry has no slot".into()),
+                    format!("fiscal:voucher:{id}"),
+                )
+            })?;
             let spec = CreateSpec {
                 change,
                 draft,
@@ -3598,7 +3661,10 @@ fn build_command(
                 builder.tx,
                 cs_seq,
                 &[id.as_str().to_string()],
-                std::slice::from_ref(&(created.entry_id.as_str().to_string(), created.body.clone())),
+                std::slice::from_ref(&(
+                    created.entry_id.as_str().to_string(),
+                    created.body.clone(),
+                )),
                 &BTreeSet::new(),
                 &mut builder.ops,
             )?;
@@ -3635,7 +3701,8 @@ fn build_command(
             let old_body = read_body_of(builder.tx, id.as_str())
                 .map_err(|e| builder.reject(e, format!("fiscal:voucher:{id}")))?
                 .2;
-            let retired = builder.retire_entry(&id, snapshot, &reversal_id, *closing_authority, true)?;
+            let retired =
+                builder.retire_entry(&id, snapshot, &reversal_id, *closing_authority, true)?;
             builder.reverse_entry(&retired, reversal_id)?;
             let mut retiring = BTreeSet::new();
             retiring.insert(id.as_str().to_string());
@@ -3653,7 +3720,11 @@ fn build_command(
                     producer: "voucher",
                     source_fingerprint: None,
                     new_slot: !is_continuing,
-                    slot_id: if is_continuing { retired.slot_id.clone() } else { None },
+                    slot_id: if is_continuing {
+                        retired.slot_id.clone()
+                    } else {
+                        None
+                    },
                     document_id: Some(retired.document_id.clone()),
                     logical_origin_cs: Some(cs_seq),
                     natural_keys: &[],
@@ -3752,20 +3823,32 @@ fn build_command(
             let mut survivor_slot: Option<SlotId> = None;
             for (id, _body) in &inputs {
                 let is_survivor = id == *survivor_entry_id;
-                let snapshot = snapshots
-                    .iter()
-                    .find(|s| s.id() == id)
-                    .ok_or_else(|| builder.reject(LedgerError::Store("merge input missing".into()), "fiscal:voucher:merge".to_string()))?;
+                let snapshot = snapshots.iter().find(|s| s.id() == id).ok_or_else(|| {
+                    builder.reject(
+                        LedgerError::Store("merge input missing".into()),
+                        "fiscal:voucher:merge".to_string(),
+                    )
+                })?;
                 if is_survivor {
                     let registry = read_registry_opt(builder.tx, id.as_str())
                         .map_err(|e| builder.reject(e, format!("fiscal:voucher:{id}")))?
-                        .ok_or_else(|| builder.reject(LedgerError::VoucherNotFound(format!("no voucher {id}")), format!("fiscal:voucher:{id}")))?;
-                    survivor_slot = Some(SlotId::parse(
-                        registry.slot_id.as_deref().ok_or_else(|| builder.reject(
-                            LedgerError::VoucherStateConflict("merge survivor has no slot".into()),
-                            format!("fiscal:voucher:{id}"),
-                        ))?,
-                    ).map_err(|e| builder.reject(e.into(), format!("fiscal:voucher:{id}")))?);
+                        .ok_or_else(|| {
+                            builder.reject(
+                                LedgerError::VoucherNotFound(format!("no voucher {id}")),
+                                format!("fiscal:voucher:{id}"),
+                            )
+                        })?;
+                    survivor_slot = Some(
+                        SlotId::parse(registry.slot_id.as_deref().ok_or_else(|| {
+                            builder.reject(
+                                LedgerError::VoucherStateConflict(
+                                    "merge survivor has no slot".into(),
+                                ),
+                                format!("fiscal:voucher:{id}"),
+                            )
+                        })?)
+                        .map_err(|e| builder.reject(e.into(), format!("fiscal:voucher:{id}")))?,
+                    );
                 }
                 let reversal_id = generate_reversal_id(builder.tx)
                     .map_err(|e| builder.reject(e, format!("fiscal:voucher:{id}")))?;
@@ -3795,7 +3878,14 @@ fn build_command(
                 source_fingerprint: None,
                 new_slot: false,
                 slot_id: survivor_slot,
-                document_id: document_id.as_ref().map(|d| DocumentId::parse(d).map_err(|e| builder.reject(e.into(), "fiscal:voucher:merge".to_string()))).transpose()?,
+                document_id: document_id
+                    .as_ref()
+                    .map(|d| {
+                        DocumentId::parse(d).map_err(|e| {
+                            builder.reject(e.into(), "fiscal:voucher:merge".to_string())
+                        })
+                    })
+                    .transpose()?,
                 logical_origin_cs: Some(cs_seq),
                 natural_keys: &[],
                 create_kind: "merge",
@@ -3806,12 +3896,20 @@ fn build_command(
             };
             let created = builder.create_entry(&spec)?;
             let input_bodies: Vec<VoucherBodyV2> = inputs.iter().map(|(_, b)| b.clone()).collect();
-            check_net_conservation(&input_bodies, std::slice::from_ref(&created.body), builder, "merge")?;
+            check_net_conservation(
+                &input_bodies,
+                std::slice::from_ref(&created.body),
+                builder,
+                "merge",
+            )?;
             voucher_journal_bank::transfer_links_in_change(
                 builder.tx,
                 cs_seq,
                 &retired_ids,
-                std::slice::from_ref(&(created.entry_id.as_str().to_string(), created.body.clone())),
+                std::slice::from_ref(&(
+                    created.entry_id.as_str().to_string(),
+                    created.body.clone(),
+                )),
                 &BTreeSet::new(),
                 &mut builder.ops,
             )?;
@@ -3854,8 +3952,9 @@ fn build_command(
                     "fiscal:changeset".to_string(),
                 ));
             }
-            let target = read_changeset(builder.tx, *target_changeset_seq)
-                .map_err(|e| builder.reject(e, format!("fiscal:changeset:{target_changeset_seq}")))?;
+            let target = read_changeset(builder.tx, *target_changeset_seq).map_err(|e| {
+                builder.reject(e, format!("fiscal:changeset:{target_changeset_seq}"))
+            })?;
             if target.hash.to_hex() != *target_changeset_hash {
                 return Err(builder.reject(
                     LedgerError::StaleBaseVersion(format!(
@@ -3907,8 +4006,12 @@ fn build_command(
             let mut prior_payloads = Vec::new();
             let mut output_payloads = Vec::new();
             for op in &target.ops {
-                let payload: Value = serde_json::from_slice(&op.payload)
-                    .map_err(|e| builder.reject(LedgerError::Store(format!("op payload is not JSON: {e}")), "fiscal:changeset".to_string()))?;
+                let payload: Value = serde_json::from_slice(&op.payload).map_err(|e| {
+                    builder.reject(
+                        LedgerError::Store(format!("op payload is not JSON: {e}")),
+                        "fiscal:changeset".to_string(),
+                    )
+                })?;
                 match op.kind.as_str() {
                     "voucher.retire" => prior_payloads.push((op.id.clone(), payload)),
                     "voucher.create" => output_payloads.push((op.id.clone(), payload)),
@@ -3941,19 +4044,36 @@ fn build_command(
             let mut prior_slots = BTreeSet::new();
             let mut prior_info: Vec<PriorInfo> = Vec::new();
             for (id, payload) in &prior_payloads {
-                let id = id.clone().ok_or_else(|| builder.reject(LedgerError::Store("retire op lacks id".into()), "fiscal:changeset".to_string()))?;
+                let id = id.clone().ok_or_else(|| {
+                    builder.reject(
+                        LedgerError::Store("retire op lacks id".into()),
+                        "fiscal:changeset".to_string(),
+                    )
+                })?;
                 let registry = read_registry_opt(builder.tx, &id)
                     .map_err(|e| builder.reject(e, format!("fiscal:voucher:{id}")))?
-                    .ok_or_else(|| builder.reject(LedgerError::VoucherNotFound(format!("no voucher {id}")), format!("fiscal:voucher:{id}")))?;
+                    .ok_or_else(|| {
+                        builder.reject(
+                            LedgerError::VoucherNotFound(format!("no voucher {id}")),
+                            format!("fiscal:voucher:{id}"),
+                        )
+                    })?;
                 let content = read_content_opt(builder.tx, registry.content_seq)
                     .map_err(|e| builder.reject(e, format!("fiscal:voucher:{id}")))?
-                    .ok_or_else(|| builder.reject(LedgerError::Store(format!("missing content for {id}")), format!("fiscal:voucher:{id}")))?;
+                    .ok_or_else(|| {
+                        builder.reject(
+                            LedgerError::Store(format!("missing content for {id}")),
+                            format!("fiscal:voucher:{id}"),
+                        )
+                    })?;
                 let body = read_v2_body(&content)
                     .map_err(|e| builder.reject(e, format!("fiscal:voucher:{id}")))?;
-                let slot_id = registry.slot_id.clone().ok_or_else(|| builder.reject(
-                    LedgerError::VoucherStateConflict(format!("prior entry {id} has no slot")),
-                    format!("fiscal:voucher:{id}"),
-                ))?;
+                let slot_id = registry.slot_id.clone().ok_or_else(|| {
+                    builder.reject(
+                        LedgerError::VoucherStateConflict(format!("prior entry {id} has no slot")),
+                        format!("fiscal:voucher:{id}"),
+                    )
+                })?;
                 prior_slots.insert(slot_id.clone());
                 let slot_before = payload.get("slot_before").cloned().unwrap_or(Value::Null);
                 let old_number = slot_before.get("number").and_then(Value::as_u64);
@@ -4053,20 +4173,33 @@ fn build_command(
                     .map_err(|e| builder.reject(e, format!("fiscal:voucher:{output_id}")))?
                 {
                     Some(r) => VoucherSnapshot::new(
-                        VoucherId::parse(output_id).map_err(|e| builder.reject(e.into(), format!("fiscal:voucher:{output_id}")))?,
+                        VoucherId::parse(output_id).map_err(|e| {
+                            builder.reject(e.into(), format!("fiscal:voucher:{output_id}"))
+                        })?,
                         r.version,
                         read_content_opt(builder.tx, r.content_seq)
                             .map_err(|e| builder.reject(e, format!("fiscal:voucher:{output_id}")))?
-                            .ok_or_else(|| builder.reject(LedgerError::Store("missing content".into()), format!("fiscal:voucher:{output_id}")))?
+                            .ok_or_else(|| {
+                                builder.reject(
+                                    LedgerError::Store("missing content".into()),
+                                    format!("fiscal:voucher:{output_id}"),
+                                )
+                            })?
                             .hash,
                     )
                     .map_err(|e| builder.reject(e.into(), format!("fiscal:voucher:{output_id}")))?,
-                    None => return Err(builder.reject(LedgerError::VoucherNotFound(format!("no voucher {output_id}")), format!("fiscal:voucher:{output_id}"))),
+                    None => {
+                        return Err(builder.reject(
+                            LedgerError::VoucherNotFound(format!("no voucher {output_id}")),
+                            format!("fiscal:voucher:{output_id}"),
+                        ))
+                    }
                 };
                 let reversal_id = generate_reversal_id(builder.tx)
                     .map_err(|e| builder.reject(e, format!("fiscal:voucher:{output_id}")))?;
                 let snap_id = snapshot.id().clone();
-                let retired = builder.retire_entry(&snap_id, &snapshot, &reversal_id, None, *continuing)?;
+                let retired =
+                    builder.retire_entry(&snap_id, &snapshot, &reversal_id, None, *continuing)?;
                 builder.reverse_entry(&retired, reversal_id)?;
                 if !*continuing {
                     if let Some(slot) = &retired.slot_id {
@@ -4081,28 +4214,38 @@ fn build_command(
                     id: content.policy_set.clone(),
                 };
                 let draft = body.draft();
-                let spec = CreateSpec {
-                    change,
-                    draft: &draft,
-                    policy_set: &policy,
-                    chart_version: &content.chart_version,
-                    producer: &registry.producer,
-                    source_fingerprint: content.source_fingerprint.as_deref(),
-                    new_slot: false,
-                    slot_id: Some(SlotId::parse(slot_id).map_err(|e| builder.reject(e.into(), format!("fiscal:slot:{slot_id}")))?),
-                    document_id: Some(DocumentId::parse(&registry.document_id).map_err(|e| builder.reject(e.into(), format!("fiscal:voucher:{id}")))?),
-                    logical_origin_cs: Some(registry.origin_cs),
-                    natural_keys: &[],
-                    create_kind: "undo",
-                    replaces: &output_ids,
-                    closing_authority: None,
-                    evidence_from_entries: &evidence_sources,
-                    retiring_ids: &BTreeSet::new(),
-                };
+                let spec =
+                    CreateSpec {
+                        change,
+                        draft: &draft,
+                        policy_set: &policy,
+                        chart_version: &content.chart_version,
+                        producer: &registry.producer,
+                        source_fingerprint: content.source_fingerprint.as_deref(),
+                        new_slot: false,
+                        slot_id: Some(SlotId::parse(slot_id).map_err(|e| {
+                            builder.reject(e.into(), format!("fiscal:slot:{slot_id}"))
+                        })?),
+                        document_id: Some(DocumentId::parse(&registry.document_id).map_err(
+                            |e| builder.reject(e.into(), format!("fiscal:voucher:{id}")),
+                        )?),
+                        logical_origin_cs: Some(registry.origin_cs),
+                        natural_keys: &[],
+                        create_kind: "undo",
+                        replaces: &output_ids,
+                        closing_authority: None,
+                        evidence_from_entries: &evidence_sources,
+                        retiring_ids: &BTreeSet::new(),
+                    };
                 let created = builder.create_entry(&spec)?;
                 let slot_after = read_slot_opt(builder.tx, slot_id)
                     .map_err(|e| builder.reject(e, format!("fiscal:slot:{slot_id}")))?
-                    .ok_or_else(|| builder.reject(LedgerError::Store("slot vanished".into()), format!("fiscal:slot:{slot_id}")))?;
+                    .ok_or_else(|| {
+                        builder.reject(
+                            LedgerError::Store("slot vanished".into()),
+                            format!("fiscal:slot:{slot_id}"),
+                        )
+                    })?;
                 if slot_after.number.is_none() {
                     pending_reserves.push((
                         slot_id.clone(),
@@ -4172,13 +4315,20 @@ fn build_command(
                     format!("fiscal:voucher:{id}"),
                 ));
             }
-            let slot_id = registry.slot_id.clone().ok_or_else(|| builder.reject(
-                LedgerError::VoucherStateConflict(format!("void entry {id} has no slot")),
-                format!("fiscal:voucher:{id}"),
-            ))?;
+            let slot_id = registry.slot_id.clone().ok_or_else(|| {
+                builder.reject(
+                    LedgerError::VoucherStateConflict(format!("void entry {id} has no slot")),
+                    format!("fiscal:voucher:{id}"),
+                )
+            })?;
             let slot = read_slot_opt(builder.tx, &slot_id)
                 .map_err(|e| builder.reject(e, format!("fiscal:slot:{slot_id}")))?
-                .ok_or_else(|| builder.reject(LedgerError::Store("slot vanished".into()), format!("fiscal:slot:{slot_id}")))?;
+                .ok_or_else(|| {
+                    builder.reject(
+                        LedgerError::Store("slot vanished".into()),
+                        format!("fiscal:slot:{slot_id}"),
+                    )
+                })?;
             if slot.current_entry_id.is_some() {
                 return Err(builder.reject(
                     LedgerError::VoucherStateConflict(format!(
@@ -4211,7 +4361,9 @@ fn build_command(
                     format!("fiscal:voucher:{id}"),
                 ));
             }
-            if changeset_is_undone(builder.tx, void_cs)? || changeset_has_rebook_claim(builder.tx, id.as_str())? {
+            if changeset_is_undone(builder.tx, void_cs)?
+                || changeset_has_rebook_claim(builder.tx, id.as_str())?
+            {
                 return Err(builder.reject(
                     LedgerError::VoucherStateConflict(format!(
                         "the void of voucher {id} has already been undone or rebooked"
@@ -4238,20 +4390,34 @@ fn build_command(
                 for (sid, version, seq) in rows {
                     let hash = read_content_opt(builder.tx, seq)
                         .map_err(|e| builder.reject(e, format!("fiscal:voucher:{sid}")))?
-                        .ok_or_else(|| builder.reject(LedgerError::Store("missing content".into()), format!("fiscal:voucher:{sid}")))?
+                        .ok_or_else(|| {
+                            builder.reject(
+                                LedgerError::Store("missing content".into()),
+                                format!("fiscal:voucher:{sid}"),
+                            )
+                        })?
                         .hash;
                     current_siblings.push((
                         sid.clone(),
                         version,
                         hash,
-                        VoucherSnapshot::new(VoucherId::parse(&sid).map_err(|e| builder.reject(e.into(), format!("fiscal:voucher:{sid}")))?, version, hash)
-                            .map_err(|e| builder.reject(e.into(), format!("fiscal:voucher:{sid}")))?,
+                        VoucherSnapshot::new(
+                            VoucherId::parse(&sid).map_err(|e| {
+                                builder.reject(e.into(), format!("fiscal:voucher:{sid}"))
+                            })?,
+                            version,
+                            hash,
+                        )
+                        .map_err(|e| builder.reject(e.into(), format!("fiscal:voucher:{sid}")))?,
                     ));
                 }
             }
             let mut approved = siblings.to_vec();
             approved.sort_by(|a, b| a.id().cmp(b.id()));
-            let mut actual: Vec<VoucherSnapshot> = current_siblings.iter().map(|(_, _, _, s)| s.clone()).collect();
+            let mut actual: Vec<VoucherSnapshot> = current_siblings
+                .iter()
+                .map(|(_, _, _, s)| s.clone())
+                .collect();
             actual.sort_by(|a, b| a.id().cmp(b.id()));
             if approved != actual {
                 return Err(builder.reject(
@@ -4321,7 +4487,10 @@ fn build_command(
                 source_fingerprint: content.source_fingerprint.as_deref(),
                 new_slot: true,
                 slot_id: None,
-                document_id: Some(DocumentId::parse(&registry.document_id).map_err(|e| builder.reject(e.into(), format!("fiscal:voucher:{id}")))?),
+                document_id: Some(
+                    DocumentId::parse(&registry.document_id)
+                        .map_err(|e| builder.reject(e.into(), format!("fiscal:voucher:{id}")))?,
+                ),
                 logical_origin_cs: Some(cs_seq),
                 natural_keys: &[],
                 create_kind: "rebook",
@@ -4367,13 +4536,9 @@ fn build_command(
             ..
         } => {
             header_kind = "evidence_attachment";
-            let (registry, content) = validate_snapshot_matches(
-                builder.tx,
-                entry,
-                None,
-                "evidence attachment",
-            )
-            .map_err(|e| builder.reject(e, format!("fiscal:voucher:{}", entry.id())))?;
+            let (registry, content) =
+                validate_snapshot_matches(builder.tx, entry, None, "evidence attachment")
+                    .map_err(|e| builder.reject(e, format!("fiscal:voucher:{}", entry.id())))?;
             if registry.document_id != document_id.as_str() {
                 return Err(builder.reject(
                     LedgerError::VoucherStateConflict(format!(
@@ -4454,7 +4619,8 @@ fn build_command(
             ..
         } => {
             header_kind = "number_lock";
-            validate_meta(change).map_err(|e| builder.reject(e, format!("fiscal:slot:{slot_id}")))?;
+            validate_meta(change)
+                .map_err(|e| builder.reject(e, format!("fiscal:slot:{slot_id}")))?;
             if reference.trim().is_empty() || reference.len() > 500 {
                 return Err(builder.reject(
                     LedgerError::InvalidChangeRequest(
@@ -4465,25 +4631,53 @@ fn build_command(
             }
             let slot = read_slot_opt(builder.tx, slot_id.as_str())
                 .map_err(|e| builder.reject(e, format!("fiscal:slot:{slot_id}")))?
-                .ok_or_else(|| builder.reject(
-                    LedgerError::VoucherNotFound(format!("no slot exists with id {slot_id}")),
-                    format!("fiscal:slot:{slot_id}"),
-                ))?;
+                .ok_or_else(|| {
+                    builder.reject(
+                        LedgerError::VoucherNotFound(format!("no slot exists with id {slot_id}")),
+                        format!("fiscal:slot:{slot_id}"),
+                    )
+                })?;
             let current_live_snapshot = match &slot.current_entry_id {
                 Some(entry_id) => {
                     let (reg, content) = read_registry_opt(builder.tx, entry_id)
                         .map_err(|e| builder.reject(e, format!("fiscal:voucher:{entry_id}")))?
-                        .zip(read_content_opt(builder.tx, read_registry_opt(builder.tx, entry_id)
-                            .map_err(|e| builder.reject(e, format!("fiscal:voucher:{entry_id}")))?
-                            .ok_or_else(|| builder.reject(LedgerError::VoucherNotFound(format!("no voucher {entry_id}")), format!("fiscal:voucher:{entry_id}")))?
-                            .content_seq)
-                            .map_err(|e| builder.reject(e, format!("fiscal:voucher:{entry_id}")))?)
-                        .ok_or_else(|| builder.reject(LedgerError::VoucherNotFound(format!("no voucher {entry_id}")), format!("fiscal:voucher:{entry_id}")))?;
-                    Some(VoucherSnapshot::new(
-                        VoucherId::parse(entry_id).map_err(|e| builder.reject(e.into(), format!("fiscal:voucher:{entry_id}")))?,
-                        reg.version,
-                        content.hash,
-                    ).map_err(|e| builder.reject(e.into(), format!("fiscal:voucher:{entry_id}")))?)
+                        .zip(
+                            read_content_opt(
+                                builder.tx,
+                                read_registry_opt(builder.tx, entry_id)
+                                    .map_err(|e| {
+                                        builder.reject(e, format!("fiscal:voucher:{entry_id}"))
+                                    })?
+                                    .ok_or_else(|| {
+                                        builder.reject(
+                                            LedgerError::VoucherNotFound(format!(
+                                                "no voucher {entry_id}"
+                                            )),
+                                            format!("fiscal:voucher:{entry_id}"),
+                                        )
+                                    })?
+                                    .content_seq,
+                            )
+                            .map_err(|e| builder.reject(e, format!("fiscal:voucher:{entry_id}")))?,
+                        )
+                        .ok_or_else(|| {
+                            builder.reject(
+                                LedgerError::VoucherNotFound(format!("no voucher {entry_id}")),
+                                format!("fiscal:voucher:{entry_id}"),
+                            )
+                        })?;
+                    Some(
+                        VoucherSnapshot::new(
+                            VoucherId::parse(entry_id).map_err(|e| {
+                                builder.reject(e.into(), format!("fiscal:voucher:{entry_id}"))
+                            })?,
+                            reg.version,
+                            content.hash,
+                        )
+                        .map_err(|e| {
+                            builder.reject(e.into(), format!("fiscal:voucher:{entry_id}"))
+                        })?,
+                    )
                 }
                 None => None,
             };
@@ -4759,31 +4953,42 @@ fn build_command(
                 }
                 let slot = read_slot_opt(builder.tx, slot_id.as_str())
                     .map_err(|e| builder.reject(e, format!("fiscal:slot:{slot_id}")))?
-                    .ok_or_else(|| builder.reject(
-                        LedgerError::VoucherNotFound(format!("no slot exists with id {slot_id}")),
+                    .ok_or_else(|| {
+                        builder.reject(
+                            LedgerError::VoucherNotFound(format!(
+                                "no slot exists with id {slot_id}"
+                            )),
+                            format!("fiscal:slot:{slot_id}"),
+                        )
+                    })?;
+                let current_id = slot.current_entry_id.clone().ok_or_else(|| {
+                    builder.reject(
+                        LedgerError::StaleBaseVersion(format!(
+                            "slot {slot_id} has no live entry to cite"
+                        )),
                         format!("fiscal:slot:{slot_id}"),
-                    ))?;
-                let current_id = slot.current_entry_id.clone().ok_or_else(|| builder.reject(
-                    LedgerError::StaleBaseVersion(format!(
-                        "slot {slot_id} has no live entry to cite"
-                    )),
-                    format!("fiscal:slot:{slot_id}"),
-                ))?;
+                    )
+                })?;
                 let registry = read_registry_opt(builder.tx, &current_id)
                     .map_err(|e| builder.reject(e, format!("fiscal:voucher:{current_id}")))?
-                    .ok_or_else(|| builder.reject(
-                        LedgerError::VoucherNotFound(format!("no voucher {current_id}")),
-                        format!("fiscal:voucher:{current_id}"),
-                    ))?;
+                    .ok_or_else(|| {
+                        builder.reject(
+                            LedgerError::VoucherNotFound(format!("no voucher {current_id}")),
+                            format!("fiscal:voucher:{current_id}"),
+                        )
+                    })?;
                 let content = read_content_opt(builder.tx, registry.content_seq)
                     .map_err(|e| builder.reject(e, format!("fiscal:voucher:{current_id}")))?
-                    .ok_or_else(|| builder.reject(
-                        LedgerError::Store(format!("missing content for {current_id}")),
-                        format!("fiscal:voucher:{current_id}"),
-                    ))?;
+                    .ok_or_else(|| {
+                        builder.reject(
+                            LedgerError::Store(format!("missing content for {current_id}")),
+                            format!("fiscal:voucher:{current_id}"),
+                        )
+                    })?;
                 let current_snapshot = VoucherSnapshot::new(
-                    VoucherId::parse(&current_id)
-                        .map_err(|e| builder.reject(e.into(), format!("fiscal:voucher:{current_id}")))?,
+                    VoucherId::parse(&current_id).map_err(|e| {
+                        builder.reject(e.into(), format!("fiscal:voucher:{current_id}"))
+                    })?,
                     registry.version,
                     content.hash,
                 )
@@ -4923,7 +5128,8 @@ fn target_is_missing(conn: &Connection, seq: u64) -> Result<bool, LedgerError> {
 }
 
 fn changeset_is_undone(conn: &Connection, target_seq: u64) -> Result<bool, LedgerError> {
-    let mut stmt = conn.prepare("SELECT payload FROM changeset_op WHERE kind = 'changeset.undo'")?;
+    let mut stmt =
+        conn.prepare("SELECT payload FROM changeset_op WHERE kind = 'changeset.undo'")?;
     let rows = stmt
         .query_map([], |r| r.get::<_, Vec<u8>>(0))?
         .collect::<Result<Vec<_>, _>>()?;
@@ -4938,7 +5144,8 @@ fn changeset_is_undone(conn: &Connection, target_seq: u64) -> Result<bool, Ledge
 }
 
 fn changeset_has_rebook_claim(conn: &Connection, retired_id: &str) -> Result<bool, LedgerError> {
-    let mut stmt = conn.prepare("SELECT payload FROM changeset_op WHERE kind = 'rebook.claimed'")?;
+    let mut stmt =
+        conn.prepare("SELECT payload FROM changeset_op WHERE kind = 'rebook.claimed'")?;
     let rows = stmt
         .query_map([], |r| r.get::<_, Vec<u8>>(0))?
         .collect::<Result<Vec<_>, _>>()?;
@@ -5175,8 +5382,9 @@ pub(crate) fn apply_change(
                 .ok_or_else(|| {
                     LedgerError::Store(format!("idempotency binding to {id} vanished"))
                 })?;
-            let current = view_by_id_current(&tx, &id)?
-                .ok_or_else(|| LedgerError::Store(format!("idempotency binding to {id} vanished")))?;
+            let current = view_by_id_current(&tx, &id)?.ok_or_else(|| {
+                LedgerError::Store(format!("idempotency binding to {id} vanished"))
+            })?;
             let mut result = result_from_changeset(&tx, &read_changeset(&tx, cs_seq)?, true)?;
             result.entries = vec![current.clone()];
             result.created = vec![current];
@@ -5325,7 +5533,10 @@ fn retirement_reason_time(
         Some(header) => {
             let value = header_value(&header)?;
             Ok((
-                value.get("reason").and_then(Value::as_str).map(str::to_owned),
+                value
+                    .get("reason")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
                 value.get("time").and_then(Value::as_str).map(str::to_owned),
             ))
         }
@@ -5352,14 +5563,13 @@ fn view_from_rows(
             (VoucherEntryBodyView::Ordinary(body), corrects, None)
         }
         VoucherEntryBody::Reversal(body) => {
-            let info = read_reversal_of_opt(conn, registry.id.as_str())?.map(|row| {
-                JournalReversalInfo {
+            let info =
+                read_reversal_of_opt(conn, registry.id.as_str())?.map(|row| JournalReversalInfo {
                     target_id: row.target_id,
                     target_version: row.target_version,
                     target_content_hash: row.target_hash.to_hex(),
                     target_seq: row.target_seq,
-                }
-            });
+                });
             (VoucherEntryBodyView::Reversal(body), None, info)
         }
     };
@@ -5539,7 +5749,9 @@ pub(crate) fn result_from_changeset(
         let registry = RegistryRow::from_value(after)?;
         let content_seq = registry.content_seq;
         let content = read_content_opt(conn, content_seq)?.ok_or_else(|| {
-            LedgerError::Store(format!("changeset result names missing content seq {content_seq}"))
+            LedgerError::Store(format!(
+                "changeset result names missing content seq {content_seq}"
+            ))
         })?;
         let body = read_entry_body(&content)?;
         let slot_id = registry.slot_id.clone();
@@ -5555,15 +5767,7 @@ pub(crate) fn result_from_changeset(
         } else {
             (None, None)
         };
-        let view = view_from_rows(
-            conn,
-            &registry,
-            &content,
-            body,
-            slot.as_ref(),
-            reason,
-            time,
-        )?;
+        let view = view_from_rows(conn, &registry, &content, body, slot.as_ref(), reason, time)?;
         match kind.as_str() {
             "voucher.create" => created.push(view.clone()),
             "voucher.retire" => retired.push(view.clone()),
@@ -6361,8 +6565,8 @@ pub(crate) fn collect_signed_effects(
             }),
             VoucherEntryBody::Reversal(reversal) => {
                 let target_id = reversal.target().id().clone();
-                let target_registry = read_registry_opt(&guard, target_id.as_str())?
-                    .ok_or_else(|| {
+                let target_registry =
+                    read_registry_opt(&guard, target_id.as_str())?.ok_or_else(|| {
                         LedgerError::VoucherReadCorrupt(format!(
                             "reversal {id} names missing target {target_id}"
                         ))
@@ -6425,15 +6629,15 @@ pub(crate) fn collect_signed_effects(
             _ => {}
         }
     }
-    Ok(aggountant_domain::derive_signed_effects(&inputs, role_table)?)
+    Ok(aggountant_domain::derive_signed_effects(
+        &inputs, role_table,
+    )?)
 }
 
 #[cfg(test)]
 mod crash_and_checkpoint_tests {
     use super::*;
-    use crate::{
-        CreateVoucherRequest, EditVoucherRequest, EditableVouchersGate, Ledger,
-    };
+    use crate::{CreateVoucherRequest, EditVoucherRequest, EditableVouchersGate, Ledger};
     use aggountant_domain::PolicySet;
     use aggountant_model::{AccountId, Currency, Date, Money, PeriodId, Posting, Side};
 
@@ -6516,8 +6720,8 @@ mod crash_and_checkpoint_tests {
                 policy_set: PolicySet::default(),
             });
             set_crash_point(0);
-            let reopened = Ledger::open_with_gate(home.path(), EditableVouchersGate::Enabled)
-                .unwrap();
+            let reopened =
+                Ledger::open_with_gate(home.path(), EditableVouchersGate::Enabled).unwrap();
             let after = reopened.verify_journal().unwrap();
             assert!(after.ok, "point {point}");
             if point <= 2 {
@@ -6540,7 +6744,12 @@ mod crash_and_checkpoint_tests {
                 );
                 assert_eq!(reopened.list_journal_live().unwrap().len(), 1);
                 assert_eq!(
-                    reopened.list_journal_history().unwrap().iter().filter(|v| v.state == "reversal").count(),
+                    reopened
+                        .list_journal_history()
+                        .unwrap()
+                        .iter()
+                        .filter(|v| v.state == "reversal")
+                        .count(),
                     1
                 );
             }
@@ -6567,8 +6776,8 @@ mod crash_and_checkpoint_tests {
                 .unwrap_err();
             set_crash_point(0);
             assert_eq!(err.error_code(), "STORE_ERROR", "point {point}");
-            let reopened = Ledger::open_with_gate(home.path(), EditableVouchersGate::Enabled)
-                .unwrap();
+            let reopened =
+                Ledger::open_with_gate(home.path(), EditableVouchersGate::Enabled).unwrap();
             let after = reopened.verify_journal().unwrap();
             assert!(after.ok, "point {point}");
             assert_eq!(after.changeset_seq, before.changeset_seq, "point {point}");
@@ -6602,8 +6811,8 @@ mod crash_and_checkpoint_tests {
                 &meta("close-1", "close"),
             );
             set_crash_point(0);
-            let reopened = Ledger::open_with_gate(home.path(), EditableVouchersGate::Enabled)
-                .unwrap();
+            let reopened =
+                Ledger::open_with_gate(home.path(), EditableVouchersGate::Enabled).unwrap();
             assert!(reopened.verify_journal().unwrap().ok, "point {point}");
             let view = reopened.journal_voucher(&id).unwrap().unwrap();
             if point <= 2 {

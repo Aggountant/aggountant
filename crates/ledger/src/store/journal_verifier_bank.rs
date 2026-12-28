@@ -7,7 +7,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use rusqlite::Connection;
 use serde_json::Value;
 
-use aggountant_model::{Date, FiscalCalendar, FiscalYear, Hash, PeriodId, VoucherBodyV2, VoucherId};
+use aggountant_model::{
+    Date, FiscalCalendar, FiscalYear, Hash, PeriodId, VoucherBodyV2, VoucherId,
+};
 
 use crate::error::LedgerError;
 
@@ -178,7 +180,9 @@ fn read_changesets(conn: &Connection) -> Result<Vec<Changeset>, LedgerError> {
     Ok(out)
 }
 
-fn read_contents(conn: &Connection) -> Result<BTreeMap<u64, (String, Hash, VoucherBodyV2)>, LedgerError> {
+fn read_contents(
+    conn: &Connection,
+) -> Result<BTreeMap<u64, (String, Hash, VoucherBodyV2)>, LedgerError> {
     let mut stmt = conn.prepare(
         "SELECT seq, id, prev_hash, hash, canonical_bytes FROM voucher_content ORDER BY seq",
     )?;
@@ -279,10 +283,12 @@ fn read_observations(conn: &Connection) -> Result<BTreeSet<Observation>, LedgerE
 }
 
 fn fact_signature(fact: &Fact) -> Result<(String, String, String, String), LedgerError> {
-    let signed: rust_decimal::Decimal = fact
-        .signed_amount
-        .parse()
-        .map_err(|_| fail(format!("bank fact {:?} has invalid signed amount", fact.event_key)))?;
+    let signed: rust_decimal::Decimal = fact.signed_amount.parse().map_err(|_| {
+        fail(format!(
+            "bank fact {:?} has invalid signed amount",
+            fact.event_key
+        ))
+    })?;
     let side = if signed.is_sign_negative() {
         "credit"
     } else {
@@ -297,10 +303,12 @@ fn fact_signature(fact: &Fact) -> Result<(String, String, String, String), Ledge
 }
 
 fn body_matching_legs(body: &VoucherBodyV2, fact: &Fact) -> Result<usize, LedgerError> {
-    let signed: rust_decimal::Decimal = fact
-        .signed_amount
-        .parse()
-        .map_err(|_| fail(format!("bank fact {:?} has invalid signed amount", fact.event_key)))?;
+    let signed: rust_decimal::Decimal = fact.signed_amount.parse().map_err(|_| {
+        fail(format!(
+            "bank fact {:?} has invalid signed amount",
+            fact.event_key
+        ))
+    })?;
     let side = if signed.is_sign_negative() {
         aggountant_model::Side::Credit
     } else {
@@ -344,14 +352,15 @@ fn check_owner_legs(
                 link.event_key, entry.state
             )));
         }
-        let fact = facts.get(&link.event_key).ok_or_else(|| {
-            fail(format!(
-                "bank link {:?} has no fact",
-                link.event_key
-            ))
-        })?;
+        let fact = facts
+            .get(&link.event_key)
+            .ok_or_else(|| fail(format!("bank link {:?} has no fact", link.event_key)))?;
         let sig = fact_signature(fact)?;
-        *required.entry(owner.clone()).or_default().entry(sig).or_insert(0) += 1;
+        *required
+            .entry(owner.clone())
+            .or_default()
+            .entry(sig)
+            .or_insert(0) += 1;
     }
     for (owner, needed) in required {
         let entry = entries.get(&owner).unwrap();
@@ -553,10 +562,7 @@ pub(crate) fn verify_bank_facts(conn: &Connection) -> Result<BankVerifyCounts, L
                 "voucher.create" => {
                     if let Some(id) = &op.id {
                         created_ids.insert(id.clone());
-                        if op
-                            .payload
-                            .get("create_kind")
-                            .and_then(Value::as_str)
+                        if op.payload.get("create_kind").and_then(Value::as_str)
                             == Some("bank_restore")
                         {
                             if let Some(old) = op
@@ -583,7 +589,10 @@ pub(crate) fn verify_bank_facts(conn: &Connection) -> Result<BankVerifyCounts, L
         for op in &cs.ops {
             match op.kind.as_str() {
                 "voucher.create" => {
-                    let id = op.id.clone().ok_or_else(|| fail("voucher.create lacks id"))?;
+                    let id = op
+                        .id
+                        .clone()
+                        .ok_or_else(|| fail("voucher.create lacks id"))?;
                     let after = op
                         .payload
                         .get("after")
@@ -604,7 +613,10 @@ pub(crate) fn verify_bank_facts(conn: &Connection) -> Result<BankVerifyCounts, L
                     );
                 }
                 "voucher.retire" => {
-                    let id = op.id.clone().ok_or_else(|| fail("voucher.retire lacks id"))?;
+                    let id = op
+                        .id
+                        .clone()
+                        .ok_or_else(|| fail("voucher.retire lacks id"))?;
                     let entry = entries.get_mut(&id).ok_or_else(|| {
                         fail(format!("changeset {} retires unknown {id}", cs.seq))
                     })?;
@@ -618,7 +630,10 @@ pub(crate) fn verify_bank_facts(conn: &Connection) -> Result<BankVerifyCounts, L
                     entry.version += 1;
                 }
                 "voucher.reverse" => {
-                    let id = op.id.clone().ok_or_else(|| fail("voucher.reverse lacks id"))?;
+                    let id = op
+                        .id
+                        .clone()
+                        .ok_or_else(|| fail("voucher.reverse lacks id"))?;
                     entries.insert(
                         id,
                         EntryState {
@@ -688,12 +703,14 @@ pub(crate) fn verify_bank_facts(conn: &Connection) -> Result<BankVerifyCounts, L
                             if link.event_key != key {
                                 return Err(fail("bank.record link event_key mismatch"));
                             }
-                            let before = op.payload.get("link_before").cloned().unwrap_or(Value::Null);
+                            let before = op
+                                .payload
+                                .get("link_before")
+                                .cloned()
+                                .unwrap_or(Value::Null);
                             let replay_before = links.get(&key);
                             if let Some(before_link) = replay_before {
-                                if before.is_null()
-                                    || Link::from_value(&before)? != *before_link
-                                {
+                                if before.is_null() || Link::from_value(&before)? != *before_link {
                                     return Err(fail(format!(
                                         "changeset {} bank.record link_before disagrees for {key:?}",
                                         cs.seq
@@ -722,8 +739,8 @@ pub(crate) fn verify_bank_facts(conn: &Connection) -> Result<BankVerifyCounts, L
                                     .entry(owner.clone())
                                     .or_default()
                                     .push(key.clone());
-                                if let Some(prev) = replay_before
-                                    .and_then(|l| l.voucher_id.as_ref())
+                                if let Some(prev) =
+                                    replay_before.and_then(|l| l.voucher_id.as_ref())
                                 {
                                     if prev != owner {
                                         return Err(fail(format!(
@@ -773,10 +790,12 @@ pub(crate) fn verify_bank_facts(conn: &Connection) -> Result<BankVerifyCounts, L
                             let link_changed = match replay_before {
                                 None => true,
                                 Some(old) => {
-                                    old.voucher_id != link.voucher_id || old.event_key != link.event_key
+                                    old.voucher_id != link.voucher_id
+                                        || old.event_key != link.event_key
                                 }
                             };
-                            if link_changed && (link.origin_cs != cs.seq || link.voucher_id.is_none())
+                            if link_changed
+                                && (link.origin_cs != cs.seq || link.voucher_id.is_none())
                             {
                                 return Err(fail(format!(
                                     "changeset {} bank.record link origin is {}",
@@ -794,7 +813,11 @@ pub(crate) fn verify_bank_facts(conn: &Connection) -> Result<BankVerifyCounts, L
                         .ok_or_else(|| fail("bank.transfer lacks link_after"))?;
                     let link = Link::from_value(link_after)?;
                     let key = link.event_key.clone();
-                    let before = op.payload.get("link_before").cloned().unwrap_or(Value::Null);
+                    let before = op
+                        .payload
+                        .get("link_before")
+                        .cloned()
+                        .unwrap_or(Value::Null);
                     if links.get(&key) != Some(&Link::from_value(&before)?) {
                         return Err(fail(format!(
                             "changeset {} bank.transfer link_before disagrees for {key:?}",
@@ -814,14 +837,16 @@ pub(crate) fn verify_bank_facts(conn: &Connection) -> Result<BankVerifyCounts, L
                             cs.seq, old_owner, new_owner
                         )));
                     }
-                    let entry = entries.get(&new_owner).ok_or_else(|| {
-                        fail(format!("bank.transfer target {new_owner} missing"))
-                    })?;
+                    let entry = entries
+                        .get(&new_owner)
+                        .ok_or_else(|| fail(format!("bank.transfer target {new_owner} missing")))?;
                     let body = &contents
                         .get(&entry.content_seq)
                         .ok_or_else(|| fail("transfer target content missing"))?
                         .2;
-                    let fact = facts.get(&key).ok_or_else(|| fail("bank.transfer fact missing"))?;
+                    let fact = facts
+                        .get(&key)
+                        .ok_or_else(|| fail("bank.transfer fact missing"))?;
                     if body_matching_legs(body, fact)? == 0 {
                         return Err(fail(format!(
                             "changeset {} bank.transfer target has no matching leg",
@@ -841,9 +866,10 @@ pub(crate) fn verify_bank_facts(conn: &Connection) -> Result<BankVerifyCounts, L
                             cs.seq
                         )));
                     }
-                    let before = links.get(&key).cloned().ok_or_else(|| {
-                        fail(format!("bank.dismiss names missing link {key:?}"))
-                    })?;
+                    let before = links
+                        .get(&key)
+                        .cloned()
+                        .ok_or_else(|| fail(format!("bank.dismiss names missing link {key:?}")))?;
                     let owner = before.voucher_id.clone().ok_or_else(|| {
                         fail(format!("bank.dismiss on already dismissed {key:?}"))
                     })?;
@@ -874,7 +900,9 @@ pub(crate) fn verify_bank_facts(conn: &Connection) -> Result<BankVerifyCounts, L
                             cs.seq
                         )));
                     }
-                    let fact = facts.get(&key).ok_or_else(|| fail("bank.dismiss fact missing"))?;
+                    let fact = facts
+                        .get(&key)
+                        .ok_or_else(|| fail("bank.dismiss fact missing"))?;
                     if let Some(entry) = entries.get(&owner) {
                         if let Some(body) = contents.get(&entry.content_seq) {
                             gate_state.check_date(
@@ -893,7 +921,10 @@ pub(crate) fn verify_bank_facts(conn: &Connection) -> Result<BankVerifyCounts, L
                     links_by_voucher.remove(&owner);
                 }
                 "bank.reinstate" => {
-                    let key = op.id.clone().ok_or_else(|| fail("bank.reinstate lacks id"))?;
+                    let key = op
+                        .id
+                        .clone()
+                        .ok_or_else(|| fail("bank.reinstate lacks id"))?;
                     if actor_kind != "human" {
                         return Err(fail(format!(
                             "changeset {} bank.reinstate is not a human action",
@@ -917,9 +948,10 @@ pub(crate) fn verify_bank_facts(conn: &Connection) -> Result<BankVerifyCounts, L
                     if new_link.event_key != key || new_link.origin_cs != cs.seq {
                         return Err(fail("bank.reinstate link_after is illegal"));
                     }
-                    let owner = new_link.voucher_id.clone().ok_or_else(|| {
-                        fail("bank.reinstate link_after has no owner")
-                    })?;
+                    let owner = new_link
+                        .voucher_id
+                        .clone()
+                        .ok_or_else(|| fail("bank.reinstate link_after has no owner"))?;
                     let entry = entries.get(&owner).ok_or_else(|| {
                         fail(format!("bank.reinstate names missing voucher {owner}"))
                     })?;
@@ -935,10 +967,18 @@ pub(crate) fn verify_bank_facts(conn: &Connection) -> Result<BankVerifyCounts, L
                         .and_then(Value::as_str)
                         .map(str::to_string);
                     if let Some(old_owner) = replaces_old {
-                        if old_owner != op.payload.get("voucher_snapshot").and_then(|s| s.get("id")).and_then(Value::as_str).unwrap_or(&old_owner) {
+                        if old_owner
+                            != op
+                                .payload
+                                .get("voucher_snapshot")
+                                .and_then(|s| s.get("id"))
+                                .and_then(Value::as_str)
+                                .unwrap_or(&old_owner)
+                        {
                             // rejected below if pairing fails
                         }
-                        if bank_restored_old.get(&owner).map(String::as_str) != Some(old_owner.as_str())
+                        if bank_restored_old.get(&owner).map(String::as_str)
+                            != Some(old_owner.as_str())
                         {
                             return Err(fail(format!(
                                 "changeset {} bank.reinstate does not pair its recreated owner with the dismissed voucher",
@@ -946,7 +986,9 @@ pub(crate) fn verify_bank_facts(conn: &Connection) -> Result<BankVerifyCounts, L
                             )));
                         }
                     }
-                    let fact = facts.get(&key).ok_or_else(|| fail("bank.reinstate fact missing"))?;
+                    let fact = facts
+                        .get(&key)
+                        .ok_or_else(|| fail("bank.reinstate fact missing"))?;
                     let body = &contents
                         .get(&entry.content_seq)
                         .ok_or_else(|| fail("reinstate owner content missing"))?
@@ -1001,8 +1043,14 @@ pub(crate) fn verify_bank_facts(conn: &Connection) -> Result<BankVerifyCounts, L
     let _ = links_by_voucher;
     Ok(BankVerifyCounts {
         event_count: stored_facts.len() as u64,
-        link_count: stored_links.values().filter(|l| l.voucher_id.is_some()).count() as u64,
-        dismissed_count: stored_links.values().filter(|l| l.voucher_id.is_none()).count() as u64,
+        link_count: stored_links
+            .values()
+            .filter(|l| l.voucher_id.is_some())
+            .count() as u64,
+        dismissed_count: stored_links
+            .values()
+            .filter(|l| l.voucher_id.is_none())
+            .count() as u64,
         observation_count: stored_observations.len() as u64,
     })
 }
@@ -1023,7 +1071,7 @@ fn links_before_owner_changed(
     old: &str,
     new: &Link,
 ) -> bool {
-    links
-        .get(key)
-        .is_some_and(|l| l.voucher_id.as_deref() != Some(old) || new.voucher_id.as_deref() != Some(old))
+    links.get(key).is_some_and(|l| {
+        l.voucher_id.as_deref() != Some(old) || new.voucher_id.as_deref() != Some(old)
+    })
 }

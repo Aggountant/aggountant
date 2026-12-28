@@ -472,7 +472,9 @@ fn expect_opt_str<'a>(v: &'a Value, key: &str) -> Result<Option<&'a str>, Ledger
     match v.get(key) {
         Some(Value::Null) | None => Ok(None),
         Some(Value::String(s)) => Ok(Some(s)),
-        _ => Err(verify_error(format!("payload {key} is not a string or null"))),
+        _ => Err(verify_error(format!(
+            "payload {key} is not a string or null"
+        ))),
     }
 }
 
@@ -663,7 +665,10 @@ fn check_content_fields_entry(
     body: &aggountant_model::VoucherEntryBody,
 ) -> Result<(), LedgerError> {
     if content.seq != expect_u64(payload, "content_seq")? {
-        return Err(verify_error(format!("content seq {} not bound by op", content.seq)));
+        return Err(verify_error(format!(
+            "content seq {} not bound by op",
+            content.seq
+        )));
     }
     if content.id != id {
         return Err(verify_error(format!(
@@ -755,9 +760,7 @@ fn derive_link(
             id
         )));
     }
-    if target.row.version != snapshot.version()
-        || target.content_hash != snapshot.content_hash()
-    {
+    if target.row.version != snapshot.version() || target.content_hash != snapshot.content_hash() {
         return Err(verify_error(format!(
             "correction target {} snapshot does not match the live voucher",
             snapshot.id()
@@ -840,11 +843,17 @@ fn replay_all(
             )));
         }
         if cs.prev_hash != expected_cs_prev {
-            return Err(verify_error(format!("changeset {} prev_hash does not chain", cs.seq)));
+            return Err(verify_error(format!(
+                "changeset {} prev_hash does not chain",
+                cs.seq
+            )));
         }
         expected_cs_prev = cs.hash;
         if cs.ops.is_empty() {
-            return Err(verify_error(format!("changeset {} has no operations", cs.seq)));
+            return Err(verify_error(format!(
+                "changeset {} has no operations",
+                cs.seq
+            )));
         }
         let header_value: Value = serde_json::from_slice(&cs.header)
             .map_err(|e| verify_error(format!("changeset {} header is not JSON: {e}", cs.seq)))?;
@@ -1102,7 +1111,8 @@ fn replay_all(
                             cs.seq
                         ))
                     })?;
-                    let prev_hash = parse_hex_hash(expect_str(&payload, "prev_hash")?, "prev_hash")?;
+                    let prev_hash =
+                        parse_hex_hash(expect_str(&payload, "prev_hash")?, "prev_hash")?;
                     let hash = parse_hex_hash(expect_str(&payload, "hash")?, "hash")?;
                     if content_seq != next_content_seq {
                         return Err(verify_error(format!(
@@ -1187,7 +1197,9 @@ fn replay_all(
                         )));
                     }
                     if !payload.get("before").is_none_or(Value::is_null) {
-                        return Err(verify_error(format!("create {id} has a non-null before state")));
+                        return Err(verify_error(format!(
+                            "create {id} has a non-null before state"
+                        )));
                     }
                     let slot_after = payload
                         .get("slot_after")
@@ -1204,8 +1216,7 @@ fn replay_all(
                         .get("create_kind")
                         .and_then(Value::as_str)
                         .unwrap_or("new");
-                    if slot_after.get("origin_cs").and_then(Value::as_u64)
-                        != Some(after.origin_cs)
+                    if slot_after.get("origin_cs").and_then(Value::as_u64) != Some(after.origin_cs)
                     {
                         return Err(verify_error(format!(
                             "create {id} slot_after origin disagrees with its registry origin"
@@ -1223,7 +1234,8 @@ fn replay_all(
                             after.origin_cs, cs.seq
                         )));
                     }
-                    if create_kind == "new" && !payload.get("slot_before").is_none_or(Value::is_null)
+                    if create_kind == "new"
+                        && !payload.get("slot_before").is_none_or(Value::is_null)
                     {
                         return Err(verify_error(format!(
                             "new document create {id} unexpectedly uses an existing slot"
@@ -1254,8 +1266,10 @@ fn replay_all(
                     if let Some(link) = &link {
                         if expect_str(&logged_link, "target_id")? != link.target_id
                             || expect_u64(&logged_link, "target_version")? != link.target_version
-                            || parse_hex_hash(expect_str(&logged_link, "target_hash")?, "link hash")?
-                                != link.target_hash
+                            || parse_hex_hash(
+                                expect_str(&logged_link, "target_hash")?,
+                                "link hash",
+                            )? != link.target_hash
                         {
                             return Err(verify_error(format!(
                                 "create {id} link_after disagrees with the derived correction link"
@@ -1441,7 +1455,8 @@ fn replay_all(
                             cs.seq
                         ))
                     })?;
-                    let prev_hash = parse_hex_hash(expect_str(&payload, "prev_hash")?, "prev_hash")?;
+                    let prev_hash =
+                        parse_hex_hash(expect_str(&payload, "prev_hash")?, "prev_hash")?;
                     let hash = parse_hex_hash(expect_str(&payload, "hash")?, "hash")?;
                     if content_seq != next_content_seq
                         || prev_hash != content_head
@@ -1454,7 +1469,9 @@ fn replay_all(
                         )));
                     }
                     if !replay.content_claimed.insert(content_seq) {
-                        return Err(verify_error(format!("content seq {content_seq} claimed twice")));
+                        return Err(verify_error(format!(
+                            "content seq {content_seq} claimed twice"
+                        )));
                     }
                     next_content_seq += 1;
                     content_head = hash;
@@ -1614,7 +1631,8 @@ fn replay_all(
                             cs.seq
                         )));
                     }
-                    let Some(target) = changesets.get((target_seq.saturating_sub(1)) as usize) else {
+                    let Some(target) = changesets.get((target_seq.saturating_sub(1)) as usize)
+                    else {
                         return Err(verify_error(format!(
                             "changeset {} undoes missing changeset {target_seq}",
                             cs.seq
@@ -1764,14 +1782,8 @@ fn replay_all(
                         return Err(verify_error("evidence attached twice"));
                     }
                 }
-                "period.transition"
-                | "number.reserve"
-                | "number.release"
-                | "number.lock"
-                | "number.citation"
-                | "bank.record"
-                | "bank.dismiss"
-                | "bank.reinstate"
+                "period.transition" | "number.reserve" | "number.release" | "number.lock"
+                | "number.citation" | "bank.record" | "bank.dismiss" | "bank.reinstate"
                 | "bank.transfer" => {
                     if matches!(
                         op.kind.as_str(),
@@ -1882,12 +1894,12 @@ fn replay_all(
                         created.id, prior.id
                     )));
                 }
-                let old_content = contents.get(&prior.content_seq).ok_or_else(|| {
-                    verify_error("undo prior input content is missing")
-                })?;
-                let new_content = contents.get(&created.content_seq).ok_or_else(|| {
-                    verify_error("undo output content is missing")
-                })?;
+                let old_content = contents
+                    .get(&prior.content_seq)
+                    .ok_or_else(|| verify_error("undo prior input content is missing"))?;
+                let new_content = contents
+                    .get(&created.content_seq)
+                    .ok_or_else(|| verify_error("undo output content is missing"))?;
                 if ordinary_body_draft(old_content)? != ordinary_body_draft(new_content)? {
                     return Err(verify_error(format!(
                         "undo output {} does not carry prior input {}'s original fields and evidence",
@@ -1936,12 +1948,18 @@ fn replay_all(
     for target in &replay.undo_targets {
         if let Some(cs) = changesets.get((target.saturating_sub(1)) as usize) {
             if cs.seq != *target {
-                return Err(verify_error(format!("undo target changeset {target} missing")));
+                return Err(verify_error(format!(
+                    "undo target changeset {target} missing"
+                )));
             }
         }
     }
     Ok(ReplayedState {
-        registry: replay.registry.into_iter().map(|(k, v)| (k, v.row)).collect(),
+        registry: replay
+            .registry
+            .into_iter()
+            .map(|(k, v)| (k, v.row))
+            .collect(),
         idempotency: replay.idempotency,
         links: replay.links,
         reversals: replay.reversals,

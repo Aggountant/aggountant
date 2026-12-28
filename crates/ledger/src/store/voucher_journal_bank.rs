@@ -813,10 +813,7 @@ fn primary_alias_for_voucher(
         .optional()?)
 }
 
-fn import_created_key(
-    tx: &Connection,
-    voucher_id: &str,
-) -> Result<Option<String>, LedgerError> {
+fn import_created_key(tx: &Connection, voucher_id: &str) -> Result<Option<String>, LedgerError> {
     let raw: Option<Vec<u8>> = tx
         .query_row(
             "SELECT payload FROM changeset_op WHERE id = ?1 AND kind = 'voucher.create' LIMIT 1",
@@ -1103,8 +1100,7 @@ fn check_import_candidates(
         if from_import {
             continue;
         }
-        let content_natural_key = primary_alias_for_voucher(tx, &voucher.id)?
-            .unwrap_or_default();
+        let content_natural_key = primary_alias_for_voucher(tx, &voucher.id)?.unwrap_or_default();
         let body_text = body.description();
         let named = bank_ref_named_in(&facts.bank_ref, &content_natural_key)
             || bank_ref_named_in(&facts.bank_ref, body_text);
@@ -1959,9 +1955,8 @@ fn resolve_entry_in_batch(
                 return Ok(EntryResolution::Conflicts(entry_conflicts));
             }
             let policy = policy_set_from_id(req.policy_set);
-            let validate_adapter = |draft: &VoucherDraft, _policy: &str, chart: &str| {
-                (req.validate)(draft, chart)
-            };
+            let validate_adapter =
+                |draft: &VoucherDraft, _policy: &str, chart: &str| (req.validate)(draft, chart);
             let mut builder = OpBuilder::new(
                 tx,
                 cs_seq,
@@ -2013,7 +2008,9 @@ fn resolve_entry_in_batch(
             let owner_id = created.entry_id.as_str().to_string();
             let payload = ops
                 .iter()
-                .find(|op| op.kind == "voucher.create" && op.id.as_deref() == Some(owner_id.as_str()))
+                .find(|op| {
+                    op.kind == "voucher.create" && op.id.as_deref() == Some(owner_id.as_str())
+                })
                 .map(|op| op.payload.clone())
                 .ok_or_else(|| LedgerError::Store("bank voucher.create op missing".into()))?;
             let after = payload
@@ -2282,9 +2279,7 @@ fn parse_bank_link_value(v: &Value) -> Result<BankLinkRow, LedgerError> {
     })
 }
 
-fn number_changes_from_ops(
-    ops: &[super::PendingOp],
-) -> Vec<NumberChange> {
+fn number_changes_from_ops(ops: &[super::PendingOp]) -> Vec<NumberChange> {
     let mut out = Vec::new();
     for op in ops {
         let Some(reports) = op.payload.get("number_reports").and_then(Value::as_array) else {
@@ -2292,11 +2287,23 @@ fn number_changes_from_ops(
         };
         for report in reports {
             out.push(NumberChange {
-                slot_id: report.get("slot_id").and_then(Value::as_str).unwrap_or("").to_string(),
-                entry_id: report.get("entry_id").and_then(Value::as_str).unwrap_or("").to_string(),
+                slot_id: report
+                    .get("slot_id")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string(),
+                entry_id: report
+                    .get("entry_id")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string(),
                 old_number: report.get("old_number").and_then(Value::as_u64),
                 new_number: report.get("new_number").and_then(Value::as_u64),
-                reason: report.get("reason").and_then(Value::as_str).unwrap_or("").to_string(),
+                reason: report
+                    .get("reason")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string(),
             });
         }
     }
@@ -2669,8 +2676,7 @@ fn build_dismiss_ops(
     })
     .map_err(|e| bank_reject(e.into(), format!("fiscal:voucher:{owner_id}")))?;
     let noop_validate = |_d: &VoucherDraft, _p: &str, _c: &str| Ok(());
-    let mut builder =
-        OpBuilder::new(tx, cs_seq, intent_digest, &noop_validate, &meta.actor.id);
+    let mut builder = OpBuilder::new(tx, cs_seq, intent_digest, &noop_validate, &meta.actor.id);
     builder.ops = std::mem::take(ops);
     let snapshot = VoucherSnapshot::new(
         owner_voucher_id.clone(),
@@ -2927,8 +2933,7 @@ fn build_reinstate_ops(
     let policy = policy_set_from_id(&owner.content.policy_set);
     let draft = body.draft();
     let noop_validate = |_d: &VoucherDraft, _p: &str, _c: &str| Ok(());
-    let mut builder =
-        OpBuilder::new(tx, cs_seq, intent_digest, &noop_validate, &meta.actor.id);
+    let mut builder = OpBuilder::new(tx, cs_seq, intent_digest, &noop_validate, &meta.actor.id);
     builder.ops = std::mem::take(ops);
     let old_id = vec![owner.id.clone()];
     let spec = CreateSpec {
@@ -3083,10 +3088,7 @@ pub(crate) fn transfer_links_in_change(
                         && p.amount.amount().normalize().to_string() == sig.2
                 })
                 .count();
-            let key = (
-                sig.clone(),
-                entry_id.clone(),
-            );
+            let key = (sig.clone(), entry_id.clone());
             let used_key = (key.0 .0, key.0 .1, key.0 .2, key.0 .3, key.1);
             let used = used_legs.get(&used_key).copied().unwrap_or(0);
             if matching > used {
@@ -3146,7 +3148,6 @@ pub(crate) fn vouchers_without_bank_event(
     // legacy v9 rows are handled by the explicit R8 cutover.
     Ok(Vec::new())
 }
-
 
 #[cfg(test)]
 mod bank_crash_tests {
@@ -3248,8 +3249,8 @@ mod bank_crash_tests {
                 change: Some(&change),
             });
             set_crash_point(0);
-            let reopened = Ledger::open_with_gate(home.path(), EditableVouchersGate::Enabled)
-                .unwrap();
+            let reopened =
+                Ledger::open_with_gate(home.path(), EditableVouchersGate::Enabled).unwrap();
             let verify = reopened.verify_journal().unwrap();
             assert!(verify.ok, "point {point}");
             if point <= 32 {
@@ -3302,8 +3303,8 @@ mod bank_crash_tests {
                 voucher: snapshot,
             });
             set_crash_point(0);
-            let reopened = Ledger::open_with_gate(home.path(), EditableVouchersGate::Enabled)
-                .unwrap();
+            let reopened =
+                Ledger::open_with_gate(home.path(), EditableVouchersGate::Enabled).unwrap();
             let verify = reopened.verify_journal().unwrap();
             assert!(verify.ok, "point {point}");
             let event = reopened.journal_bank_event(key).unwrap().unwrap();
@@ -3365,8 +3366,8 @@ mod bank_crash_tests {
                 .unwrap_err();
             set_crash_point(0);
             assert_eq!(err.error_code(), "STORE_ERROR", "point {point}");
-            let reopened = Ledger::open_with_gate(home.path(), EditableVouchersGate::Enabled)
-                .unwrap();
+            let reopened =
+                Ledger::open_with_gate(home.path(), EditableVouchersGate::Enabled).unwrap();
             let after = reopened.verify_journal().unwrap();
             assert!(after.ok, "point {point}");
             assert_eq!(after.changeset_seq, before.changeset_seq, "point {point}");
@@ -3385,5 +3386,4 @@ mod bank_crash_tests {
             );
         }
     }
-
 }

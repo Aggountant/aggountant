@@ -79,11 +79,11 @@ pub use store::voucher_journal::voucher_journal_bank::{
 pub use store::voucher_journal::{
     AttachEvidenceRequest, CreateVoucherRequest, EditVoucherRequest, EditableVouchersGate,
     JournalChangeResult, JournalCorrectionTarget, JournalDocumentView, JournalEvidenceView,
-    JournalReversalInfo, JournalSlotView, JournalVoucherEvent, JournalVoucherView, VoucherEntryBodyView,
+    JournalReversalInfo, JournalSlotView, JournalVoucherEvent, JournalVoucherView,
     LockNumberForArtifactRequest, LockNumberRequest, LockNumbersForArtifactRequest,
     MergeVoucherRequest, NumberChange, NumberCitation, NumberTenure, RebookVoucherRequest,
-    SplitVoucherRequest, UndoChangesetRequest,
-    VoidVoucherRequest, VoucherChangeActor, VoucherChangeMeta,
+    SplitVoucherRequest, UndoChangesetRequest, VoidVoucherRequest, VoucherChangeActor,
+    VoucherChangeMeta, VoucherEntryBodyView,
 };
 pub use store::voucher_numbering::{
     JournalNumberEvent, JournalNumberSeriesEntry, JournalPeriodChangeResult, NumberLock,
@@ -856,14 +856,15 @@ impl Ledger {
     ) -> Result<JournalChangeResult, LedgerError> {
         self.require_journal()?;
         let chart_version = self.masterdata.chart_version()?;
-        let validate = |draft: &VoucherDraft, policy: &str, chart: &str| -> Result<(), LedgerError> {
-            if self.masterdata.chart_version()? != chart {
-                return Err(LedgerError::ChartVersionChanged(format!(
+        let validate =
+            |draft: &VoucherDraft, policy: &str, chart: &str| -> Result<(), LedgerError> {
+                if self.masterdata.chart_version()? != chart {
+                    return Err(LedgerError::ChartVersionChanged(format!(
                     "active chart version changed from {chart:?} while preparing the journal write"
                 )));
-            }
-            self.check_seal_content(draft, policy, chart, None)
-        };
+                }
+                self.check_seal_content(draft, policy, chart, None)
+            };
         let change = store::voucher_journal::JournalInternalChange::Create {
             change: &req.change,
             draft: &req.draft,
@@ -901,14 +902,15 @@ impl Ledger {
     ) -> Result<JournalChangeResult, LedgerError> {
         self.require_journal()?;
         let chart_version = self.masterdata.chart_version()?;
-        let validate = |draft: &VoucherDraft, policy: &str, chart: &str| -> Result<(), LedgerError> {
-            if self.masterdata.chart_version()? != chart {
-                return Err(LedgerError::ChartVersionChanged(format!(
+        let validate =
+            |draft: &VoucherDraft, policy: &str, chart: &str| -> Result<(), LedgerError> {
+                if self.masterdata.chart_version()? != chart {
+                    return Err(LedgerError::ChartVersionChanged(format!(
                     "active chart version changed from {chart:?} while preparing the journal write"
                 )));
-            }
-            self.check_seal_content(draft, policy, chart, None)
-        };
+                }
+                self.check_seal_content(draft, policy, chart, None)
+            };
         let change = store::voucher_journal::JournalInternalChange::Edit {
             change: &req.change,
             snapshot: &req.snapshot,
@@ -944,14 +946,15 @@ impl Ledger {
     ) -> Result<JournalChangeResult, LedgerError> {
         self.require_journal()?;
         let chart_version = self.masterdata.chart_version()?;
-        let validate = |draft: &VoucherDraft, policy: &str, chart: &str| -> Result<(), LedgerError> {
-            if self.masterdata.chart_version()? != chart {
-                return Err(LedgerError::ChartVersionChanged(format!(
+        let validate =
+            |draft: &VoucherDraft, policy: &str, chart: &str| -> Result<(), LedgerError> {
+                if self.masterdata.chart_version()? != chart {
+                    return Err(LedgerError::ChartVersionChanged(format!(
                     "active chart version changed from {chart:?} while preparing the journal write"
                 )));
-            }
-            self.check_seal_content(draft, policy, chart, None)
-        };
+                }
+                self.check_seal_content(draft, policy, chart, None)
+            };
         let change = store::voucher_journal::JournalInternalChange::Split {
             change: &req.change,
             snapshot: &req.snapshot,
@@ -988,14 +991,15 @@ impl Ledger {
     ) -> Result<JournalChangeResult, LedgerError> {
         self.require_journal()?;
         let chart_version = self.masterdata.chart_version()?;
-        let validate = |draft: &VoucherDraft, policy: &str, chart: &str| -> Result<(), LedgerError> {
-            if self.masterdata.chart_version()? != chart {
-                return Err(LedgerError::ChartVersionChanged(format!(
+        let validate =
+            |draft: &VoucherDraft, policy: &str, chart: &str| -> Result<(), LedgerError> {
+                if self.masterdata.chart_version()? != chart {
+                    return Err(LedgerError::ChartVersionChanged(format!(
                     "active chart version changed from {chart:?} while preparing the journal write"
                 )));
-            }
-            self.check_seal_content(draft, policy, chart, None)
-        };
+                }
+                self.check_seal_content(draft, policy, chart, None)
+            };
         let change = store::voucher_journal::JournalInternalChange::Merge {
             change: &req.change,
             snapshots: &req.snapshots,
@@ -1046,14 +1050,15 @@ impl Ledger {
     ) -> Result<JournalChangeResult, LedgerError> {
         self.require_journal()?;
         let chart_version = self.masterdata.chart_version()?;
-        let validate = |draft: &VoucherDraft, policy: &str, chart: &str| -> Result<(), LedgerError> {
-            if self.masterdata.chart_version()? != chart {
-                return Err(LedgerError::ChartVersionChanged(format!(
+        let validate =
+            |draft: &VoucherDraft, policy: &str, chart: &str| -> Result<(), LedgerError> {
+                if self.masterdata.chart_version()? != chart {
+                    return Err(LedgerError::ChartVersionChanged(format!(
                     "active chart version changed from {chart:?} while preparing the journal write"
                 )));
-            }
-            self.check_seal_content(draft, policy, chart, None)
-        };
+                }
+                self.check_seal_content(draft, policy, chart, None)
+            };
         let change = store::voucher_journal::JournalInternalChange::Rebook {
             change: &req.change,
             retired: &req.retired,
@@ -1194,7 +1199,10 @@ impl Ledger {
         store::voucher_numbering::slot_number_history(&self.fiscal, slot_id.as_str())
     }
 
-    pub fn journal_number_history(&self, number: u64) -> Result<Vec<JournalNumberEvent>, LedgerError> {
+    pub fn journal_number_history(
+        &self,
+        number: u64,
+    ) -> Result<Vec<JournalNumberEvent>, LedgerError> {
         self.require_journal()?;
         store::voucher_numbering::number_history(&self.fiscal, number)
     }

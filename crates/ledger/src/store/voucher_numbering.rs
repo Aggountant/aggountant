@@ -18,7 +18,6 @@ use crate::period::{PeriodState, PeriodView};
 use crate::store::sqlite_fiscal::{
     read_period_row, transition_period_in_tx, PeriodTransitionOutcome, SqliteFiscalStore,
 };
-use crate::store::{PeriodRow, TransitionRequest};
 use crate::store::voucher_journal::{
     canonical_json, changeset_hash, changeset_head, crash_at, header_request_digest,
     insert_changeset_row, insert_op_row, log_head, op_digest, pending_checkpoint_from_conn,
@@ -27,6 +26,7 @@ use crate::store::voucher_journal::{
     JournalLock, NumberTenure, Reject, SlotRow, StoredChangeset, VoucherChangeActor,
     VoucherChangeMeta,
 };
+use crate::store::{PeriodRow, TransitionRequest};
 
 const FORMAT_VERSION: u64 = 1;
 
@@ -715,9 +715,9 @@ fn replay_period_result(
                     .to_string(),
             });
         } else if op.kind == "number.lock" {
-            let snapshot = payload.get("snapshot").ok_or_else(|| {
-                LedgerError::Store("close lock op lacks snapshot".into())
-            })?;
+            let snapshot = payload
+                .get("snapshot")
+                .ok_or_else(|| LedgerError::Store("close lock op lacks snapshot".into()))?;
             locks.push(NumberLock {
                 slot_id: payload
                     .get("slot_id")
@@ -1051,11 +1051,7 @@ pub(crate) fn number_series(
         |r| r.get(0),
     )?;
     let events = number_events_from_ops(&guard, None, None)?;
-    let event_max = events
-        .iter()
-        .filter_map(|e| e.number)
-        .max()
-        .unwrap_or(0);
+    let event_max = events.iter().filter_map(|e| e.number).max().unwrap_or(0);
     let max = (slot_max.max(0) as u64).max(event_max);
     let slots: Vec<SlotRow> = crate::store::voucher_journal::read_slots(&guard)?;
     let mut out = Vec::new();

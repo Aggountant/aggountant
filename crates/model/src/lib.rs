@@ -334,11 +334,20 @@ mod tests {
     fn reversal_body_roundtrips_and_refuses_self_target() {
         let id = VoucherId::from_entropy([1u8; 16]);
         let target_id = VoucherId::from_entropy([2u8; 16]);
-        let snapshot = VoucherSnapshot::new(target_id.clone(), 1, Hash::from_bytes([9; 32])).unwrap();
+        let snapshot =
+            VoucherSnapshot::new(target_id.clone(), 1, Hash::from_bytes([9; 32])).unwrap();
         let body = VoucherReversal::from_target(id.clone(), snapshot.clone(), 12).unwrap();
         let bytes = serde_json::to_vec(&body).unwrap();
-        assert_eq!(serde_json::from_slice::<VoucherReversal>(&bytes).unwrap(), body);
-        assert!(VoucherReversal::from_target(id.clone(), VoucherSnapshot::new(id, 1, Hash::from_bytes([9; 32])).unwrap(), 1).is_err());
+        assert_eq!(
+            serde_json::from_slice::<VoucherReversal>(&bytes).unwrap(),
+            body
+        );
+        assert!(VoucherReversal::from_target(
+            id.clone(),
+            VoucherSnapshot::new(id, 1, Hash::from_bytes([9; 32])).unwrap(),
+            1
+        )
+        .is_err());
         let mut value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         value["amount"] = serde_json::json!("1.00");
         assert!(serde_json::from_value::<VoucherReversal>(value).is_err());
@@ -346,5 +355,4 @@ mod tests {
         value["target_seq"] = serde_json::json!(0);
         assert!(serde_json::from_value::<VoucherReversal>(value).is_err());
     }
-
 }

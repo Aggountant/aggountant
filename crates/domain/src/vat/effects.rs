@@ -70,9 +70,7 @@ fn negate_money(money: &Money) -> Result<Money, DomainError> {
     let neg = money
         .amount()
         .checked_mul(rust_decimal::Decimal::from(-1))
-        .ok_or_else(|| {
-            DomainError::VatCurrency("exact negation overflowed a VAT amount".into())
-        })?;
+        .ok_or_else(|| DomainError::VatCurrency("exact negation overflowed a VAT amount".into()))?;
     Ok(Money::new(neg, money.currency().clone()))
 }
 
@@ -141,12 +139,8 @@ fn vat_effect(
     negate: bool,
 ) -> Result<SignedVatEffect, DomainError> {
     let period = fields.own_vat_period();
-    let derived = derive_filing_figures_fields_with_role_table(
-        &period,
-        fields,
-        id.as_str(),
-        role_table,
-    )?;
+    let derived =
+        derive_filing_figures_fields_with_role_table(&period, fields, id.as_str(), role_table)?;
     let (sales_vat, purchase_vat) = if negate {
         (
             negate_money(&derived.sales_vat)?,
@@ -208,7 +202,6 @@ pub fn derive_signed_effects(
     }
     Ok(SignedEffectStream { postings, vat })
 }
-
 
 /// Signed effect projection using the bundled default VAT role table. Ledger
 /// reads pass the company's active role table directly to [`derive_signed_effects`].
