@@ -32,7 +32,7 @@ formatted from its returned strings.
 - The payslip is written to `<home>/payslips/<pay_reference>-<calculation_id>.html`.
   The directory is owner-only (0700), the file owner-only (0600), and the
   directory has its own `.gitignore` ignoring `*`; new homes also list
-  `/payslips/` in the root `.gitignore`. The calculation id (SHA-256 of the
+  `/payslips/` in the root `.gitignore`. The calculation id (the first 12 hex digits of the SHA-256 of the
   calculation figures and dates, excluding book-state voucher proposals,
   blockers, warnings and chart names) appears in the file name, the `<meta>`
   tag and the footer, so a corrected wage gets its own payslip under the same
@@ -118,3 +118,5 @@ formatted from its returned strings.
 No required tool or review failed. The first gate attempt stopped on clippy
 `useless_format` in new test assertions; that was fixed and the complete gate
 was rerun from the start and passed.
+
+The calculation id was shortened from 64 to 12 hex digits after the images were taken; they still show the long one.

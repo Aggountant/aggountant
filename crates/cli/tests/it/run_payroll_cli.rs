@@ -1109,7 +1109,7 @@ fn payslip_writes_a_private_maksu_html_named_by_its_calculation() {
         .as_str()
         .unwrap()
         .to_string();
-    assert_eq!(id.len(), 64);
+    assert_eq!(id.len(), 12);
     let path = out["payslip"]["path"].as_str().unwrap().to_string();
     let expected_name = format!("example-2027-01-{id}.html");
     assert!(
