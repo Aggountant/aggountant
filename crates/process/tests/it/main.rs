@@ -20,3 +20,4 @@ mod hunt_receipts;
 mod multi_line_receipt;
 mod structured_receipt;
 mod vat_reconciliation;
+mod verified_snapshot;

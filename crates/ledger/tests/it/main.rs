@@ -21,4 +21,5 @@ mod seal;
 mod untagged_vat_warning;
 mod vat_provenance;
 mod vat_replacement;
+mod verified_snapshot;
 mod voucher_read;

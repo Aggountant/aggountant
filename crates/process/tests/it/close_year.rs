@@ -399,6 +399,35 @@ fn approve_statements_refuses_tampered_statement_bytes() {
 }
 
 #[test]
+fn statements_computation_refuses_a_tampered_voucher_chain() {
+    let home = init_home();
+    setup_sealed_year(home.path(), 2026);
+    let engine = ProcessEngine::open(home.path());
+    let started = engine
+        .start_close_year(&base_input(2026), &PolicySet::default())
+        .unwrap();
+    let run_id = started.run.run_id.clone();
+    {
+        let connection = rusqlite::Connection::open(home.path().join("fiscal.sqlite")).unwrap();
+        connection
+            .execute(
+                "UPDATE vouchers SET prev_hash = ?1 WHERE number = 1",
+                rusqlite::params![vec![7u8; 32]],
+            )
+            .unwrap();
+    }
+    let err = engine
+        .answer_close_year(&run_id, "ApproveAdjustments", "approve")
+        .unwrap_err();
+    assert_eq!(err.error_code(), "HASH_CHAIN_BROKEN", "{err}");
+    let ledger = Ledger::open(home.path()).unwrap();
+    assert_eq!(
+        ledger.fiscal_year_view(2026).unwrap().state,
+        FiscalYearState::Open
+    );
+}
+
+#[test]
 fn a_sealed_year_refuses_a_second_close_year() {
     let home = init_home();
     setup_sealed_year(home.path(), 2026);

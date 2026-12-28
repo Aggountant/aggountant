@@ -156,7 +156,8 @@ impl ProcessEngine {
         let view = ledger.period_view(period)?;
         let runs = self.file_vat_filing_runs(period)?;
         let filings = ledger.vat_filings(period)?;
-        let unfiled_corrections = self.unfiled_vat_corrections(&ledger, period)?;
+        let book = ledger.snapshot()?;
+        let unfiled_corrections = self.unfiled_vat_corrections(&book, period)?;
         let local = |status, run_id: Option<String>, next_command, message| FileVatStatus {
             period: period.to_string(),
             status,
@@ -537,10 +538,10 @@ impl ProcessEngine {
     /// otherwise when the filing was recorded.
     pub(super) fn unfiled_vat_corrections(
         &self,
-        ledger: &Ledger,
+        book: &aggountant_ledger::BookSnapshot,
         period: &PeriodId,
     ) -> Result<Vec<u64>, ProcessError> {
-        let Some(in_force) = ledger.vat_filings(period)?.pop() else {
+        let Some(in_force) = book.vat_filings(period).pop() else {
             return Ok(Vec::new());
         };
         let instant = |value: &str| {
@@ -582,8 +583,8 @@ impl ProcessEngine {
             }
         }
         if !fingerprints.is_empty() {
-            let vouchers = ledger.vat_period_vouchers(period)?;
-            let sources = voucher_sources(ledger, &vouchers)?;
+            let vouchers = book.vat_period_vouchers(period);
+            let sources = voucher_sources(book, &vouchers)?;
             let covered: Option<Vec<usize>> = fingerprints
                 .iter()
                 .map(|fingerprint| {
@@ -601,7 +602,7 @@ impl ProcessEngine {
                     .collect());
             }
         }
-        Ok(ledger.vat_corrections_sealed_after(period, cutoff)?)
+        Ok(book.vat_corrections_sealed_after(period, cutoff)?)
     }
 
     /// The filing effect of every `file-vat` Run for `period`, in run-id order.

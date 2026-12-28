@@ -404,16 +404,17 @@ impl Ledger {
             ));
         }
         // Reports are evidence over the sealed ledger, so local row consistency is not
-        // enough: refuse output unless the complete fiscal hash chain verifies.
-        self.verify()?;
+        // enough: refuse output unless the complete fiscal hash chain verifies. Every
+        // voucher, source identity and period state below comes from this one snapshot.
+        let book = self.verified_snapshot()?;
         // The year-to-date runs from the start of the fiscal year containing the month,
         // which for a non-calendar fiscal year is not 1 January.
-        let year = self.fiscal_year_of(end)?.year();
+        let year = book.calendar().year_of(end)?.year();
         let FiscalYearData {
             fiscal_year,
             opening_balance,
             vouchers,
-        } = self.fiscal_year_data(year)?;
+        } = self.fiscal_year_data_in(&book, year)?;
         let chart = self.chart_list(None)?;
         let chart_version = self.chart_version()?;
         let policy_set = aggountant_domain::PolicySet::default().id;
@@ -459,7 +460,12 @@ impl Ledger {
 
         let mut source_map = BTreeMap::new();
         for projected in &ytd_vouchers {
-            let original = self.voucher(projected.number())?;
+            let original = book.voucher(projected.number()).ok_or_else(|| {
+                LedgerError::VoucherNotFound(format!(
+                    "no sealed voucher exists with number {}",
+                    projected.number()
+                ))
+            })?;
             source_map.insert(
                 projected.number(),
                 ReportVoucherSource {
@@ -482,7 +488,7 @@ impl Ledger {
         ))
         .map_err(|error| LedgerError::Store(error.to_string()))?;
         let source_set_hash = hex::encode(Sha256::digest(source_preimage));
-        let period_view = self.period_view(period)?;
+        let period_view = book.period_view(period);
         let presentation = if period_view.state == PeriodState::Sealed {
             "closed"
         } else {

@@ -20,6 +20,7 @@ mod error;
 mod journal_export;
 mod period;
 mod reports;
+mod snapshot;
 mod store;
 mod voucher_read;
 
@@ -65,6 +66,9 @@ pub use reports::{
     ReportProvenance, ReportRow, ReportSourceRef, ReportStatus, ReportVoucherSource,
     MONTHLY_REPORT_SCHEMA_VERSION,
 };
+pub use snapshot::BookSnapshot;
+#[doc(hidden)]
+pub use snapshot::{read_operation_counts, reset_read_operation_counts, ReadOperationCounts};
 pub use store::git_masterdata::{MasterdataUpgrade, UpgradeItem, UpgradeResource, UpgradeState};
 pub use voucher_read::{
     VoucherListQuery, VoucherListView, VoucherProvenanceView, VoucherSummary, VoucherView,
@@ -505,7 +509,8 @@ impl FiscalInspection {
     }
 
     pub fn verify(&self) -> Result<VerifyReport, LedgerError> {
-        Ledger::verify_snapshot(self.0.verification_snapshot()?)
+        let snapshot = self.0.verification_snapshot()?;
+        Ledger::verify_snapshot(&snapshot)
     }
 
     pub fn vat_filing_count(&self, period: &PeriodId) -> Result<usize, LedgerError> {
@@ -1201,17 +1206,7 @@ impl Ledger {
     /// not merely trusted from CLI input. Uses the same consistent snapshot as
     /// `verify`, so a concurrent seal cannot yield a torn read.
     pub fn period_vouchers(&self, period: &PeriodId) -> Result<Vec<VoucherBody>, LedgerError> {
-        let snapshot = self.fiscal.verification_snapshot()?;
-        let mut vouchers = Vec::new();
-        for v in &snapshot.vouchers {
-            // Strict decode (re-encode byte-equal) — a non-canonical stored body
-            // is a tamper/corruption signal, not silently skipped.
-            let body = aggountant_wire::decode_voucher_body(&v.canonical)?;
-            if period.contains(body.posting_date()) {
-                vouchers.push(body);
-            }
-        }
-        Ok(vouchers)
+        Ok(self.snapshot()?.period_vouchers(period))
     }
 
     /// The sealed vouchers whose VAT belongs to the return of `period`
@@ -1220,15 +1215,7 @@ impl Ledger {
     /// this one. This, not [`Ledger::period_vouchers`], is what a VAT return and
     /// its reconciliation are derived from.
     pub fn vat_period_vouchers(&self, period: &PeriodId) -> Result<Vec<VoucherBody>, LedgerError> {
-        let snapshot = self.fiscal.verification_snapshot()?;
-        let mut vouchers = Vec::new();
-        for v in &snapshot.vouchers {
-            let body = aggountant_wire::decode_voucher_body(&v.canonical)?;
-            if body.in_vat_period(period) {
-                vouchers.push(body);
-            }
-        }
-        Ok(vouchers)
+        Ok(self.snapshot()?.vat_period_vouchers(period))
     }
 
     /// The vouchers sealed as corrections to `period`'s VAT return after `cutoff`.
@@ -1245,20 +1232,8 @@ impl Ledger {
         period: &PeriodId,
         cutoff: Instant,
     ) -> Result<Vec<u64>, LedgerError> {
-        let mut numbers = Vec::new();
-        for v in &self.fiscal.verification_snapshot()?.vouchers {
-            let body = aggountant_wire::decode_voucher_body(&v.canonical)?;
-            if body.corrects_vat_period() != Some(period) {
-                continue;
-            }
-            let sealed_at = Instant::parse(&v.sealed_at).map_err(|_| {
-                LedgerError::Store(format!("unreadable seal timestamp {:?}", v.sealed_at))
-            })?;
-            if sealed_at > cutoff {
-                numbers.push(v.number);
-            }
-        }
-        Ok(numbers)
+        self.snapshot()?
+            .vat_corrections_sealed_after(period, cutoff)
     }
 
     /// Read one sealed voucher from one consistent fiscal snapshot. The canonical
@@ -1271,17 +1246,10 @@ impl Ledger {
                 "voucher number must be a positive integer, got 0".into(),
             ));
         }
-        let snapshot = self.fiscal.verification_snapshot()?;
-        let stored = snapshot
-            .vouchers
-            .iter()
-            .find(|voucher| voucher.number == number)
-            .ok_or_else(|| {
-                LedgerError::VoucherNotFound(format!(
-                    "no sealed voucher exists with number {number}"
-                ))
-            })?;
-        voucher_read::decode_view(stored)
+        let stored = self.fiscal.read_voucher(number)?.ok_or_else(|| {
+            LedgerError::VoucherNotFound(format!("no sealed voucher exists with number {number}"))
+        })?;
+        voucher_read::decode_view(&stored)
     }
 
     /// List sealed vouchers from one consistent fiscal snapshot, ordered by voucher
@@ -1334,11 +1302,22 @@ impl Ledger {
     /// snapshot. `vouchers` contains sealed vouchers only; opening balances are
     /// separate domain data and never consume an in-band voucher number.
     pub fn fiscal_year_data(&self, year: i32) -> Result<FiscalYearData, LedgerError> {
-        let snapshot = self.fiscal.verification_snapshot()?;
-        let calendar = &snapshot.calendar;
+        let snapshot = self.snapshot()?;
+        self.fiscal_year_data_in(&snapshot, year)
+    }
+
+    /// [`Ledger::fiscal_year_data`] from an already read snapshot, so a
+    /// computation that also reads voucher identities or period state takes all
+    /// of them from one read of the books.
+    pub fn fiscal_year_data_in(
+        &self,
+        snapshot: &BookSnapshot,
+        year: i32,
+    ) -> Result<FiscalYearData, LedgerError> {
+        let calendar = snapshot.calendar();
         let fiscal_year = calendar.year(year)?;
         let effective_of: BTreeMap<u64, i32> = snapshot
-            .attributions
+            .attributions()
             .iter()
             .map(|a| (a.voucher_number, a.effective_year))
             .collect();
@@ -1355,8 +1334,7 @@ impl Ledger {
         let mut prior_signed: BTreeMap<String, Decimal> = BTreeMap::new();
         let mut has_prior = false;
         let mut prior_vouchers: Vec<PriorVoucher<'_>> = Vec::new();
-        for stored in &snapshot.vouchers {
-            let body = aggountant_wire::decode_voucher_body(&stored.canonical)?;
+        for (stored, body) in snapshot.voucher_entries() {
             let posting_year = calendar.year_of(body.posting_date())?.year();
             let statement_year = effective_of
                 .get(&stored.number)
@@ -1399,9 +1377,9 @@ impl Ledger {
             }
             if statement_year == year {
                 if posting_year == year {
-                    vouchers.push(body);
+                    vouchers.push(body.clone());
                 } else {
-                    vouchers.push(redate_into_year(&body, &fiscal_year)?);
+                    vouchers.push(redate_into_year(body, &fiscal_year)?);
                 }
             } else if statement_year < year {
                 has_prior = true;
@@ -1471,7 +1449,7 @@ impl Ledger {
             let prior_fiscal_year = calendar.previous(&fiscal_year)?;
             let prior_year = prior_fiscal_year.year();
             let prior = snapshot
-                .fiscal_years
+                .fiscal_years()
                 .iter()
                 .find(|row| row.year == prior_year);
             Some(match prior {
@@ -1483,7 +1461,7 @@ impl Ledger {
                     }
                 }
                 _ => match boundary_cutover(
-                    &snapshot.periods,
+                    snapshot.periods(),
                     &prior_fiscal_year,
                     &fiscal_year,
                     &prior_vouchers,
@@ -1541,25 +1519,7 @@ impl Ledger {
     /// longer spoofed into this collection; call [`Ledger::fiscal_year_data`] when
     /// building statements.
     pub fn year_vouchers(&self, year: i32) -> Result<Vec<VoucherBody>, LedgerError> {
-        let snapshot = self.fiscal.verification_snapshot()?;
-        let effective_of: BTreeMap<u64, i32> = snapshot
-            .attributions
-            .iter()
-            .map(|a| (a.voucher_number, a.effective_year))
-            .collect();
-        let mut vouchers = Vec::new();
-        for stored in &snapshot.vouchers {
-            let body = aggountant_wire::decode_voucher_body(&stored.canonical)?;
-            let posting_year = snapshot.calendar.year_of(body.posting_date())?.year();
-            let statement_year = effective_of
-                .get(&stored.number)
-                .copied()
-                .unwrap_or(posting_year);
-            if statement_year == year {
-                vouchers.push(body);
-            }
-        }
-        Ok(vouchers)
+        self.snapshot()?.year_vouchers(year)
     }
 
     /// The authoritative fiscal-year state (`fiscal-year show`; S6). A year that
@@ -2537,10 +2497,45 @@ impl Ledger {
     /// with the relational row; the stored `chain_head` matches the final
     /// voucher; and the append-only rejection log's own hash chain is intact.
     pub fn verify(&self) -> Result<VerifyReport, LedgerError> {
-        Self::verify_snapshot(self.fiscal.verification_snapshot()?)
+        let snapshot = self.fiscal.verification_snapshot()?;
+        Self::verify_snapshot(&snapshot)
     }
 
-    fn verify_snapshot(snapshot: store::FiscalSnapshot) -> Result<VerifyReport, LedgerError> {
+    /// One consistent read of the books with every voucher decoded once.
+    /// Local record checks only: this does not walk the hash chain. Callers
+    /// that report an integrity claim use [`Self::verified_snapshot`].
+    pub fn snapshot(&self) -> Result<BookSnapshot, LedgerError> {
+        let snapshot = self.fiscal.verification_snapshot()?;
+        let bodies = snapshot
+            .vouchers
+            .iter()
+            .map(|voucher| {
+                snapshot::record_voucher_decode();
+                Ok(aggountant_wire::decode_voucher_body(&voucher.canonical)?)
+            })
+            .collect::<Result<Vec<_>, LedgerError>>()?;
+        Ok(BookSnapshot::new(snapshot, bodies))
+    }
+
+    /// One consistent read of the books with the whole hash chain verified and
+    /// every voucher decoded once. Report, export, VAT preview and year
+    /// statements compute from this value so all their voucher reads describe
+    /// the same state of the books. Not cached: a fresh call reads afresh.
+    pub fn verified_snapshot(&self) -> Result<BookSnapshot, LedgerError> {
+        let snapshot = self.fiscal.verification_snapshot()?;
+        let (_report, bodies) = Self::verify_snapshot_with_bodies(&snapshot)?;
+        Ok(BookSnapshot::new(snapshot, bodies))
+    }
+
+    fn verify_snapshot(snapshot: &store::FiscalSnapshot) -> Result<VerifyReport, LedgerError> {
+        Ok(Self::verify_snapshot_with_bodies(snapshot)?.0)
+    }
+
+    fn verify_snapshot_with_bodies(
+        snapshot: &store::FiscalSnapshot,
+    ) -> Result<(VerifyReport, Vec<VoucherBody>), LedgerError> {
+        snapshot::record_chain_verification();
+        let mut decoded = Vec::with_capacity(snapshot.vouchers.len());
         let mut prev = Hash::zero();
         for (i, v) in snapshot.vouchers.iter().enumerate() {
             let expected_number = (i as u64) + 1;
@@ -2560,6 +2555,7 @@ impl Ledger {
             // Strict read path: re-encode byte-equal + recompute chain hash. The
             // returned body is authoritative — cross-check the mutable SQL
             // columns that duplicate hashed fields against it.
+            snapshot::record_voucher_decode();
             let body = aggountant_wire::verify_voucher(&v.canonical, &prev, &v.hash)?;
             if body.number() != v.number {
                 return Err(LedgerError::HashChainBroken(format!(
@@ -2574,6 +2570,7 @@ impl Ledger {
                     v.number
                 )));
             }
+            decoded.push(body);
             prev = v.hash;
         }
 
@@ -2622,16 +2619,16 @@ impl Ledger {
         // period. Walk each period's own hash chain (genesis zero, prev ← last),
         // recompute every event hash, check from/to continuity, and compare the
         // folded terminal state to the materialized current-state row.
-        let period_count = verify_periods(&snapshot)?;
+        let period_count = verify_periods(snapshot)?;
 
         // S6 defense-in-depth: fold(fiscal_year_transition) == fiscal_year, per year.
-        let fiscal_year_count = verify_fiscal_years(&snapshot)?;
+        let fiscal_year_count = verify_fiscal_years(snapshot)?;
 
         // Issue `closeyear-adjustment-attribution`: walk the attribution chain so a
         // tampered/reordered attribution (which would silently move a voucher between
         // statement years, changing a projected — and possibly sealed — result) fails
         // verification exactly as a tampered voucher or period transition does.
-        let attribution_count = verify_attributions(&snapshot)?;
+        let attribution_count = verify_attributions(snapshot)?;
 
         let mut software_version_spans: Vec<SoftwareVersionSpan> = Vec::new();
         for voucher in &snapshot.vouchers {
@@ -2649,16 +2646,19 @@ impl Ledger {
             }
         }
 
-        Ok(VerifyReport {
-            ok: true,
-            voucher_count: count,
-            head_number: snapshot.head_number,
-            head_hash: snapshot.head_hash.to_hex(),
-            software_version_spans,
-            period_count,
-            fiscal_year_count,
-            attribution_count,
-        })
+        Ok((
+            VerifyReport {
+                ok: true,
+                voucher_count: count,
+                head_number: snapshot.head_number,
+                head_hash: snapshot.head_hash.to_hex(),
+                software_version_spans,
+                period_count,
+                fiscal_year_count,
+                attribution_count,
+            },
+            decoded,
+        ))
     }
 }
 

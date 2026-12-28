@@ -360,14 +360,17 @@ impl ProcessEngine {
         policy_set: &PolicySet,
     ) -> Result<OfflineVatPreview, ProcessError> {
         let ledger = Ledger::open(&self.home)?;
-        let period_state = ledger.period_view(period)?.state;
-        let verified = derive_verified_filing(&ledger, period, policy_set)?;
-        let filings = ledger.vat_filings(period)?;
+        // Figures and attention items come from this one verified snapshot, so the
+        // cells and the vouchers named beside them describe the same books.
+        let book = ledger.verified_snapshot()?;
+        let period_state = book.period_view(period).state;
+        let verified = derive_verified_filing(&ledger, &book, period, policy_set)?;
+        let filings = book.vat_filings(period);
         // A filed period is fileable again only as a replacement return.
         let fileable = period_state == PeriodState::Sealed;
         let filing = verified.filing;
         let mut attention = attention_items(&verified.reconciliation, period_state);
-        let unfiled_corrections = self.unfiled_vat_corrections(&ledger, period)?;
+        let unfiled_corrections = self.unfiled_vat_corrections(&book, period)?;
         if !unfiled_corrections.is_empty() {
             attention.push(VatAttentionItem {
                 code: "VAT_REPLACEMENT_DUE",
@@ -380,8 +383,8 @@ impl ProcessEngine {
                 vouchers: unfiled_corrections,
             });
         }
-        let corrects_elsewhere: Vec<u64> = ledger
-            .period_vouchers(period)?
+        let corrects_elsewhere: Vec<u64> = book
+            .period_vouchers(period)
             .iter()
             .filter(|voucher| voucher.corrects_vat_period().is_some())
             .map(|voucher| voucher.number())
@@ -1973,7 +1976,8 @@ fn derive_verified_sealed_filing(
             )),
         ));
     }
-    derive_verified_filing(ledger, period, policy_set)
+    let book = ledger.verified_snapshot()?;
+    derive_verified_filing(ledger, &book, period, policy_set)
 }
 
 /// Read and fully verify the ledger before deriving a period's filing from its
@@ -1983,11 +1987,11 @@ fn derive_verified_sealed_filing(
 /// period state is the caller's concern: the preview reads an open period too.
 fn derive_verified_filing(
     ledger: &Ledger,
+    book: &aggountant_ledger::BookSnapshot,
     period: &PeriodId,
     policy_set: &PolicySet,
 ) -> Result<VerifiedFilingSnapshot, ProcessError> {
-    ledger.verify()?;
-    let sealed_vouchers = ledger.vat_period_vouchers(period)?;
+    let sealed_vouchers = book.vat_period_vouchers(period);
     for voucher in &sealed_vouchers {
         for expansion in voucher.vat_expansions() {
             if expansion.policy_set() != policy_set.id {
@@ -2000,7 +2004,7 @@ fn derive_verified_filing(
             }
         }
     }
-    let sources = voucher_sources(ledger, &sealed_vouchers)?;
+    let sources = voucher_sources(book, &sealed_vouchers)?;
     let figures = ledger.derive_vat_filing_figures(period, &sealed_vouchers)?;
     let filing = compute_derived_vat_filing(&figures).map_err(map_domain)?;
     let reconciliation = reconcile_period(ledger, period, &sealed_vouchers, &figures)?;
@@ -2014,14 +2018,18 @@ fn derive_verified_filing(
 /// What the voucher-source fingerprint binds of one sealed voucher: its fiscal
 /// hash and its source fingerprint, in the order of `vouchers`.
 fn voucher_sources(
-    ledger: &Ledger,
+    book: &aggountant_ledger::BookSnapshot,
     vouchers: &[aggountant_model::VoucherBody],
 ) -> Result<Vec<(String, Option<String>)>, ProcessError> {
     vouchers
         .iter()
         .map(|voucher| {
-            let stored = ledger.voucher(voucher.number())?;
-            Ok((stored.voucher_hash, stored.provenance.source_fingerprint))
+            book.voucher_source(voucher.number()).ok_or_else(|| {
+                ProcessError::Ledger(aggountant_ledger::LedgerError::VoucherNotFound(format!(
+                    "no sealed voucher exists with number {}",
+                    voucher.number()
+                )))
+            })
         })
         .collect()
 }

@@ -1257,13 +1257,17 @@ impl ProcessEngine {
     ) -> Result<(), ProcessError> {
         let year = state.year;
         let planned = self.planned_natural_keys(state)?;
-        let unplanned: Vec<String> = self
-            .attributed_natural_keys(year)?
+        // One read of the books answers both what is attributed to the year and
+        // what is unattributed, so the two lists describe the same state.
+        let ledger = Ledger::open(&self.home)?;
+        let book = ledger.snapshot()?;
+        let unplanned: Vec<String> = book
+            .attributed_natural_keys(year)
             .into_iter()
             .filter(|k| !planned.contains(k))
             .collect();
-        let unattributed: Vec<String> = Ledger::open(&self.home)?
-            .unattributed_vouchers_with_key_prefix(&close_year_key_prefix(year))?
+        let unattributed: Vec<String> = book
+            .unattributed_vouchers_with_key_prefix(&close_year_key_prefix(year))
             .into_iter()
             .filter(|(_, k)| !planned.contains(k))
             .map(|(number, k)| format!("{k} (voucher {number})"))
@@ -1335,23 +1339,16 @@ impl ProcessEngine {
         year: i32,
     ) -> Result<std::collections::BTreeSet<String>, ProcessError> {
         let ledger = Ledger::open(&self.home)?;
-        let mut attributed = std::collections::BTreeSet::new();
-        for attribution in ledger.adjustment_attributions_for_year(year)? {
-            attributed.insert(
-                ledger
-                    .voucher(attribution.voucher_number)?
-                    .provenance
-                    .natural_key,
-            );
-        }
-        Ok(attributed)
+        let book = ledger.snapshot()?;
+        Ok(book.attributed_natural_keys(year))
     }
 
     /// Compute the statements deterministically from the sealed year chain + pinned
     /// KPA policy (the authoritative sealed-chain fold — Fork B).
     fn compute_year_statements(&self, state: &CloseYearState) -> Result<Statements, ProcessError> {
         let ledger = Ledger::open(&self.home)?;
-        let data = ledger.fiscal_year_data(state.year)?;
+        let book = ledger.verified_snapshot()?;
+        let data = ledger.fiscal_year_data_in(&book, state.year)?;
         let chart = ledger.chart_list(None)?;
         compute_statements(
             &data.fiscal_year,
@@ -1368,7 +1365,8 @@ impl ProcessEngine {
     /// `open_gate` persists the result and the archive writes the persisted value).
     fn build_tase_erittelyt(&self, state: &CloseYearState) -> Result<TaseErittelyt, ProcessError> {
         let ledger = Ledger::open(&self.home)?;
-        let data = ledger.fiscal_year_data(state.year)?;
+        let book = ledger.verified_snapshot()?;
+        let data = ledger.fiscal_year_data_in(&book, state.year)?;
         let chart = ledger.chart_list(None)?;
         tase_erittelyt(
             &data.fiscal_year,

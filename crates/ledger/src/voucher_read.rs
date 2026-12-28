@@ -67,6 +67,7 @@ pub struct VoucherListView {
 }
 
 pub(crate) fn decode_view(stored: &StoredVoucher) -> Result<VoucherView, LedgerError> {
+    crate::snapshot::record_voucher_decode();
     let body = aggountant_wire::decode_voucher_body(&stored.canonical).map_err(|error| {
         LedgerError::VoucherReadCorrupt(format!(
             "voucher {} canonical body failed strict decoding: {error}",

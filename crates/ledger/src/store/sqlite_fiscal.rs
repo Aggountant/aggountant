@@ -1695,6 +1695,7 @@ impl FiscalStore for SqliteFiscalStore {
     }
 
     fn verification_snapshot(&self) -> Result<FiscalSnapshot, LedgerError> {
+        crate::snapshot::record_snapshot_read();
         let mut guard = self.conn.lock().unwrap();
         // One deferred read transaction → all reads share a single WAL snapshot,
         // so a concurrent seal cannot make vouchers and head disagree.

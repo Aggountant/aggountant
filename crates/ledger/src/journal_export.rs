@@ -14,8 +14,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::store::FiscalStore;
-use crate::{voucher_read, FiscalYearData, Ledger, LedgerError};
+use crate::{FiscalYearData, Ledger, LedgerError};
 use aggountant_model::{AccountKind, Date, FiscalYear, OpeningBalanceSource, PeriodId};
 use rust_decimal::Decimal;
 
@@ -107,16 +106,17 @@ impl Ledger {
     /// nothing, and it refuses unless the whole fiscal hash chain verifies, as
     /// the statements do.
     pub fn export_journal(&self, range: &JournalRange) -> Result<JournalExport, LedgerError> {
+        let book = self.verified_snapshot()?;
         let (fiscal_year, from, to) = match range {
             JournalRange::FiscalYear(year) => {
-                let fiscal_year = self.fiscal_year(*year)?;
+                let fiscal_year = book.calendar().year(*year)?;
                 (fiscal_year, fiscal_year.start(), fiscal_year.end())
             }
             JournalRange::Period(period) => {
                 let (first_month, _) = period.month_bounds();
                 let from = Date::from_ymd(period.year(), first_month.into(), 1)?;
                 let to = period.last_date();
-                let fiscal_year = self.fiscal_year_of(from)?;
+                let fiscal_year = book.calendar().year_of(from)?;
                 if !fiscal_year.contains(to) {
                     return Err(LedgerError::ExportRangeSpansFiscalYears(format!(
                         "period {period} ({from}..{to}) is not inside one fiscal year: fiscal \
@@ -130,12 +130,11 @@ impl Ledger {
             }
         };
 
-        let verified = self.verify()?;
         let FiscalYearData {
             fiscal_year: data_year,
             opening_balance,
             vouchers,
-        } = self.fiscal_year_data(fiscal_year.year())?;
+        } = self.fiscal_year_data_in(&book, fiscal_year.year())?;
         debug_assert_eq!(data_year, fiscal_year);
 
         let eur = crate::eur();
@@ -186,10 +185,13 @@ impl Ledger {
         in_range.sort_by_key(|voucher| voucher.number());
 
         let mut sealed = BTreeMap::new();
-        for stored in &self.fiscal.verification_snapshot()?.vouchers {
-            if wanted.contains(&stored.number) {
-                sealed.insert(stored.number, voucher_read::decode_view(stored)?);
-            }
+        for number in &wanted {
+            let view = book.voucher(*number).ok_or_else(|| {
+                LedgerError::VoucherNotFound(format!(
+                    "no sealed voucher exists with number {number}"
+                ))
+            })?;
+            sealed.insert(*number, view);
         }
 
         let mut used: BTreeSet<String> = BTreeSet::new();
@@ -274,8 +276,8 @@ impl Ledger {
             from,
             to,
             currency: eur.as_str().to_string(),
-            chain_head_number: verified.head_number,
-            chain_head_hash: verified.head_hash,
+            chain_head_number: book.chain_head_number(),
+            chain_head_hash: book.chain_head_hash(),
             accounts,
             opening,
             transactions,
