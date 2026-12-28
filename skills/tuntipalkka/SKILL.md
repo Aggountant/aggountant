@@ -14,10 +14,19 @@ Lue ensin [SOUL.md](../aggountant-init/SOUL.md). Avaa `aggountant payroll comput
 ennen laskemista. Komento ei kirjaa, maksa tai ilmoita palkkaa.
 
 Käytä viikkoriviä, jos palkka on sovittu viikolta. Katso mallirivi komennon
-`--help`-ohjeesta. Varmista kunkin vajaan viikon sovitut tunnit käyttäjältä tai
-sopimuksesta; ohjelma ei päätä niitä. Älä johda viikkopalkasta tuntihintaa:
-pyöristys voi muuttaa maksettavaa summaa. Selvitä viikkopalkan mahdolliset
-sunnuntai- ja pyhätyökorotukset sekä ylityö erikseen sovitulla perusteella.
+`--help`-ohjeesta. Vajaan viikon palkka on viikkopalkka × tehdyt tunnit ÷
+viikon sovitut tunnit (`agreed_hours`). Jos työsopimus määrää osaviikolle toisen
+jakajan, anna se `agreed_hours`-kenttään. Varmista kunkin viikon jakaja
+käyttäjältä tai sopimuksesta; ohjelma ei päätä sitä. Anna `hours`-kenttään
+kaikki tunnit, joista viikkopalkka maksetaan, myös palkallinen poissaolo
+(keskellä viikkoa oleva juhlapäivä, palkallinen sairausloma, vuosiloma); pelkät
+todella tehdyt tunnit alimaksavat ilman varoitusta. Viikko on täysi, jos kaikki
+sen sovitut tunnit on tehty samassa ansaintakuussa, vaikka vapaapäivä osuisi
+toiseen kuukauteen. Jos viikon tunnit tehdään kahdessa kuussa, merkitse viikko
+vajaaksi viikoksi kumpaankin kuukauteen sen kuukauden tunneilla, ei täydeksi
+viikoksi kumpaankaan. Älä johda viikkopalkasta tuntihintaa: pyöristys voi
+muuttaa maksettavaa summaa. Selvitä viikkopalkan mahdolliset sunnuntai- ja
+pyhätyökorotukset sekä ylityö erikseen sovitulla perusteella.
 
 Varmista maksuvuoden verokortti ja saman maksajan siihen jo laskema kertymä.
 Muutosverokortin kertymä ei ole sama kuin palkkalaskelman maksuvuoden kertymä.

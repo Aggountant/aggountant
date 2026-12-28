@@ -541,27 +541,46 @@ pub(crate) const PAYROLL_COMPUTE: &str = concat!(
   fields are refused. Use an opaque employee label and a unique non-personal
   pay reference.
 
-  Each line is hourly or weekly. On hourly lines use hours, hourly_eur and
-  optional sunday for the explicitly agreed Sunday/holiday premium. Use a
-  weekly line when the wage was agreed per week; do not convert it to an hourly
-  rate. For example, set earnings_start to 2026-12-01 and replace lines with:
+  Each line is hourly or weekly; do not mix their fields. On hourly lines use
+  hours, hourly_eur and optional sunday for the explicitly agreed
+  Sunday/holiday premium. Sunday is refused on a weekly line. Use a weekly
+  line when the wage was agreed per week; do not convert it to an hourly rate.
+  For example, set earnings_start to 2026-12-01 and replace lines with:
     [{"weeks":"3","weekly_eur":"500.00","partial_weeks":[{"hours":"10","agreed_hours":"37.5"}]}]
-  Give weeks as a whole-number string ("0" for partial weeks only). Omit
-  partial_weeks for whole weeks only. Give each partial week's own agreed hours
-  and worked hours (positive and less than agreed hours). The program does not
-  decide agreed hours. Count a week as whole if all its agreed hours were
-  worked in this earnings month. Include only the weeks earned in that month.
-  Weekly lines do not calculate Sunday/holiday premiums or overtime. A wage
-  may contain both kinds on separate lines.
+  Give weeks as a whole-number string without leading zeros ("0" for partial
+  weeks only) and always supply it on a weekly line. Omit partial_weeks for
+  whole weeks only. A partial week is paid as weekly_eur x hours divided by
+  agreed_hours, the divisor from the agreement for that week: normally that
+  week's agreed hours, or another divisor if the agreement requires one. Give
+  in hours all hours the weekly wage is paid for, including paid absence during
+  the week such as a midweek public holiday, paid sick leave or annual leave;
+  giving only hours actually worked underpays. The program does not decide
+  agreed hours. Count a week as whole if all its agreed hours were worked in
+  this earnings month, even if a day off is in another month. If the week's
+  hours are worked across two months, enter it as a partial week in each month
+  with that month's hours; it is not a whole week in either. Include only the
+  weeks earned in the earnings period. Weekly lines do not calculate
+  Sunday/holiday premiums or overtime. A wage may contain both kinds on
+  separate lines.
 
   Viikkopalkka: käytä yllä olevaa viikkoriviä, kun palkka on sovittu viikolta.
-  Anna täydet viikot kentässä weeks ("0", jos on vain vajaita viikkoja). Anna
-  kullekin vajaalle viikolle tehdyt tunnit (hours) ja sen viikon sovitut tunnit
-  (agreed_hours). Ohjelma ei päätä sovittuja tunteja. Viikko on täysi, jos kaikki
-  sovitut tunnit on tehty samassa ansaintakuussa. Jätä partial_weeks pois,
-  jos viikot ovat täysiä. Ilmoita vain yhden ansaintakuukauden viikot. Tunti-
-  ja viikkopalkkaa voi yhdistää eri riveillä. Viikkorivi ei laske sunnuntai-
-  tai pyhätyökorotuksia eikä ylityötä.
+  Anna täydet viikot kentässä weeks ("0", jos on vain vajaita viikkoja) ilman
+  etunollia; weeks on annettava viikkoriville. Anna kullekin vajaalle viikolle
+  tehdyt tunnit (hours) ja jakaja (agreed_hours). Vajaan viikon palkka
+  lasketaan kaavalla weekly_eur × hours ÷ agreed_hours, jossa agreed_hours on
+  sopimuksen mukainen jakaja: tavallisesti sen viikon sovitut tunnit, tai muu
+  jakaja, jos sopimus niin määrää. Anna hours-kenttään kaikki tunnit, joista
+  viikkopalkka maksetaan, myös palkallinen poissaolo kuten keskellä viikkoa
+  oleva juhlapäivä, sairausloma ja vuosiloma; pelkät todella tehdyt tunnit
+  alimaksavat. Ohjelma ei päätä sovittuja tunteja. Viikko on täysi, jos kaikki
+  sovitut tunnit on tehty samassa ansaintakuussa, vaikka vapaapäivä osuisi
+  toiseen kuukauteen. Jos viikon sovitut tunnit tehdään kahdessa kuussa,
+  merkitse viikko vajaaksi viikoksi kumpaankin kuukauteen sen kuukauden
+  tunneilla; se ei ole täysi viikko kummassakaan. Ilmoita vain ansaintajakson
+  viikot. Jätä partial_weeks pois, jos viikot ovat täysiä. Tunti- ja
+  viikkopalkkaa voi yhdistää eri riveillä, mutta rivin kenttiä ei saa
+  sekoittaa. Viikkoriville ei anneta sunnuntai-kenttää. Viikkorivi ei laske
+  sunnuntai- tai pyhätyökorotuksia eikä ylityötä.
 
   Confirm ordinary Finnish TyEL employment and a monthly tax period. List any
   unsupported other_pay_cases (benefits_in_kind, distraint, holiday_pay,

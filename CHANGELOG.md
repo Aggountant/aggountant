@@ -421,6 +421,15 @@ While the version is 0.x, a minor version bump may contain breaking changes.
   gate opens or while it is still open, naming the voucher and leaving the run
   answerable. Guide: close-month and year-end pages, error codes, status.
   No store migration.
+- Weekly wage lines in `payroll compute` cap whole weeks by the earnings
+  period rather than the calendar month, so a short period or a single day
+  cannot claim more whole weeks than fit it, while boundary weeks still count.
+  Structural mistakes in a pay line (a Sunday premium on a weekly line, mixed
+  hourly and weekly fields, missing `weeks`) now refuse with
+  `INVALID_HOURLY_PAY` and name the field, and `weeks` with leading zeros is
+  refused. The guide, help and `tuntipalkka` skill state the partial-week
+  method, the divisor an agreement may require, how paid absence is entered and
+  that a week split over two months is a partial week in each month.
 - Primary and secondary workplaces now use official Finnish municipality
   codes: Helsinki and Helsingfors no longer count as different places. If an
   trip needs an older workplace's municipality for comparison and the name

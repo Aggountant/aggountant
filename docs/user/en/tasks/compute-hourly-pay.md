@@ -22,27 +22,38 @@ send anything to the Incomes Register.
 
 Use a weekly line if you agreed a wage per week, even if you pay it once a
 month. Do not divide the weekly wage into an hourly rate. Give the number of
-whole weeks in `weeks` and the rate in `weekly_eur`. For each partial week,
-give the hours worked and the hours agreed **for that week**. The program does
-not decide the agreed hours. For example, Esimerkki Oy can replace `lines` in
-the help example with:
+whole weeks in `weeks` without leading zeros and the rate in `weekly_eur`. A
+partial week is paid as the weekly wage × hours worked ÷ the agreed hours of
+that week: give the hours in `hours` and the divisor in `agreed_hours`. The
+divisor is normally that week's agreed hours; if the employment agreement or
+its application sets another divisor for a partial week, give that divisor in
+`agreed_hours`. The program does not decide the agreed hours.
+
+Give in `hours` all hours the weekly wage is paid for. Paid absence, such as a
+midweek public holiday, paid sick leave and annual leave, is entered in the
+hours too, because the weekly wage is paid for that time as well. Giving only
+the hours actually worked underpays without a warning. For example, Esimerkki
+Oy can replace `lines` in the help example with:
 
 ```json
 [{"weeks":"3","weekly_eur":"500.00","partial_weeks":[{"hours":"10","agreed_hours":"37.5"}]}]
 ```
 
 Set `earnings_start` and `earnings_end` to cover the work being paid. Include
-only weeks earned in that one month. Count a week as whole if all its agreed
-hours were worked in the month, even if a day off fell in another month. Use
-`"weeks":"0"` if there are no whole weeks, and omit `partial_weeks` if there are
-no partial weeks. If you pay a week in two months, compare the two shares with
-the agreed weekly wage before paying: rounding each share can leave a one-cent
-difference. The output shows
-€1,500.00 for the three whole weeks and €133.33 for the partial week, with the
-agreed rate and hours, under income type 201. Hourly lines may be included in
-the same calculation but must be separate. Weekly lines do not calculate
-Sunday or public-holiday premiums or overtime; if those are due, have payroll
-calculate them on the agreed basis.
+only weeks earned in that one earnings month. Count a week as whole if all its
+agreed hours were worked in the month, even if a day off fell in another
+month. If the week's agreed hours are worked across two months, enter the week
+as a partial week in each month with that month's hours; it is not a whole week
+in either month. Use `"weeks":"0"` if there are no whole weeks, and omit
+`partial_weeks` if there are no partial weeks. If you pay a week in two months,
+compare the two shares with the agreed weekly wage before paying: rounding each
+share can leave a one-cent difference. A short earnings period accepts only as
+many whole weeks as can fit in it. The output shows €1,500.00 for the three
+whole weeks and €133.33 for the partial week, with the agreed rate and hours,
+under income type 201. Hourly lines may be included in the same calculation
+but must be separate. Weekly lines do not calculate Sunday or public-holiday
+premiums or overtime; if those are due, have payroll calculate them on the
+agreed basis.
 
 ## Calculate, then check and act
 

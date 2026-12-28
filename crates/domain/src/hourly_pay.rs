@@ -95,6 +95,8 @@ pub enum PayInput {
         weekly_eur: String,
         partial_weeks: Vec<PartialWeek>,
     },
+    /// A structurally invalid line, refused by compute with INVALID_HOURLY_PAY.
+    Invalid { message: String },
 }
 
 #[derive(Debug, Deserialize)]
@@ -130,7 +132,7 @@ fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<Optio
 }
 
 impl LineFields {
-    fn into_line(self) -> Result<PayInput, &'static str> {
+    fn into_line(self) -> PayInput {
         let Self {
             hours,
             hourly_eur,
@@ -139,26 +141,48 @@ impl LineFields {
             weekly_eur,
             partial_weeks,
         } = self;
-        if weeks.is_some() || weekly_eur.is_some() || partial_weeks.is_some() {
+        let invalid = |message: String| PayInput::Invalid { message };
+        let has_hourly = hours.is_some() || hourly_eur.is_some();
+        let has_weekly = weeks.is_some() || weekly_eur.is_some() || partial_weeks.is_some();
+        if has_weekly && has_hourly {
+            let field = if hours.is_some() {
+                "hours"
+            } else {
+                "hourly_eur"
+            };
+            return invalid(format!("{field}: top-level hours and hourly_eur belong to hourly lines; use a separate hourly line or put partial-week hours inside partial_weeks"));
+        }
+        if has_weekly {
             if sunday.is_some() {
-                return Err("sunday is not supported on a weekly line; handle the premium separately using an agreed hourly basis");
+                return invalid("sunday: not supported on a weekly line; handle the premium separately using an agreed hourly basis".into());
             }
-            if hours.is_some() || hourly_eur.is_some() {
-                return Err("top-level hours and hourly_eur belong to hourly lines; use a separate hourly line or put partial-week hours inside partial_weeks");
-            }
-            Ok(PayInput::Weekly {
-                weeks: weeks.ok_or(
-                    "supply weeks as a whole-number string; use \"0\" for partial weeks only",
-                )?,
-                weekly_eur: weekly_eur.ok_or("supply the agreed weekly_eur as a decimal string")?,
+            let Some(weeks) = weeks else {
+                return invalid("weeks: supply weeks as a whole-number string; use \"0\" for partial weeks only".into());
+            };
+            let Some(weekly_eur) = weekly_eur else {
+                return invalid(
+                    "weekly_eur: supply the agreed weekly_eur as a decimal string".into(),
+                );
+            };
+            PayInput::Weekly {
+                weeks,
+                weekly_eur,
                 partial_weeks: partial_weeks.unwrap_or_default(),
-            })
+            }
         } else {
-            Ok(PayInput::Hourly {
-                hours: hours.ok_or("supply hours as a decimal string on an hourly line")?,
-                hourly_eur: hourly_eur.ok_or("supply the agreed hourly_eur as a decimal string")?,
+            let Some(hours) = hours else {
+                return invalid("hours: supply hours as a decimal string on an hourly line".into());
+            };
+            let Some(hourly_eur) = hourly_eur else {
+                return invalid(
+                    "hourly_eur: supply the agreed hourly_eur as a decimal string".into(),
+                );
+            };
+            PayInput::Hourly {
+                hours,
+                hourly_eur,
                 sunday: sunday.flatten(),
-            })
+            }
         }
     }
 }
@@ -188,7 +212,7 @@ fn deserialize_lines<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<PayInput>, D
                 else {
                     return Ok(lines);
                 };
-                lines.push(fields.into_line().map_err(|e| bad(e.to_owned()))?);
+                lines.push(fields.into_line());
             }
         }
     }
@@ -466,7 +490,23 @@ fn time_rate_pay(basis: PayBasis, amount: Money) -> PayLine {
     }
 }
 
-fn pay_lines(lines: &[PayInput], month_days: usize) -> Result<Vec<PayLine>, DomainError> {
+fn week_caps(earnings_start: Date, earnings_end: Date) -> (usize, usize) {
+    // A whole week needs more than a single day. Counting the days between the
+    // endpoints, not month width, bounds whole weeks the period can contain;
+    // the wider slot budget lets a period touch weeks on both boundaries.
+    let span_days = (earnings_end.inner() - earnings_start.inner()).get_days();
+    let span_days = usize::try_from(span_days).unwrap_or(0);
+    let whole_weeks = span_days.div_ceil(7);
+    let period_days = span_days.saturating_add(1);
+    let week_slots = period_days.saturating_add(6).div_ceil(7);
+    (whole_weeks, week_slots)
+}
+
+fn pay_lines(
+    lines: &[PayInput],
+    earnings_start: Date,
+    earnings_end: Date,
+) -> Result<Vec<PayLine>, DomainError> {
     if lines.is_empty() || lines.len() > 200 {
         return Err(refuse(
             "INVALID_HOURLY_PAY",
@@ -474,13 +514,17 @@ fn pay_lines(lines: &[PayInput], month_days: usize) -> Result<Vec<PayLine>, Doma
         ));
     }
     let mut result = Vec::new();
-    // A month may start on the last day of a workweek. Bound the total
-    // without choosing its start day. A completed workweek can have all
-    // its agreed hours in this month without all seven calendar days.
-    let mut remaining_weeks = (month_days + 6).div_ceil(7);
+    // Bound the weekly lines by the earnings period without choosing the
+    // workweek's start day. A completed workweek can have all its agreed hours
+    // in the period without all seven calendar days.
+    let (mut remaining_whole_weeks, mut remaining_week_slots) =
+        week_caps(earnings_start, earnings_end);
     for (i, line) in lines.iter().enumerate() {
         let path = format!("lines[{i}]");
         let (hours_text, hourly_eur, sunday) = match line {
+            PayInput::Invalid { message } => {
+                return Err(refuse("INVALID_HOURLY_PAY", format!("{path}.{message}")));
+            }
             PayInput::Hourly {
                 hours,
                 hourly_eur,
@@ -492,15 +536,23 @@ fn pay_lines(lines: &[PayInput], month_days: usize) -> Result<Vec<PayLine>, Doma
                 partial_weeks,
             } => {
                 let bad = |message| refuse("INVALID_HOURLY_PAY", format!("{path}.{message}"));
-                let count = if weeks.bytes().all(|b| b.is_ascii_digit()) {
-                    weeks.parse::<usize>().ok()
-                } else {
-                    None
-                }.ok_or_else(|| bad("weeks must be a whole-number string; put fractions in partial_weeks as worked and agreed hours"))?;
-                if count > remaining_weeks || partial_weeks.len() > remaining_weeks - count {
-                    return Err(bad("weeks and partial_weeks together exceed the week slots in one earnings month across all lines; include only this month's weeks, once each"));
+                if weeks.is_empty() || !weeks.bytes().all(|b| b.is_ascii_digit()) {
+                    return Err(bad("weeks must be a whole-number string; put fractions in partial_weeks as worked and agreed hours"));
                 }
-                remaining_weeks -= count + partial_weeks.len();
+                if weeks.len() > 1 && weeks.starts_with('0') {
+                    return Err(bad("weeks must not have leading zeros; write the whole-week count without them"));
+                }
+                let count = weeks
+                    .parse::<usize>()
+                    .map_err(|_| bad("weeks must be a whole-number string; put fractions in partial_weeks as worked and agreed hours"))?;
+                if count > remaining_whole_weeks {
+                    return Err(bad("weeks exceed the whole weeks that fit the earnings period; include only this period's weeks, once each"));
+                }
+                if count + partial_weeks.len() > remaining_week_slots {
+                    return Err(bad("weeks and partial_weeks together exceed the week slots in the earnings period; include only this period's weeks, once each"));
+                }
+                remaining_whole_weeks -= count;
+                remaining_week_slots -= count + partial_weeks.len();
                 weekly_lines(&mut result, &path, count, weeks, weekly_eur, partial_weeks)?;
                 continue;
             }
@@ -806,8 +858,7 @@ pub fn compute<'a>(
     {
         return Err(refuse("PAYROLL_FISCAL_YEARS_UNSUPPORTED", "earnings must be within one fiscal year and payment must be in that or the following fiscal year"));
     }
-    let month_days = input.earnings_end.inner().days_in_month() as usize;
-    let lines = pay_lines(&input.lines, month_days)?;
+    let lines = pay_lines(&input.lines, input.earnings_start, input.earnings_end)?;
     let gross: Decimal = lines.iter().map(|l| l.amount.amount()).sum();
     // Deliberate slice floor: do not infer coverage near the TyEL earnings minimum or the withholding exception for small payments.
     if gross < Decimal::from(100) {
@@ -1171,5 +1222,133 @@ mod tests {
             rate.confirmed().unwrap_err().error_code(),
             "RATE_UNCONFIRMED"
         );
+    }
+
+    fn weekly(weeks: &str, weekly_eur: &str, partial: &[(&str, &str)]) -> PayInput {
+        PayInput::Weekly {
+            weeks: weeks.into(),
+            weekly_eur: weekly_eur.into(),
+            partial_weeks: partial
+                .iter()
+                .map(|(hours, agreed_hours)| PartialWeek {
+                    hours: (*hours).into(),
+                    agreed_hours: (*agreed_hours).into(),
+                })
+                .collect(),
+        }
+    }
+
+    fn period(start: &str, end: &str) -> (Date, Date) {
+        (Date::parse(start).unwrap(), Date::parse(end).unwrap())
+    }
+
+    #[test]
+    fn weekly_pay_uses_the_agreed_basis_and_names_the_period_cap() {
+        let (start, end) = period("2026-12-01", "2026-12-31");
+        let lines = pay_lines(&[weekly("3", "500.00", &[("10", "37.5")])], start, end).unwrap();
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0].amount.amount().to_string(), "1500.00");
+        assert_eq!(lines[1].amount.amount().to_string(), "133.33");
+        match &lines[0].basis {
+            PayBasis::WholeWeeks { weeks, weekly_eur } => {
+                assert_eq!((weeks.as_str(), weekly_eur.as_str()), ("3", "500.00"));
+            }
+            _ => panic!("whole weeks basis"),
+        }
+        match &lines[1].basis {
+            PayBasis::PartialWeek {
+                hours,
+                agreed_hours,
+                weekly_eur,
+            } => assert_eq!(
+                (hours.as_str(), agreed_hours.as_str(), weekly_eur.as_str()),
+                ("10", "37.5", "500.00")
+            ),
+            _ => panic!("partial week basis"),
+        }
+
+        let (short_start, short_end) = period("2026-12-28", "2026-12-31");
+        let err = pay_lines(&[weekly("6", "500.00", &[])], short_start, short_end).unwrap_err();
+        assert_eq!(err.error_code(), "INVALID_HOURLY_PAY");
+        assert!(err.to_string().contains("lines[0].weeks"), "{err}");
+        assert!(pay_lines(&[weekly("1", "500.00", &[])], short_start, short_end).is_ok());
+
+        let (one_day, one_day_end) = period("2026-12-31", "2026-12-31");
+        let err = pay_lines(&[weekly("1", "500.00", &[])], one_day, one_day_end).unwrap_err();
+        assert_eq!(err.error_code(), "INVALID_HOURLY_PAY");
+        assert!(err.to_string().contains("lines[0].weeks"), "{err}");
+        assert!(pay_lines(
+            &[weekly("0", "500.00", &[("7.5", "37.5")])],
+            one_day,
+            one_day_end
+        )
+        .is_ok());
+
+        // An eight-day period touches two weeks: one may be whole, and both
+        // boundary weeks may be partial.
+        let (wide_start, wide_end) = period("2026-12-01", "2026-12-08");
+        let lines = pay_lines(
+            &[weekly("0", "500.00", &[("10", "37.5"), ("20", "37.5")])],
+            wide_start,
+            wide_end,
+        )
+        .unwrap();
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0].amount.amount().to_string(), "133.33");
+        assert_eq!(lines[1].amount.amount().to_string(), "266.67");
+
+        let err = pay_lines(&[weekly("03", "500.00", &[])], start, end).unwrap_err();
+        assert_eq!(err.error_code(), "INVALID_HOURLY_PAY");
+        assert!(err.to_string().contains("leading zeros"), "{err}");
+    }
+
+    #[test]
+    fn a_week_split_over_two_months_keeps_the_weekly_wage() {
+        let share = |start: &str, end: &str, hours: &str| {
+            let (start, end) = period(start, end);
+            pay_lines(&[weekly("0", "500.00", &[(hours, "37.5")])], start, end)
+                .unwrap()
+                .remove(0)
+                .amount
+                .amount()
+        };
+        let november = share("2026-11-01", "2026-11-30", "20");
+        let december = share("2026-12-01", "2026-12-31", "17.5");
+        assert_eq!(november.to_string(), "266.67");
+        assert_eq!(december.to_string(), "233.33");
+        assert_eq!(
+            november + december,
+            Decimal::from_str_exact("500.00").unwrap()
+        );
+    }
+
+    #[test]
+    fn structural_line_mistakes_are_flagged_for_compute_to_refuse() {
+        for (value, field, remedy) in [
+            (
+                serde_json::json!({"weeks":"1","weekly_eur":"500","sunday":{"hours":"1","percent":"100"}}),
+                "sunday",
+                "agreed hourly basis",
+            ),
+            (
+                serde_json::json!({"weeks":"1","weekly_eur":"500","hours":"1","hourly_eur":"20"}),
+                "hourly_eur",
+                "separate hourly line",
+            ),
+            (
+                serde_json::json!({"weekly_eur":"500"}),
+                "weeks",
+                "supply weeks",
+            ),
+        ] {
+            let fields: LineFields = serde_json::from_value(value).unwrap();
+            match fields.into_line() {
+                PayInput::Invalid { message } => {
+                    assert!(message.contains(field), "{message}");
+                    assert!(message.contains(remedy), "{message}");
+                }
+                other => panic!("expected invalid line, got {other:?}"),
+            }
+        }
     }
 }
