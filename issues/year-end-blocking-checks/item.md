@@ -47,4 +47,4 @@ A balance on the wrong side of its account: `statutory-statement-rows` presents 
 
 ### 2026-12-28T10:28:25Z · @agent
 
-Implemented and verified; see result.md, review.md and assessment.md. Review findings fixed in 771e6c1 and 05fdc9a.
+Implemented and verified; see result.md, review.md and assessment.md. Review finding fixed in 938557c; register-scope docs in 6e654e8 and 5956b29.

@@ -32,8 +32,10 @@ computation.
 - Review: `review.md`, `assessment.md` (GPT-6.3 Astra finder + continuation,
   call IDs `136248d6b67c40259c404d700f50333e` and
   `0b09ded0fc774b4ba4a56aa4f7270637`; model-performance receipt
-  `2026-12-28-llm-review-year-end-checks-and-rerun`). Three confirmed findings
-  and the zero-truncation edge of the third were fixed with regression tests.
+  `2026-12-28-llm-review-year-end-checks-and-rerun`). The finding belonging to
+  this issue, F1 (non-depreciable assets blocked the close), was fixed in
+  `938557c` with register-scope wording in `6e654e8` and `5956b29`; the other
+  findings of the combined review belong to `year-end-rerun-after-reject`.
 
 ## Decisions for later review
 

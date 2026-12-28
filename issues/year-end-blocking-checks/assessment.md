@@ -1,13 +1,12 @@
-# Assessment: year-end checks and rerun review
+# Assessment: year-end blocking checks review
 
 | # | Finding | Conf | Like | Read | Arch | Confidence | Recommendation |
 |---|---|---|---|---|---|---|---|
-| F1 | Non-depreciable assets block an otherwise valid year close | CONFIRMED | REGULAR | IMPROVES | MINOR | HIGH | FIX (fixed in `05fdc9a`) |
-| F2 | Closing the adjustment month while approval waits wedged the year close | CONFIRMED | OCCASIONAL | NEUTRAL | MODERATE | HIGH | FIX_WITH_CARE (fixed in `771e6c1`/`05fdc9a`) |
-| F3 | Old half-up depreciation prevented replaying a rejected run after upgrading | CONFIRMED | OCCASIONAL | NEUTRAL | MINOR | HIGH | FIX (fixed in `771e6c1`) |
-| F4 | Legacy half-up depreciation that now truncates to zero is omitted from reconciliation | CONFIRMED | OCCASIONAL | NEUTRAL | MINOR | HIGH | FIX (fixed in `05fdc9a`) |
+| F1 | Non-depreciable assets blocked an otherwise valid year close | CONFIRMED | REGULAR | IMPROVES | MINOR | HIGH | FIX (fixed in `938557c`) |
 
-FIX: 3   FIX (with care): 1   SPIN-OFF: 0   DISCUSS: 0   DROP: 0
+FIX: 1   FIX (with care): 0   SPIN-OFF: 0   DISCUSS: 0   DROP: 0
 
-All four findings were fixed with regression tests before landing; no follow-up
-issues are staged. The source review is `history/review-year-end-checks-and-rerun.md`.
+The finding was fixed with a regression test before landing; no follow-up issue
+is staged. The combined source review of the two year-end slices is split
+between this file and `issues/year-end-rerun-after-reject/assessment.md` so
+each issue records its own findings.
