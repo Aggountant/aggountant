@@ -1287,9 +1287,9 @@ fn payslip_renders_the_prototype_examples_weekly_and_a_heavy_month() {
     example_two["lines"] = json!([{"hours": "20", "hourly_eur": "25.00"}]);
     let two = render(&example_two);
     assert!(two.contains(&format!("397,30{nb}€")));
-    assert!(two.contains(&format!("−62,50")));
-    assert!(two.contains(&format!("−36,50")));
-    assert!(two.contains(&format!("−3,70")));
+    assert!(two.contains("−62,50"));
+    assert!(two.contains("−36,50"));
+    assert!(two.contains("−3,70"));
     assert!(!two.contains("Sunnuntaityön lisä"));
 
     // Example 3: a second withholding band and a crossed income ceiling.
@@ -1373,7 +1373,7 @@ fn payslip_renders_the_prototype_examples_weekly_and_a_heavy_month() {
     let heavy_html =
         std::fs::read_to_string(heavy_out["payslip"]["path"].as_str().unwrap()).unwrap();
     assert!(heavy_html.contains(&format!("876,05{nb}€")));
-    assert!(heavy_html.contains(&format!("−393,00")));
+    assert!(heavy_html.contains("−393,00"));
     assert!(heavy_html.contains("Verokorttisi tuloraja ylittyi tässä maksussa."));
     assert!(heavy_html.contains("Vuonna 2027 yhteensä, 12 maksua"));
     assert_eq!(heavy_html.matches("<span class=\"basis\">").count(), 6);
@@ -1666,7 +1666,7 @@ fn payslip_without_a_tax_card_omits_the_card_facts_and_renders() {
         true,
     ));
     let html = std::fs::read_to_string(out["payslip"]["path"].as_str().unwrap()).unwrap();
-    assert!(html.contains(&format!("318,10\u{a0}€")));
+    assert!(html.contains("318,10\u{a0}€"));
     assert!(html.contains("Ei verokorttia, <span class=\"num\">60\u{a0}%</span> palkasta."));
     assert!(html.contains("Ei verokorttia<br><span class=\"num\">60\u{a0}%</span> palkasta"));
     assert!(html.contains("Ei tulorajaa"));
