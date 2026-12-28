@@ -714,6 +714,17 @@ impl ProcessEngine {
         Ok(Ledger::open_with_gate(&self.home, self.gate)?)
     }
 
+    /// Apply the journal's dependency state to the git-native process files
+    /// (obligations and intake candidates). Idempotent; a no-op on gate-off
+    /// homes. Process reads reconcile automatically, and a driver can call this
+    /// explicitly after a ledger change.
+    pub fn reconcile_journal_dependencies(&self) -> Result<(), ProcessError> {
+        if self.gate != EditableVouchersGate::Enabled {
+            return Ok(());
+        }
+        crate::journal_refs::reconcile_process_files(&self.home)
+    }
+
     fn process_root(&self) -> PathBuf {
         self.home.join("process").join("runs")
     }

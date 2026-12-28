@@ -76,16 +76,25 @@ pub struct MatchCandidate {
     /// the home uses the gated editable-voucher journal.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub matched_voucher: Option<MatchedVoucherRef>,
+    /// Why the candidate left or returned to the unmatched state (the journal
+    /// disposition reason), when it has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status_reason: Option<String>,
+    /// Journal changeset that last set the candidate's state.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status_changeset: Option<u64>,
 }
 
 /// The git-native intake store (`<home>/intake`).
 pub struct Intake {
+    home: PathBuf,
     root: PathBuf,
 }
 
 impl Intake {
     pub fn open(home: &Path) -> Self {
         Intake {
+            home: home.to_path_buf(),
             root: home.join("intake"),
         }
     }
@@ -105,6 +114,10 @@ impl Intake {
     /// `voucher-match:<bank-account>:<txn-id>` (dedupes a re-hunted transaction).
     pub fn candidate_id(bank_account: &str, txn_id: &str) -> String {
         format!("voucher-match:{bank_account}:{txn_id}")
+    }
+
+    pub(crate) fn write_raw(&self, c: &MatchCandidate) -> Result<(), ProcessError> {
+        self.write(c)
     }
 
     fn write(&self, c: &MatchCandidate) -> Result<(), ProcessError> {
@@ -138,7 +151,7 @@ impl Intake {
     ) -> Result<MatchCandidate, ProcessError> {
         let id = Self::candidate_id(bank_account, txn_id);
         if self.path(&id).exists() {
-            let existing = self.get(&id)?;
+            let existing = self.get_raw(&id)?;
             if existing.status == MatchStatus::Matched || existing.matched_voucher.is_some() {
                 return Ok(existing);
             }
@@ -155,12 +168,19 @@ impl Intake {
             artifact_ref: artifact_ref.to_string(),
             status: MatchStatus::Pending,
             matched_voucher: None,
+            status_reason: None,
+            status_changeset: None,
         };
         self.write(&candidate)?;
         Ok(candidate)
     }
 
     pub fn get(&self, id: &str) -> Result<MatchCandidate, ProcessError> {
+        crate::journal_refs::reconcile_process_files(&self.home)?;
+        self.get_raw(id)
+    }
+
+    pub(crate) fn get_raw(&self, id: &str) -> Result<MatchCandidate, ProcessError> {
         let bytes = fs::read(self.path(id))
             .map_err(|_| ProcessError::RunNotFound(format!("intake candidate {id}")))?;
         serde_json::from_slice(&bytes)
@@ -168,6 +188,11 @@ impl Intake {
     }
 
     pub fn list(&self) -> Result<Vec<MatchCandidate>, ProcessError> {
+        crate::journal_refs::reconcile_process_files(&self.home)?;
+        self.list_raw()
+    }
+
+    pub(crate) fn list_raw(&self) -> Result<Vec<MatchCandidate>, ProcessError> {
         if !self.root.exists() {
             return Ok(Vec::new());
         }
@@ -192,8 +217,10 @@ impl Intake {
 
     /// Mark a candidate matched (sealed into a voucher). Idempotent.
     pub fn mark_matched(&self, id: &str) -> Result<MatchCandidate, ProcessError> {
-        let mut c = self.get(id)?;
+        let mut c = self.get_raw(id)?;
         c.status = MatchStatus::Matched;
+        c.status_reason = None;
+        c.status_changeset = None;
         self.write(&c)?;
         Ok(c)
     }
@@ -205,9 +232,11 @@ impl Intake {
         id: &str,
         voucher: MatchedVoucherRef,
     ) -> Result<MatchCandidate, ProcessError> {
-        let mut c = self.get(id)?;
+        let mut c = self.get_raw(id)?;
         c.status = MatchStatus::Matched;
         c.matched_voucher = Some(voucher);
+        c.status_reason = None;
+        c.status_changeset = None;
         self.write(&c)?;
         Ok(c)
     }
@@ -215,7 +244,7 @@ impl Intake {
     /// Mark a candidate discarded (a false positive / declined match). Idempotent;
     /// an already-matched candidate is evidence and stays matched.
     pub fn mark_discarded(&self, id: &str) -> Result<MatchCandidate, ProcessError> {
-        let mut c = self.get(id)?;
+        let mut c = self.get_raw(id)?;
         if c.status == MatchStatus::Matched || c.matched_voucher.is_some() {
             return Ok(c);
         }

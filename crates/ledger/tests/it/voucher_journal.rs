@@ -140,7 +140,7 @@ fn reverse_id(ledger: &Ledger, id: &VoucherId) -> VoucherId {
 fn lifecycle_reverses_retires_posts_fresh_and_document_lineage() {
     let home = tempfile::tempdir().unwrap();
     let ledger = init_journal(home.path());
-    assert_eq!(aggountant_ledger::EDITABLE_VOUCHERS_SCHEMA_VERSION, 12);
+    assert_eq!(aggountant_ledger::EDITABLE_VOUCHERS_SCHEMA_VERSION, 13);
     let first = create(&ledger, "req-1", "synthetic:1", "100.00");
     let first_view = ledger.journal_voucher(&first).unwrap().unwrap();
     assert_eq!(first_view.state, "live");
@@ -2155,7 +2155,8 @@ fn randomized_source_document_sequence_checks_net_numbers_and_lineage() {
     }
 
     // Extend the oracle with R5 process effects, dependency release, ID
-    // attributions and the journal year seal.
+    // attributions, the journal year seal, and edits/voids of process-produced
+    // vouchers (with obligations followed, settled and ended).
     #[derive(Clone)]
     struct ProcModel {
         key: String,
@@ -2165,6 +2166,9 @@ fn randomized_source_document_sequence_checks_net_numbers_and_lineage() {
         run_id: String,
         completed: bool,
         dep: Option<(String, bool)>,
+        live: bool,
+        cents: i64,
+        date: String,
     }
     let proc_home = tempfile::tempdir().unwrap();
     let proc_ledger = init_journal(proc_home.path());
@@ -2185,14 +2189,15 @@ fn randomized_source_document_sequence_checks_net_numbers_and_lineage() {
             "proc step {step}: attribution count"
         );
         let live = ledger.list_journal_live().unwrap();
-        assert_eq!(live.len(), model.len(), "proc step {step}: live count");
+        let model_live = model.iter().filter(|p| p.live).count();
+        assert_eq!(live.len(), model_live, "proc step {step}: live count");
         let series = ledger.journal_number_series().unwrap();
         assert_eq!(
             series.len() as u64,
             next_number - 1,
             "proc step {step}: series"
         );
-        for item in model {
+        for item in model.iter().filter(|p| p.live) {
             let lookup = ledger.journal_lookup_key(&item.key).unwrap().unwrap();
             assert_eq!(
                 lookup.current_entries.len(),
@@ -2208,7 +2213,10 @@ fn randomized_source_document_sequence_checks_net_numbers_and_lineage() {
                 Some(item.number),
                 "proc step {step}: number"
             );
-            if item.dep.is_some() || !item.completed {
+            let protected = !item.completed
+                || item.dep.as_ref().is_some_and(|(_, released)| !released)
+                || attrs.contains_key(&item.entry_id);
+            if protected {
                 let view = ledger
                     .journal_voucher(&VoucherId::parse(&item.entry_id).unwrap())
                     .unwrap()
@@ -2227,6 +2235,14 @@ fn randomized_source_document_sequence_checks_net_numbers_and_lineage() {
                     .unwrap_err();
                 assert_eq!(err.error_code(), "DEPENDENCY_PROTECTED", "proc step {step}");
             }
+        }
+        for item in model.iter().filter(|p| !p.live) {
+            let lookup = ledger.journal_lookup_key(&item.key).unwrap().unwrap();
+            assert!(lookup.retired, "proc step {step}: retired lookup");
+            assert!(
+                lookup.current_entries.is_empty(),
+                "proc step {step}: retired current entries"
+            );
         }
         for (entry_id, year) in attrs {
             let view = ledger
@@ -2251,11 +2267,11 @@ fn randomized_source_document_sequence_checks_net_numbers_and_lineage() {
             let _ = year;
         }
     };
-    for proc_step in 0..25u64 {
+    for proc_step in 0..40u64 {
         proc_counter += 1;
         request_counter += 1;
         let rid = format!("proc-rand-{request_counter}");
-        let mut op = next(&mut seed) % 5;
+        let mut op = next(&mut seed) % 7;
         if proc_model.is_empty() && op != 0 {
             op = 0;
         }
@@ -2314,6 +2330,9 @@ fn randomized_source_document_sequence_checks_net_numbers_and_lineage() {
                     run_id,
                     completed: false,
                     dep: dep_id.map(|id| (id, false)),
+                    live: true,
+                    cents,
+                    date: date.into(),
                 });
             }
             1 => {
@@ -2358,7 +2377,7 @@ fn randomized_source_document_sequence_checks_net_numbers_and_lineage() {
             3 => {
                 let candidates: Vec<String> = proc_model
                     .iter()
-                    .filter(|p| !attr_model.contains_key(&p.entry_id))
+                    .filter(|p| p.live && !attr_model.contains_key(&p.entry_id))
                     .map(|p| p.entry_id.clone())
                     .collect();
                 if candidates.is_empty() {
@@ -2386,12 +2405,19 @@ fn randomized_source_document_sequence_checks_net_numbers_and_lineage() {
                     .unwrap();
                 attr_model.insert(entry_id, 2026);
             }
-            _ => {
-                // Repeating an existing key with the same content is a replay.
-                let Some(item) = proc_model.get((next(&mut seed) as usize) % proc_model.len())
-                else {
+            4 => {
+                // Repeating an existing live key with the same content is a replay.
+                let live: Vec<usize> = proc_model
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, p)| p.live)
+                    .map(|(i, _)| i)
+                    .collect();
+                if live.is_empty() {
                     continue;
-                };
+                }
+                let index = live[(next(&mut seed) as usize) % live.len()];
+                let item = proc_model[index].clone();
                 let existing = proc_ledger.journal_lookup_key(&item.key).unwrap().unwrap();
                 let view = existing.current_entries[0].clone();
                 let body = match &view.body {
@@ -2417,6 +2443,103 @@ fn randomized_source_document_sequence_checks_net_numbers_and_lineage() {
                     .unwrap();
                 assert!(!replay.posted, "proc step {proc_step}");
                 assert_eq!(replay.current_entries[0].id, item.entry_id);
+            }
+            5 => {
+                let candidates: Vec<usize> = proc_model
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, p)| p.live && p.completed && !attr_model.contains_key(&p.entry_id))
+                    .map(|(i, _)| i)
+                    .collect();
+                if candidates.is_empty() {
+                    continue;
+                }
+                let index = candidates[(next(&mut seed) as usize) % candidates.len()];
+                let item = proc_model[index].clone();
+                let mut cents = 1000 + (next(&mut seed) % 5000) as i64;
+                if cents == item.cents {
+                    cents += 1;
+                }
+                let dep_open = item.dep.as_ref().is_some_and(|(_, released)| !released);
+                let settle = dep_open && next(&mut seed) % 2 == 0;
+                let disposition = if dep_open {
+                    if settle {
+                        aggountant_ledger::DependencyDisposition {
+                            obligation: Some(aggountant_ledger::ObligationDisposition::Settle {
+                                reason: "random settlement".into(),
+                            }),
+                            ..Default::default()
+                        }
+                    } else {
+                        aggountant_ledger::DependencyDisposition {
+                            obligation: Some(aggountant_ledger::ObligationDisposition::Follow),
+                            ..Default::default()
+                        }
+                    }
+                } else {
+                    Default::default()
+                };
+                let edit = proc_ledger
+                    .edit_voucher_with_dependencies(
+                        &EditVoucherRequest {
+                            change: meta(&rid, "random process edit"),
+                            snapshot: snapshot(
+                                &proc_ledger,
+                                &VoucherId::parse(&item.entry_id).unwrap(),
+                            ),
+                            draft: draft_desc("edited process voucher", &amount(cents), &item.date),
+                            policy_set: PolicySet::default(),
+                        },
+                        &disposition,
+                    )
+                    .unwrap();
+                let new_id = edit.created[0].id.clone();
+                assert_eq!(edit.created[0].number, Some(item.number));
+                proc_model[index].entry_id = new_id;
+                proc_model[index].cents = cents;
+                if settle {
+                    proc_model[index].dep.as_mut().unwrap().1 = true;
+                }
+            }
+            _ => {
+                let candidates: Vec<usize> = proc_model
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, p)| p.live && p.completed && !attr_model.contains_key(&p.entry_id))
+                    .map(|(i, _)| i)
+                    .collect();
+                if candidates.is_empty() {
+                    continue;
+                }
+                let index = candidates[(next(&mut seed) as usize) % candidates.len()];
+                let item = proc_model[index].clone();
+                let dep_open = item.dep.as_ref().is_some_and(|(_, released)| !released);
+                let disposition = if dep_open {
+                    aggountant_ledger::DependencyDisposition {
+                        obligation: Some(aggountant_ledger::ObligationDisposition::Settle {
+                            reason: "random duplicate".into(),
+                        }),
+                        ..Default::default()
+                    }
+                } else {
+                    Default::default()
+                };
+                proc_ledger
+                    .void_voucher_with_dependencies(
+                        &VoidVoucherRequest {
+                            change: meta(&rid, "random process void"),
+                            snapshot: snapshot(
+                                &proc_ledger,
+                                &VoucherId::parse(&item.entry_id).unwrap(),
+                            ),
+                        },
+                        &disposition,
+                    )
+                    .unwrap();
+                proc_model[index].live = false;
+                if dep_open {
+                    proc_model[index].dep.as_mut().unwrap().1 = true;
+                }
             }
         }
         proc_check(

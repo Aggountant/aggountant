@@ -49,6 +49,13 @@ pub struct Obligation {
     /// The Run that created it (provenance).
     pub created_by_run: String,
     pub status: ObligationStatus,
+    /// How the journal released the obligation dependency (for example
+    /// `settled` or `ended`), when resolved by a journal disposition.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolution_action: Option<String>,
+    /// Stated reason for the resolution, when one was recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolution_reason: Option<String>,
 }
 
 /// The git-native obligation store (`<home>/process/obligations`).
@@ -108,7 +115,7 @@ impl Obligations {
         created_by_run: &str,
     ) -> Result<Obligation, ProcessError> {
         if self.path(id).exists() {
-            return self.get(id);
+            return self.get_raw(id);
         }
         let obligation = Obligation {
             id: id.to_string(),
@@ -118,9 +125,15 @@ impl Obligations {
             deadline: deadline.to_string(),
             created_by_run: created_by_run.to_string(),
             status: ObligationStatus::Open,
+            resolution_action: None,
+            resolution_reason: None,
         };
         self.write(&obligation)?;
         Ok(obligation)
+    }
+
+    pub(crate) fn write_raw(&self, o: &Obligation) -> Result<(), ProcessError> {
+        self.write(o)
     }
 
     fn write(&self, o: &Obligation) -> Result<(), ProcessError> {
@@ -141,6 +154,11 @@ impl Obligations {
 
     /// Load one obligation by id.
     pub fn get(&self, id: &str) -> Result<Obligation, ProcessError> {
+        crate::journal_refs::reconcile_process_files(&self.home)?;
+        self.get_raw(id)
+    }
+
+    pub(crate) fn get_raw(&self, id: &str) -> Result<Obligation, ProcessError> {
         let bytes = fs::read(self.path(id))
             .map_err(|_| ProcessError::RunNotFound(format!("obligation {id}")))?;
         serde_json::from_slice(&bytes)
@@ -149,6 +167,11 @@ impl Obligations {
 
     /// All obligations, id-sorted.
     pub fn list(&self) -> Result<Vec<Obligation>, ProcessError> {
+        crate::journal_refs::reconcile_process_files(&self.home)?;
+        self.list_raw()
+    }
+
+    pub(crate) fn list_raw(&self) -> Result<Vec<Obligation>, ProcessError> {
         if !self.root.exists() {
             return Ok(Vec::new());
         }
@@ -159,7 +182,7 @@ impl Obligations {
             .filter_map(|n| n.strip_suffix(".json").map(str::to_string))
             .collect();
         ids.sort();
-        ids.iter().map(|id| self.get(id)).collect()
+        ids.iter().map(|id| self.get_raw(id)).collect()
     }
 
     /// Open obligations whose calendar span overlaps `period`. Stored ids are
@@ -186,7 +209,7 @@ impl Obligations {
 
     /// Resolve an open obligation (the missing item was supplied). Idempotent.
     pub fn resolve(&self, id: &str) -> Result<Obligation, ProcessError> {
-        let mut o = self.get(id)?;
+        let mut o = self.get_raw(id)?;
         if o.status == ObligationStatus::Resolved {
             return Ok(o);
         }
@@ -195,6 +218,8 @@ impl Obligations {
             crate::journal_refs::release_obligation_dependency(&ledger, id, "process:obligation")?;
         }
         o.status = ObligationStatus::Resolved;
+        o.resolution_action = Some("settled".into());
+        o.resolution_reason = Some("obligation resolved".into());
         self.write(&o)?;
         Ok(o)
     }

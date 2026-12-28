@@ -2678,7 +2678,14 @@ fn build_dismiss_ops(
     )
     .map_err(|e| bank_reject(e.into(), format!("fiscal:voucher:{owner_id}")))?;
     let retired = builder
-        .retire_entry(&owner_voucher_id, &snapshot, &reversal_id, None, false)
+        .retire_entry(
+            &owner_voucher_id,
+            &snapshot,
+            &reversal_id,
+            None,
+            false,
+            false,
+        )
         .map_err(|r| bank_reject(r.error, format!("fiscal:voucher:{owner_id}")))?;
     builder
         .reverse_entry(&retired, reversal_id)

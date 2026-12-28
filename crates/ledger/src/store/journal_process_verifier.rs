@@ -268,7 +268,10 @@ struct DependencyRow {
     reference: String,
     state: String,
     origin_cs: u64,
+    last_cs: u64,
     released_cs: Option<u64>,
+    release_action: Option<String>,
+    release_reason: Option<String>,
 }
 
 impl DependencyRow {
@@ -284,7 +287,16 @@ impl DependencyRow {
             reference: expect_str(v, "reference")?.to_string(),
             state: expect_str(v, "state")?.to_string(),
             origin_cs: expect_u64(v, "origin_cs")?,
+            last_cs: expect_u64(v, "last_cs")?,
             released_cs: v.get("released_cs").and_then(Value::as_u64),
+            release_action: v
+                .get("release_action")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+            release_reason: v
+                .get("release_reason")
+                .and_then(Value::as_str)
+                .map(str::to_string),
         })
     }
 }
@@ -388,7 +400,8 @@ fn read_actual_dependencies(
 ) -> Result<BTreeMap<String, DependencyRow>, LedgerError> {
     let mut stmt = conn.prepare(
         "SELECT dep_id, entry_id, document_id, slot_id, snapshot_version, snapshot_hash,
-                kind, reference, state, origin_cs, released_cs
+                kind, reference, state, origin_cs, last_cs, released_cs, release_action,
+                release_reason
          FROM voucher_dependency ORDER BY dep_id",
     )?;
     let rows = stmt
@@ -404,7 +417,10 @@ fn read_actual_dependencies(
                 r.get::<_, String>(7)?,
                 r.get::<_, String>(8)?,
                 r.get::<_, i64>(9)? as u64,
-                r.get::<_, Option<i64>>(10)?.map(|v| v as u64),
+                r.get::<_, i64>(10)? as u64,
+                r.get::<_, Option<i64>>(11)?,
+                r.get::<_, Option<String>>(12)?,
+                r.get::<_, Option<String>>(13)?,
             ))
         })?
         .collect::<Result<Vec<_>, _>>()?;
@@ -421,7 +437,10 @@ fn read_actual_dependencies(
             reference,
             state,
             origin,
+            last_cs,
             released,
+            release_action,
+            release_reason,
         ) = row;
         out.insert(
             dep_id.clone(),
@@ -436,7 +455,10 @@ fn read_actual_dependencies(
                 reference,
                 state,
                 origin_cs: origin,
-                released_cs: released,
+                last_cs,
+                released_cs: released.map(|v| v as u64),
+                release_action,
+                release_reason,
             },
         );
     }
@@ -678,15 +700,18 @@ impl Replay {
 
     fn check_protected(&self, id: &str, operation: &str) -> Result<(), LedgerError> {
         for effect in self.effects.values() {
-            if effect.entry_id == id {
+            if effect.entry_id == id && effect.state == "pending" {
                 return Err(verify_error(format!(
-                    "{operation} retires or rebooks entry {id} protected by process effect {} of run {}",
+                    "{operation} retires or rebooks entry {id} protected by pending process effect {} of run {}",
                     effect.effect_key, effect.run_id
                 )));
             }
         }
         for dep in self.dependencies.values() {
-            if dep.entry_id == id && dep.state == "open" {
+            if dep.entry_id == id
+                && dep.state == "open"
+                && !matches!(dep.kind.as_str(), "Obligation" | "MatchedReceipt")
+            {
                 return Err(verify_error(format!(
                     "{operation} retires or rebooks entry {id} with open {} dependency {}",
                     dep.kind, dep.dep_id
@@ -805,6 +830,9 @@ pub(crate) fn verify_process_and_years(
         let mut completed_count = 0usize;
         let mut released_count = 0usize;
         let mut year_op_count = 0usize;
+        let mut retired_in_cs: BTreeSet<String> = BTreeSet::new();
+        let mut created_in_cs: BTreeSet<String> = BTreeSet::new();
+        let mut undo_target_in_cs: Option<u64> = None;
         for op in &cs.ops {
             let payload = &op.payload;
             match op.kind.as_str() {
@@ -854,6 +882,7 @@ pub(crate) fn verify_process_and_years(
                         )));
                     }
                     replay.entries.insert(id.clone(), entry);
+                    created_in_cs.insert(id.clone());
                     let slot_id = after
                         .get("slot_id")
                         .and_then(Value::as_str)
@@ -917,7 +946,10 @@ pub(crate) fn verify_process_and_years(
                             || dep.snapshot_hash != content_hash
                             || dep.state != "open"
                             || dep.origin_cs != cs.seq
+                            || dep.last_cs != cs.seq
                             || dep.released_cs.is_some()
+                            || dep.release_action.is_some()
+                            || dep.release_reason.is_some()
                         {
                             return Err(verify_error(format!(
                                 "changeset {} create {id} has an illegal implicit dependency",
@@ -967,6 +999,7 @@ pub(crate) fn verify_process_and_years(
                 "voucher.retire" => {
                     let id = expect_str(payload, "id")?.to_string();
                     replay.check_protected(&id, "voucher.retire")?;
+                    retired_in_cs.insert(id.clone());
                     let entry = replay.entries.get_mut(&id).ok_or_else(|| {
                         verify_error(format!("changeset {} retires unknown {id}", cs.seq))
                     })?;
@@ -1116,7 +1149,10 @@ pub(crate) fn verify_process_and_years(
                             || dep.snapshot_hash != hash
                             || dep.state != "open"
                             || dep.origin_cs != cs.seq
+                            || dep.last_cs != cs.seq
                             || dep.released_cs.is_some()
+                            || dep.release_action.is_some()
+                            || dep.release_reason.is_some()
                             || !matches!(
                                 dep.kind.as_str(),
                                 "Obligation"
@@ -1237,7 +1273,10 @@ pub(crate) fn verify_process_and_years(
                             || dep.snapshot_hash != hash
                             || dep.state != "open"
                             || dep.origin_cs != cs.seq
+                            || dep.last_cs != cs.seq
                             || dep.released_cs.is_some()
+                            || dep.release_action.is_some()
+                            || dep.release_reason.is_some()
                             || !matches!(
                                 dep.kind.as_str(),
                                 "Obligation"
@@ -1323,7 +1362,15 @@ pub(crate) fn verify_process_and_years(
                         .get("dependency")
                         .ok_or_else(|| verify_error("process.release lacks dependency"))?;
                     let dep = DependencyRow::from_value(dep_value)?;
-                    if dep.state != "released" || dep.released_cs != Some(cs.seq) {
+                    if dep.state != "released"
+                        || dep.released_cs != Some(cs.seq)
+                        || dep.last_cs != cs.seq
+                        || dep.release_action.as_deref() != Some("settled")
+                        || dep
+                            .release_reason
+                            .as_deref()
+                            .is_none_or(|r| r.trim().is_empty())
+                    {
                         return Err(verify_error("process.release dependency state is illegal"));
                     }
                     let current = replay.dependencies.get_mut(&dep.dep_id).ok_or_else(|| {
@@ -1352,6 +1399,285 @@ pub(crate) fn verify_process_and_years(
                     }
                     current.state = "released".into();
                     current.released_cs = Some(cs.seq);
+                    current.last_cs = cs.seq;
+                    current.release_action = dep.release_action.clone();
+                    current.release_reason = dep.release_reason.clone();
+                }
+                "dependency.transfer" => {
+                    if header_kind != "voucher_change" {
+                        return Err(verify_error(format!(
+                            "changeset {} dependency.transfer is not in a voucher change",
+                            cs.seq
+                        )));
+                    }
+                    let from = DependencyRow::from_value(
+                        payload
+                            .get("from")
+                            .ok_or_else(|| verify_error("dependency.transfer lacks from"))?,
+                    )?;
+                    let to = DependencyRow::from_value(
+                        payload
+                            .get("to")
+                            .ok_or_else(|| verify_error("dependency.transfer lacks to"))?,
+                    )?;
+                    if replay.dependencies.get(&from.dep_id) != Some(&from) {
+                        return Err(verify_error(format!(
+                            "changeset {} dependency.transfer from state disagrees for {}",
+                            cs.seq, from.dep_id
+                        )));
+                    }
+                    if from.state != "open"
+                        || !matches!(from.kind.as_str(), "Obligation" | "MatchedReceipt")
+                    {
+                        return Err(verify_error(format!(
+                            "changeset {} transfers non-transferable dependency {}",
+                            cs.seq, from.dep_id
+                        )));
+                    }
+                    if to.dep_id != from.dep_id
+                        || to.document_id != from.document_id
+                        || to.kind != from.kind
+                        || to.reference != from.reference
+                        || to.origin_cs != from.origin_cs
+                        || to.state != "open"
+                        || to.last_cs != cs.seq
+                        || to.released_cs.is_some()
+                        || to.release_action.is_some()
+                        || to.release_reason.is_some()
+                        || to.entry_id == from.entry_id
+                    {
+                        return Err(verify_error(format!(
+                            "changeset {} dependency.transfer to state is illegal for {}",
+                            cs.seq, from.dep_id
+                        )));
+                    }
+                    if !retired_in_cs.contains(&from.entry_id) {
+                        return Err(verify_error(format!(
+                            "changeset {} transfers dependency {} off non-retired entry {}",
+                            cs.seq, from.dep_id, from.entry_id
+                        )));
+                    }
+                    let entry = replay.entries.get(&to.entry_id).ok_or_else(|| {
+                        verify_error(format!(
+                            "changeset {} transfers dependency {} to unknown entry {}",
+                            cs.seq, from.dep_id, to.entry_id
+                        ))
+                    })?;
+                    if !created_in_cs.contains(&to.entry_id)
+                        || entry.state != "live"
+                        || entry.document_id != to.document_id
+                        || entry.slot_id.as_deref() != Some(to.slot_id.as_str())
+                        || entry.version != to.snapshot_version
+                        || entry.content_hash != to.snapshot_hash
+                    {
+                        return Err(verify_error(format!(
+                            "changeset {} transfers dependency {} to an invalid entry snapshot {}",
+                            cs.seq, from.dep_id, to.entry_id
+                        )));
+                    }
+                    replay.dependencies.insert(to.dep_id.clone(), to);
+                }
+                "dependency.release" => {
+                    if header_kind != "voucher_change" {
+                        return Err(verify_error(format!(
+                            "changeset {} dependency.release is not in a voucher change",
+                            cs.seq
+                        )));
+                    }
+                    let from = DependencyRow::from_value(
+                        payload
+                            .get("from")
+                            .ok_or_else(|| verify_error("dependency.release lacks from"))?,
+                    )?;
+                    let dep = DependencyRow::from_value(
+                        payload
+                            .get("dependency")
+                            .ok_or_else(|| verify_error("dependency.release lacks dependency"))?,
+                    )?;
+                    if replay.dependencies.get(&from.dep_id) != Some(&from) {
+                        return Err(verify_error(format!(
+                            "changeset {} dependency.release from state disagrees for {}",
+                            cs.seq, from.dep_id
+                        )));
+                    }
+                    if from.state != "open"
+                        || !matches!(from.kind.as_str(), "Obligation" | "MatchedReceipt")
+                    {
+                        return Err(verify_error(format!(
+                            "changeset {} releases non-releasable dependency {}",
+                            cs.seq, from.dep_id
+                        )));
+                    }
+                    let action = dep.release_action.as_deref().unwrap_or("");
+                    let action_ok = match dep.kind.as_str() {
+                        "Obligation" => matches!(action, "settled" | "ended"),
+                        "MatchedReceipt" => matches!(action, "unmatched" | "discarded"),
+                        _ => false,
+                    };
+                    if dep.dep_id != from.dep_id
+                        || dep.entry_id != from.entry_id
+                        || dep.document_id != from.document_id
+                        || dep.slot_id != from.slot_id
+                        || dep.snapshot_version != from.snapshot_version
+                        || dep.snapshot_hash != from.snapshot_hash
+                        || dep.kind != from.kind
+                        || dep.reference != from.reference
+                        || dep.origin_cs != from.origin_cs
+                        || dep.state != "released"
+                        || dep.last_cs != cs.seq
+                        || dep.released_cs != Some(cs.seq)
+                        || !action_ok
+                        || dep
+                            .release_reason
+                            .as_deref()
+                            .is_none_or(|r| r.trim().is_empty() || r.len() > 1000)
+                    {
+                        return Err(verify_error(format!(
+                            "changeset {} dependency.release payload is illegal for {}",
+                            cs.seq, from.dep_id
+                        )));
+                    }
+                    if !retired_in_cs.contains(&from.entry_id) {
+                        return Err(verify_error(format!(
+                            "changeset {} releases dependency {} without retiring entry {}",
+                            cs.seq, from.dep_id, from.entry_id
+                        )));
+                    }
+                    replay.dependencies.insert(dep.dep_id.clone(), dep);
+                }
+                "dependency.restore" => {
+                    if header_kind != "changeset_undo" {
+                        return Err(verify_error(format!(
+                            "changeset {} dependency.restore is not in an undo",
+                            cs.seq
+                        )));
+                    }
+                    let from = DependencyRow::from_value(
+                        payload
+                            .get("from")
+                            .ok_or_else(|| verify_error("dependency.restore lacks from"))?,
+                    )?;
+                    let to = DependencyRow::from_value(
+                        payload
+                            .get("to")
+                            .ok_or_else(|| verify_error("dependency.restore lacks to"))?,
+                    )?;
+                    let undo_of = expect_u64(payload, "undo_of_cs")?;
+                    if undo_target_in_cs != Some(undo_of) {
+                        return Err(verify_error(format!(
+                            "changeset {} dependency.restore target {undo_of} disagrees with its undo",
+                            cs.seq
+                        )));
+                    }
+                    if replay.dependencies.get(&from.dep_id) != Some(&from) {
+                        return Err(verify_error(format!(
+                            "changeset {} dependency.restore from state disagrees for {}",
+                            cs.seq, from.dep_id
+                        )));
+                    }
+                    if to.dep_id != from.dep_id
+                        || to.document_id != from.document_id
+                        || to.kind != from.kind
+                        || to.reference != from.reference
+                        || to.origin_cs != from.origin_cs
+                        || to.state != "open"
+                        || to.last_cs != cs.seq
+                        || to.released_cs.is_some()
+                        || to.release_action.is_some()
+                        || to.release_reason.is_some()
+                    {
+                        return Err(verify_error(format!(
+                            "changeset {} dependency.restore to state is illegal for {}",
+                            cs.seq, from.dep_id
+                        )));
+                    }
+                    let entry = replay.entries.get(&to.entry_id).ok_or_else(|| {
+                        verify_error(format!(
+                            "changeset {} restores dependency {} to unknown entry {}",
+                            cs.seq, from.dep_id, to.entry_id
+                        ))
+                    })?;
+                    if !created_in_cs.contains(&to.entry_id)
+                        || entry.state != "live"
+                        || entry.document_id != to.document_id
+                        || entry.slot_id.as_deref() != Some(to.slot_id.as_str())
+                        || entry.version != to.snapshot_version
+                        || entry.content_hash != to.snapshot_hash
+                    {
+                        return Err(verify_error(format!(
+                            "changeset {} restores dependency {} to an invalid entry snapshot {}",
+                            cs.seq, from.dep_id, to.entry_id
+                        )));
+                    }
+                    let target = changesets
+                        .iter()
+                        .find(|c| c.seq == undo_of)
+                        .ok_or_else(|| verify_error("restore names missing undo target"))?;
+                    if from.state == "open" {
+                        if !retired_in_cs.contains(&from.entry_id) {
+                            return Err(verify_error(format!(
+                                "changeset {} restores open dependency {} without retiring {}",
+                                cs.seq, from.dep_id, from.entry_id
+                            )));
+                        }
+                        let matched = target.ops.iter().any(|op| {
+                            if op.kind != "dependency.transfer" {
+                                return false;
+                            }
+                            let p = &op.payload;
+                            let (Some(tfrom), Some(tto)) = (
+                                p.get("from")
+                                    .and_then(|v| DependencyRow::from_value(v).ok()),
+                                p.get("to").and_then(|v| DependencyRow::from_value(v).ok()),
+                            ) else {
+                                return false;
+                            };
+                            tfrom.dep_id == from.dep_id
+                                && tto.entry_id == from.entry_id
+                                && tfrom.slot_id == to.slot_id
+                        });
+                        if !matched {
+                            return Err(verify_error(format!(
+                                "changeset {} restores dependency {} without its target transfer",
+                                cs.seq, from.dep_id
+                            )));
+                        }
+                    } else if from.state == "released" {
+                        if from.released_cs != Some(undo_of) {
+                            return Err(verify_error(format!(
+                                "changeset {} restores released dependency {} not released by target {undo_of}",
+                                cs.seq, from.dep_id
+                            )));
+                        }
+                        let matched = target.ops.iter().any(|op| {
+                            if op.kind != "dependency.release" {
+                                return false;
+                            }
+                            let p = &op.payload;
+                            let Some(tdep) = p
+                                .get("dependency")
+                                .and_then(|v| DependencyRow::from_value(v).ok())
+                            else {
+                                return false;
+                            };
+                            tdep.dep_id == from.dep_id
+                                && tdep.entry_id == from.entry_id
+                                && tdep.state == "released"
+                                && to.slot_id == from.slot_id
+                        });
+                        if !matched {
+                            return Err(verify_error(format!(
+                                "changeset {} restores dependency {} without its target release",
+                                cs.seq, from.dep_id
+                            )));
+                        }
+                    } else {
+                        return Err(verify_error(format!(
+                            "changeset {} restores dependency {} from illegal state {}",
+                            cs.seq, from.dep_id, from.state
+                        )));
+                    }
+                    replay.dependencies.insert(to.dep_id.clone(), to);
                 }
                 "year.define" => {
                     if header_kind != "year_change" {
@@ -1594,6 +1920,10 @@ pub(crate) fn verify_process_and_years(
                         || dep.snapshot_hash != hash
                         || dep.state != "open"
                         || dep.origin_cs != cs.seq
+                        || dep.last_cs != cs.seq
+                        || dep.released_cs.is_some()
+                        || dep.release_action.is_some()
+                        || dep.release_reason.is_some()
                     {
                         return Err(verify_error(format!(
                             "changeset {} attribution dependency is illegal",
@@ -1859,6 +2189,7 @@ pub(crate) fn verify_process_and_years(
                 }
                 "changeset.undo" => {
                     let target_seq = expect_u64(payload, "target_changeset_seq")?;
+                    undo_target_in_cs = Some(target_seq);
                     if let Some(target) = changesets.iter().find(|c| c.seq == target_seq) {
                         for op in &target.ops {
                             if op.kind.starts_with("process.") || op.kind.starts_with("year.") {
@@ -1871,6 +2202,77 @@ pub(crate) fn verify_process_and_years(
                     }
                 }
                 _ => {}
+            }
+        }
+        for id in &retired_in_cs {
+            if let Some(dep) = replay
+                .dependencies
+                .values()
+                .find(|dep| dep.entry_id == *id && dep.state == "open")
+            {
+                return Err(verify_error(format!(
+                    "changeset {} retires entry {id} while open dependency {} still points at it",
+                    cs.seq, dep.dep_id
+                )));
+            }
+        }
+        for dep in replay.dependencies.values() {
+            match dep.state.as_str() {
+                "open" => {
+                    let entry = replay.entries.get(&dep.entry_id).ok_or_else(|| {
+                        verify_error(format!(
+                            "changeset {} open dependency {} points at missing entry {}",
+                            cs.seq, dep.dep_id, dep.entry_id
+                        ))
+                    })?;
+                    if entry.state != "live"
+                        || entry.document_id != dep.document_id
+                        || entry.slot_id.as_deref() != Some(dep.slot_id.as_str())
+                        || entry.version != dep.snapshot_version
+                        || entry.content_hash != dep.snapshot_hash
+                    {
+                        return Err(verify_error(format!(
+                            "changeset {} open dependency {} points at retired or changed entry {}",
+                            cs.seq, dep.dep_id, dep.entry_id
+                        )));
+                    }
+                    if dep.released_cs.is_some()
+                        || dep.release_action.is_some()
+                        || dep.release_reason.is_some()
+                    {
+                        return Err(verify_error(format!(
+                            "changeset {} open dependency {} carries release fields",
+                            cs.seq, dep.dep_id
+                        )));
+                    }
+                }
+                "released" => {
+                    let action = dep.release_action.as_deref().unwrap_or("");
+                    let action_ok = match dep.kind.as_str() {
+                        "Obligation" => matches!(action, "settled" | "ended"),
+                        "MatchedReceipt" => matches!(action, "unmatched" | "discarded"),
+                        _ => false,
+                    };
+                    if dep.released_cs.is_none()
+                        || dep.released_cs != Some(dep.last_cs)
+                        || !action_ok
+                        || dep
+                            .release_reason
+                            .as_deref()
+                            .is_none_or(|r| r.trim().is_empty())
+                    {
+                        return Err(verify_error(format!(
+                            "changeset {} released dependency {} vanished without a valid reason",
+                            cs.seq, dep.dep_id
+                        )));
+                    }
+                }
+                other => {
+                    return Err(verify_error(format!(
+                        "changeset {} dependency {} has illegal state {other}",
+                        cs.seq, dep.dep_id
+                    )));
+                }
             }
         }
         if completed_count > 1 || released_count > 1 || year_op_count > 1 {

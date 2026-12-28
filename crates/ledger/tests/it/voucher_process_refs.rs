@@ -4,9 +4,10 @@
 use aggountant_domain::PolicySet;
 use aggountant_ledger::{
     AttachEvidenceRequest, CreateProcessVoucherRequest, CreateVoucherRequest, EditVoucherRequest,
-    EditableVouchersGate, JournalAttributionRequest, Ledger, PeriodCloseApproval, ProcessBinding,
-    ProcessDependencyKind, ProcessDependencySpec, RebookVoucherRequest, SplitVoucherRequest,
-    UndoChangesetRequest, VoidVoucherRequest, VoucherChangeActor, VoucherChangeMeta,
+    EditableVouchersGate, JournalAttributionRequest, Ledger, MergeVoucherRequest,
+    PeriodCloseApproval, ProcessBinding, ProcessDependencyKind, ProcessDependencySpec,
+    RebookVoucherRequest, SplitVoucherRequest, UndoChangesetRequest, VoidVoucherRequest,
+    VoucherChangeActor, VoucherChangeMeta,
 };
 use aggountant_model::{
     AccountId, Currency, Date, DocumentId, Hash, Money, PeriodId, Posting, Side, VoucherDraft,
@@ -142,11 +143,8 @@ fn process_effect_is_atomic_protected_and_completed_by_run_key() {
     assert_eq!(err.error_code(), "DEPENDENCY_PROTECTED");
     let text = err.to_string();
     assert!(text.contains("run-1"), "{text}");
-    assert!(text.contains("obl-run-1"), "{text}");
-    assert!(
-        text.contains("correcting voucher") || text.contains("resolve"),
-        "{text}"
-    );
+    assert!(text.contains("pending effect"), "{text}");
+    assert!(text.contains("resume run run-1"), "{text}");
     for result in [
         ledger
             .void_voucher(&VoidVoucherRequest {
@@ -169,8 +167,8 @@ fn process_effect_is_atomic_protected_and_completed_by_run_key() {
         assert!(err.to_string().contains("run-1"), "{err}");
     }
 
-    // Complete the pending effect: still protected as process output, naming
-    // the run and effect.
+    // Complete the pending effect: the completed run no longer protects the
+    // voucher by itself; the open obligation still does.
     ledger
         .complete_process_effect(
             &meta("complete-1", "complete"),
@@ -199,11 +197,11 @@ fn process_effect_is_atomic_protected_and_completed_by_run_key() {
         })
         .unwrap_err();
     assert_eq!(err.error_code(), "DEPENDENCY_PROTECTED");
-    assert!(err.to_string().contains("run-1"));
-    assert!(err.to_string().contains("produced by run"), "{err}");
+    assert!(err.to_string().contains("obl-run-1"), "{err}");
+    assert!(!err.to_string().contains("process effect"), "{err}");
 
-    // Releasing the obligation removes that named blocker; the produced
-    // voucher remains protected by its process output.
+    // Releasing the obligation removes the last blocker: the completed run
+    // does not protect its output, so a normal edit succeeds.
     ledger
         .release_process_dependency(
             &meta("release-1", "resolve obligation"),
@@ -211,16 +209,15 @@ fn process_effect_is_atomic_protected_and_completed_by_run_key() {
         )
         .unwrap();
     assert!(ledger.verify_journal().unwrap().ok);
-    let err = ledger
+    let edit = ledger
         .edit_voucher(&EditVoucherRequest {
-            change: meta("edit-2", "try edit again"),
+            change: meta("edit-2", "edit after completion"),
             snapshot: snapshot(&ledger, &id),
             draft: draft("130.00", "2026-01-15"),
             policy_set: PolicySet::default(),
         })
-        .unwrap_err();
-    assert_eq!(err.error_code(), "DEPENDENCY_PROTECTED");
-    assert!(!err.to_string().contains("obl-run-1"), "{err}");
+        .unwrap();
+    assert_eq!(edit.created.len(), 1);
     assert!(ledger.verify_journal().unwrap().ok);
 }
 
@@ -941,4 +938,1330 @@ fn two_non_calendar_definitions_then_a_calendar_quarter_close_still_verify() {
         .begin_close(&period, "close-2029-q1", "test")
         .unwrap();
     assert!(ledger.verify_journal().unwrap().ok);
+}
+
+fn dep_spec(id: &str, kind: ProcessDependencyKind, reference: &str) -> ProcessDependencySpec {
+    ProcessDependencySpec {
+        id: id.into(),
+        kind,
+        reference: reference.into(),
+    }
+}
+
+fn process_voucher(
+    ledger: &Ledger,
+    rid: &str,
+    key: &str,
+    run: &str,
+    effect: &str,
+    d: VoucherDraft,
+    deps: Vec<ProcessDependencySpec>,
+) -> VoucherId {
+    let outcome = ledger
+        .create_process_voucher(&CreateProcessVoucherRequest {
+            change: meta(rid, "process voucher"),
+            draft: d,
+            natural_keys: vec![key.into()],
+            producer: "process:test".into(),
+            policy_set: PolicySet::default(),
+            source_fingerprint: None,
+            binding: ProcessBinding {
+                run_id: run.into(),
+                effect_key: effect.into(),
+                resume_key: key.into(),
+                kind: "test".into(),
+                dependencies: deps,
+            },
+        })
+        .unwrap();
+    assert!(outcome.posted);
+    VoucherId::parse(&outcome.current_entries[0].id).unwrap()
+}
+
+fn complete(ledger: &Ledger, rid: &str, run: &str, effect: &str, key: &str) {
+    ledger
+        .complete_process_effect(
+            &meta(rid, "complete process effect"),
+            run,
+            effect,
+            Some(key),
+        )
+        .unwrap();
+}
+
+fn draft_with(
+    account: &str,
+    description: &str,
+    amount: &str,
+    date: &str,
+    attachment: Option<Hash>,
+    buyer_vat_id: Option<&str>,
+) -> VoucherDraft {
+    let d = Date::parse(date).unwrap();
+    let draft = VoucherDraft::new(
+        d,
+        d,
+        description.into(),
+        vec![
+            posting(account, amount, Side::Debit),
+            posting("1910", amount, Side::Credit),
+        ],
+        attachment,
+    )
+    .unwrap();
+    match buyer_vat_id {
+        Some(id) => draft.with_buyer_vat_id(id.into()).unwrap(),
+        None => draft,
+    }
+}
+
+#[test]
+fn pending_effect_alone_protects_and_completed_run_does_not() {
+    let home = tempfile::tempdir().unwrap();
+    let ledger = init_journal(home.path());
+    let id = process_voucher(
+        &ledger,
+        "p1",
+        "capture:2026:pending",
+        "run-pending",
+        "seal-voucher",
+        draft("100.00", "2026-01-15"),
+        Vec::new(),
+    );
+    let err = ledger
+        .edit_voucher(&EditVoucherRequest {
+            change: meta("p2", "edit while pending"),
+            snapshot: snapshot(&ledger, &id),
+            draft: draft("110.00", "2026-01-15"),
+            policy_set: PolicySet::default(),
+        })
+        .unwrap_err();
+    assert_eq!(err.error_code(), "DEPENDENCY_PROTECTED");
+    assert!(err.to_string().contains("run-pending"), "{err}");
+    assert!(err.to_string().contains("resume run run-pending"), "{err}");
+
+    complete(
+        &ledger,
+        "p3",
+        "run-pending",
+        "seal-voucher",
+        "capture:2026:pending",
+    );
+    let edit = ledger
+        .edit_voucher(&EditVoucherRequest {
+            change: meta("p4", "edit after completion"),
+            snapshot: snapshot(&ledger, &id),
+            draft: draft("110.00", "2026-01-15"),
+            policy_set: PolicySet::default(),
+        })
+        .unwrap();
+    assert_eq!(edit.created.len(), 1);
+    assert_eq!(edit.created[0].number, Some(1));
+    let lookup = ledger
+        .journal_lookup_key("capture:2026:pending")
+        .unwrap()
+        .unwrap();
+    assert_eq!(lookup.current_entries[0].id, edit.created[0].id);
+    assert!(lookup.retired);
+    assert!(ledger.verify_journal().unwrap().ok);
+}
+
+#[test]
+fn edit_moves_obligation_receipt_evidence_bank_link_and_key_then_undo_restores() {
+    let home = tempfile::tempdir().unwrap();
+    let ledger = init_journal(home.path());
+    let statement = ledger
+        .attach_artifact(b"<synthetic receipt for edit/>")
+        .unwrap();
+    let bank_artifact = ledger
+        .attach_artifact(b"<synthetic statement for bank match/>")
+        .unwrap();
+    let key = "capture:2026:edit-key";
+    let run = "run-edit";
+    let intake_id = "voucher-match:FI2112345600000785:t1";
+    let id = process_voucher(
+        &ledger,
+        "e1",
+        key,
+        run,
+        "seal-voucher",
+        draft_with(
+            "7690",
+            "Synthetic purchase",
+            "100.00",
+            "2026-01-15",
+            Some(statement),
+            None,
+        ),
+        vec![
+            dep_spec(
+                "obligation:obl-run-edit",
+                ProcessDependencyKind::Obligation,
+                "obligation obl-run-edit (synthetic, period 2026-Q1)",
+            ),
+            dep_spec(
+                &format!("matched-receipt:{intake_id}"),
+                ProcessDependencyKind::MatchedReceipt,
+                &format!("intake candidate {intake_id} of run run-hunt"),
+            ),
+        ],
+    );
+    // A late evidence row must follow too.
+    let late = Hash::parse_hex(&"cd".repeat(32)).unwrap();
+    let doc =
+        DocumentId::parse(&ledger.journal_voucher(&id).unwrap().unwrap().document_id).unwrap();
+    ledger
+        .attach_evidence(&AttachEvidenceRequest {
+            change: meta("e-ev", "late evidence"),
+            document_id: doc.clone(),
+            entry: snapshot(&ledger, &id),
+            evidence_hash: late,
+            reference: "late-receipt".into(),
+        })
+        .unwrap();
+    // Bind a bank event to this exact voucher.
+    let facts = aggountant_ledger::BankEntryFacts {
+        bank_ref: "REF-EDIT".into(),
+        bank_account: AccountId::new("1910").unwrap(),
+        amount: Money::parse("100.00", eur()).unwrap(),
+        bank_side: Side::Credit,
+        booking_date: Date::parse("2026-01-15").unwrap(),
+        value_date: None,
+    };
+    let event_key = "bank-import:test:holvi:FI2112345600000785:REF-EDIT".to_string();
+    let entries = [aggountant_ledger::BankEventEntry {
+        event_key: event_key.clone(),
+        source_fingerprint: "fp-edit".into(),
+        facts,
+        booking: aggountant_ledger::BankEventBooking::ExistingSnapshot {
+            snapshot: snapshot(&ledger, &id),
+        },
+    }];
+    let bank_change = meta("e-bank", "bind bank event");
+    let batch = aggountant_ledger::BankBatch {
+        artifact: bank_artifact,
+        entries: &entries,
+        unbooked: &[],
+        backfill: &[],
+        actor: &bank_change.actor.id,
+        policy_set: "fi.core.2026-01@stub",
+        event_key_prefix: "bank-import:test:",
+        change: Some(&bank_change),
+    };
+    let report = ledger.seal_bank_batch(&batch).unwrap();
+    assert!(report.written);
+    assert_eq!(
+        report.results[0].outcome,
+        aggountant_ledger::BankEventOutcome::BoundExistingVoucher
+    );
+
+    complete(&ledger, "e-comp", run, "seal-voucher", key);
+    let edit = ledger
+        .edit_voucher(&EditVoucherRequest {
+            change: meta("e2", "fix account and description"),
+            snapshot: snapshot(&ledger, &id),
+            draft: draft_with(
+                "7010",
+                "Synthetic corrected purchase",
+                "100.00",
+                "2026-01-15",
+                Some(statement),
+                None,
+            ),
+            policy_set: PolicySet::default(),
+        })
+        .unwrap();
+    let new_id = VoucherId::parse(&edit.created[0].id).unwrap();
+    assert_eq!(edit.created[0].number, Some(1));
+    assert_eq!(edit.created[0].slot_id.as_deref(), Some(id.as_str()));
+    for dep_id in [
+        "obligation:obl-run-edit".to_string(),
+        format!("matched-receipt:{intake_id}"),
+    ] {
+        let dep = ledger.journal_dependency(&dep_id).unwrap().unwrap();
+        assert_eq!(dep.state, "open");
+        assert_eq!(dep.entry_id, new_id.as_str());
+        assert_eq!(dep.document_id, doc.as_str());
+        assert_eq!(dep.last_cs, edit.changeset_seq);
+    }
+    let doc_view = ledger.journal_document(&doc).unwrap().unwrap();
+    assert!(doc_view
+        .evidence
+        .iter()
+        .any(|e| e.entry_id == new_id.as_str() && e.reference == "late-receipt"));
+    let event = ledger.journal_bank_event(&event_key).unwrap().unwrap();
+    assert_eq!(event.voucher_id.as_deref(), Some(new_id.as_str()));
+    let lookup = ledger.journal_lookup_key(key).unwrap().unwrap();
+    assert_eq!(lookup.current_entries[0].id, new_id.as_str());
+    assert!(ledger.verify_journal().unwrap().ok);
+
+    // Undo restores the old entry and moves the dependencies, evidence and bank
+    // link to the fresh restoration (never back to the retired ID).
+    let undo = ledger
+        .undo_changeset(&UndoChangesetRequest {
+            change: meta("e3", "undo edit"),
+            target_changeset_seq: edit.changeset_seq,
+            target_changeset_hash: edit.changeset_hash.clone(),
+        })
+        .unwrap();
+    let restored = VoucherId::parse(&undo.created[0].id).unwrap();
+    for dep_id in [
+        "obligation:obl-run-edit".to_string(),
+        format!("matched-receipt:{intake_id}"),
+    ] {
+        let dep = ledger.journal_dependency(&dep_id).unwrap().unwrap();
+        assert_eq!(dep.state, "open");
+        assert_eq!(dep.entry_id, restored.as_str());
+        assert_eq!(dep.last_cs, undo.changeset_seq);
+    }
+    let event = ledger.journal_bank_event(&event_key).unwrap().unwrap();
+    assert_eq!(event.voucher_id.as_deref(), Some(restored.as_str()));
+    let doc_view = ledger.journal_document(&doc).unwrap().unwrap();
+    assert!(doc_view
+        .evidence
+        .iter()
+        .any(|e| e.entry_id == restored.as_str() && e.reference == "late-receipt"));
+    let lookup = ledger.journal_lookup_key(key).unwrap().unwrap();
+    assert_eq!(lookup.current_entries[0].id, restored.as_str());
+    let body = ledger.journal_voucher(&restored).unwrap().unwrap();
+    assert!(body.body_string_contains("7690"));
+    assert!(ledger.verify_journal().unwrap().ok);
+}
+
+trait BodyContains {
+    fn body_string_contains(&self, needle: &str) -> bool;
+}
+impl BodyContains for aggountant_ledger::JournalVoucherView {
+    fn body_string_contains(&self, needle: &str) -> bool {
+        serde_json::to_string(&self.body).unwrap().contains(needle)
+    }
+}
+
+#[test]
+fn obligation_amount_counterparty_and_period_change_need_a_statement() {
+    let home = tempfile::tempdir().unwrap();
+    let ledger = init_journal(home.path());
+    let id = process_voucher(
+        &ledger,
+        "o1",
+        "capture:2026:obligation",
+        "run-ob",
+        "seal-voucher",
+        draft("100.00", "2026-01-15"),
+        vec![dep_spec(
+            "obligation:obl-run-ob",
+            ProcessDependencyKind::Obligation,
+            "obligation obl-run-ob (synthetic, period 2026-Q1)",
+        )],
+    );
+    complete(
+        &ledger,
+        "o2",
+        "run-ob",
+        "seal-voucher",
+        "capture:2026:obligation",
+    );
+    // Account-only edit keeps the debt and follows automatically.
+    let account_edit = ledger
+        .edit_voucher(&EditVoucherRequest {
+            change: meta("o3", "change account only"),
+            snapshot: snapshot(&ledger, &id),
+            draft: draft_with(
+                "7010",
+                "Synthetic purchase",
+                "100.00",
+                "2026-01-15",
+                None,
+                None,
+            ),
+            policy_set: PolicySet::default(),
+        })
+        .unwrap();
+    let current = VoucherId::parse(&account_edit.created[0].id).unwrap();
+    assert_eq!(
+        ledger
+            .journal_dependency("obligation:obl-run-ob")
+            .unwrap()
+            .unwrap()
+            .entry_id,
+        current.as_str()
+    );
+
+    // Changing the amount without a statement is refused by name and says what to add.
+    let err = ledger
+        .edit_voucher(&EditVoucherRequest {
+            change: meta("o4", "change amount without statement"),
+            snapshot: snapshot(&ledger, &current),
+            draft: draft("120.00", "2026-01-15"),
+            policy_set: PolicySet::default(),
+        })
+        .unwrap_err();
+    assert_eq!(err.error_code(), "DEPENDENCY_PROTECTED");
+    let text = err.to_string();
+    assert!(text.contains("obl-run-ob"), "{text}");
+    assert!(text.contains("ObligationDisposition::Follow"), "{text}");
+    assert!(text.contains("Settle"), "{text}");
+    assert_eq!(
+        ledger.journal_voucher(&current).unwrap().unwrap().state,
+        "live"
+    );
+
+    // Follow carries the obligation with the new amount.
+    let follow = ledger
+        .edit_voucher_with_dependencies(
+            &EditVoucherRequest {
+                change: meta("o5", "change amount and follow"),
+                snapshot: snapshot(&ledger, &current),
+                draft: draft("120.00", "2026-01-15"),
+                policy_set: PolicySet::default(),
+            },
+            &aggountant_ledger::DependencyDisposition {
+                obligation: Some(aggountant_ledger::ObligationDisposition::Follow),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let current2 = VoucherId::parse(&follow.created[0].id).unwrap();
+    let dep = ledger
+        .journal_dependency("obligation:obl-run-ob")
+        .unwrap()
+        .unwrap();
+    assert_eq!(dep.state, "open");
+    assert_eq!(dep.entry_id, current2.as_str());
+
+    // A period move while the obligation is open is refused.
+    let err = ledger
+        .edit_voucher_with_dependencies(
+            &EditVoucherRequest {
+                change: meta("o6", "move period with open obligation"),
+                snapshot: snapshot(&ledger, &current2),
+                draft: draft("120.00", "2026-02-15"),
+                policy_set: PolicySet::default(),
+            },
+            &aggountant_ledger::DependencyDisposition {
+                obligation: Some(aggountant_ledger::ObligationDisposition::Follow),
+                ..Default::default()
+            },
+        )
+        .unwrap_err();
+    assert_eq!(err.error_code(), "DEPENDENCY_PROTECTED");
+    assert!(err.to_string().contains("another period"), "{err}");
+
+    // Settling releases the dependency with the stated reason.
+    ledger
+        .edit_voucher_with_dependencies(
+            &EditVoucherRequest {
+                change: meta("o7", "settle obligation on edit"),
+                snapshot: snapshot(&ledger, &current2),
+                draft: draft("125.00", "2026-01-15"),
+                policy_set: PolicySet::default(),
+            },
+            &aggountant_ledger::DependencyDisposition {
+                obligation: Some(aggountant_ledger::ObligationDisposition::Settle {
+                    reason: "paid from the card statement".into(),
+                }),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let dep = ledger
+        .journal_dependency("obligation:obl-run-ob")
+        .unwrap()
+        .unwrap();
+    assert_eq!(dep.state, "released");
+    assert_eq!(dep.release_action.as_deref(), Some("settled"));
+    assert_eq!(
+        dep.release_reason.as_deref(),
+        Some("paid from the card statement")
+    );
+    assert_eq!(dep.entry_id, current2.as_str());
+
+    // Changing the counterparty (buyer VAT ID) also requires a statement.
+    let id2 = process_voucher(
+        &ledger,
+        "o8",
+        "capture:2026:counterparty",
+        "run-cp",
+        "seal-voucher",
+        draft_with(
+            "7690",
+            "Synthetic sale",
+            "50.00",
+            "2026-01-15",
+            None,
+            Some("FI12345678"),
+        ),
+        vec![dep_spec(
+            "obligation:obl-run-cp",
+            ProcessDependencyKind::Obligation,
+            "obligation obl-run-cp (synthetic, period 2026-Q1)",
+        )],
+    );
+    complete(
+        &ledger,
+        "o9",
+        "run-cp",
+        "seal-voucher",
+        "capture:2026:counterparty",
+    );
+    let err = ledger
+        .edit_voucher(&EditVoucherRequest {
+            change: meta("o10", "change counterparty"),
+            snapshot: snapshot(&ledger, &id2),
+            draft: draft_with(
+                "7690",
+                "Synthetic sale",
+                "50.00",
+                "2026-01-15",
+                None,
+                Some("FI87654321"),
+            ),
+            policy_set: PolicySet::default(),
+        })
+        .unwrap_err();
+    assert_eq!(err.error_code(), "DEPENDENCY_PROTECTED");
+    assert!(err.to_string().contains("counterparty"), "{err}");
+    assert!(ledger.verify_journal().unwrap().ok);
+    let _ = AccountId::new("1910").unwrap();
+}
+
+#[test]
+fn split_names_the_dependency_part_and_merge_refuses_untrue_joins() {
+    let home = tempfile::tempdir().unwrap();
+    let ledger = init_journal(home.path());
+    let intake_id = "voucher-match:FI2112345600000785:split";
+    let id = process_voucher(
+        &ledger,
+        "s1",
+        "capture:2026:split",
+        "run-split",
+        "seal-voucher",
+        draft("100.00", "2026-01-15"),
+        vec![
+            dep_spec(
+                "obligation:obl-run-split",
+                ProcessDependencyKind::Obligation,
+                "obligation obl-run-split (synthetic, period 2026-Q1)",
+            ),
+            dep_spec(
+                &format!("matched-receipt:{intake_id}"),
+                ProcessDependencyKind::MatchedReceipt,
+                &format!("intake candidate {intake_id} of run run-hunt"),
+            ),
+        ],
+    );
+    complete(
+        &ledger,
+        "s2",
+        "run-split",
+        "seal-voucher",
+        "capture:2026:split",
+    );
+    let base = SplitVoucherRequest {
+        change: meta("s3", "split without naming"),
+        snapshot: snapshot(&ledger, &id),
+        drafts: vec![
+            draft_desc("part a", "60.00", "2026-01-15"),
+            draft_desc("part b", "40.00", "2026-01-15"),
+        ],
+        continuing_index: 0,
+        policy_set: PolicySet::default(),
+    };
+    let err = ledger.split_voucher(&base).unwrap_err();
+    assert_eq!(err.error_code(), "DEPENDENCY_PROTECTED");
+    assert!(err.to_string().contains("obl-run-split"), "{err}");
+    assert!(err.to_string().contains("transfer_target_index"), "{err}");
+
+    let split = ledger
+        .split_voucher_with_dependencies(
+            &base,
+            &aggountant_ledger::DependencyDisposition {
+                transfer_target_index: Some(1),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let part_a = VoucherId::parse(&split.created[0].id).unwrap();
+    let part_b = VoucherId::parse(&split.created[1].id).unwrap();
+    for dep_id in [
+        "obligation:obl-run-split".to_string(),
+        format!("matched-receipt:{intake_id}"),
+    ] {
+        let dep = ledger.journal_dependency(&dep_id).unwrap().unwrap();
+        assert_eq!(dep.state, "open");
+        assert_eq!(dep.entry_id, part_b.as_str());
+    }
+    // Merging the dependant part with its sibling changes the obligation amount,
+    // so it needs a statement; Follow joins the dependencies on the survivor.
+    let merge_req = MergeVoucherRequest {
+        change: meta("s4", "merge parts"),
+        snapshots: vec![snapshot(&ledger, &part_a), snapshot(&ledger, &part_b)],
+        survivor_entry_id: part_a.clone(),
+        draft: draft_desc("merged", "100.00", "2026-01-15"),
+        policy_set: PolicySet::default(),
+    };
+    let err = ledger.merge_vouchers(&merge_req).unwrap_err();
+    assert_eq!(err.error_code(), "DEPENDENCY_PROTECTED");
+    assert!(err.to_string().contains("obl-run-split"), "{err}");
+    let merged = ledger
+        .merge_vouchers_with_dependencies(
+            &merge_req,
+            &aggountant_ledger::DependencyDisposition {
+                obligation: Some(aggountant_ledger::ObligationDisposition::Follow),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let survivor = VoucherId::parse(&merged.created[0].id).unwrap();
+    for dep_id in [
+        "obligation:obl-run-split".to_string(),
+        format!("matched-receipt:{intake_id}"),
+    ] {
+        let dep = ledger.journal_dependency(&dep_id).unwrap().unwrap();
+        assert_eq!(dep.entry_id, survivor.as_str());
+        assert_eq!(dep.state, "open");
+    }
+    assert!(ledger.verify_journal().unwrap().ok);
+
+    // A document part carrying two different obligations refuses a merge that
+    // would join them, naming both.
+    let two = process_voucher(
+        &ledger,
+        "m1",
+        "capture:2026:two-obligations",
+        "run-two",
+        "seal-voucher",
+        draft("80.00", "2026-01-15"),
+        vec![
+            dep_spec(
+                "obligation:obl-join-a",
+                ProcessDependencyKind::Obligation,
+                "obligation obl-join-a",
+            ),
+            dep_spec(
+                "obligation:obl-join-b",
+                ProcessDependencyKind::Obligation,
+                "obligation obl-join-b",
+            ),
+        ],
+    );
+    complete(
+        &ledger,
+        "m2",
+        "run-two",
+        "seal-voucher",
+        "capture:2026:two-obligations",
+    );
+    let mut targets = std::collections::BTreeMap::new();
+    targets.insert("obligation:obl-join-a".to_string(), 0usize);
+    targets.insert("obligation:obl-join-b".to_string(), 1usize);
+    let split_two = ledger
+        .split_voucher_with_dependencies(
+            &SplitVoucherRequest {
+                change: meta("m3", "split two obligations"),
+                snapshot: snapshot(&ledger, &two),
+                drafts: vec![
+                    draft_desc("left", "30.00", "2026-01-15"),
+                    draft_desc("right", "50.00", "2026-01-15"),
+                ],
+                continuing_index: 0,
+                policy_set: PolicySet::default(),
+            },
+            &aggountant_ledger::DependencyDisposition {
+                target_indices: targets,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let left = VoucherId::parse(&split_two.created[0].id).unwrap();
+    let right = VoucherId::parse(&split_two.created[1].id).unwrap();
+    let err = ledger
+        .merge_vouchers_with_dependencies(
+            &MergeVoucherRequest {
+                change: meta("m4", "merge two obligations"),
+                snapshots: vec![snapshot(&ledger, &left), snapshot(&ledger, &right)],
+                survivor_entry_id: left.clone(),
+                draft: draft_desc("joined", "80.00", "2026-01-15"),
+                policy_set: PolicySet::default(),
+            },
+            &aggountant_ledger::DependencyDisposition {
+                obligation: Some(aggountant_ledger::ObligationDisposition::Follow),
+                ..Default::default()
+            },
+        )
+        .unwrap_err();
+    assert_eq!(err.error_code(), "DEPENDENCY_PROTECTED");
+    assert!(err.to_string().contains("obl-join-a"), "{err}");
+    assert!(err.to_string().contains("obl-join-b"), "{err}");
+    assert!(err.to_string().contains("join"), "{err}");
+    assert!(ledger.verify_journal().unwrap().ok);
+}
+
+#[test]
+fn void_duplicate_states_obligation_end_and_receipt_disposition_and_undo_restores() {
+    let home = tempfile::tempdir().unwrap();
+    let ledger = init_journal(home.path());
+    let intake_id = "voucher-match:FI2112345600000785:dup";
+    let id = process_voucher(
+        &ledger,
+        "v1",
+        "capture:2026:duplicate",
+        "run-dup",
+        "seal-voucher",
+        draft("100.00", "2026-01-15"),
+        vec![
+            dep_spec(
+                "obligation:obl-run-dup",
+                ProcessDependencyKind::Obligation,
+                "obligation obl-run-dup (synthetic, period 2026-Q1)",
+            ),
+            dep_spec(
+                &format!("matched-receipt:{intake_id}"),
+                ProcessDependencyKind::MatchedReceipt,
+                &format!("intake candidate {intake_id} of run run-hunt"),
+            ),
+        ],
+    );
+    complete(
+        &ledger,
+        "v2",
+        "run-dup",
+        "seal-voucher",
+        "capture:2026:duplicate",
+    );
+    let err = ledger
+        .void_voucher(&VoidVoucherRequest {
+            change: meta("v3", "void without disposition"),
+            snapshot: snapshot(&ledger, &id),
+        })
+        .unwrap_err();
+    assert_eq!(err.error_code(), "DEPENDENCY_PROTECTED");
+    let text = err.to_string();
+    assert!(text.contains("ObligationDisposition::Settle"), "{text}");
+    assert!(text.contains("obl-run-dup"), "{text}");
+
+    // Only the obligation stated: the receipt still refuses by name and says what to add.
+    let err = ledger
+        .void_voucher_with_dependencies(
+            &VoidVoucherRequest {
+                change: meta("v4", "void without receipt disposition"),
+                snapshot: snapshot(&ledger, &id),
+            },
+            &aggountant_ledger::DependencyDisposition {
+                obligation: Some(aggountant_ledger::ObligationDisposition::Settle {
+                    reason: "duplicate invoice".into(),
+                }),
+                ..Default::default()
+            },
+        )
+        .unwrap_err();
+    assert_eq!(err.error_code(), "DEPENDENCY_PROTECTED");
+    let text = err.to_string();
+    assert!(
+        text.contains("MatchedReceiptDisposition::Unmatch"),
+        "{text}"
+    );
+    assert!(text.contains("Discard"), "{text}");
+    assert!(text.contains(intake_id), "{text}");
+
+    let void = ledger
+        .void_voucher_with_dependencies(
+            &VoidVoucherRequest {
+                change: meta("v5", "void duplicate"),
+                snapshot: snapshot(&ledger, &id),
+            },
+            &aggountant_ledger::DependencyDisposition {
+                obligation: Some(aggountant_ledger::ObligationDisposition::Settle {
+                    reason: "duplicate invoice".into(),
+                }),
+                matched_receipt: Some(aggountant_ledger::MatchedReceiptDisposition::Discard {
+                    reason: "duplicate capture".into(),
+                }),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(void.created.len(), 0);
+    assert_eq!(void.retired.len(), 1);
+    let obligation = ledger
+        .journal_dependency("obligation:obl-run-dup")
+        .unwrap()
+        .unwrap();
+    assert_eq!(obligation.state, "released");
+    assert_eq!(obligation.release_action.as_deref(), Some("ended"));
+    assert_eq!(
+        obligation.release_reason.as_deref(),
+        Some("duplicate invoice")
+    );
+    let receipt = ledger
+        .journal_dependency(&format!("matched-receipt:{intake_id}"))
+        .unwrap()
+        .unwrap();
+    assert_eq!(receipt.state, "released");
+    assert_eq!(receipt.release_action.as_deref(), Some("discarded"));
+    assert_eq!(receipt.release_reason.as_deref(), Some("duplicate capture"));
+    assert!(ledger.verify_journal().unwrap().ok);
+
+    // Undo restores the entry and reopens both dependencies on the fresh entry.
+    let undo = ledger
+        .undo_changeset(&UndoChangesetRequest {
+            change: meta("v6", "undo duplicate void"),
+            target_changeset_seq: void.changeset_seq,
+            target_changeset_hash: void.changeset_hash.clone(),
+        })
+        .unwrap();
+    let restored = VoucherId::parse(&undo.created[0].id).unwrap();
+    for dep_id in [
+        "obligation:obl-run-dup".to_string(),
+        format!("matched-receipt:{intake_id}"),
+    ] {
+        let dep = ledger.journal_dependency(&dep_id).unwrap().unwrap();
+        assert_eq!(dep.state, "open");
+        assert_eq!(dep.entry_id, restored.as_str());
+        assert!(dep.release_action.is_none());
+        assert!(dep.release_reason.is_none());
+        assert!(dep.released_cs.is_none());
+    }
+    assert!(ledger.verify_journal().unwrap().ok);
+}
+
+#[test]
+fn undo_refuses_after_payment_or_filing_recorded_meanwhile() {
+    let home = tempfile::tempdir().unwrap();
+    let ledger = init_journal(home.path());
+    let key = "capture:2026:undo-pay";
+    let id = process_voucher(
+        &ledger,
+        "u1",
+        key,
+        "run-undo",
+        "seal-voucher",
+        draft("100.00", "2026-01-15"),
+        vec![dep_spec(
+            "obligation:obl-run-undo",
+            ProcessDependencyKind::Obligation,
+            "obligation obl-run-undo (synthetic, period 2026-Q1)",
+        )],
+    );
+    complete(&ledger, "u2", "run-undo", "seal-voucher", key);
+    let edit = ledger
+        .edit_voucher(&EditVoucherRequest {
+            change: meta("u3", "account edit"),
+            snapshot: snapshot(&ledger, &id),
+            draft: draft_with(
+                "7010",
+                "Synthetic purchase",
+                "100.00",
+                "2026-01-15",
+                None,
+                None,
+            ),
+            policy_set: PolicySet::default(),
+        })
+        .unwrap();
+    // The obligation is paid (resolved) after the edit: undoing the edit would
+    // resurrect a paid debt.
+    ledger
+        .release_process_dependency(
+            &meta("u4", "pay obligation after edit"),
+            "obligation:obl-run-undo",
+        )
+        .unwrap();
+    let err = ledger
+        .undo_changeset(&UndoChangesetRequest {
+            change: meta("u5", "undo edit after payment"),
+            target_changeset_seq: edit.changeset_seq,
+            target_changeset_hash: edit.changeset_hash.clone(),
+        })
+        .unwrap_err();
+    assert_eq!(err.error_code(), "VOUCHER_STATE_CONFLICT");
+    assert!(err.to_string().contains("payment"), "{err}");
+    assert!(ledger.verify_journal().unwrap().ok);
+
+    // A filing (sealed period) recorded after an edit refuses its undo too.
+    let id2 = process_voucher(
+        &ledger,
+        "u6",
+        "capture:2026:undo-file",
+        "run-file",
+        "seal-voucher",
+        draft("30.00", "2026-01-20"),
+        Vec::new(),
+    );
+    complete(
+        &ledger,
+        "u7",
+        "run-file",
+        "seal-voucher",
+        "capture:2026:undo-file",
+    );
+    let edit2 = ledger
+        .edit_voucher(&EditVoucherRequest {
+            change: meta("u8", "edit before close"),
+            snapshot: snapshot(&ledger, &id2),
+            draft: draft("35.00", "2026-01-20"),
+            policy_set: PolicySet::default(),
+        })
+        .unwrap();
+    let p = PeriodId::new(2026, 1).unwrap();
+    let auth = ledger.begin_close(&p, "close-q1", "test").unwrap();
+    let approval: PeriodCloseApproval = ledger.period_close_approval(&p).unwrap();
+    ledger
+        .seal_period_with_approval(&p, &auth, &approval, &meta("u9", "close q1"))
+        .unwrap();
+    let err = ledger
+        .undo_changeset(&UndoChangesetRequest {
+            change: meta("u10", "undo after filing"),
+            target_changeset_seq: edit2.changeset_seq,
+            target_changeset_hash: edit2.changeset_hash.clone(),
+        })
+        .unwrap_err();
+    assert_eq!(err.error_code(), "PERIOD_SEALED");
+    assert!(ledger.verify_journal().unwrap().ok);
+}
+
+#[test]
+fn permanent_dependencies_still_refuse_every_generic_change() {
+    let home = tempfile::tempdir().unwrap();
+    let ledger = init_journal(home.path());
+    let id = process_voucher(
+        &ledger,
+        "perm1",
+        "capture:2026:permanent",
+        "run-perm",
+        "seal-voucher",
+        draft("100.00", "2026-01-15"),
+        vec![
+            dep_spec(
+                "year:2026",
+                ProcessDependencyKind::YearClose,
+                "year-close output 2026",
+            ),
+            dep_spec(
+                "proposal:perm",
+                ProcessDependencyKind::Proposal,
+                "payroll proposal perm",
+            ),
+        ],
+    );
+    complete(
+        &ledger,
+        "perm2",
+        "run-perm",
+        "seal-voucher",
+        "capture:2026:permanent",
+    );
+    for err in [
+        ledger
+            .edit_voucher(&EditVoucherRequest {
+                change: meta("perm-e", "edit permanent"),
+                snapshot: snapshot(&ledger, &id),
+                draft: draft("110.00", "2026-01-15"),
+                policy_set: PolicySet::default(),
+            })
+            .unwrap_err(),
+        ledger
+            .split_voucher(&SplitVoucherRequest {
+                change: meta("perm-s", "split permanent"),
+                snapshot: snapshot(&ledger, &id),
+                drafts: vec![draft("40.00", "2026-01-15"), draft("60.00", "2026-01-15")],
+                continuing_index: 0,
+                policy_set: PolicySet::default(),
+            })
+            .unwrap_err(),
+        ledger
+            .void_voucher(&VoidVoucherRequest {
+                change: meta("perm-v", "void permanent"),
+                snapshot: snapshot(&ledger, &id),
+            })
+            .unwrap_err(),
+    ] {
+        assert_eq!(err.error_code(), "DEPENDENCY_PROTECTED");
+        assert!(
+            err.to_string().contains("YearClose") || err.to_string().contains("year-close"),
+            "{err}"
+        );
+    }
+    assert!(ledger.verify_journal().unwrap().ok);
+}
+
+#[test]
+fn verifier_rejects_dependency_projection_tampering() {
+    let home = tempfile::tempdir().unwrap();
+    let ledger = init_journal(home.path());
+    let id = process_voucher(
+        &ledger,
+        "t1",
+        "capture:2026:tamper",
+        "run-tamper",
+        "seal-voucher",
+        draft("100.00", "2026-01-15"),
+        vec![dep_spec(
+            "obligation:obl-run-tamper",
+            ProcessDependencyKind::Obligation,
+            "obligation obl-run-tamper",
+        )],
+    );
+    complete(
+        &ledger,
+        "t2",
+        "run-tamper",
+        "seal-voucher",
+        "capture:2026:tamper",
+    );
+    let edit = ledger
+        .edit_voucher(&EditVoucherRequest {
+            change: meta("t3", "account edit"),
+            snapshot: snapshot(&ledger, &id),
+            draft: draft_with(
+                "7010",
+                "Synthetic purchase",
+                "100.00",
+                "2026-01-15",
+                None,
+                None,
+            ),
+            policy_set: PolicySet::default(),
+        })
+        .unwrap();
+    drop(ledger);
+    let conn = Connection::open(home.path().join("fiscal.sqlite")).unwrap();
+    let original_entry: String = conn
+        .query_row(
+            "SELECT entry_id FROM voucher_dependency WHERE dep_id = 'obligation:obl-run-tamper'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(original_entry, edit.created[0].id);
+    // Projection points at the retired old entry.
+    conn.execute(
+        "UPDATE voucher_dependency SET entry_id = ?1 WHERE dep_id = 'obligation:obl-run-tamper'",
+        [id.as_str()],
+    )
+    .unwrap();
+    drop(conn);
+    let opened = Ledger::open_with_gate(home.path(), EditableVouchersGate::Enabled).unwrap();
+    assert_eq!(
+        opened.verify_journal().unwrap_err().error_code(),
+        "HASH_CHAIN_BROKEN"
+    );
+    let conn = Connection::open(home.path().join("fiscal.sqlite")).unwrap();
+    conn.execute(
+        "UPDATE voucher_dependency SET entry_id = ?1 WHERE dep_id = 'obligation:obl-run-tamper'",
+        [&original_entry],
+    )
+    .unwrap();
+    // A release without a reason is refused.
+    conn.execute(
+        "UPDATE voucher_dependency SET state = 'released', released_cs = 99, last_cs = 99,
+            release_action = 'settled', release_reason = NULL
+         WHERE dep_id = 'obligation:obl-run-tamper'",
+        [],
+    )
+    .unwrap();
+    drop(conn);
+    let opened = Ledger::open_with_gate(home.path(), EditableVouchersGate::Enabled).unwrap();
+    assert_eq!(
+        opened.verify_journal().unwrap_err().error_code(),
+        "HASH_CHAIN_BROKEN"
+    );
+    let conn = Connection::open(home.path().join("fiscal.sqlite")).unwrap();
+    conn.execute(
+        "UPDATE voucher_dependency SET state = 'open', released_cs = NULL, last_cs = 100,
+            release_action = NULL, release_reason = NULL
+         WHERE dep_id = 'obligation:obl-run-tamper'",
+        [],
+    )
+    .unwrap();
+    // A dependency transferred to another document is refused by the projection
+    // and the replay identity check.
+    conn.execute_batch("DROP TRIGGER voucher_dependency_immutable;")
+        .unwrap();
+    conn.execute(
+        "UPDATE voucher_dependency SET document_id = 'd-00000000000000000000000000000000'
+         WHERE dep_id = 'obligation:obl-run-tamper'",
+        [],
+    )
+    .unwrap();
+    drop(conn);
+    let opened = Ledger::open_with_gate(home.path(), EditableVouchersGate::Enabled).unwrap();
+    assert!(opened.verify_journal().is_err());
+}
+
+fn test_frame_hash(tag: &str, parts: &[&[u8]]) -> Vec<u8> {
+    use sha2::{Digest, Sha256};
+    let mut h = Sha256::new();
+    h.update((tag.len() as u64).to_be_bytes());
+    h.update(tag.as_bytes());
+    for part in parts {
+        h.update((part.len() as u64).to_be_bytes());
+        h.update(part);
+    }
+    h.finalize().to_vec()
+}
+
+fn rewrite_last_changeset(
+    home: &std::path::Path,
+    seq: u64,
+    new_ops: &[(String, Option<String>, Vec<u8>)],
+) {
+    let db = home.join("fiscal.sqlite");
+    let conn = Connection::open(&db).unwrap();
+    let (header, prev): (Vec<u8>, Vec<u8>) = conn
+        .query_row(
+            "SELECT header, prev_hash FROM changeset WHERE seq = ?1",
+            [seq as i64],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    conn.execute_batch(
+        "DROP TRIGGER changeset_no_update;
+         DROP TRIGGER changeset_op_no_delete;
+         DROP TRIGGER changeset_op_no_update;",
+    )
+    .unwrap();
+    conn.execute("DELETE FROM changeset_op WHERE cs = ?1", [seq as i64])
+        .unwrap();
+    let mut digests = Vec::new();
+    for (idx, (kind, id, payload)) in new_ops.iter().enumerate() {
+        conn.execute(
+            "INSERT INTO changeset_op(cs, idx, kind, id, payload) VALUES(?1,?2,?3,?4,?5)",
+            rusqlite::params![seq as i64, idx as i64, kind, id, payload],
+        )
+        .unwrap();
+        let present = if id.is_some() {
+            b"1".as_slice()
+        } else {
+            b"0".as_slice()
+        };
+        digests.push(test_frame_hash(
+            "aggountant-journal-op-v1",
+            &[
+                kind.as_bytes(),
+                present,
+                id.as_deref().unwrap_or("").as_bytes(),
+                payload,
+            ],
+        ));
+    }
+    let seq_bytes = seq.to_be_bytes();
+    let count = (digests.len() as u64).to_be_bytes();
+    let mut parts: Vec<&[u8]> = vec![&prev, &seq_bytes, &header, &count];
+    for d in &digests {
+        parts.push(d);
+    }
+    let new_hash = test_frame_hash("aggountant-journal-changeset-v1", &parts);
+    conn.execute(
+        "UPDATE changeset SET hash = ?1 WHERE seq = ?2",
+        rusqlite::params![new_hash, seq as i64],
+    )
+    .unwrap();
+    let (max_seq, max_hash): (i64, Vec<u8>) = conn
+        .query_row(
+            "SELECT seq, hash FROM changeset ORDER BY seq DESC LIMIT 1",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    drop(conn);
+    let cp_path = home.join("fiscal.sqlite.journal-checkpoint");
+    let mut cp: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&cp_path).unwrap()).unwrap();
+    cp["changeset_seq"] = serde_json::json!(max_seq);
+    cp["changeset_head"] = serde_json::json!(hex::encode(max_hash));
+    std::fs::write(&cp_path, serde_json::to_vec(&cp).unwrap()).unwrap();
+}
+
+#[test]
+fn verifier_replays_and_refuses_bad_dependency_transfers_and_reasonless_releases() {
+    fn copy_home(from: &std::path::Path, to: &std::path::Path) {
+        std::fs::create_dir_all(to).unwrap();
+        for entry in std::fs::read_dir(from).unwrap() {
+            let entry = entry.unwrap();
+            let src = entry.path();
+            let dst = to.join(entry.file_name());
+            if src.is_dir() {
+                copy_home(&src, &dst);
+            } else {
+                std::fs::copy(&src, &dst).unwrap();
+            }
+        }
+    }
+    let base = tempfile::tempdir().unwrap();
+    let ledger = init_journal(base.path());
+    let id = process_voucher(
+        &ledger,
+        "rv1",
+        "capture:2026:verifier",
+        "run-verifier",
+        "seal-voucher",
+        draft("100.00", "2026-01-15"),
+        vec![dep_spec(
+            "obligation:obl-run-verifier",
+            ProcessDependencyKind::Obligation,
+            "obligation obl-run-verifier",
+        )],
+    );
+    // An unrelated live document exists before the edit, so the edit stays the
+    // last changeset and replay tests do not trip over a rewritten chain.
+    let other_id = create_generic(&ledger, "rv-other", "other-key", "50.00", "2026-01-15");
+    let other_view = ledger.journal_voucher(&other_id).unwrap().unwrap();
+    complete(
+        &ledger,
+        "rv2",
+        "run-verifier",
+        "seal-voucher",
+        "capture:2026:verifier",
+    );
+    let edit = ledger
+        .edit_voucher(&EditVoucherRequest {
+            change: meta("rv3", "account edit"),
+            snapshot: snapshot(&ledger, &id),
+            draft: draft_with(
+                "7010",
+                "Synthetic purchase",
+                "100.00",
+                "2026-01-15",
+                None,
+                None,
+            ),
+            policy_set: PolicySet::default(),
+        })
+        .unwrap();
+    let edit_seq = edit.changeset_seq;
+    let edit_hash = edit.changeset_hash.clone();
+    let new_id = edit.created[0].id.clone();
+    drop(ledger);
+
+    // Transfer to the retired old entry is refused by replay.
+    let dir = tempfile::tempdir().unwrap();
+    copy_home(base.path(), dir.path());
+    let conn = Connection::open(dir.path().join("fiscal.sqlite")).unwrap();
+    let ops: Vec<(String, Option<String>, Vec<u8>)> = conn
+        .prepare("SELECT kind, id, payload FROM changeset_op WHERE cs = ?1 ORDER BY idx")
+        .unwrap()
+        .query_map([edit_seq as i64], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    let mut ops_retired = ops.clone();
+    let idx = ops_retired
+        .iter()
+        .position(|(kind, _, _)| kind == "dependency.transfer")
+        .unwrap();
+    let mut payload: serde_json::Value = serde_json::from_slice(&ops_retired[idx].2).unwrap();
+    payload["to"]["entry_id"] = serde_json::json!(id.as_str());
+    payload["to"]["snapshot_version"] = serde_json::json!(1);
+    payload["to"]["snapshot_hash"] =
+        serde_json::json!(ledger_content_hash(base.path(), id.as_str()));
+    ops_retired[idx].2 = aggountant_wire::canonical_bytes(&payload).unwrap();
+    rewrite_last_changeset(dir.path(), edit_seq, &ops_retired);
+    conn.execute(
+        "UPDATE voucher_dependency SET entry_id = ?1 WHERE dep_id = 'obligation:obl-run-verifier'",
+        [id.as_str()],
+    )
+    .unwrap();
+    drop(conn);
+    let opened = Ledger::open_with_gate(dir.path(), EditableVouchersGate::Enabled).unwrap();
+    let err = opened.verify_journal().unwrap_err();
+    assert_eq!(err.error_code(), "HASH_CHAIN_BROKEN", "{err}");
+
+    // Transfer to an entry of another document is refused by replay.
+    let dir2 = tempfile::tempdir().unwrap();
+    copy_home(base.path(), dir2.path());
+    let conn = Connection::open(dir2.path().join("fiscal.sqlite")).unwrap();
+    let mut ops_other = ops.clone();
+    let mut payload: serde_json::Value = serde_json::from_slice(&ops_other[idx].2).unwrap();
+    payload["to"]["entry_id"] = serde_json::json!(other_id.as_str());
+    payload["to"]["slot_id"] = serde_json::json!(other_id.as_str());
+    payload["to"]["snapshot_version"] = serde_json::json!(other_view.version);
+    payload["to"]["snapshot_hash"] = serde_json::json!(other_view.content_hash);
+    payload["to"]["document_id"] = serde_json::json!(other_view.document_id);
+    ops_other[idx].2 = aggountant_wire::canonical_bytes(&payload).unwrap();
+    rewrite_last_changeset(dir2.path(), edit_seq, &ops_other);
+    conn.execute_batch("DROP TRIGGER voucher_dependency_immutable;")
+        .unwrap();
+    conn.execute(
+        "UPDATE voucher_dependency SET entry_id = ?1, slot_id = ?1, document_id = ?2,
+            snapshot_hash = ?3
+         WHERE dep_id = 'obligation:obl-run-verifier'",
+        rusqlite::params![
+            other_id.as_str(),
+            other_view.document_id,
+            Hash::parse_hex(&other_view.content_hash)
+                .unwrap()
+                .as_bytes()
+                .as_slice(),
+        ],
+    )
+    .unwrap();
+    drop(conn);
+    let opened = Ledger::open_with_gate(dir2.path(), EditableVouchersGate::Enabled).unwrap();
+    let err = opened.verify_journal().unwrap_err();
+    assert_eq!(err.error_code(), "HASH_CHAIN_BROKEN", "{err}");
+    assert!(err.to_string().contains("dependency.transfer"), "{err}");
+    assert!(err.to_string().contains("obl-run-verifier"), "{err}");
+
+    // A release without a reason is refused by replay.
+    let dir3 = tempfile::tempdir().unwrap();
+    copy_home(base.path(), dir3.path());
+    let opened = Ledger::open_with_gate(dir3.path(), EditableVouchersGate::Enabled).unwrap();
+    let void = opened
+        .void_voucher_with_dependencies(
+            &VoidVoucherRequest {
+                change: meta("rv-void", "void"),
+                snapshot: snapshot(&opened, &VoucherId::parse(&new_id).unwrap()),
+            },
+            &aggountant_ledger::DependencyDisposition {
+                obligation: Some(aggountant_ledger::ObligationDisposition::Settle {
+                    reason: "settled".into(),
+                }),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    drop(opened);
+    let conn = Connection::open(dir3.path().join("fiscal.sqlite")).unwrap();
+    let mut void_ops: Vec<(String, Option<String>, Vec<u8>)> = conn
+        .prepare("SELECT kind, id, payload FROM changeset_op WHERE cs = ?1 ORDER BY idx")
+        .unwrap()
+        .query_map([void.changeset_seq as i64], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    let release_idx = void_ops
+        .iter()
+        .position(|(kind, _, _)| kind == "dependency.release")
+        .unwrap();
+    let mut payload: serde_json::Value = serde_json::from_slice(&void_ops[release_idx].2).unwrap();
+    payload["dependency"]["release_reason"] = serde_json::Value::Null;
+    void_ops[release_idx].2 = aggountant_wire::canonical_bytes(&payload).unwrap();
+    rewrite_last_changeset(dir3.path(), void.changeset_seq, &void_ops);
+    conn.execute(
+        "UPDATE voucher_dependency SET release_reason = NULL
+         WHERE dep_id = 'obligation:obl-run-verifier'",
+        [],
+    )
+    .unwrap();
+    drop(conn);
+    let opened = Ledger::open_with_gate(dir3.path(), EditableVouchersGate::Enabled).unwrap();
+    let err = opened.verify_journal().unwrap_err();
+    assert_eq!(err.error_code(), "HASH_CHAIN_BROKEN", "{err}");
+    let _ = edit_hash;
+}
+
+fn ledger_content_hash(home: &std::path::Path, id: &str) -> String {
+    let conn = Connection::open(home.join("fiscal.sqlite")).unwrap();
+    let blob: Vec<u8> = conn
+        .query_row(
+            "SELECT c.hash FROM voucher_registry r
+             JOIN voucher_content c ON c.seq = r.content_seq WHERE r.id = ?1",
+            [id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    hex::encode(blob)
 }

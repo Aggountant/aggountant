@@ -88,7 +88,8 @@ pub use store::voucher_numbering::{
     PeriodCloseMember, PeriodClosePreview, PeriodClosePreviewMember,
 };
 pub use store::voucher_process::{
-    CreateProcessVoucherRequest, JournalKeyLookup, ProcessBinding, ProcessDependencyKind,
+    CreateProcessVoucherRequest, DependencyDisposition, JournalDependencyView, JournalKeyLookup,
+    MatchedReceiptDisposition, ObligationDisposition, ProcessBinding, ProcessDependencyKind,
     ProcessDependencySpec, ProcessVoucherResult,
 };
 pub use store::voucher_year::{JournalAttributionOutcome, JournalAttributionRequest};
@@ -1115,13 +1116,45 @@ impl Ledger {
         Ok(found)
     }
 
+    /// One dependency row by id on a journal home.
+    pub fn journal_dependency(
+        &self,
+        dep_id: &str,
+    ) -> Result<Option<JournalDependencyView>, LedgerError> {
+        self.require_journal()?;
+        let path = self.fiscal.require_journal_path()?;
+        let _file_lock = store::voucher_journal::JournalLock::acquire(&path)?;
+        let mut guard = self.fiscal.conn.lock().unwrap();
+        store::voucher_journal::recover_checkpoint(&guard, &path)?;
+        let tx = guard.transaction_with_behavior(rusqlite::TransactionBehavior::Deferred)?;
+        let found = store::voucher_process::read_dependency_row(&tx, dep_id)?.map(|row| row.view());
+        tx.commit()?;
+        Ok(found)
+    }
+
+    /// All dependency rows on a journal home, sorted by id.
+    pub fn list_journal_dependencies(&self) -> Result<Vec<JournalDependencyView>, LedgerError> {
+        self.require_journal()?;
+        let path = self.fiscal.require_journal_path()?;
+        let _file_lock = store::voucher_journal::JournalLock::acquire(&path)?;
+        let mut guard = self.fiscal.conn.lock().unwrap();
+        store::voucher_journal::recover_checkpoint(&guard, &path)?;
+        let tx = guard.transaction_with_behavior(rusqlite::TransactionBehavior::Deferred)?;
+        let rows = store::voucher_process::list_dependency_rows(&tx)?
+            .into_iter()
+            .map(|row| row.view())
+            .collect();
+        tx.commit()?;
+        Ok(rows)
+    }
+
     /// Edit a live entry 1→1: reverse the old entry and post a fresh entry in
     /// the same slot, document and number.
     pub fn edit_voucher(
         &self,
         req: &EditVoucherRequest,
     ) -> Result<JournalChangeResult, LedgerError> {
-        self.edit_voucher_inner(req, None)
+        self.edit_voucher_inner(req, None, &DependencyDisposition::default())
     }
 
     pub fn edit_voucher_with_authority(
@@ -1129,13 +1162,24 @@ impl Ledger {
         req: &EditVoucherRequest,
         authority: &ClosingAuthority,
     ) -> Result<JournalChangeResult, LedgerError> {
-        self.edit_voucher_inner(req, Some(authority))
+        self.edit_voucher_inner(req, Some(authority), &DependencyDisposition::default())
+    }
+
+    /// Edit a live entry with an explicit statement of what happens to its
+    /// open obligations and matched receipts.
+    pub fn edit_voucher_with_dependencies(
+        &self,
+        req: &EditVoucherRequest,
+        dependencies: &DependencyDisposition,
+    ) -> Result<JournalChangeResult, LedgerError> {
+        self.edit_voucher_inner(req, None, dependencies)
     }
 
     fn edit_voucher_inner(
         &self,
         req: &EditVoucherRequest,
         authority: Option<&ClosingAuthority>,
+        dependencies: &DependencyDisposition,
     ) -> Result<JournalChangeResult, LedgerError> {
         self.require_journal()?;
         let chart_version = self.masterdata.chart_version()?;
@@ -1155,6 +1199,7 @@ impl Ledger {
             policy_set: &req.policy_set,
             chart_version: &chart_version,
             closing_authority: authority,
+            dependencies,
         };
         store::voucher_journal::apply_change(&self.fiscal, change, &validate)
     }
@@ -1165,7 +1210,7 @@ impl Ledger {
         &self,
         req: &SplitVoucherRequest,
     ) -> Result<JournalChangeResult, LedgerError> {
-        self.split_voucher_inner(req, None)
+        self.split_voucher_inner(req, None, &DependencyDisposition::default())
     }
 
     pub fn split_voucher_with_authority(
@@ -1173,13 +1218,23 @@ impl Ledger {
         req: &SplitVoucherRequest,
         authority: &ClosingAuthority,
     ) -> Result<JournalChangeResult, LedgerError> {
-        self.split_voucher_inner(req, Some(authority))
+        self.split_voucher_inner(req, Some(authority), &DependencyDisposition::default())
+    }
+
+    /// Split a live entry, naming the output part that carries its dependencies.
+    pub fn split_voucher_with_dependencies(
+        &self,
+        req: &SplitVoucherRequest,
+        dependencies: &DependencyDisposition,
+    ) -> Result<JournalChangeResult, LedgerError> {
+        self.split_voucher_inner(req, None, dependencies)
     }
 
     fn split_voucher_inner(
         &self,
         req: &SplitVoucherRequest,
         authority: Option<&ClosingAuthority>,
+        dependencies: &DependencyDisposition,
     ) -> Result<JournalChangeResult, LedgerError> {
         self.require_journal()?;
         let chart_version = self.masterdata.chart_version()?;
@@ -1200,6 +1255,7 @@ impl Ledger {
             policy_set: &req.policy_set,
             chart_version: &chart_version,
             closing_authority: authority,
+            dependencies,
         };
         store::voucher_journal::apply_change(&self.fiscal, change, &validate)
     }
@@ -1210,7 +1266,7 @@ impl Ledger {
         &self,
         req: &MergeVoucherRequest,
     ) -> Result<JournalChangeResult, LedgerError> {
-        self.merge_vouchers_inner(req, None)
+        self.merge_vouchers_inner(req, None, &DependencyDisposition::default())
     }
 
     pub fn merge_vouchers_with_authority(
@@ -1218,13 +1274,24 @@ impl Ledger {
         req: &MergeVoucherRequest,
         authority: &ClosingAuthority,
     ) -> Result<JournalChangeResult, LedgerError> {
-        self.merge_vouchers_inner(req, Some(authority))
+        self.merge_vouchers_inner(req, Some(authority), &DependencyDisposition::default())
+    }
+
+    /// Merge live entries with an explicit statement of what happens to their
+    /// open obligations and matched receipts.
+    pub fn merge_vouchers_with_dependencies(
+        &self,
+        req: &MergeVoucherRequest,
+        dependencies: &DependencyDisposition,
+    ) -> Result<JournalChangeResult, LedgerError> {
+        self.merge_vouchers_inner(req, None, dependencies)
     }
 
     fn merge_vouchers_inner(
         &self,
         req: &MergeVoucherRequest,
         authority: Option<&ClosingAuthority>,
+        dependencies: &DependencyDisposition,
     ) -> Result<JournalChangeResult, LedgerError> {
         self.require_journal()?;
         let chart_version = self.masterdata.chart_version()?;
@@ -1245,6 +1312,7 @@ impl Ledger {
             policy_set: &req.policy_set,
             chart_version: &chart_version,
             closing_authority: authority,
+            dependencies,
         };
         store::voucher_journal::apply_change(&self.fiscal, change, &validate)
     }
@@ -1254,11 +1322,31 @@ impl Ledger {
         &self,
         req: &VoidVoucherRequest,
     ) -> Result<JournalChangeResult, LedgerError> {
+        self.void_voucher_inner(req, &DependencyDisposition::default())
+    }
+
+    /// Void a live entry with an explicit statement of what happens to its open
+    /// obligation (ends with the voucher) and matched receipt (unmatched or
+    /// discarded, with a reason).
+    pub fn void_voucher_with_dependencies(
+        &self,
+        req: &VoidVoucherRequest,
+        dependencies: &DependencyDisposition,
+    ) -> Result<JournalChangeResult, LedgerError> {
+        self.void_voucher_inner(req, dependencies)
+    }
+
+    fn void_voucher_inner(
+        &self,
+        req: &VoidVoucherRequest,
+        dependencies: &DependencyDisposition,
+    ) -> Result<JournalChangeResult, LedgerError> {
         self.require_journal()?;
         let validate = |_draft: &VoucherDraft, _policy: &str, _chart: &str| Ok(());
         let change = store::voucher_journal::JournalInternalChange::Void {
             change: &req.change,
             snapshot: &req.snapshot,
+            dependencies,
         };
         store::voucher_journal::apply_change(&self.fiscal, change, &validate)
     }

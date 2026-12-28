@@ -1936,8 +1936,16 @@ fn replay_all(
                         return Err(verify_error("evidence attached twice"));
                     }
                 }
-                "process.effect" | "process.adopt" | "process.completed" | "process.release"
-                | "year.define" | "year.attribute" | "year.transition" => {
+                "process.effect"
+                | "process.adopt"
+                | "process.completed"
+                | "process.release"
+                | "year.define"
+                | "year.attribute"
+                | "year.transition"
+                | "dependency.transfer"
+                | "dependency.release"
+                | "dependency.restore" => {
                     if op.id.is_some() {
                         return Err(verify_error(format!(
                             "changeset {} {} has an entry id",

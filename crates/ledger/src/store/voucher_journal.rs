@@ -1,4 +1,4 @@
-//! Editable-voucher journal store (schema v12, slices R4a/R5).
+//! Editable-voucher journal store (schema v13, slices R4a/R5/R5a).
 //!
 //! Every accepted entry is kept. A change reverses its inputs and posts fresh
 //! entries in one changeset; a logical slot gets the next number of the series
@@ -28,6 +28,7 @@ use crate::store::sqlite_fiscal::{
     hash_from_blob, insert_rejection, load_calendar, posting_gate_refusal, SqliteFiscalStore,
     StoreFlavor,
 };
+use crate::store::voucher_process::DependencyDisposition;
 use crate::store::{
     FiscalSnapshot, FiscalYearRow, PeriodGate, PeriodRow, RejectionRecord, StoredAttribution,
     StoredFiscalYearTransition, StoredPeriodTransition, StoredProvenance, StoredRejection,
@@ -35,7 +36,7 @@ use crate::store::{
 };
 
 /// `PRAGMA user_version` of the gated editable-voucher store.
-pub(crate) const SCHEMA_VERSION: i32 = 12;
+pub(crate) const SCHEMA_VERSION: i32 = 13;
 const SERIES: &str = "main";
 const FORMAT_VERSION: u64 = 1;
 const OP_TAG: &str = "aggountant-journal-op-v1";
@@ -146,7 +147,8 @@ impl Drop for JournalLock {
 }
 
 // ---------------------------------------------------------------------------
-// Schema v12: reversals, slots, immutable numbers and process/year references
+// Schema v13: reversals, slots, immutable numbers, process/year references and
+// transferable process dependencies
 // ---------------------------------------------------------------------------
 
 const JOURNAL_SCHEMA_SQL: &str = r#"
@@ -389,7 +391,10 @@ CREATE TABLE IF NOT EXISTS voucher_dependency(
     reference TEXT NOT NULL,
     state TEXT NOT NULL CHECK(state IN ('open','released')),
     origin_cs INTEGER NOT NULL,
+    last_cs INTEGER NOT NULL,
     released_cs INTEGER,
+    release_action TEXT,
+    release_reason TEXT,
     FOREIGN KEY(entry_id) REFERENCES voucher_registry(id) DEFERRABLE INITIALLY DEFERRED
 );
 CREATE INDEX IF NOT EXISTS voucher_dependency_by_entry ON voucher_dependency(entry_id);
@@ -515,16 +520,12 @@ CREATE TRIGGER IF NOT EXISTS voucher_dependency_no_delete BEFORE DELETE ON vouch
 BEGIN SELECT RAISE(ABORT, 'voucher dependencies cannot be deleted'); END;
 CREATE TRIGGER IF NOT EXISTS voucher_dependency_immutable BEFORE UPDATE ON voucher_dependency
 WHEN NEW.dep_id IS NOT OLD.dep_id
-  OR NEW.entry_id IS NOT OLD.entry_id
   OR NEW.document_id IS NOT OLD.document_id
-  OR NEW.slot_id IS NOT OLD.slot_id
-  OR NEW.snapshot_version IS NOT OLD.snapshot_version
-  OR NEW.snapshot_hash IS NOT OLD.snapshot_hash
   OR NEW.kind IS NOT OLD.kind
   OR NEW.reference IS NOT OLD.reference
   OR NEW.origin_cs IS NOT OLD.origin_cs
-  OR NOT (OLD.state = 'open' AND NEW.state = 'released')
-BEGIN SELECT RAISE(ABORT, 'voucher dependency is immutable except open to released'); END;
+  OR NEW.last_cs < OLD.last_cs
+BEGIN SELECT RAISE(ABORT, 'voucher dependency identity is immutable'); END;
 CREATE TRIGGER IF NOT EXISTS journal_attribution_no_update BEFORE UPDATE ON journal_attribution
 BEGIN SELECT RAISE(ABORT, 'journal attribution is append-only'); END;
 CREATE TRIGGER IF NOT EXISTS journal_attribution_no_delete BEFORE DELETE ON journal_attribution
@@ -2507,6 +2508,7 @@ impl<'a> OpBuilder<'a> {
         reversal_id: &VoucherId,
         closing_authority: Option<&ClosingAuthority>,
         continuing_slot: bool,
+        allow_transferable_dependencies: bool,
     ) -> Result<RetiredEntry, Reject> {
         let target = format!("fiscal:voucher:{id}");
         let registry = read_registry_opt(self.tx, id.as_str())
@@ -2526,8 +2528,13 @@ impl<'a> OpBuilder<'a> {
                 target.clone(),
             ));
         }
-        crate::store::voucher_process::check_entry_change_allowed(self.tx, id.as_str(), "retire")
-            .map_err(|e| self.reject(e, target.clone()))?;
+        crate::store::voucher_process::check_entry_change_allowed_with(
+            self.tx,
+            id.as_str(),
+            "retire",
+            allow_transferable_dependencies,
+        )
+        .map_err(|e| self.reject(e, target.clone()))?;
         if registry.version != expected.version() || registry.id != expected.id().as_str() {
             return Err(self.reject(
                 LedgerError::StaleBaseVersion(format!(
@@ -2997,6 +3004,7 @@ pub(crate) enum JournalInternalChange<'a> {
         policy_set: &'a PolicySet,
         chart_version: &'a str,
         closing_authority: Option<&'a ClosingAuthority>,
+        dependencies: &'a DependencyDisposition,
     },
     Split {
         change: &'a VoucherChangeMeta,
@@ -3006,6 +3014,7 @@ pub(crate) enum JournalInternalChange<'a> {
         policy_set: &'a PolicySet,
         chart_version: &'a str,
         closing_authority: Option<&'a ClosingAuthority>,
+        dependencies: &'a DependencyDisposition,
     },
     Merge {
         change: &'a VoucherChangeMeta,
@@ -3015,10 +3024,12 @@ pub(crate) enum JournalInternalChange<'a> {
         policy_set: &'a PolicySet,
         chart_version: &'a str,
         closing_authority: Option<&'a ClosingAuthority>,
+        dependencies: &'a DependencyDisposition,
     },
     Void {
         change: &'a VoucherChangeMeta,
         snapshot: &'a VoucherSnapshot,
+        dependencies: &'a DependencyDisposition,
     },
     Undo {
         change: &'a VoucherChangeMeta,
@@ -3122,6 +3133,7 @@ impl JournalInternalChange<'_> {
                 draft,
                 policy_set,
                 closing_authority,
+                dependencies,
                 ..
             } => {
                 let mut v = base("voucher.edit");
@@ -3133,6 +3145,11 @@ impl JournalInternalChange<'_> {
                     authority(*closing_authority),
                 );
                 obj.insert("draft".to_string(), draft_value(draft)?);
+                obj.insert(
+                    "dependencies".to_string(),
+                    serde_json::to_value(dependencies)
+                        .map_err(|e| LedgerError::Store(e.to_string()))?,
+                );
                 v
             }
             JournalInternalChange::Split {
@@ -3141,6 +3158,7 @@ impl JournalInternalChange<'_> {
                 continuing_index,
                 policy_set,
                 closing_authority,
+                dependencies,
                 ..
             } => {
                 let mut v = base("voucher.split");
@@ -3156,6 +3174,11 @@ impl JournalInternalChange<'_> {
                     "closing_authority".to_string(),
                     authority(*closing_authority),
                 );
+                obj.insert(
+                    "dependencies".to_string(),
+                    serde_json::to_value(dependencies)
+                        .map_err(|e| LedgerError::Store(e.to_string()))?,
+                );
                 v
             }
             JournalInternalChange::Merge {
@@ -3164,6 +3187,7 @@ impl JournalInternalChange<'_> {
                 draft,
                 policy_set,
                 closing_authority,
+                dependencies,
                 ..
             } => {
                 let mut v = base("voucher.merge");
@@ -3182,12 +3206,26 @@ impl JournalInternalChange<'_> {
                     authority(*closing_authority),
                 );
                 obj.insert("draft".to_string(), draft_value(draft)?);
+                obj.insert(
+                    "dependencies".to_string(),
+                    serde_json::to_value(dependencies)
+                        .map_err(|e| LedgerError::Store(e.to_string()))?,
+                );
                 v
             }
-            JournalInternalChange::Void { snapshot: s, .. } => {
+            JournalInternalChange::Void {
+                snapshot: s,
+                dependencies,
+                ..
+            } => {
                 let mut v = base("voucher.void");
                 let obj = v.as_object_mut().expect("object");
                 obj.insert("snapshot".to_string(), snap_json(s));
+                obj.insert(
+                    "dependencies".to_string(),
+                    serde_json::to_value(dependencies)
+                        .map_err(|e| LedgerError::Store(e.to_string()))?,
+                );
                 v
             }
             JournalInternalChange::Undo {
@@ -3511,6 +3549,7 @@ fn build_command(
             policy_set,
             chart_version,
             closing_authority,
+            dependencies,
             ..
         } => {
             let id = snapshot.id().clone();
@@ -3524,10 +3563,32 @@ fn build_command(
                     format!("fiscal:voucher:{id}"),
                 ));
             }
+            crate::store::voucher_process::check_entry_change_allowed_with(
+                builder.tx,
+                id.as_str(),
+                "edit",
+                true,
+            )
+            .map_err(|e| builder.reject(e, format!("fiscal:voucher:{id}")))?;
+            let old_draft = old_body.draft();
+            let dependency_plans = crate::store::voucher_process::plan_edit_dependencies(
+                builder.tx,
+                id.as_str(),
+                &old_draft,
+                draft,
+                dependencies,
+            )
+            .map_err(|e| builder.reject(e, format!("fiscal:voucher:{id}")))?;
             let reversal_id = generate_reversal_id(builder.tx)
                 .map_err(|e| builder.reject(e, format!("fiscal:voucher:{id}")))?;
-            let retired =
-                builder.retire_entry(&id, snapshot, &reversal_id, *closing_authority, true)?;
+            let retired = builder.retire_entry(
+                &id,
+                snapshot,
+                &reversal_id,
+                *closing_authority,
+                true,
+                true,
+            )?;
             builder.reverse_entry(&retired, reversal_id)?;
             let mut retiring = BTreeSet::new();
             retiring.insert(id.as_str().to_string());
@@ -3560,6 +3621,12 @@ fn build_command(
                 retiring_ids: &retiring,
             };
             let created = builder.create_entry(&spec)?;
+            let created_ids = vec![created.entry_id.as_str().to_string()];
+            crate::store::voucher_process::apply_dependency_plans(
+                builder,
+                &dependency_plans,
+                &created_ids,
+            )?;
             voucher_journal_bank::transfer_links_in_change(
                 builder.tx,
                 cs_seq,
@@ -3581,6 +3648,7 @@ fn build_command(
             policy_set,
             chart_version,
             closing_authority,
+            dependencies,
             ..
         } => {
             if drafts.len() < 2 {
@@ -3605,8 +3673,30 @@ fn build_command(
             let old_body = read_body_of(builder.tx, id.as_str())
                 .map_err(|e| builder.reject(e, format!("fiscal:voucher:{id}")))?
                 .2;
-            let retired =
-                builder.retire_entry(&id, snapshot, &reversal_id, *closing_authority, true)?;
+            crate::store::voucher_process::check_entry_change_allowed_with(
+                builder.tx,
+                id.as_str(),
+                "split",
+                true,
+            )
+            .map_err(|e| builder.reject(e, format!("fiscal:voucher:{id}")))?;
+            let old_draft = old_body.draft();
+            let dependency_plans = crate::store::voucher_process::plan_split_dependencies(
+                builder.tx,
+                id.as_str(),
+                &old_draft,
+                drafts,
+                dependencies,
+            )
+            .map_err(|e| builder.reject(e, format!("fiscal:voucher:{id}")))?;
+            let retired = builder.retire_entry(
+                &id,
+                snapshot,
+                &reversal_id,
+                *closing_authority,
+                true,
+                true,
+            )?;
             builder.reverse_entry(&retired, reversal_id)?;
             let mut retiring = BTreeSet::new();
             retiring.insert(id.as_str().to_string());
@@ -3651,6 +3741,11 @@ fn build_command(
                 output_bodies.push(created.body);
             }
             check_net_conservation(&[old_body], &output_bodies, builder, "split")?;
+            crate::store::voucher_process::apply_dependency_plans(
+                builder,
+                &dependency_plans,
+                &created_ids,
+            )?;
             voucher_journal_bank::transfer_links_in_change(
                 builder.tx,
                 cs_seq,
@@ -3672,6 +3767,7 @@ fn build_command(
             policy_set,
             chart_version,
             closing_authority,
+            dependencies,
             ..
         } => {
             if snapshots.len() < 2 {
@@ -3723,6 +3819,26 @@ fn build_command(
                 }
                 inputs.push((snap.id().clone(), body));
             }
+            for (id, _) in &inputs {
+                crate::store::voucher_process::check_entry_change_allowed_with(
+                    builder.tx,
+                    id.as_str(),
+                    "merge",
+                    true,
+                )
+                .map_err(|e| builder.reject(e, format!("fiscal:voucher:{id}")))?;
+            }
+            let merge_inputs: Vec<(String, VoucherDraft)> = inputs
+                .iter()
+                .map(|(id, body)| (id.as_str().to_string(), body.draft()))
+                .collect();
+            let dependency_plans = crate::store::voucher_process::plan_merge_dependencies(
+                builder.tx,
+                &merge_inputs,
+                draft,
+                dependencies,
+            )
+            .map_err(|e| builder.reject(e, "fiscal:voucher:merge".to_string()))?;
             let mut retired_entries = Vec::new();
             let mut retired_ids = Vec::new();
             let mut survivor_slot: Option<SlotId> = None;
@@ -3763,6 +3879,7 @@ fn build_command(
                     &reversal_id,
                     *closing_authority,
                     is_survivor,
+                    true,
                 )?;
                 builder.reverse_entry(&retired, reversal_id)?;
                 retired_ids.push(id.as_str().to_string());
@@ -3803,6 +3920,12 @@ fn build_command(
                 builder,
                 "merge",
             )?;
+            let created_ids = vec![created.entry_id.as_str().to_string()];
+            crate::store::voucher_process::apply_dependency_plans(
+                builder,
+                &dependency_plans,
+                &created_ids,
+            )?;
             voucher_journal_bank::transfer_links_in_change(
                 builder.tx,
                 cs_seq,
@@ -3816,7 +3939,11 @@ fn build_command(
                 &mut builder.ops,
             )?;
         }
-        JournalInternalChange::Void { snapshot, .. } => {
+        JournalInternalChange::Void {
+            snapshot,
+            dependencies,
+            ..
+        } => {
             let id = snapshot.id().clone();
             if !active_bank_links_for_voucher(builder.tx, id.as_str())
                 .map_err(|e| builder.reject(e, format!("fiscal:voucher:{id}")))?
@@ -3830,10 +3957,24 @@ fn build_command(
                     format!("fiscal:voucher:{id}"),
                 ));
             }
+            crate::store::voucher_process::check_entry_change_allowed_with(
+                builder.tx,
+                id.as_str(),
+                "void",
+                true,
+            )
+            .map_err(|e| builder.reject(e, format!("fiscal:voucher:{id}")))?;
+            let dependency_plans = crate::store::voucher_process::plan_void_dependencies(
+                builder.tx,
+                id.as_str(),
+                dependencies,
+            )
+            .map_err(|e| builder.reject(e, format!("fiscal:voucher:{id}")))?;
             let reversal_id = generate_reversal_id(builder.tx)
                 .map_err(|e| builder.reject(e, format!("fiscal:voucher:{id}")))?;
-            let retired = builder.retire_entry(&id, snapshot, &reversal_id, None, false)?;
+            let retired = builder.retire_entry(&id, snapshot, &reversal_id, None, false, true)?;
             builder.reverse_entry(&retired, reversal_id)?;
+            crate::store::voucher_process::apply_dependency_plans(builder, &dependency_plans, &[])?;
         }
         JournalInternalChange::Undo {
             target_changeset_seq,
@@ -4062,6 +4203,126 @@ fn build_command(
                     }
                 }
             }
+            // Validate the target's dependency transfers and releases against the
+            // current dependency projection before retiring any output. A later
+            // release (payment), transfer or other change makes the undo stale.
+            struct UndoDependency {
+                current: crate::store::voucher_process::DependencyRow,
+                prior_index: usize,
+            }
+            let mut undo_dependencies: Vec<UndoDependency> = Vec::new();
+            let mut target_dep_ids: BTreeSet<String> = BTreeSet::new();
+            for op in &target.ops {
+                if op.kind != "dependency.transfer" && op.kind != "dependency.release" {
+                    continue;
+                }
+                let payload: Value = serde_json::from_slice(&op.payload).map_err(|e| {
+                    builder.reject(
+                        LedgerError::Store(format!("dependency op payload is not JSON: {e}")),
+                        "fiscal:changeset".to_string(),
+                    )
+                })?;
+                let from = crate::store::voucher_process::parse_dependency_row(
+                    payload.get("from").ok_or_else(|| {
+                        builder.reject(
+                            LedgerError::Store("dependency op lacks from".into()),
+                            "fiscal:changeset".to_string(),
+                        )
+                    })?,
+                )
+                .map_err(|e| builder.reject(e, "fiscal:changeset".to_string()))?;
+                let expected = if op.kind == "dependency.transfer" {
+                    crate::store::voucher_process::parse_dependency_row(
+                        payload.get("to").ok_or_else(|| {
+                            builder.reject(
+                                LedgerError::Store("dependency.transfer lacks to".into()),
+                                "fiscal:changeset".to_string(),
+                            )
+                        })?,
+                    )
+                } else {
+                    crate::store::voucher_process::parse_dependency_row(
+                        payload.get("dependency").ok_or_else(|| {
+                            builder.reject(
+                                LedgerError::Store("dependency.release lacks dependency".into()),
+                                "fiscal:changeset".to_string(),
+                            )
+                        })?,
+                    )
+                }
+                .map_err(|e| builder.reject(e, "fiscal:changeset".to_string()))?;
+                let current =
+                    crate::store::voucher_process::read_dependency_row(builder.tx, &from.dep_id)
+                        .map_err(|e| {
+                            builder.reject(e, format!("fiscal:dependency:{}", from.dep_id))
+                        })?
+                        .ok_or_else(|| {
+                            builder.reject(
+                                LedgerError::HashChainBroken(format!(
+                                    "target dependency {} vanished from the journal",
+                                    from.dep_id
+                                )),
+                                format!("fiscal:dependency:{}", from.dep_id),
+                            )
+                        })?;
+                if current.last_cs != *target_changeset_seq {
+                    return Err(builder.reject(
+                        LedgerError::VoucherStateConflict(format!(
+                            "dependency {} was changed in changeset {} after target changeset                              {target_changeset_seq}; a payment or other dependency change                              recorded meanwhile refuses the undo",
+                            current.dep_id, current.last_cs
+                        )),
+                        format!("fiscal:dependency:{}", current.dep_id),
+                    ));
+                }
+                if current != expected {
+                    return Err(builder.reject(
+                        LedgerError::VoucherStateConflict(format!(
+                            "dependency {} does not match the state changeset                              {target_changeset_seq} left; reconcile dependencies before undoing",
+                            current.dep_id
+                        )),
+                        format!("fiscal:dependency:{}", current.dep_id),
+                    ));
+                }
+                let prior_index = prior_info
+                    .iter()
+                    .position(|(id, _, _, _, _)| id == &from.entry_id)
+                    .ok_or_else(|| {
+                        builder.reject(
+                            LedgerError::VoucherStateConflict(format!(
+                                "dependency {} names prior entry {} which changeset                                  {target_changeset_seq} did not retire",
+                                from.dep_id, from.entry_id
+                            )),
+                            format!("fiscal:dependency:{}", from.dep_id),
+                        )
+                    })?;
+                target_dep_ids.insert(current.dep_id.clone());
+                undo_dependencies.push(UndoDependency {
+                    current,
+                    prior_index,
+                });
+            }
+            // Any other open dependency attached to an output would be removed
+            // without a restoration; refuse it by name (for example undo of the
+            // creation of an obligated or matched voucher).
+            let all_dependencies = crate::store::voucher_process::list_dependency_rows(builder.tx)
+                .map_err(|e| builder.reject(e, "fiscal:changeset".to_string()))?;
+            for dep in &all_dependencies {
+                if dep.state == "open"
+                    && output_ids.contains(&dep.entry_id)
+                    && !target_dep_ids.contains(&dep.dep_id)
+                {
+                    return Err(builder.reject(
+                        LedgerError::DependencyProtected(format!(
+                            "undo of changeset {target_changeset_seq} is refused: output voucher                              {} still carries open dependency {} ({}: {}), which the target did                              not transfer or release to a prior entry",
+                            dep.entry_id,
+                            dep.dep_id,
+                            dep.kind.as_str(),
+                            dep.reference
+                        )),
+                        format!("fiscal:dependency:{}", dep.dep_id),
+                    ));
+                }
+            }
             let undo_op_payload = json!({
                 "format_version": FORMAT_VERSION,
                 "target_changeset_seq": target_changeset_seq,
@@ -4120,8 +4381,14 @@ fn build_command(
                 let reversal_id = generate_reversal_id(builder.tx)
                     .map_err(|e| builder.reject(e, format!("fiscal:voucher:{output_id}")))?;
                 let snap_id = snapshot.id().clone();
-                let retired =
-                    builder.retire_entry(&snap_id, &snapshot, &reversal_id, None, *continuing)?;
+                let retired = builder.retire_entry(
+                    &snap_id,
+                    &snapshot,
+                    &reversal_id,
+                    None,
+                    *continuing,
+                    true,
+                )?;
                 builder.reverse_entry(&retired, reversal_id)?;
             }
             let mut recreated: Vec<(String, VoucherBodyV2)> = Vec::new();
@@ -4174,6 +4441,15 @@ fn build_command(
                         format!("fiscal:slot:{slot_id}"),
                     ));
                 }
+            }
+            for undo_dep in &undo_dependencies {
+                let to_entry = &recreated[undo_dep.prior_index].0;
+                crate::store::voucher_process::restore_dependency_in_undo(
+                    builder,
+                    &undo_dep.current,
+                    to_entry,
+                    *target_changeset_seq,
+                )?;
             }
             let mut restore_origins: BTreeMap<String, u64> = BTreeMap::new();
             for op in &target.ops {

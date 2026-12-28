@@ -4,9 +4,9 @@
 
 use aggountant_domain::PolicySet;
 use aggountant_ledger::{
-    CreateProcessVoucherRequest, JournalVoucherView, Ledger, LedgerError, ProcessBinding,
-    ProcessDependencyKind, ProcessDependencySpec, ProcessVoucherResult, VoucherChangeActor,
-    VoucherChangeMeta,
+    CreateProcessVoucherRequest, EditableVouchersGate, JournalDependencyView, JournalVoucherView,
+    Ledger, LedgerError, ProcessBinding, ProcessDependencyKind, ProcessDependencySpec,
+    ProcessVoucherResult, VoucherChangeActor, VoucherChangeMeta, EDITABLE_VOUCHERS_SCHEMA_VERSION,
 };
 use aggountant_model::VoucherDraft;
 use sha2::{Digest, Sha256};
@@ -258,4 +258,141 @@ pub(crate) fn matched_receipt_dependency(run_id: &str, intake_id: &str) -> Proce
         kind: ProcessDependencyKind::MatchedReceipt,
         reference: format!("intake candidate {intake_id} of run {run_id}"),
     }
+}
+
+/// Apply the journal's current dependency state to the git-native process
+/// files. The journal is authoritative: the process files follow it, can be
+/// rebuilt after a crash, and this is idempotent.
+pub(crate) fn reconcile_process_files(
+    home: &std::path::Path,
+) -> Result<(), crate::error::ProcessError> {
+    let Some(probe) = aggountant_ledger::inspect_fiscal_schema(home)
+        .map_err(|e| crate::error::ProcessError::Store(format!("inspect fiscal schema: {e:?}")))?
+    else {
+        return Ok(());
+    };
+    if probe.version != EDITABLE_VOUCHERS_SCHEMA_VERSION {
+        return Ok(());
+    }
+    let ledger = Ledger::open_with_gate(home, EditableVouchersGate::Enabled)?;
+    reconcile_with_ledger(home, &ledger)
+}
+
+/// Reconciliation against an already-open journal ledger.
+pub(crate) fn reconcile_with_ledger(
+    home: &std::path::Path,
+    ledger: &Ledger,
+) -> Result<(), crate::error::ProcessError> {
+    if !ledger.journal_enabled() {
+        return Ok(());
+    }
+    let deps = ledger.list_journal_dependencies()?;
+    let intake = crate::intake::Intake::open(home);
+    let obligations =
+        crate::obligation::Obligations::open_with_gate(home, EditableVouchersGate::Enabled);
+    for dep in deps {
+        if let Some(obligation_id) = dep.dep_id.strip_prefix("obligation:") {
+            reconcile_obligation(&obligations, obligation_id, &dep)?;
+        } else if let Some(intake_id) = dep.dep_id.strip_prefix("matched-receipt:") {
+            reconcile_intake(&intake, ledger, intake_id, &dep)?;
+        }
+    }
+    Ok(())
+}
+
+fn reconcile_obligation(
+    obligations: &crate::obligation::Obligations,
+    obligation_id: &str,
+    dep: &JournalDependencyView,
+) -> Result<(), crate::error::ProcessError> {
+    let Some(mut obligation) = obligations.get_raw(obligation_id).ok() else {
+        return Ok(());
+    };
+    use crate::obligation::ObligationStatus;
+    let (status, action, reason) = match dep.state.as_str() {
+        "open" => (ObligationStatus::Open, None, None),
+        "released" => (
+            ObligationStatus::Resolved,
+            dep.release_action.clone(),
+            dep.release_reason.clone(),
+        ),
+        _ => return Ok(()),
+    };
+    if obligation.status != status
+        || obligation.resolution_action != action
+        || obligation.resolution_reason != reason
+    {
+        obligation.status = status;
+        obligation.resolution_action = action;
+        obligation.resolution_reason = reason;
+        obligations.write_raw(&obligation)?;
+    }
+    Ok(())
+}
+
+fn reconcile_intake(
+    intake: &crate::intake::Intake,
+    ledger: &Ledger,
+    intake_id: &str,
+    dep: &JournalDependencyView,
+) -> Result<(), crate::error::ProcessError> {
+    let Some(mut candidate) = intake.get_raw(intake_id).ok() else {
+        return Ok(());
+    };
+    use crate::intake::{MatchStatus, MatchedVoucherEntry, MatchedVoucherRef};
+    match dep.state.as_str() {
+        "open" => {
+            let Some(lookup) = ledger.journal_lookup_key(intake_id)? else {
+                return Ok(());
+            };
+            let voucher = MatchedVoucherRef {
+                original_entry_id: lookup.original.id.clone(),
+                document_id: lookup.original.document_id.clone(),
+                current_entries: lookup
+                    .current_entries
+                    .iter()
+                    .map(|v| MatchedVoucherEntry {
+                        id: v.id.clone(),
+                        document_id: v.document_id.clone(),
+                        slot_id: v.slot_id.clone().unwrap_or_default(),
+                        number: v.number.unwrap_or(0),
+                        version: v.version,
+                        content_hash: v.content_hash.clone(),
+                    })
+                    .collect(),
+                retired: lookup.retired,
+            };
+            if candidate.status != MatchStatus::Matched
+                || candidate.matched_voucher.as_ref() != Some(&voucher)
+                || candidate.status_reason.is_some()
+                || candidate.status_changeset.is_some()
+            {
+                candidate.status = MatchStatus::Matched;
+                candidate.matched_voucher = Some(voucher);
+                candidate.status_reason = None;
+                candidate.status_changeset = None;
+                intake.write_raw(&candidate)?;
+            }
+        }
+        "released" => {
+            let status = match dep.release_action.as_deref() {
+                Some("unmatched") => MatchStatus::Pending,
+                Some("discarded") => MatchStatus::Discarded,
+                _ => return Ok(()),
+            };
+            if candidate.status != status
+                || candidate.matched_voucher.is_some()
+                || candidate.status_reason != dep.release_reason
+                || candidate.status_changeset != dep.released_cs
+            {
+                candidate.status = status;
+                candidate.matched_voucher = None;
+                candidate.status_reason = dep.release_reason.clone();
+                candidate.status_changeset = dep.released_cs;
+                intake.write_raw(&candidate)?;
+            }
+        }
+        _ => {}
+    }
+    Ok(())
 }

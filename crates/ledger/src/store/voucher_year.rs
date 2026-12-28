@@ -652,7 +652,10 @@ fn build_attribute(
         reference: format!("statement year {effective_year} by run {run_id}"),
         state: "open".into(),
         origin_cs: cs_seq,
+        last_cs: cs_seq,
         released_cs: None,
+        release_action: None,
+        release_reason: None,
     };
     let exists: Option<String> = builder
         .tx
@@ -675,8 +678,9 @@ fn build_attribute(
         .tx
         .execute(
             "INSERT INTO voucher_dependency(dep_id, entry_id, document_id, slot_id,
-                snapshot_version, snapshot_hash, kind, reference, state, origin_cs, released_cs)
-             VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'open', ?9, NULL)",
+                snapshot_version, snapshot_hash, kind, reference, state, origin_cs,
+                last_cs, released_cs, release_action, release_reason)
+             VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'open', ?9, ?10, NULL, NULL, NULL)",
             params![
                 dep.dep_id,
                 dep.entry_id,
@@ -687,6 +691,7 @@ fn build_attribute(
                 dep.kind.as_str(),
                 dep.reference,
                 dep.origin_cs as i64,
+                dep.last_cs as i64,
             ],
         )
         .map_err(|e| builder.reject(e.into(), target.clone()))?;
