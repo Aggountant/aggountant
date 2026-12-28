@@ -173,3 +173,34 @@ fn an_approved_legacy_batch_is_not_replayed_or_mislabeled_as_rejected() {
     assert_eq!(journal.read_all().unwrap().len(), count);
     assert!(!home.path().join("fiscal.sqlite").exists());
 }
+
+#[test]
+fn a_payee_without_an_iban_or_a_tax_card_never_becomes_a_payment() {
+    let complete = EmployeeState {
+        employee_id: "e-1".into(),
+        name: "Esimerkki Eero".into(),
+        hetu: "070379-934E".into(),
+        iban: Some("FI2112345600000785".into()),
+        tax_card: Some(TaxCard {
+            withholding_pct: "20".into(),
+        }),
+        payment: None,
+    };
+    assert!(payroll_inputs(&complete).is_ok());
+    for iban in [None, Some(" ".into())] {
+        let payee = EmployeeState {
+            iban,
+            ..complete.clone()
+        };
+        assert_eq!(payment_account(&payee), Err("EMPLOYEE_IBAN_MISSING"));
+        assert_eq!(payroll_inputs(&payee).err(), Some("EMPLOYEE_IBAN_MISSING"));
+    }
+    let payee = EmployeeState {
+        tax_card: None,
+        ..complete
+    };
+    assert_eq!(
+        payroll_inputs(&payee).err(),
+        Some("EMPLOYEE_TAX_CARD_MISSING")
+    );
+}

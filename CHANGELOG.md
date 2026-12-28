@@ -69,7 +69,7 @@ While the version is 0.x, a minor version bump may contain breaking changes.
   in a fixed Finnish or English form and records the initial claimant facts.
   Leaving without saving can keep valid draft changes, but never saves the
   entered identity code or IBAN. Travel-only payees can leave the IBAN and
-  tax card blank; payroll refuses missing details. The terminal check reduces
+  tax card blank. The terminal check reduces
   accidental exposure in captured output or agent conversations. It does not
   block programs running as you; the register is not encrypted.
 - **A bank import can rule out an account marked by a mistaken import.**
