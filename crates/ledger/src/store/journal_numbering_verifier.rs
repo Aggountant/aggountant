@@ -636,12 +636,16 @@ pub(crate) fn verify_numbering(conn: &Connection) -> Result<u64, LedgerError> {
                             cs.seq, replay.number_owners[&number]
                         )));
                     }
-                    if payload.get("document_id").and_then(Value::as_str).is_none() {
-                        return Err(verify_error("number.assign lacks document_id"));
-                    }
+                    let document_id = expect_str(payload, "document_id")?;
                     let slot = replay.slots.get_mut(&slot_id).ok_or_else(|| {
                         verify_error(format!("number.assign names missing slot {slot_id}"))
                     })?;
+                    if document_id != slot.document_id {
+                        return Err(verify_error(format!(
+                            "changeset {} number.assign names document {document_id}, slot {slot_id} belongs to {}",
+                            cs.seq, slot.document_id
+                        )));
+                    }
                     if slot.number.is_some() {
                         return Err(verify_error(format!(
                             "changeset {} assigns a second number to slot {slot_id}",
@@ -667,6 +671,12 @@ pub(crate) fn verify_numbering(conn: &Connection) -> Result<u64, LedgerError> {
                         return Err(verify_error(format!(
                             "changeset {} assigns number {number} to entry {entry_id} not created in this posting for slot {slot_id}",
                             cs.seq
+                        )));
+                    }
+                    if entry.created_idx.checked_add(1) != Some(op.idx) {
+                        return Err(verify_error(format!(
+                            "changeset {} number.assign at op {} does not directly follow its create at op {} (assignments must follow posting request order)",
+                            cs.seq, op.idx, entry.created_idx
                         )));
                     }
                     slot.number = Some(number);

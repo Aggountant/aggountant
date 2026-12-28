@@ -5,9 +5,9 @@ use aggountant_domain::PolicySet;
 use aggountant_ledger::VoucherEntryBodyView;
 use aggountant_ledger::{
     AttachEvidenceRequest, CreateVoucherRequest, EditVoucherRequest, EditableVouchersGate,
-    JournalRange, Ledger, MergeVoucherRequest, MonthlyReportOptions, RebookVoucherRequest,
-    SplitVoucherRequest, UndoChangesetRequest, VoidVoucherRequest, VoucherChangeActor,
-    VoucherChangeMeta,
+    JournalRange, Ledger, LedgerError, MergeVoucherRequest, MonthlyReportOptions,
+    RebookVoucherRequest, SplitVoucherRequest, UndoChangesetRequest, VoidVoucherRequest,
+    VoucherChangeActor, VoucherChangeMeta,
 };
 use aggountant_model::{
     AccountId, Currency, Date, DocumentId, Hash, Money, PeriodId, Posting, Side, SlotId,
@@ -1147,6 +1147,7 @@ fn rebook_after_effective_void_and_stale_undo_prevented() {
     assert_eq!(rebook.created.len(), 1);
     let new_id = VoucherId::parse(&rebook.created[0].id).unwrap();
     assert_ne!(new_id, a);
+    assert_eq!(rebook.created[0].number, Some(2));
     assert_eq!(
         ledger
             .journal_voucher(&new_id)
@@ -1155,6 +1156,16 @@ fn rebook_after_effective_void_and_stale_undo_prevented() {
             .document_id,
         ledger.journal_voucher(&a).unwrap().unwrap().document_id
     );
+    let history = ledger.journal_number_history(1).unwrap();
+    let claim = history
+        .iter()
+        .find(|e| e.kind == "rebook.claimed")
+        .expect("rebook explanation in number register");
+    assert_eq!(claim.entry_id.as_deref(), Some(new_id.as_str()));
+    assert_eq!(claim.replaced_by, vec![new_id.to_string()]);
+    assert!(claim.time.is_some());
+    assert_eq!(claim.actor_id.as_deref(), Some("fictional-agent"));
+    assert!(claim.reason.is_some());
     // The void cannot be undone after rebooking (stale undo prevented).
     let err = ledger
         .undo_changeset(&UndoChangesetRequest {
@@ -2977,6 +2988,150 @@ fn noop_edit_is_refused_and_number_survives_edit_and_undo() {
     assert_ne!(undo.created[0].id.as_str(), b.as_str());
     assert_eq!(ledger.journal_voucher(&a).unwrap().unwrap().number, Some(1));
     assert!(ledger.verify_journal().unwrap().ok);
+}
+
+#[test]
+fn verifier_rejects_missing_replaces_claim_undo_and_batched_assignments() {
+    fn last_ops(home: &std::path::Path, seq: u64) -> Vec<(String, Option<String>, Vec<u8>)> {
+        let conn = Connection::open(home.join("fiscal.sqlite")).unwrap();
+        let rows = conn
+            .prepare("SELECT kind, id, payload FROM changeset_op WHERE cs = ?1 ORDER BY idx")
+            .unwrap()
+            .query_map([seq as i64], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        rows
+    }
+    let open = |home: &std::path::Path| -> LedgerError {
+        Ledger::open_with_gate(home, EditableVouchersGate::Enabled)
+            .unwrap()
+            .verify_journal()
+            .unwrap_err()
+    };
+
+    // Missing replaces on an edit create.
+    let edit_home = tempfile::tempdir().unwrap();
+    let ledger = init_journal(edit_home.path());
+    let a = create(&ledger, "r1", "a", "10.00");
+    let edit = ledger
+        .edit_voucher(&EditVoucherRequest {
+            change: meta("r2", "edit a"),
+            snapshot: snapshot(&ledger, &a),
+            draft: draft("11.00", "2026-01-15"),
+            policy_set: PolicySet::default(),
+        })
+        .unwrap();
+    drop(ledger);
+    let mut ops = last_ops(edit_home.path(), edit.changeset_seq);
+    let create_idx = ops
+        .iter()
+        .position(|(kind, _, _)| kind == "voucher.create")
+        .unwrap();
+    let mut payload: serde_json::Value = serde_json::from_slice(&ops[create_idx].2).unwrap();
+    payload["replaces"] = serde_json::json!([]);
+    ops[create_idx].2 = aggountant_wire::canonical_bytes(&payload).unwrap();
+    rewrite_last_changeset(edit_home.path(), edit.changeset_seq, &ops);
+    assert_eq!(open(edit_home.path()).error_code(), "HASH_CHAIN_BROKEN");
+
+    // Missing rebook.claimed on a rebook changeset.
+    let rebook_home = tempfile::tempdir().unwrap();
+    let ledger = init_journal(rebook_home.path());
+    let x = create(&ledger, "r1", "x", "40.00");
+    ledger
+        .void_voucher(&VoidVoucherRequest {
+            change: meta("r2", "void x"),
+            snapshot: snapshot(&ledger, &x),
+        })
+        .unwrap();
+    let rebook = ledger
+        .rebook_voucher(&RebookVoucherRequest {
+            change: meta("r3", "rebook x"),
+            retired: snapshot(&ledger, &x),
+            siblings: vec![],
+            draft: draft_doc_post("2026-01-15", "2026-01-16", "40.00"),
+            missing_amount: Money::parse("40.00", eur()).unwrap(),
+            policy_set: PolicySet::default(),
+        })
+        .unwrap();
+    drop(ledger);
+    let ops: Vec<_> = last_ops(rebook_home.path(), rebook.changeset_seq)
+        .into_iter()
+        .filter(|(kind, _, _)| kind != "rebook.claimed")
+        .collect();
+    rewrite_last_changeset(rebook_home.path(), rebook.changeset_seq, &ops);
+    assert_eq!(open(rebook_home.path()).error_code(), "HASH_CHAIN_BROKEN");
+
+    // Missing changeset.undo op on an undo changeset with an undo create.
+    let undo_home = tempfile::tempdir().unwrap();
+    let ledger = init_journal(undo_home.path());
+    let y = create(&ledger, "r1", "y", "15.00");
+    let void = ledger
+        .void_voucher(&VoidVoucherRequest {
+            change: meta("r2", "void y"),
+            snapshot: snapshot(&ledger, &y),
+        })
+        .unwrap();
+    let undo = ledger
+        .undo_changeset(&UndoChangesetRequest {
+            change: meta("r3", "undo void y"),
+            target_changeset_seq: void.changeset_seq,
+            target_changeset_hash: void.changeset_hash.clone(),
+        })
+        .unwrap();
+    drop(ledger);
+    let ops: Vec<_> = last_ops(undo_home.path(), undo.changeset_seq)
+        .into_iter()
+        .filter(|(kind, _, _)| kind != "changeset.undo")
+        .collect();
+    rewrite_last_changeset(undo_home.path(), undo.changeset_seq, &ops);
+    assert_eq!(open(undo_home.path()).error_code(), "HASH_CHAIN_BROKEN");
+
+    // Batching assigns after all creates (swapping request order) is refused.
+    let split_home = tempfile::tempdir().unwrap();
+    let ledger = init_journal(split_home.path());
+    let z = create(&ledger, "r1", "z", "90.00");
+    let split = ledger
+        .split_voucher(&SplitVoucherRequest {
+            change: meta("r2", "split three ways"),
+            snapshot: snapshot(&ledger, &z),
+            drafts: vec![
+                draft_desc("a", "20.00", "2026-01-15"),
+                draft_desc("b", "30.00", "2026-01-15"),
+                draft_desc("c", "40.00", "2026-01-15"),
+            ],
+            continuing_index: 0,
+            policy_set: PolicySet::default(),
+        })
+        .unwrap();
+    drop(ledger);
+    let ops = last_ops(split_home.path(), split.changeset_seq);
+    let assigns: Vec<_> = ops
+        .iter()
+        .filter(|(kind, _, _)| kind == "number.assign")
+        .cloned()
+        .collect();
+    assert_eq!(
+        ops.iter()
+            .filter(|(kind, _, _)| kind == "voucher.create")
+            .count(),
+        3
+    );
+    assert_eq!(assigns.len(), 2);
+    // Batch both assignments after all three creates without changing the
+    // projected slot numbers; assignments must directly follow their create.
+    let mut replayed_ops = Vec::new();
+    for op in &ops {
+        if matches!(
+            op.0.as_str(),
+            "voucher.retire" | "voucher.reverse" | "voucher.create"
+        ) {
+            replayed_ops.push(op.clone());
+        }
+    }
+    replayed_ops.extend(assigns);
+    rewrite_last_changeset(split_home.path(), split.changeset_seq, &replayed_ops);
+    assert_eq!(open(split_home.path()).error_code(), "HASH_CHAIN_BROKEN");
 }
 
 #[test]

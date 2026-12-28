@@ -918,6 +918,8 @@ fn number_events_from_ops(
         let entry_id = payload
             .get("entry_id")
             .and_then(Value::as_str)
+            .or_else(|| payload.get("output_entry_id").and_then(Value::as_str))
+            .or_else(|| payload.get("retired_entry_id").and_then(Value::as_str))
             .map(str::to_string)
             .or_else(|| id.clone())
             .or_else(|| {
@@ -962,6 +964,10 @@ fn number_events_from_ops(
                         }
                     }
                 }
+            }
+        } else if kind == "rebook.claimed" {
+            if let Some(output) = payload.get("output_entry_id").and_then(Value::as_str) {
+                replaced_by.push(output.to_string());
             }
         }
         out.push(JournalNumberEvent {

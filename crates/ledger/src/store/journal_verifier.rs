@@ -597,6 +597,7 @@ struct CreatedLog {
     origin_cs: u64,
     content_seq: u64,
     create_kind: String,
+    replaces: Vec<String>,
 }
 
 struct ChangeSummary {
@@ -1091,6 +1092,7 @@ fn replay_all(
         let mut touched_slots: BTreeSet<String> = BTreeSet::new();
         let mut prior_logs: Vec<PriorLog> = Vec::new();
         let mut created_logs: Vec<CreatedLog> = Vec::new();
+        let mut rebook_claims: Vec<String> = Vec::new();
         let mut undo_target: Option<u64> = None;
         for op in &cs.ops {
             let payload: Value =
@@ -1284,6 +1286,17 @@ fn replay_all(
                         )));
                     }
                     touched_slots.insert(slot_id.clone());
+                    let replaces = payload
+                        .get("replaces")
+                        .and_then(Value::as_array)
+                        .ok_or_else(|| verify_error(format!("create {id} lacks replaces array")))?
+                        .iter()
+                        .map(|value| {
+                            value.as_str().map(str::to_string).ok_or_else(|| {
+                                verify_error(format!("create {id} has a non-string replaces entry"))
+                            })
+                        })
+                        .collect::<Result<Vec<_>, _>>()?;
                     created_logs.push(CreatedLog {
                         id: id.clone(),
                         slot_id: slot_id.clone(),
@@ -1291,13 +1304,8 @@ fn replay_all(
                         origin_cs: after.origin_cs,
                         content_seq,
                         create_kind: create_kind.to_string(),
+                        replaces,
                     });
-                    let early_retiring = payload
-                        .get("replaces")
-                        .and_then(Value::as_array)
-                        .cloned()
-                        .unwrap_or_default();
-                    let _ = early_retiring;
                     // Correction links are derived from the body and validated against live state.
                     let link = derive_link(&replay, &body, &id, cs.seq)?;
                     let logged_link = payload.get("link_after").cloned().unwrap_or(Value::Null);
@@ -1810,6 +1818,7 @@ fn replay_all(
                         ));
                     }
                     let output_id = expect_str(&payload, "output_entry_id")?.to_string();
+                    rebook_claims.push(output_id.clone());
                     let Some(created) = created_logs.iter().find(|c| c.id == output_id) else {
                         return Err(verify_error(format!(
                             "rebook output {output_id} was not created in the same changeset"
@@ -2285,6 +2294,72 @@ fn replay_all(
                     return Err(verify_error(format!(
                         "changeset {} has unknown create_kind {other:?}",
                         cs.seq
+                    )));
+                }
+            }
+        }
+        let rebook_creates: Vec<&CreatedLog> = created_logs
+            .iter()
+            .filter(|c| c.create_kind == "rebook")
+            .collect();
+        if rebook_creates.len() > 1 {
+            return Err(verify_error(format!(
+                "changeset {} creates more than one rebook entry",
+                cs.seq
+            )));
+        }
+        if rebook_creates.len() == 1 {
+            if rebook_claims.len() != 1 || rebook_claims[0] != rebook_creates[0].id {
+                return Err(verify_error(format!(
+                    "changeset {} rebook create does not carry exactly one matching rebook.claimed op",
+                    cs.seq
+                )));
+            }
+        } else if !rebook_claims.is_empty() {
+            return Err(verify_error(format!(
+                "changeset {} carries rebook.claimed without a rebook create",
+                cs.seq
+            )));
+        }
+        let has_undo_create = created_logs.iter().any(|c| c.create_kind == "undo");
+        if header_kind == "changeset_undo" || has_undo_create {
+            if undo_target.is_none() {
+                return Err(verify_error(format!(
+                    "changeset {} is an undo without a changeset.undo op",
+                    cs.seq
+                )));
+            }
+        } else if undo_target.is_some() {
+            return Err(verify_error(format!(
+                "changeset {} carries changeset.undo without an undo header",
+                cs.seq
+            )));
+        }
+        if !created_logs.is_empty() {
+            let prior_ids: BTreeSet<String> = prior_logs.iter().map(|p| p.id.clone()).collect();
+            for created in &created_logs {
+                let actual: BTreeSet<String> = created.replaces.iter().cloned().collect();
+                if actual.len() != created.replaces.len() {
+                    return Err(verify_error(format!(
+                        "changeset {} create {} has duplicate replaces entries",
+                        cs.seq, created.id
+                    )));
+                }
+                let expected: BTreeSet<String> = match created.create_kind.as_str() {
+                    "new" | "rebook" => BTreeSet::new(),
+                    "edit" | "split" | "merge" | "undo" => prior_ids.clone(),
+                    "bank_restore" => actual.clone(),
+                    other => {
+                        return Err(verify_error(format!(
+                            "changeset {} has unknown create_kind {other:?}",
+                            cs.seq
+                        )))
+                    }
+                };
+                if actual != expected {
+                    return Err(verify_error(format!(
+                        "changeset {} create {} ({}) replaces {:?}, expected {:?}",
+                        cs.seq, created.id, created.create_kind, actual, expected
                     )));
                 }
             }
