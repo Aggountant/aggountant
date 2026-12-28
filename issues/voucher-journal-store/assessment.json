@@ -1,0 +1,211 @@
+{
+  "schema_version": 1,
+  "source_review": "history/review-voucher-journal-store.md",
+  "head_sha": "ff2ec2564b66f60c1d87094db8980e3b65d9bbc5",
+  "generated_at": "2026-12-28T11:11:19Z",
+  "findings": [
+    {
+      "id": "F1",
+      "cluster_key": "sha1:3894fd6c7eefc04d26b640e6f5acd342c3716f54",
+      "title": "A subsequent write could destroy pending checkpoint recovery",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "history/review-voucher-journal-store.md",
+          "line": null,
+          "section": "A subsequent write could destroy pending checkpoint recovery",
+          "model": "gpt-6-astra"
+        }
+      ],
+      "target_file": "crates/ledger/src/store/voucher_journal.rs",
+      "target_symbol": "apply_change",
+      "claim": "A later write can overwrite a pending checkpoint from an acknowledged write whose promotion failed, destroying the recovery record and leaving an unrecoverable store.",
+      "suggested_fix": "Recover and validate any pending checkpoint under the writer lock before every write, and propagate promotion errors.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "OCCASIONAL",
+      "readability": "IMPROVES",
+      "architecture": "MINOR",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "clean",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "Confirmed by reading apply_change and reproduced with failpoint crash 3 then 2 on one handle; regression test a_second_write_recovers_a_failed_checkpoint_publication_first passes."
+    },
+    {
+      "id": "F2",
+      "cluster_key": "sha1:46eef8a6cc7c0f9cd48364e43a9efdafa71210f6",
+      "title": "Directory fsync failures were silently ignored",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "history/review-voucher-journal-store.md",
+          "line": null,
+          "section": "Directory fsync failures were silently ignored",
+          "model": "gpt-6-astra"
+        }
+      ],
+      "target_file": "crates/ledger/src/store/voucher_journal.rs",
+      "target_symbol": "sync_dir",
+      "claim": "sync_dir discarded directory open and sync_all errors, so checkpoint publication could report success before durable directory state.",
+      "suggested_fix": "Return Result from sync_dir and propagate pre-commit failures; keep pending durable until the promoted checkpoint is fsynced.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "OCCASIONAL",
+      "readability": "IMPROVES",
+      "architecture": "MINOR",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "clean",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "Confirmed in write_checkpoint_atomic/promote_checkpoint; plan requires directory fsync and rollback on pre-commit failure. Crash tests cover all boundaries after fix."
+    },
+    {
+      "id": "F3",
+      "cluster_key": "sha1:7269b0e90695de624a13fa3f4f9d9e9a3fef7ea8",
+      "title": "Existing rejection paths invalidated journal checkpoints",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "history/review-voucher-journal-store.md",
+          "line": null,
+          "section": "Existing rejection paths invalidated journal checkpoints",
+          "model": "gpt-6-astra"
+        }
+      ],
+      "target_file": "crates/ledger/src/store/sqlite_fiscal.rs",
+      "target_symbol": "transition_period",
+      "claim": "Legacy period/year/attribution and record_rejection paths append and commit rejections without publishing journal checkpoints, making verification fail.",
+      "suggested_fix": "Refuse unmigrated legacy mutation paths on journal homes and make shared rejection recording checkpoint-aware.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "REGULAR",
+      "readability": "IMPROVES",
+      "architecture": "MINOR",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "clean",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "Confirmed by tracing transition_period/transition_fiscal_year/define_fiscal_year/attribute_adjustment/commit_bank_batch/record_rejection. Test unmigrated_legacy_mutations_refuse_on_a_journal_home_without_poisoning_it passes."
+    },
+    {
+      "id": "F4",
+      "cluster_key": "sha1:0cd04dfc7f5c8e0b03092d414070adcc96ef7a11",
+      "title": "Journal verification stopped verifying period/year state",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "history/review-voucher-journal-store.md",
+          "line": null,
+          "section": "Journal verification stopped verifying period/year state",
+          "model": "gpt-6-astra"
+        }
+      ],
+      "target_file": "crates/ledger/src/store/journal_verifier.rs",
+      "target_symbol": "verify_journal",
+      "claim": "The journal verifier checked only transition hash columns and bypassed fold/hash verification of period, fiscal-year and attribution chains and historical posting gates.",
+      "suggested_fix": "Recompute and fold the existing chains, bind verified header prefixes and replay posting/VAT gates against the historical prefix.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "REGULAR",
+      "readability": "NEUTRAL",
+      "architecture": "MODERATE",
+      "confidence": "HIGH",
+      "recommendation": "FIX_WITH_CARE",
+      "drop_rule": null,
+      "applicability": "manual",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "Confirmed by comparing journal_verifier with verify_periods/verify_fiscal_years/verify_attributions; regression test tampers a materialized period row and expects HASH_CHAIN_BROKEN."
+    },
+    {
+      "id": "F5",
+      "cluster_key": "sha1:45d6acbb52c4f73687a86086e2c07312de341d4b",
+      "title": "Mutation paths inherited the creation-only VAT-correction exception",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "history/review-voucher-journal-store.md",
+          "line": null,
+          "section": "Mutation paths inherited the creation-only VAT-correction exception",
+          "model": "gpt-6-astra"
+        }
+      ],
+      "target_file": "crates/ledger/src/store/voucher_journal.rs",
+      "target_symbol": "build_and_apply_op",
+      "claim": "revise/void/restore reused posting_gate_refusal, letting a later VAT correction be changed or voided while its filed target period was sealed.",
+      "suggested_fix": "Enforce creation-only corrects_vat_period at create; refuse existing or newly added VAT corrections on revise/void/restore and replay the guard.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "OCCASIONAL",
+      "readability": "IMPROVES",
+      "architecture": "MINOR",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "clean",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "Confirmed in all three writer paths and verifier replay; new unit test creates a filed-period correction and checks VOUCHER_STATE_CONFLICT on revise/void."
+    },
+    {
+      "id": "F6",
+      "cluster_key": "sha1:bfccbbc6eb63700061065084fb3d065d311eebc2",
+      "title": "Exact retries depended on the current chart",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "history/review-voucher-journal-store.md",
+          "line": null,
+          "section": "Exact retries depended on the current chart",
+          "model": "gpt-6-astra"
+        }
+      ],
+      "target_file": "crates/ledger/src/store/voucher_journal.rs",
+      "target_symbol": "JournalInternalChange::intent_value",
+      "claim": "The intent digest included the chart version resolved from current masterdata, so retrying an unchanged accepted request after a chart change was refused as ID reuse.",
+      "suggested_fix": "Exclude resolved chart version from the caller-intent digest; accepted content still binds the chart version.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "RARE",
+      "readability": "IMPROVES",
+      "architecture": "MINOR",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "clean",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "Confirmed in intent_value and Ledger request methods; unit test intent_digest_does_not_depend_on_resolved_chart_version asserts invariance."
+    },
+    {
+      "id": "F7",
+      "cluster_key": "sha1:4143237d3e54fc25a5fd35b408051c70846ccd05",
+      "title": "The compatibility ordinal escaped as a real voucher number",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "history/review-voucher-journal-store.md",
+          "line": null,
+          "section": "The compatibility ordinal escaped as a real voucher number",
+          "model": "gpt-6-astra"
+        }
+      ],
+      "target_file": "crates/ledger/src/journal_export.rs",
+      "target_symbol": "export_journal",
+      "claim": "The report bridge exposed live ordinals as JournalTransaction.voucher_number and rendered them as voucher codes; voiding one voucher shifted another voucher number.",
+      "suggested_fix": "Carry stable voucher_id on journal export/report rows, set the legacy numeric field to 0 on gate-on homes, and render the stable ID instead of #n/voucher:n.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "REGULAR",
+      "readability": "IMPROVES",
+      "architecture": "MODERATE",
+      "confidence": "HIGH",
+      "recommendation": "FIX_WITH_CARE",
+      "drop_rule": null,
+      "applicability": "manual",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "Confirmed in load_mapped_snapshot/export_journal/render_hledger; test export_and_report_use_stable_journal_ids_not_shifted_ordinals checks stable IDs and no fake numeric codes after void."
+    }
+  ]
+}

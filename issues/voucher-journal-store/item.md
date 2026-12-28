@@ -20,9 +20,9 @@ Slice R2 of `issues/editable-vouchers/plan.md`: the schema, one atomic writer, r
 
 ## Acceptance criteria
 
-- [ ] With the gate off, every existing test passes unchanged and a home written by this build is readable by the previous one.
-- [ ] With the gate on, a new synthetic home can create, revise, void and restore vouchers through the one writer, and every existing report reads the live state.
-- [ ] The verifier recomputes the registry, keys and links from the change log with code of its own, and reports tampered metadata, a wrong content pointer, a missing operation, an orphan content row and a truncated log (against a checkpoint).
-- [ ] An exact retry returns the recorded result; the same request ID with another intent, a stale base version and a stale correction target are refused, and a refusal changes nothing except the rejection log.
-- [ ] A crash at every write boundary leaves either the whole change or nothing.
-- [ ] The cost of the added checks on a normal posting is measured on 1 000 and 4 000 vouchers and recorded.
+- [x] With the gate off, every existing test passes unchanged and a home written by this build is readable by the previous one.
+- [x] With the gate on, a new synthetic home can create, revise, void and restore vouchers through the one writer, and every existing report reads the live state.
+- [x] The verifier recomputes the registry, keys and links from the change log with code of its own, and reports tampered metadata, a wrong content pointer, a missing operation, an orphan content row and a truncated log (against a checkpoint).
+- [x] An exact retry returns the recorded result; the same request ID with another intent, a stale base version and a stale correction target are refused, and a refusal changes nothing except the rejection log.
+- [x] A crash at every write boundary leaves either the whole change or nothing.
+- [x] The cost of the added checks on a normal posting is measured on 1 000 and 4 000 vouchers and recorded.

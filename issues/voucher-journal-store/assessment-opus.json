@@ -1,0 +1,182 @@
+{
+  "schema_version": 1,
+  "source_review": "history/review-voucher-journal-store-opus.md",
+  "head_sha": "f48b967efa0495eaf29aae3e211b08b995d00869",
+  "generated_at": "2026-12-28T11:18:21Z",
+  "findings": [
+    {
+      "id": "F1",
+      "cluster_key": "sha1:54ff6271dd037a3804147c4b56d7dd2a99746ffa",
+      "title": "Blank principal accepted then made journal unverifiable",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "history/review-voucher-journal-store-opus.md",
+          "line": null,
+          "section": "Blank principal accepted then made journal unverifiable",
+          "model": "claude-opus-5-6"
+        }
+      ],
+      "target_file": "crates/ledger/src/store/voucher_journal.rs",
+      "target_symbol": "validate_meta",
+      "claim": "validate_meta accepted an empty principal while the verifier required nonblank, so a committed header could never verify.",
+      "suggested_fix": "Reject blank principal in validate_meta with a regression test for blank header fields.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "RARE",
+      "readability": "IMPROVES",
+      "architecture": "MINOR",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "clean",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "Confirmed reading validate_meta and verifier header validation; blank_header_fields_are_refused_before_writing passes."
+    },
+    {
+      "id": "F2",
+      "cluster_key": "sha1:3e1c2d9ea86297a73ce6cc09ba8f5986de63c17e",
+      "title": "Opening a missing database overwrote the trusted checkpoint",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "history/review-voucher-journal-store-opus.md",
+          "line": null,
+          "section": "Opening a missing database overwrote the trusted checkpoint",
+          "model": "claude-opus-5-6"
+        }
+      ],
+      "target_file": "crates/ledger/src/store/voucher_journal.rs",
+      "target_symbol": "open_or_init_journal",
+      "claim": "A missing fiscal database was initialized fresh and wrote the zero checkpoint over an existing trusted checkpoint, reporting lost books as empty verified books.",
+      "suggested_fix": "Refuse a fresh open before creating schema if a checkpoint or pending file exists.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "OCCASIONAL",
+      "readability": "IMPROVES",
+      "architecture": "MINOR",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "clean",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "Confirmed in the version 0/tables 0 branch; missing_database_with_a_checkpoint_fails_closed_without_overwriting_it passes."
+    },
+    {
+      "id": "F3",
+      "cluster_key": "sha1:63b2f31c2979e7b6346898ace6ad03f6a88e5b2b",
+      "title": "Checkpoint recovery raced a writer across commit and promotion",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "history/review-voucher-journal-store-opus.md",
+          "line": null,
+          "section": "Checkpoint recovery raced a writer across commit and promotion",
+          "model": "claude-opus-5-6"
+        }
+      ],
+      "target_file": "crates/ledger/src/store/voucher_journal.rs",
+      "target_symbol": "recover_checkpoint",
+      "claim": "A second connection could discard a live writer pending file during the COMMIT/promotion gap, after which promotion silently succeeded with no recovery record and the store could never reopen.",
+      "suggested_fix": "Serialize recovery, commit and promotion with a sidecar advisory lock and make missing pending at promotion an error.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "OCCASIONAL",
+      "readability": "NEUTRAL",
+      "architecture": "MODERATE",
+      "confidence": "HIGH",
+      "recommendation": "FIX_WITH_CARE",
+      "drop_rule": null,
+      "applicability": "manual",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "Confirmed by the stated interleaving and silent Ok in promote_checkpoint; promotion_requires_the_pending_file_and_the_sidecar_lock_serializes and crash-boundary tests pass."
+    },
+    {
+      "id": "F4",
+      "cluster_key": "sha1:128356811d617c9d16de87ca75e6fcdc6f7e60a5",
+      "title": "Shifting live ordinals still escaped in other report consumers",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "history/review-voucher-journal-store-opus.md",
+          "line": null,
+          "section": "Shifting live ordinals still escaped in other report consumers",
+          "model": "claude-opus-5-6"
+        }
+      ],
+      "target_file": "crates/ledger/src/store/voucher_journal.rs",
+      "target_symbol": "load_mapped_snapshot",
+      "claim": "Other consumer projections still used live-only ordinals, so voiding one voucher shifted another voucher number in tase-erittelyt, VAT preview and close content.",
+      "suggested_fix": "Keep bridge references stable across void/restore until R6 supplies ID-aware consumers, and carry stable IDs where already possible.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "REGULAR",
+      "readability": "IMPROVES",
+      "architecture": "MODERATE",
+      "confidence": "HIGH",
+      "recommendation": "FIX_WITH_CARE",
+      "drop_rule": null,
+      "applicability": "manual",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "Confirmed reading bridge and callers; bridge_creation_rank_is_stable_for_other_report_consumers passes with permanent creation rank including tombstones."
+    },
+    {
+      "id": "F5",
+      "cluster_key": "sha1:89ffe24c0f43e6a9c13d8f4a42ea3161d1d7766c",
+      "title": "Some storage errors were committed as domain refusals",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "history/review-voucher-journal-store-opus.md",
+          "line": null,
+          "section": "Some storage errors were committed as domain refusals",
+          "model": "claude-opus-5-6"
+        }
+      ],
+      "target_file": "crates/ledger/src/store/voucher_journal.rs",
+      "target_symbol": "build_and_apply_op",
+      "claim": "Validation and correction-target lookup mapped storage failures to domain rollback flag, so infrastructure errors could append and commit a rejection and advance the checkpoint.",
+      "suggested_fix": "Classify Store/CAS/corruption errors centrally as storage failures and roll back without rejection.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "OCCASIONAL",
+      "readability": "IMPROVES",
+      "architecture": "MINOR",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "clean",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "Confirmed in error mappings; storage_failure_during_target_validation_rolls_back_without_rejection passes."
+    },
+    {
+      "id": "F6",
+      "cluster_key": "sha1:b42bdb02cac323b4ed90554b8b091a571e40f76b",
+      "title": "Replay trusted values the log merely asserted",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "history/review-voucher-journal-store-opus.md",
+          "line": null,
+          "section": "Replay trusted values the log merely asserted",
+          "model": "claude-opus-5-6"
+        }
+      ],
+      "target_file": "crates/ledger/src/store/journal_verifier.rs",
+      "target_symbol": "replay_all",
+      "claim": "Create expected final_no came from the same payload compare, and provenance fields were only compared row-vs-payload, not against header, keys or previous content.",
+      "suggested_fix": "Expect final_no None on create and check actor, request digest, software version and natural-key binding against header/request/previous content.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "RARE",
+      "readability": "IMPROVES",
+      "architecture": "MINOR",
+      "confidence": "MED",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "clean",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "Confirmed in create/revise replay; verifier now checks final_no None and provenance independently, existing tamper/truncation tests pass."
+    }
+  ]
+}
