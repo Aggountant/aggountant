@@ -162,13 +162,20 @@ impl Row {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Figure {
     amount: Decimal,
     long: Decimal,
     /// Retain the parent of offsetting, visible sub-items even when it sums to zero.
     visible: bool,
     subtotal: bool,
+}
+
+/// Rows that are "of which" disclosures under a parent item (for example the
+/// group-company portion of an item). They are shown under their parent but do
+/// not add to it: the parent's amount already includes them.
+fn is_memo(row: &Row) -> bool {
+    row.id.ends_with("-group") || row.id.ends_with("-lease")
 }
 
 fn fold<'a>(
@@ -178,6 +185,9 @@ fn fold<'a>(
     for row in rows.rev() {
         let figure = figures.entry(&row.id).or_default();
         figure.visible |= row.required || !figure.amount.is_zero();
+        if is_memo(row) {
+            continue;
+        }
         // A placeholder row with no postings and no visible children is not a
         // child of anything: it must not turn a row that carries its own
         // postings into a subtotal.
@@ -514,6 +524,181 @@ pub(crate) fn verify_chart_extension(
     )
 }
 
+pub(super) fn row_label(id: &str) -> Option<&'static str> {
+    policy()
+        .rows
+        .iter()
+        .find(|row| row.id == id)
+        .map(|row| row.label.as_str())
+}
+
+/// Build the current-layout comparison from rows entered for an adopted prior
+/// year's financial statements. The current layout is the authority for the
+/// row hierarchy, labels, subtotals and totals; a supplied row that disagrees
+/// with what the rows add up to is refused by row id.
+pub(super) fn entered_statements(
+    fiscal_year: i32,
+    period: Option<StatementPeriod>,
+    input_rows: &[(String, Decimal)],
+) -> Result<ComparisonFigures, DomainError> {
+    let policy = policy();
+    let mut given: BTreeMap<&str, Decimal> = BTreeMap::new();
+    for (id, amount) in input_rows {
+        let row = policy
+            .rows
+            .iter()
+            .find(|row| &row.id == id)
+            .ok_or_else(|| {
+                DomainError::Statements(format!(
+                    "comparison row {id:?} is not a row of the current statement layout"
+                ))
+            })?;
+        if given.insert(row.id.as_str(), *amount).is_some() {
+            return Err(DomainError::Statements(format!(
+                "comparison row {} is given twice",
+                row.id
+            )));
+        }
+    }
+    let additive_parents: std::collections::BTreeSet<&str> = policy
+        .rows
+        .iter()
+        .filter(|row| !is_memo(row))
+        .filter_map(|row| row.parent.as_deref())
+        .collect();
+    let mut figures: BTreeMap<&str, Figure> = BTreeMap::new();
+    for row in &policy.rows {
+        if row.running || row.id == YEAR_EQUITY {
+            continue;
+        }
+        if !is_memo(row) && additive_parents.contains(row.id.as_str()) {
+            continue;
+        }
+        // Memo ("of which") rows and additive leaves are given directly; memo
+        // rows do not fold into their parent.
+        let amount = given.get(row.id.as_str()).copied().unwrap_or(Decimal::ZERO);
+        figures.entry(row.id.as_str()).or_default().amount = amount;
+    }
+    fold(&mut figures, policy.rows.iter().filter(|row| row.income()));
+    let mut result = Decimal::ZERO;
+    for row in policy
+        .rows
+        .iter()
+        .filter(|row| row.income() && row.parent.is_none())
+    {
+        let figure = figures.entry(&row.id).or_default();
+        if row.running {
+            figure.amount = result;
+            figure.subtotal = true;
+        } else if row.nature == RowNature::Expense {
+            result -= figure.amount;
+        } else {
+            result += figure.amount;
+        }
+    }
+    figures.entry(YEAR_EQUITY).or_default().amount = result;
+    fold(&mut figures, policy.rows.iter().filter(|row| !row.income()));
+    let mut mismatches = Vec::new();
+    for row in &policy.rows {
+        let Some(given_amount) = given.get(row.id.as_str()) else {
+            continue;
+        };
+        let computed = figures
+            .get(row.id.as_str())
+            .map_or(Decimal::ZERO, |figure| figure.amount);
+        if *given_amount != computed {
+            let below: Vec<String> = policy
+                .rows
+                .iter()
+                .filter(|child| child.parent.as_deref() == Some(row.id.as_str()))
+                .filter(|child| !additive_parents.contains(child.id.as_str()))
+                .filter(|child| given.contains_key(child.id.as_str()))
+                .map(|child| {
+                    format!(
+                        "{} {}",
+                        child.id,
+                        statement_amount_str(
+                            given
+                                .get(child.id.as_str())
+                                .copied()
+                                .unwrap_or(Decimal::ZERO)
+                        )
+                    )
+                })
+                .collect();
+            let below = if below.is_empty() {
+                String::new()
+            } else {
+                format!(" (rows below: {})", below.join(", "))
+            };
+            mismatches.push(format!(
+                "row {} ({}) is {} but its rows add up to {}{below}",
+                row.id,
+                row.label,
+                statement_amount_str(*given_amount),
+                statement_amount_str(computed),
+            ));
+        }
+    }
+    if !mismatches.is_empty() {
+        return Err(DomainError::Statements(format!(
+            "comparison does not add up: {}",
+            mismatches.join("; ")
+        )));
+    }
+    let assets = figures
+        .get(ASSETS)
+        .map_or(Decimal::ZERO, |figure| figure.amount);
+    let funding = figures
+        .get(FUNDING)
+        .map_or(Decimal::ZERO, |figure| figure.amount);
+    if assets != funding {
+        return Err(DomainError::Statements(format!(
+            "comparison balance sheet does not balance: row {ASSETS} ({}) is {} but row {FUNDING} ({}) is {}",
+            row_label(ASSETS).unwrap_or(ASSETS),
+            statement_amount_str(assets),
+            row_label(FUNDING).unwrap_or(FUNDING),
+            statement_amount_str(funding),
+        )));
+    }
+    let (mut income, mut balance) = (Vec::new(), Vec::new());
+    for row in &policy.rows {
+        let figure = figures.get(row.id.as_str()).cloned().unwrap_or_default();
+        if !figure.visible {
+            continue;
+        }
+        let statement_row = StatementRow {
+            row_id: row.id.clone(),
+            label: row.label.clone(),
+            nature: row.nature,
+            amount: statement_amount_str(figure.amount),
+            presentation: Some(PmaRowPresentation {
+                parent: row.parent.clone(),
+                subtotal: figure.subtotal,
+                micro: !row.detail && (!row.income() || row.parent.is_none()),
+                long_term: None,
+                short_term: None,
+            }),
+        };
+        if row.income() {
+            income.push(statement_row);
+        } else {
+            balance.push(statement_row);
+        }
+    }
+    Ok(ComparisonFigures {
+        fiscal_year,
+        period,
+        income,
+        balance,
+        result: statement_amount_str(result),
+        assets_total: statement_amount_str(assets),
+        equity_liabilities_total: statement_amount_str(funding),
+        balanced: true,
+        message: None,
+    })
+}
+
 pub(super) fn project(
     year: &FiscalYear,
     opening: Option<&OpeningBalance>,
@@ -672,6 +857,7 @@ pub(super) fn project(
         balanced: assets == funding,
         opening_balance_source: opening.map(|o| o.source().clone()),
         provenance,
+        comparison: None,
         maturity_notice: (!current.is_empty() || !long_accounts.is_empty()).then(|| PmaMaturityNotice {
             code: "STATEMENTS_MATURITY_ASSUMED_CURRENT".into(),
             message: "The listed current balances are presented as due within one year of fiscal year-end based on their accounts, and the listed long-term balances as due after one year. Check the due dates before approving. Reclassify any long-term portion of a current balance to a suitable long-term account of the same nature, and reclassify the instalment of a long-term balance due within one year to a suitable short-term account. If the chart lacks a suitable account (for example for long-term trade receivables), arrange its separate statutory presentation with the preparer; do not move it to an unrelated account.".into(),

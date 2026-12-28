@@ -371,11 +371,40 @@ pub(crate) const CLOSE_YEAR_START: &str = r#"INPUT (JSON on stdin)
                sealed on its own approval (`close-year seal-correction`) before
                ApproveAdjustments is approved. Each requires
                correction_id, description, debit_account, credit_account, amount.
+  comparison   the previous fiscal year's figures beside this year's statements.
+               Omit it when the previous year is sealed in aggountant: its
+               figures are recomputed from the ledger and, if it was sealed
+               with an earlier statement layout, reclassified account by
+               account in the current layout with a notice; its sealed
+               statements are unchanged. When the previous year is open with
+               real activity, the existing `previous-year-not-sealed` blocker
+               applies instead. Otherwise one of:
+                 {"kind": "first_fiscal_year"}
+                   the company's very first fiscal year, stated explicitly; it
+                   has no comparison and says so. This is refused when a
+                   previous year is sealed or opening balances carry a prior
+                   year. Missing `comparison` is never taken as a first year.
+                 {"kind": "entered", "fiscal_year": 2025,
+                  "start": "YYYY-MM-DD", "end": "YYYY-MM-DD",
+                  "rows": [{"row_id": "IS-1",
+                            "amount": {"amount": "10000.00", "currency": "EUR"}}]}
+                   the rows of the adopted financial statements of a previous
+                   year kept outside the program, in the current PMA row ids
+                   (the same `row_id`s the statements show). `start` and `end`
+                   are optional for a calendar previous year and required when
+                   the fiscal calendar cannot give the previous year's dates;
+                   a previous year of another length keeps its dates in the
+                   comparison. Rows must add up, the balance sheet must agree
+                   with the opening balances, and the result must agree with
+                   equity; a refusal names the row. The comparison is part of
+                   the statements approval and the year seal: a changed
+                   comparison needs a new approval.
 
 Example JSON (input-shape demonstration only, not accounting advice):
 ```json
 {
   "year": 2026,
+  "comparison": {"kind": "first_fiscal_year"},
   "assets": [{
     "asset_id": "machine-1", "asset_class": "koneet-ja-kalusto",
     "expense_account": "6000", "accumulated_account": "1160",
@@ -480,8 +509,11 @@ DRY RUN
   `statements` is the income statement and balance sheet as they would be with
   this input's depreciation, accruals and corrections included, through the
   same projection the real run uses after sealing them: its `income` and
-  `balance` rows, `result` (profit for the year), `assets_total`, `balanced`
-  and `maturity_notice`. It is absent when the previous year is still open.
+  `balance` rows, `result` (profit for the year), `assets_total`, `balanced`,
+  `maturity_notice` and `comparison` (the previous year's rows beside the
+  current figures, `reclassified` when the previous layout differed, `entered`
+  when given from adopted statements, or `first_fiscal_year`). It is absent
+  when the previous year is still open.
   A figure the statement layout cannot classify is listed in `blockers` as
   `statements-refused`, naming the account, as the first approval would refuse
   it. `maturity_notice` (also inside `statements`) lists receivables and debt

@@ -260,6 +260,73 @@ pub struct MicroStatementRows<'a> {
     pub balance: Vec<&'a StatementRow>,
 }
 
+/// The previous fiscal year's figures shown beside a statement set.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ComparisonFigures {
+    pub fiscal_year: i32,
+    /// The previous year's dates when it was not a calendar year, so a year of
+    /// another length is shown as it was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub period: Option<StatementPeriod>,
+    pub income: Vec<StatementRow>,
+    pub balance: Vec<StatementRow>,
+    pub result: String,
+    pub assets_total: String,
+    pub equity_liabilities_total: String,
+    pub balanced: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+}
+
+/// How the comparison beside this year's statements was obtained.
+///
+/// This travels inside [`Statements`], so the approval and the year seal bind it
+/// with the figures themselves. Old sealed statements have no comparison field;
+/// deserializing them leaves it `None` and their canonical bytes stay unchanged.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum StatementComparison {
+    /// Recomputed from the sealed previous fiscal year under the current layout.
+    Sealed(ComparisonFigures),
+    /// The previous year was sealed with an earlier row layout; recomputed account
+    /// by account in the current layout without changing the sealed statements.
+    Reclassified(ComparisonFigures),
+    /// Entered from the adopted financial statements of a previous year kept
+    /// outside the program, and checked against the opening balances.
+    Entered(ComparisonFigures),
+    /// The company's first fiscal year, explicitly stated: no comparison exists.
+    FirstFiscalYear { message: String },
+}
+
+impl StatementComparison {
+    pub fn figures(&self) -> Option<&ComparisonFigures> {
+        match self {
+            Self::Sealed(figures) | Self::Reclassified(figures) | Self::Entered(figures) => {
+                Some(figures)
+            }
+            Self::FirstFiscalYear { .. } => None,
+        }
+    }
+}
+
+impl ComparisonFigures {
+    /// The comparison figures of an already computed statement set.
+    pub fn from_statements(statements: &Statements, message: Option<String>) -> Self {
+        Self {
+            fiscal_year: statements.fiscal_year,
+            period: statements.period,
+            income: statements.income.clone(),
+            balance: statements.balance.clone(),
+            result: statements.result.clone(),
+            assets_total: statements.assets_total.clone(),
+            equity_liabilities_total: statements.equity_liabilities_total.clone(),
+            balanced: statements.balanced,
+            message,
+        }
+    }
+}
+
 /// The full deterministic statement set for a fiscal year.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -294,6 +361,11 @@ pub struct Statements {
     /// A named disclosure of maturity inferred from how balances were booked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub maturity_notice: Option<PmaMaturityNotice>,
+    /// The previous fiscal year's figures beside every row and subtotal, or the
+    /// explicit statement that this is the company's first fiscal year. Absent on
+    /// statements sealed before comparisons existed, preserving their exact bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub comparison: Option<StatementComparison>,
 }
 
 /// The first and last day of a non-calendar fiscal year.
@@ -344,6 +416,13 @@ impl Statements {
         let mut h = Sha256::new();
         h.update(self.canonical_bytes());
         hex::encode(h.finalize())
+    }
+
+    /// Attach the previous year's comparison (or its explicit absence) before the
+    /// statement set is bound to an approval and sealed.
+    pub fn with_comparison(mut self, comparison: StatementComparison) -> Self {
+        self.comparison = Some(comparison);
+        self
     }
 }
 
@@ -812,7 +891,119 @@ pub fn compute_statements(
         opening_balance_source: opening_balance.map(|o| o.source().clone()),
         provenance,
         maturity_notice: None,
+        comparison: None,
     })
+}
+
+/// As [`compute_statements`], attaching the previous year's comparison (or the
+/// explicit first-fiscal-year marker) so it is part of the bound statement bytes.
+pub fn compute_statements_with_comparison(
+    fiscal_year: &FiscalYear,
+    opening_balance: Option<&OpeningBalance>,
+    vouchers: &[VoucherBody],
+    chart: &[Account],
+    policy: &KpaPolicy,
+    provenance: StatementProvenance,
+    comparison: Option<StatementComparison>,
+) -> Result<Statements, DomainError> {
+    let mut statements = compute_statements(
+        fiscal_year,
+        opening_balance,
+        vouchers,
+        chart,
+        policy,
+        provenance,
+    )?;
+    statements.comparison = comparison;
+    Ok(statements)
+}
+
+/// Build a comparison from rows entered for an adopted prior-year statement.
+/// The rows must add up within the current PMA layout; a refusal names the row.
+pub fn entered_statement_comparison(
+    fiscal_year: i32,
+    period: Option<StatementPeriod>,
+    rows: &[(String, Decimal)],
+) -> Result<StatementComparison, DomainError> {
+    Ok(StatementComparison::Entered(pma::entered_statements(
+        fiscal_year,
+        period,
+        rows,
+    )?))
+}
+
+/// Check an entered comparison's balance sheet against the opening balances the
+/// current year actually carries. The previous year's result is transferred to
+/// retained earnings in the opening position, so it is checked through that roll.
+pub fn check_entered_comparison_against_opening(
+    entered: &StatementComparison,
+    expected_opening: &Statements,
+) -> Result<(), DomainError> {
+    let figures = entered.figures().ok_or_else(|| {
+        DomainError::Statements("the entered comparison carries no statement figures".into())
+    })?;
+    let amount_of = |value: &str| -> Result<Decimal, DomainError> {
+        value.parse::<Decimal>().map_err(|e| {
+            DomainError::Statements(format!("unreadable comparison amount {value:?}: {e}"))
+        })
+    };
+    let mut expected: BTreeMap<String, Decimal> = BTreeMap::new();
+    for row in &expected_opening.balance {
+        expected.insert(row.row_id.clone(), amount_of(&row.amount)?);
+    }
+    let mut actual: BTreeMap<String, Decimal> = BTreeMap::new();
+    for row in &figures.balance {
+        actual.insert(row.row_id.clone(), amount_of(&row.amount)?);
+    }
+    let result = amount_of(&figures.result)?;
+    let result_row = actual.get("BS-LAVI").copied().unwrap_or(Decimal::ZERO);
+    if result_row != result {
+        return Err(DomainError::Statements(format!(
+            "comparison row BS-LAVI ({}) is {} but result row IS-15 ({}) is {}",
+            pma::row_label("BS-LAVI").unwrap_or("Tilikauden voitto (tappio)"),
+            statement_amount_str(result_row),
+            pma::row_label("IS-15").unwrap_or("Tilikauden voitto (tappio)"),
+            statement_amount_str(result),
+        )));
+    }
+    let mut row_ids: std::collections::BTreeSet<String> = expected.keys().cloned().collect();
+    row_ids.extend(actual.keys().cloned());
+    let mut mismatches = Vec::new();
+    for row_id in row_ids {
+        if row_id == "BS-LAVI" || row_id == "BS-LAV" {
+            continue;
+        }
+        let expected_amount = expected.get(&row_id).copied().unwrap_or(Decimal::ZERO);
+        let actual_amount = actual.get(&row_id).copied().unwrap_or(Decimal::ZERO);
+        if expected_amount != actual_amount {
+            let label = pma::row_label(&row_id).unwrap_or(&row_id);
+            mismatches.push(format!(
+                "row {row_id} ({label}) is {} but the opening balances give {}",
+                statement_amount_str(actual_amount),
+                statement_amount_str(expected_amount),
+            ));
+        }
+    }
+    let expected_retained = expected.get("BS-LAV").copied().unwrap_or(Decimal::ZERO);
+    let actual_retained = actual.get("BS-LAV").copied().unwrap_or(Decimal::ZERO);
+    if actual_retained + result != expected_retained {
+        let label = pma::row_label("BS-LAV").unwrap_or("Edellisten tilikausien voitto (tappio)");
+        mismatches.push(format!(
+            "row BS-LAV ({label}) with result row IS-15 is {} (retained earnings {} + result {}), \
+             but the opening balances carry {} in retained earnings",
+            statement_amount_str(actual_retained + result),
+            statement_amount_str(actual_retained),
+            statement_amount_str(result),
+            statement_amount_str(expected_retained),
+        ));
+    }
+    if !mismatches.is_empty() {
+        return Err(DomainError::Statements(format!(
+            "comparison does not agree with the opening balances: {}",
+            mismatches.join("; ")
+        )));
+    }
+    Ok(())
 }
 
 /// One line of `tase-erittelyt` (balance specifications): a balance-sheet account,

@@ -52,11 +52,13 @@ pub use payroll::{
     EmployeeIntent, PayrollIntent, Payslip, ResolvedRates, TaxCard, TulorekisteriReport,
 };
 pub use statements::{
-    compute_statements, kpa_policy, kpa_policy_for_chart, kpa_policy_version,
-    kpa_policy_version_for_chart, statement_amount_str, statutory_policy_version, tase_erittelyt,
-    KpaPolicy, KpaRow, Liitetiedot, MicroStatementRows, PmaCurrentBalance, PmaMaturityNotice,
-    PmaRowPresentation, RowNature, StatementKind, StatementPeriod, StatementProvenance,
-    StatementRow, StatementSourceRef, Statements, TaseErittelyLine, TaseErittelyt,
+    check_entered_comparison_against_opening, compute_statements,
+    compute_statements_with_comparison, entered_statement_comparison, kpa_policy,
+    kpa_policy_for_chart, kpa_policy_version, kpa_policy_version_for_chart, statement_amount_str,
+    statutory_policy_version, tase_erittelyt, ComparisonFigures, KpaPolicy, KpaRow, Liitetiedot,
+    MicroStatementRows, PmaCurrentBalance, PmaMaturityNotice, PmaRowPresentation, RowNature,
+    StatementComparison, StatementKind, StatementPeriod, StatementProvenance, StatementRow,
+    StatementSourceRef, Statements, TaseErittelyLine, TaseErittelyt,
 };
 pub use vat::{
     check_eu_sale_buyer_vat_id, check_no_eu_acquisition_code, check_vat_rate_class_mistag,

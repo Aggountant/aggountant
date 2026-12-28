@@ -118,7 +118,7 @@ fn start_and_answer_name_the_open_gate_and_the_next_command() {
         .stdin
         .take()
         .unwrap()
-        .write_all(br#"{"year": 2024}"#)
+        .write_all(br#"{"year": 2024, "comparison": {"kind": "first_fiscal_year"}}"#)
         .unwrap();
     let output = child.wait_with_output().unwrap();
     assert_eq!(
@@ -204,7 +204,7 @@ fn start_dry_run_shows_rates_and_depreciation_without_starting_a_run() {
     let home_dir = tempfile::tempdir().unwrap();
     let home = home_dir.path().to_str().unwrap();
     assert_eq!(invoke(&["--home", home, "init"]).status.code(), Some(0));
-    let input = r#"{"year": 2026, "assets": [{
+    let input = r#"{"year": 2026, "comparison": {"kind": "first_fiscal_year"}, "assets": [{
         "asset_id": "machine-1", "asset_class": "koneet-ja-kalusto",
         "expense_account": "6000", "accumulated_account": "1160",
         "acquisition_cost": {"amount": "10000.00", "currency": "EUR"},
@@ -265,6 +265,8 @@ fn start_help_explains_the_register_and_the_dry_run() {
         "CLOSE_YEAR_ASSET_OUTSIDE_REGISTER",
         "ASSET_DEPRECIATION_ACCOUNTS_REQUIRED",
         "long_term_accounts",
+        "comparison",
+        "first_fiscal_year",
     ] {
         assert!(
             help.contains(needle),
@@ -325,7 +327,7 @@ fn start_dry_run_prints_the_projected_statements_without_starting_a_run() {
             .unwrap();
         ledger.seal_period(&period, &auth, "test").unwrap();
     }
-    let input = r#"{"year": 2025, "accruals": [{
+    let input = r#"{"year": 2025, "comparison": {"kind": "first_fiscal_year"}, "accruals": [{
         "accrual_id": "electricity",
         "description": "Fictional electricity accrual",
         "debit_account": "7010",
