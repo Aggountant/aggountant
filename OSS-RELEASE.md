@@ -46,8 +46,9 @@ docs_site: none
 
 ## Hosted CI
 `.github/workflows/ci.yml` and `.github/dependabot.yml` were edited by hand (issue `@ci-faster-runs`) because `shipshape` was not available. The contract has no dial for these choices, so a `/shipshape-ci` regeneration must carry them over from here, or the runs slow down again and pull requests stop being mergeable:
-- **One required check, `ci`.** An aggregate job `needs` every other job, runs with `if: always()`, and fails unless each succeeded. The ruleset "protect main" requires only this context; a regenerated workflow without it leaves the required check unreported and blocks every merge.
-- **Test matrix: Linux stable, Linux 1.89.0 (MSRV), macOS stable.** macOS with the MSRV is excluded: it added no coverage the other cells lack and waited longest for a runner.
+- **One required check, `ci`.** An aggregate job `needs` every other job except `test-macos`, runs with `if: always()`, and fails unless each succeeded. The ruleset "protect main" requires only this context; a regenerated workflow without it leaves the required check unreported and blocks every merge.
+- **Test matrix: Linux stable and Linux 1.89.0 (MSRV); macOS stable in a job of its own, `test-macos`.** macOS with the MSRV is excluded: it added no coverage the other cells lack and waited longest for a runner.
+- **`test-macos` runs on every pull request but does not block the merge** (issue `@ci-macos-not-required`). GitHub sometimes gives no macOS runner for hours, and the job ends as cancelled without a step. A failure with steps is real and is fixed before the merge.
 - **Caches are saved only from `main`** (`save-if: ${{ github.ref == 'refs/heads/main' }}` on every `Swatinem/rust-cache` step); pull requests restore them.
 - **Concurrency cancels superseded pull-request runs only.** On `main` the group is the commit SHA, so no `main` run is cancelled.
 - **The MSRV job uninstalls every other toolchain before `rust-cache`,** which hashes all installed toolchains into its key; the runner image's preinstalled stable otherwise changes the key.
