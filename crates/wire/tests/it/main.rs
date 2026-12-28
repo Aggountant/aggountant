@@ -7,3 +7,4 @@
 
 mod buyer_vat_id;
 mod vat_provenance;
+mod voucher_body_v2;

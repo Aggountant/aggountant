@@ -29,6 +29,20 @@ pub enum ModelError {
     EmptyDescription(String),
     #[error("INVALID_VOUCHER_BODY: {0}")]
     InvalidVoucherBody(String),
+    #[error("INVALID_VOUCHER_ID: {0}")]
+    InvalidVoucherId(String),
+    #[error("INVALID_VOUCHER_ID_PREFIX: {0}")]
+    InvalidVoucherIdPrefix(String),
+    #[error("VOUCHER_ID_NOT_FOUND: {0}")]
+    VoucherIdNotFound(String),
+    #[error("AMBIGUOUS_VOUCHER_ID_PREFIX: {0}")]
+    AmbiguousVoucherIdPrefix(String),
+    #[error("VOUCHER_ID_ENTROPY: {0}")]
+    VoucherIdEntropy(String),
+    #[error("VOUCHER_ID_COLLISION: {0}")]
+    VoucherIdCollision(String),
+    #[error("INVALID_VOUCHER_SNAPSHOT: {0}")]
+    InvalidVoucherSnapshot(String),
     #[error("INVALID_OPENING_BALANCE: {0}")]
     InvalidOpeningBalance(String),
     #[error("INVALID_VAT_EXPANSION: {0}")]
@@ -63,6 +77,13 @@ impl ModelError {
             ModelError::MixedCurrency(_) => "MIXED_CURRENCY",
             ModelError::EmptyDescription(_) => "EMPTY_DESCRIPTION",
             ModelError::InvalidVoucherBody(_) => "INVALID_VOUCHER_BODY",
+            ModelError::InvalidVoucherId(_) => "INVALID_VOUCHER_ID",
+            ModelError::InvalidVoucherIdPrefix(_) => "INVALID_VOUCHER_ID_PREFIX",
+            ModelError::VoucherIdNotFound(_) => "VOUCHER_ID_NOT_FOUND",
+            ModelError::AmbiguousVoucherIdPrefix(_) => "AMBIGUOUS_VOUCHER_ID_PREFIX",
+            ModelError::VoucherIdEntropy(_) => "VOUCHER_ID_ENTROPY",
+            ModelError::VoucherIdCollision(_) => "VOUCHER_ID_COLLISION",
+            ModelError::InvalidVoucherSnapshot(_) => "INVALID_VOUCHER_SNAPSHOT",
             ModelError::InvalidOpeningBalance(_) => "INVALID_OPENING_BALANCE",
             ModelError::InvalidVatExpansion(_) => "INVALID_VAT_EXPANSION",
             ModelError::InvalidIban(_) => "INVALID_IBAN",

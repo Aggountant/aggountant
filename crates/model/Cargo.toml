@@ -20,6 +20,8 @@ thiserror.workspace = true
 jiff.workspace = true
 rust_decimal.workspace = true
 hex.workspace = true
+sha2.workspace = true
+getrandom.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true

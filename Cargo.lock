@@ -98,11 +98,13 @@ dependencies = [
 name = "aggountant-model"
 version = "0.3.0"
 dependencies = [
+ "getrandom 0.3.4",
  "hex",
  "jiff",
  "rust_decimal",
  "serde",
  "serde_json",
+ "sha2",
  "thiserror",
 ]
 

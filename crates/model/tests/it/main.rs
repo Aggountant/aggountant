@@ -7,3 +7,4 @@
 
 mod time_golden;
 mod vat_expansion;
+mod voucher_identity;

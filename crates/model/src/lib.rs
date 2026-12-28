@@ -41,8 +41,10 @@ pub use vat_expansion::{
 };
 pub use vero::{BusinessId, FilingContactName, FilingContactPhone};
 pub use voucher::{
-    Posting, Side, VoucherBody, VoucherDraft, RECORD_TYPE_VOUCHER, SCHEMA_VERSION_VOUCHER,
-    WIRE_VERSION,
+    OsEntropy, Posting, Side, VoucherBody, VoucherBodyV2, VoucherDraft, VoucherFields, VoucherId,
+    VoucherIdEntropy, VoucherIdPrefix, VoucherSnapshot, MIN_VOUCHER_ID_PREFIX_DIGITS,
+    RECORD_TYPE_VOUCHER, RECORD_TYPE_VOUCHER_V2, SCHEMA_VERSION_VOUCHER, SCHEMA_VERSION_VOUCHER_V2,
+    VOUCHER_ID_DOMAIN, VOUCHER_ID_ENTROPY_BYTES, VOUCHER_ID_GENERATION_ATTEMPTS, WIRE_VERSION,
 };
 
 #[cfg(test)]

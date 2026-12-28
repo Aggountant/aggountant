@@ -24,7 +24,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
-use aggountant_model::{Hash, VoucherBody};
+use aggountant_model::{Hash, VoucherBody, VoucherBodyV2, VoucherId};
 
 #[derive(Debug, Error)]
 pub enum WireError {
@@ -36,6 +36,8 @@ pub enum WireError {
     NonCanonical(String),
     #[error("WIRE_DECODE: {0}")]
     Decode(String),
+    #[error("VOUCHER_ID_MISMATCH: {0}")]
+    VoucherIdMismatch(String),
 }
 
 /// Canonicalize any `Serialize` value to JCS bytes (`ADR-2`).
@@ -140,6 +142,16 @@ pub fn seal_voucher(prev_hash: &Hash, body: &VoucherBody) -> Result<(Vec<u8>, Ha
     Ok((canonical, hash))
 }
 
+/// Canonicalize the identity-bearing numberless body and compute its chain hash.
+pub fn seal_voucher_body_v2(
+    prev_hash: &Hash,
+    body: &VoucherBodyV2,
+) -> Result<(Vec<u8>, Hash), WireError> {
+    let canonical = canonical_bytes(body)?;
+    let hash = chain_hash(prev_hash, &canonical);
+    Ok((canonical, hash))
+}
+
 /// Strict fiscal read path (`ADR-2 §Decision.4`): parse stored bytes into a
 /// validated `VoucherBody` (rejecting duplicate keys, unknown fields, trailing
 /// bytes, non-canonical scalar aliases), then re-encode with the frozen encoder
@@ -178,6 +190,53 @@ pub fn verify_voucher(
         return Err(WireError::NonCanonical(format!(
             "HASH_CHAIN_BROKEN at voucher {}: recomputed {} != stored {}",
             body.number(),
+            recomputed,
+            expected_hash
+        )));
+    }
+    Ok(body)
+}
+
+/// Strict read path for the identity-bearing numberless body. It decodes the
+/// distinct wire discriminator, refuses unknown fields, validates the shared
+/// accounting fields and requires the body's full ID to equal its owner's ID.
+/// Re-encoding must then reproduce the stored bytes byte-for-byte.
+pub fn decode_voucher_body_v2(
+    stored: &[u8],
+    owner_id: &VoucherId,
+) -> Result<VoucherBodyV2, WireError> {
+    let body: VoucherBodyV2 =
+        serde_json::from_slice(stored).map_err(|e| WireError::Decode(e.to_string()))?;
+    if body.id() != owner_id {
+        return Err(WireError::VoucherIdMismatch(format!(
+            "body id {} does not match owner {owner_id}",
+            body.id()
+        )));
+    }
+    let reencoded = canonical_bytes(&body)?;
+    if reencoded != stored {
+        return Err(WireError::NonCanonical(format!(
+            "stored bytes are not canonical for voucher schema {}",
+            body.schema_version()
+        )));
+    }
+    Ok(body)
+}
+
+/// Verify a numberless body's stored bytes against its owner ID, `prev_hash`
+/// and the expected chain hash.
+pub fn verify_voucher_body_v2(
+    stored: &[u8],
+    owner_id: &VoucherId,
+    prev_hash: &Hash,
+    expected_hash: &Hash,
+) -> Result<VoucherBodyV2, WireError> {
+    let body = decode_voucher_body_v2(stored, owner_id)?;
+    let recomputed = chain_hash(prev_hash, stored);
+    if &recomputed != expected_hash {
+        return Err(WireError::NonCanonical(format!(
+            "HASH_CHAIN_BROKEN at voucher {}: recomputed {} != stored {}",
+            body.id(),
             recomputed,
             expected_hash
         )));
