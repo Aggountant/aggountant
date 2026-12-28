@@ -2,13 +2,15 @@
 created: 2026-12-28
 updated: 2026-12-28
 type: feature
-status: in-progress
+status: done
 priority: high
 epic: editable-vouchers
 lane: voucher-model
 lane_seq: 70
 collision: [crates/ledger]
 preparation: ready
+closed: 2026-12-28
+closed_by: agent
 ---
 
 # The period close confirms voucher numbers (R3)
