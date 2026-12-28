@@ -115,12 +115,12 @@ fn seal_year_quarters(home: &std::path::Path) {
     }
 }
 
-fn tamper_voucher_one(home: &std::path::Path) {
+fn tamper_first_voucher(home: &std::path::Path, number: u64) {
     let connection = rusqlite::Connection::open(home.join("fiscal.sqlite")).unwrap();
     connection
         .execute(
-            "UPDATE vouchers SET prev_hash = ?1 WHERE number = 1",
-            rusqlite::params![vec![7u8; 32]],
+            "UPDATE vouchers SET prev_hash = ?1 WHERE number = ?2",
+            rusqlite::params![vec![7u8; 32], number],
         )
         .unwrap();
 }
@@ -201,8 +201,8 @@ fn close_previews_and_starts_verify_once_whatever_the_ledger_size() {
 fn tampered_voucher_in_an_earlier_period_stops_both_closes_before_a_run_is_created() {
     // A month close whose earlier period holds the tampered voucher.
     let period_home = tempfile::tempdir().unwrap();
-    seed(period_home.path(), 1);
-    tamper_voucher_one(period_home.path());
+    let period_number = seed(period_home.path(), 1)[0];
+    tamper_first_voucher(period_home.path(), period_number);
     let period_engine = ProcessEngine::open(period_home.path());
     let period_error = period_engine
         .start_close_period(&PeriodId::parse("2026-02").unwrap(), &PolicySet::default())
@@ -217,9 +217,9 @@ fn tampered_voucher_in_an_earlier_period_stops_both_closes_before_a_run_is_creat
 
     // A year close whose earlier quarter holds the tampered voucher.
     let year_home = tempfile::tempdir().unwrap();
-    seed(year_home.path(), 1);
+    let year_number = seed(year_home.path(), 1)[0];
     seal_year_quarters(year_home.path());
-    tamper_voucher_one(year_home.path());
+    tamper_first_voucher(year_home.path(), year_number);
     let year_engine = ProcessEngine::open(year_home.path());
     let year_error = year_engine
         .start_close_year(&empty_close_year(2026), &PolicySet::default())
