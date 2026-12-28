@@ -4792,8 +4792,8 @@ fn entered_comparison_refuses_by_row_when_it_disagrees() {
     assert_eq!(err.error_code(), "STATEMENTS", "{err}");
     assert!(err.to_string().contains("BS-LAV"), "{err}");
 
-    // Dates that do not end where the closing fiscal year starts are refused,
-    // even when the year label matches.
+    // Dates that disagree with the previous fiscal year in the calendar are
+    // refused, even when the year label and the closing-year boundary match.
     let wrong_dates = CloseYearInput {
         year: 2026,
         comparison: Some(ComparisonInput::Entered {
@@ -4811,7 +4811,7 @@ fn entered_comparison_refuses_by_row_when_it_disagrees() {
         .start_close_year(&wrong_dates, &PolicySet::default())
         .unwrap_err();
     assert_eq!(err.error_code(), "STATEMENTS", "{err}");
-    assert!(err.to_string().contains("immediately preceding"), "{err}");
+    assert!(err.to_string().contains("disagree"), "{err}");
 
     // The right dates for the same calendar previous year are accepted.
     let right_dates = CloseYearInput {
@@ -5029,6 +5029,88 @@ fn a_previous_year_of_another_length_keeps_its_dates_in_the_comparison() {
     .unwrap();
     assert_eq!(comparison["kind"], "sealed");
     assert_eq!(comparison["fiscal_year"], 2025);
+    assert_eq!(comparison["period"]["start"], "2025-07-01");
+    assert_eq!(comparison["period"]["end"], "2025-12-31");
+}
+
+#[test]
+fn entered_comparison_dates_must_match_the_defined_previous_year() {
+    let home = init_home();
+    let ledger = Ledger::open(home.path()).unwrap();
+    ledger
+        .define_fiscal_year(
+            Date::parse("2025-07-01").unwrap(),
+            Date::parse("2025-12-31").unwrap(),
+            "test",
+        )
+        .unwrap();
+    seal_voucher(
+        &ledger,
+        "2025-12-31",
+        "1910",
+        "2250",
+        "7500.00",
+        "opening-retained",
+    );
+    seal_voucher(
+        &ledger,
+        "2025-12-31",
+        "1910",
+        "2000",
+        "2500.00",
+        "opening-capital",
+    );
+    seal_quarters(&ledger, 2026);
+    let engine = open_engine(home.path());
+
+    let wrong = CloseYearInput {
+        year: 2026,
+        comparison: Some(ComparisonInput::Entered {
+            fiscal_year: 2025,
+            start: Some(Date::parse("2025-01-01").unwrap()),
+            end: Some(Date::parse("2025-12-31").unwrap()),
+            rows: entered_2025_rows(),
+        }),
+        assets: vec![],
+        removed_assets: vec![],
+        accruals: vec![],
+        corrections: vec![],
+    };
+    let err = engine
+        .preview_close_year(&wrong, &PolicySet::default())
+        .unwrap_err();
+    assert_eq!(err.error_code(), "STATEMENTS", "{err}");
+    assert!(err.to_string().contains("2025-07-01"), "{err}");
+    assert!(err.to_string().contains("2025-12-31"), "{err}");
+
+    let right = CloseYearInput {
+        year: 2026,
+        comparison: Some(ComparisonInput::Entered {
+            fiscal_year: 2025,
+            start: Some(Date::parse("2025-07-01").unwrap()),
+            end: Some(Date::parse("2025-12-31").unwrap()),
+            rows: entered_2025_rows(),
+        }),
+        assets: vec![],
+        removed_assets: vec![],
+        accruals: vec![],
+        corrections: vec![],
+    };
+    let preview = engine
+        .preview_close_year(&right, &PolicySet::default())
+        .unwrap();
+    assert!(preview.would_start, "{:?}", preview.blockers);
+    let comparison = serde_json::to_value(
+        preview
+            .statements
+            .as_ref()
+            .unwrap()
+            .comparison
+            .as_ref()
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(comparison["kind"], "entered");
     assert_eq!(comparison["period"]["start"], "2025-07-01");
     assert_eq!(comparison["period"]["end"], "2025-12-31");
 }

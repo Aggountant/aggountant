@@ -3228,6 +3228,19 @@ fn resolve_comparison(
                     ));
                 }
             };
+            if let Some(established) = prior {
+                if established != prior_fiscal_year {
+                    return Err(statement_error(format!(
+                        "comparison dates {}..{} disagree with the previous fiscal year {} in \
+                         the fiscal calendar ({}..{}); give that year's actual dates",
+                        prior_fiscal_year.start(),
+                        prior_fiscal_year.end(),
+                        established.year(),
+                        established.start(),
+                        established.end()
+                    )));
+                }
+            }
             if next_day(prior_fiscal_year.end())? != fiscal_year.start() {
                 return Err(statement_error(format!(
                     "comparison dates {}..{} must end the day before the closing fiscal year \

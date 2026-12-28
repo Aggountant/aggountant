@@ -394,10 +394,11 @@ pub(crate) const CLOSE_YEAR_START: &str = r#"INPUT (JSON on stdin)
                    the rows of the adopted financial statements of a previous
                    year kept outside the program, in the current PMA row ids
                    (the same `row_id`s the statements show). `start` and `end`
-                   are optional for a calendar previous year and required when
-                   the fiscal calendar cannot give the previous year's dates;
-                   a previous year of another length keeps its dates in the
-                   comparison. Rows must add up, the balance sheet must agree
+                   may be omitted when the fiscal calendar gives the previous
+                   year's dates, and are required when it cannot; given dates
+                   must be that year's own dates. A previous year of another
+                   length keeps its dates in the comparison. Rows must add
+                   up, the balance sheet must agree
                    with the opening balances, and the result must agree with
                    equity; a refusal names the row. The comparison is part of
                    the statements approval and the year seal: a changed
