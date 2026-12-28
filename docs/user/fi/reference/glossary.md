@@ -165,6 +165,12 @@ jonka näet komennolla `aggountant chart list`. Jos koti valitsee tilikartan
 tilikausittain eri versioista, anna kirjauspäivä: `aggountant chart list --at
 2026-03-31`.
 
+**Tilikarttaversio.** Yksi muuttumaton tilikartan versio, jonka tunnistaa
+muodosta `nimi@tiiviste`. Tilikausi valitsee yhden version alkupäivästään
+alkaen, ja jokainen sinetöity tosite säilyttää sen version, jolla se kirjattiin.
+`aggountant chart editions --year` näyttää versiot ja valinnan, ja
+`chart activate` ottaa käyttöön arvioidun, lisäävän seuraajaversion.
+
 **Tilikausi.** Ajanjakso, jolta tilinpäätös tehdään. Se on yleensä 12
 kuukautta. Ensimmäinen tilikausi tai tilikausi, jona sitä muutetaan, voi olla
 enintään 18 kuukautta. aggountantissa tilikausi on kalenterivuosi, ellei muuta

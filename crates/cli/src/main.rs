@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use clap::{error::ErrorKind, Parser, Subcommand};
+use clap::{error::ErrorKind, ArgGroup, Parser, Subcommand};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -36,9 +36,9 @@ use aggountant_model::{
     BusinessId, Date, FilingContactName, FilingContactPhone, Hash, Money, PeriodId, VoucherDraft,
 };
 use aggountant_process::{
-    prepare_structured_receipt, record_structured_receipt, CaptureReceiptInput, CloseYearInput,
-    CloseYearNextFor, FileVatInput, FileVatStatusPlan, HuntReceiptsInput, ProcessEngine, RunView,
-    StructuredReceiptInput, SystemClock, VatReconciliationAcknowledgement,
+    prepare_structured_receipt, record_structured_receipt, CaptureReceiptInput, ChartChangeMode,
+    CloseYearInput, CloseYearNextFor, FileVatInput, FileVatStatusPlan, HuntReceiptsInput,
+    ProcessEngine, RunView, StructuredReceiptInput, SystemClock, VatReconciliationAcknowledgement,
 };
 
 /// The Vero transport note, a macro so `input_help` can `concat!` it into the
@@ -901,6 +901,44 @@ enum RunCmd {
     },
 }
 
+const CHART_ACTIVATE_HELP: &str = r#"Activation selects a reviewed, strictly additive successor edition of the
+home's chart of accounts from a fiscal-year start onward, or extends the last
+selection earlier within its predecessor's range. It never posts a voucher and
+never changes a sealed voucher's pin.
+
+  aggountant --home ./accounting --json chart editions --year 2026
+  aggountant --home ./accounting --json chart activate --from-year 2026 \
+    --version fi-general-2026@<64 lowercase hex> --dry-run
+  aggountant --home ./accounting --json chart activate --from-year 2026 \
+    --version fi-general-2026@<64 lowercase hex> --apply --expect <plan_hash>
+
+Run `home upgrade --dry-run` then `--apply` first when the edition's snapshot or
+role sidecar is not yet installed. Dry-run writes nothing and returns the
+plan_hash; apply recomputes every check and refuses a stale plan_hash. Any
+affected fiscal year must be open (not sealed), every affected period close,
+close-year run and unresolved filing must be finished or rejected, and the
+proposed schedule must prove every affected pin, account and attribution.
+Applying when the exact boundary is already selected is a success without a
+rewrite. `chart rollback` removes only the last selection boundary before its
+first durable use."#;
+
+const CHART_ROLLBACK_HELP: &str = r#"Rollback removes only the last chart-edition selection boundary, and only before its first durable use:
+no voucher may be pinned to the removed edition anywhere,
+no affected fiscal year may be sealed, and the recorded affected period/filing
+evidence and active runs must be unchanged. It removes only the selection, not
+the installed snapshots or role files, and never suggests restoring files by
+hand.
+
+  aggountant --home ./accounting --json chart rollback --from-year 2026 \
+    --version fi-general-2026@<64 lowercase hex> --dry-run
+  aggountant --home ./accounting --json chart rollback --from-year 2026 \
+    --version fi-general-2026@<64 lowercase hex> --apply --expect <plan_hash>
+
+Dry-run writes nothing and returns the plan_hash; apply recomputes every check
+and refuses a stale plan_hash. Rollback never pops a different edge; an absent
+last edge is recognized as success only when it is still the next allowed edge
+and no later boundary exists."#;
+
 #[derive(Subcommand, Debug)]
 enum ChartCmd {
     /// List the chart of accounts active at a posting date. A single-edition home
@@ -909,6 +947,57 @@ enum ChartCmd {
         /// Posting date YYYY-MM-DD; selects the chart for that date's fiscal year.
         #[arg(long, value_name = "YYYY-MM-DD")]
         at: Option<String>,
+    },
+    /// List installed and available chart editions for a fiscal year, the
+    /// selection and boundaries, resolved dates and eligibility.
+    Editions {
+        /// Fiscal-year label (the calendar year the fiscal year ends in).
+        #[arg(long)]
+        year: i32,
+    },
+    /// Select a reviewed additive chart edition from a fiscal year onward.
+    #[command(
+        after_help = CHART_ACTIVATE_HELP,
+        group(ArgGroup::new("mode").required(true).args(["dry_run", "apply"]))
+    )]
+    Activate {
+        /// Fiscal-year label from which the edition is selected.
+        #[arg(long)]
+        from_year: i32,
+        /// Full chart version name@64-lowercase-hex.
+        #[arg(long)]
+        version: String,
+        /// Show the full plan and plan_hash without writing anything.
+        #[arg(long)]
+        dry_run: bool,
+        /// Recompute the plan, refuse a stale hash and publish the selector.
+        #[arg(long)]
+        apply: bool,
+        /// The plan_hash returned by --dry-run; required with --apply.
+        #[arg(long)]
+        expect: Option<String>,
+    },
+    /// Remove the last chart-edition selection boundary before first use.
+    #[command(
+        after_help = CHART_ROLLBACK_HELP,
+        group(ArgGroup::new("mode").required(true).args(["dry_run", "apply"]))
+    )]
+    Rollback {
+        /// Fiscal-year label of the last selection boundary to remove.
+        #[arg(long)]
+        from_year: i32,
+        /// Full chart version name@64-lowercase-hex of that boundary.
+        #[arg(long)]
+        version: String,
+        /// Show the full plan and plan_hash without writing anything.
+        #[arg(long)]
+        dry_run: bool,
+        /// Recompute the plan, refuse a stale hash and publish the selector.
+        #[arg(long)]
+        apply: bool,
+        /// The plan_hash returned by --dry-run; required with --apply.
+        #[arg(long)]
+        expect: Option<String>,
     },
 }
 
@@ -1090,6 +1179,14 @@ impl CliError {
     }
 }
 
+fn chart_change_details(error: &aggountant_ledger::ChartChangeError) -> Value {
+    json!({
+        "offending_id": error.offending_id,
+        "reason": error.reason,
+        "next_action": error.next_action,
+    })
+}
+
 fn classify_ledger_error(error: &aggountant_ledger::LedgerError) -> ErrorClass {
     use aggountant_ledger::LedgerError::*;
 
@@ -1098,6 +1195,13 @@ fn classify_ledger_error(error: &aggountant_ledger::LedgerError) -> ErrorClass {
         // broken invariants/infrastructure: changing argv cannot repair them.
         HashChainBroken(_) | VoucherReadCorrupt(_) | AuditUnavailable(_) | Store(_) => {
             ErrorClass::System
+        }
+        ChartChange(error) => {
+            if error.code == "CHART_PUBLISH_UNCERTAIN" {
+                ErrorClass::System
+            } else {
+                ErrorClass::CallerActionable
+            }
         }
         // These name invalid input, not-found, already-exists, validation, or a
         // resolvable domain-state conflict. Keep this exhaustive so a new ledger
@@ -1133,11 +1237,15 @@ fn classify_ledger_error(error: &aggountant_ledger::LedgerError) -> ErrorClass {
 
 impl From<aggountant_ledger::LedgerError> for CliError {
     fn from(e: aggountant_ledger::LedgerError) -> Self {
+        let details = match &e {
+            aggountant_ledger::LedgerError::ChartChange(error) => Some(chart_change_details(error)),
+            _ => None,
+        };
         CliError {
             code: e.error_code().to_string(),
             class: classify_ledger_error(&e),
             message: e.to_string(),
-            details: None,
+            details,
         }
     }
 }
@@ -1172,6 +1280,13 @@ impl From<aggountant_process::ProcessError> for CliError {
                 ..
             } => ErrorClass::System,
             Ledger(error) => classify_ledger_error(error),
+            ChartChange(error) => {
+                if error.code == "CHART_PUBLISH_UNCERTAIN" {
+                    ErrorClass::System
+                } else {
+                    ErrorClass::CallerActionable
+                }
+            }
             RunNotFound(_)
             | WorkflowVersionMismatch(_)
             | RunLeased(_)
@@ -1206,11 +1321,18 @@ impl From<aggountant_process::ProcessError> for CliError {
             | IncomesRegister { .. }
             | TaxPayments { .. } => ErrorClass::CallerActionable,
         };
+        let details = match &e {
+            ChartChange(error) => Some(chart_change_details(error)),
+            Ledger(aggountant_ledger::LedgerError::ChartChange(error)) => {
+                Some(chart_change_details(error))
+            }
+            _ => None,
+        };
         CliError {
             code: e.error_code().to_string(),
             class,
             message: e.to_string(),
-            details: None,
+            details,
         }
     }
 }
@@ -1921,6 +2043,43 @@ fn run(cli: &Cli) -> Result<Value, CliError> {
                     "chart_version": chart_version,
                     "accounts": serde_json::to_value(&accounts).expect("accounts serialize"),
                 }))
+            }
+            ChartCmd::Editions { year } => ProcessEngine::open(&existing_home(cli)?)
+                .chart_editions(*year)
+                .map_err(Into::into),
+            ChartCmd::Activate {
+                from_year,
+                version,
+                dry_run,
+                apply,
+                expect,
+            } => {
+                let mode = if *apply {
+                    ChartChangeMode::Apply
+                } else {
+                    debug_assert!(*dry_run);
+                    ChartChangeMode::DryRun
+                };
+                ProcessEngine::open(&existing_home(cli)?)
+                    .chart_activate(*from_year, version, mode, expect.as_deref())
+                    .map_err(Into::into)
+            }
+            ChartCmd::Rollback {
+                from_year,
+                version,
+                dry_run,
+                apply,
+                expect,
+            } => {
+                let mode = if *apply {
+                    ChartChangeMode::Apply
+                } else {
+                    debug_assert!(*dry_run);
+                    ChartChangeMode::DryRun
+                };
+                ProcessEngine::open(&existing_home(cli)?)
+                    .chart_rollback(*from_year, version, mode, expect.as_deref())
+                    .map_err(Into::into)
             }
         },
         Command::Voucher { cmd } => match cmd {
@@ -3245,26 +3404,67 @@ fn human_line(command: &Command, value: &Value) -> String {
             value["chart_version"].as_str().unwrap_or("?"),
             value["account_count"]
         ),
-        Command::Chart { .. } => {
-            let accounts = value["accounts"]
-                .as_array()
-                .map(Vec::as_slice)
-                .unwrap_or(&[]);
-            let mut out = format!(
-                "chart_version {} — {} accounts",
-                value["chart_version"].as_str().unwrap_or("?"),
-                accounts.len()
-            );
-            for account in accounts {
-                out.push_str(&format!(
-                    "\n{}\t{}\t{}",
-                    account["id"].as_str().unwrap_or("?"),
-                    account["name"].as_str().unwrap_or("?"),
-                    account["kind"].as_str().unwrap_or("?")
-                ));
+        Command::Chart { cmd } => match cmd {
+            ChartCmd::List { .. } => {
+                let accounts = value["accounts"]
+                    .as_array()
+                    .map(Vec::as_slice)
+                    .unwrap_or(&[]);
+                let mut out = format!(
+                    "chart_version {} — {} accounts",
+                    value["chart_version"].as_str().unwrap_or("?"),
+                    accounts.len()
+                );
+                for account in accounts {
+                    out.push_str(&format!(
+                        "\n{}\t{}\t{}",
+                        account["id"].as_str().unwrap_or("?"),
+                        account["name"].as_str().unwrap_or("?"),
+                        account["kind"].as_str().unwrap_or("?")
+                    ));
+                }
+                out
             }
-            out
-        }
+            ChartCmd::Editions { .. } => {
+                let mut out = format!(
+                    "fiscal year {} ({}..{}): selected {}",
+                    value["fiscal_year"]["year"],
+                    value["fiscal_year"]["start"].as_str().unwrap_or("?"),
+                    value["fiscal_year"]["end"].as_str().unwrap_or("?"),
+                    value["selected_version"].as_str().unwrap_or("?")
+                );
+                for edition in value["editions"].as_array().into_iter().flatten() {
+                    out.push_str(&format!(
+                        "\n{}\t{}\tinstalled={} selected={} activate={} rollback={}",
+                        edition["chart_version"].as_str().unwrap_or("?"),
+                        edition["chart_date"].as_str().unwrap_or("?"),
+                        edition["installed"],
+                        edition["selected_for_year"],
+                        edition["activate_eligible"],
+                        edition["rollback_eligible"],
+                    ));
+                }
+                out
+            }
+            ChartCmd::Activate { .. } | ChartCmd::Rollback { .. } => {
+                let verb = if value["dry_run"] == true {
+                    "would change"
+                } else if value["changed"] == true {
+                    "changed"
+                } else {
+                    "unchanged"
+                };
+                format!(
+                    "{verb}; selected {}; boundary {}; plan_hash {}",
+                    value["selected_version"].as_str().unwrap_or("?"),
+                    value["boundary"]["year"]
+                        .as_i64()
+                        .map(|year| year.to_string())
+                        .unwrap_or_else(|| "none".to_string()),
+                    value["plan_hash"].as_str().unwrap_or("?"),
+                )
+            }
+        },
         Command::Voucher { cmd } => match cmd {
             VoucherCmd::Seal => format!(
                 "sealed voucher #{} hash {} (replayed={})",

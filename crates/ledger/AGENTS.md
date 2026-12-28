@@ -80,6 +80,26 @@ so its rules are the ones whose violation produces silently wrong bookkeeping.
   selector; its report names the base version and the schedule separately.
   Sidecars are combined into the effective role tables only for versions in the
   selected history, by exact version, refusing conflicts.
+- **Activation and rollback change only the selector, never a sealed pin or
+  historical evidence.** `chart activate` appends the reviewed forward successor
+  at a strictly later fiscal year, or extends the last selection earlier within
+  its predecessor's range; `chart rollback` removes only the last boundary before
+  first durable use. A change records `period_heads` (affected period transition
+  heads; absent means genesis) and sorted `filed_periods` so rollback refuses
+  when any close, reopen or filing after activation changed the completed period
+  evidence, and any sealed affected fiscal year, voucher pinned to the removed
+  edition or changed pin/account/attribution blocks it. Extension preserves the
+  old interval's baseline and adds only the newly covered interval, so it cannot
+  erase rollback evidence. The process entry point owns the preflight over run
+  journals and active periods/filings; the ledger publication primitive stays
+  behind that path. Dry-run writes nothing; apply recomputes the whole plan,
+  refuses a stale `plan_hash`, writes a unique sibling, syncs it, re-reads and
+  validates the proposed home, atomically renames over `chart_version`, syncs
+  the directory with errors propagated, and reopens/verifies in a fresh
+  `Ledger`; no-op apply still syncs and verifies. Orphan temp files stay outside
+  snapshot discovery and are ignored; a rename/sync/reopen failure reports
+  inspection and retry and never writes the old selector back. A refusal on a
+  used edition never suggests restoring files by hand or from git.
 - **Existing homes take in new masterdata only by addition.** `home upgrade`
   creates missing bundled snapshot and role files (including a newer edition's
   frozen `chart-roles/<digest>.json` sidecar, installed only after its snapshot)

@@ -17,7 +17,7 @@ the agent).
 | `skill` | lists, installs and prints the agent's skills | [Install aggountant and its skills](../start/install.md) |
 | `version` | shows the program version, the commit it was built from and the database format versions it expects; the same as `aggountant --version`, and it needs no company home | [Upgrade aggountant](../tasks/upgrade.md) |
 | `explain` | explains an error code: what happened and what to do | [Error codes](error-codes.md) |
-| `chart` | lists the accounts in the chart of accounts | [Set up your company's books](../start/set-up-company.md) |
+| `chart` | lists the accounts in the chart of accounts, shows chart editions and the selection, and activates or rolls back an edition for a fiscal year | [Set up your company's books](../start/set-up-company.md), [Switch the chart edition for a fiscal year](../tasks/select-chart-edition.md) |
 | `knowledge` | reads and maintains the company's saved facts and practices (`knowledge company`) | [The company knowledge store](../concepts/company-home.md#the-company-knowledge-store) |
 | `import camt` | reads a bank statement (camt.053 or camt.052) and seals its entries; the old name `import camt053` still works | [Import the bank statement](../tasks/import-bank-statement.md) |
 | `artifact` | archives a source file, such as a receipt or a confirmation | [Record receipts and purchase invoices](../tasks/record-receipts.md) |

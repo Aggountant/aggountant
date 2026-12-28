@@ -16,7 +16,7 @@ valitsimet `--home` (mikä koti) ja `--json` (koneluettava tuloste agentille).
 | `skill` | listaa, asentaa ja näyttää agentin skillit | [Asenna aggountant ja skillit](../start/install.md) |
 | `version` | näyttää ohjelman version, commitin, josta se on käännetty, ja tietokantojen muodon version, jota se odottaa; sama kuin `aggountant --version`, eikä se tarvitse yrityskotia | [Päivitä aggountant](../tasks/upgrade.md) |
 | `explain` | selittää virhekoodin: mitä tapahtui ja mitä tehdään | [Virhekoodit](error-codes.md) |
-| `chart` | listaa tilikartan tilit | [Ota yrityksesi kirjanpito käyttöön](../start/set-up-company.md) |
+| `chart` | listaa tilikartan tilit, näyttää tilikarttaversiot ja valinnan sekä ottaa version käyttöön tilikaudelle tai peruu viimeisimmän valinnan ennen sen käyttöä | [Ota yrityksesi kirjanpito käyttöön](../start/set-up-company.md), [Vaihda tilikarttaversio tilikaudelle](../tasks/select-chart-edition.md) |
 | `knowledge` | lukee ja ylläpitää yrityksen tallennettuja faktoja ja käytäntöjä (`knowledge company`) | [Yrityksen tietovarasto](../concepts/company-home.md#yrityksen-tietovarasto) |
 | `import camt` | lukee pankin tiliotteen (camt.053 tai camt.052) ja sinetöi sen kirjaukset; vanha nimi `import camt053` toimii yhä | [Tuo pankin tiliote](../tasks/import-bank-statement.md) |
 | `artifact` | arkistoi lähdetiedoston, kuten kuitin tai vahvistuksen | [Kirjaa kuitit ja ostolaskut](../tasks/record-receipts.md) |

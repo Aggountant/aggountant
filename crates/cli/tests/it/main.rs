@@ -10,6 +10,7 @@ mod capture_existing_source;
 mod capture_hunt_cli;
 mod capture_source_link;
 mod capture_structured_cli;
+mod chart_change_cli;
 mod claim_draft_cli;
 mod claimant_cli;
 mod close_period_cli;

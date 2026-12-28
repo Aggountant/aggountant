@@ -69,7 +69,30 @@ While the version is 0.x, a minor version bump may contain breaking changes.
   New error codes `ASSET_BOOK_VALUE_END_REQUIRED` and
   `ASSET_BOOK_VALUE_END_INVALID`. Registers of years already sealed are read
   unchanged; no store migration.
-- **A second bundled chart edition is prepared, not yet selectable.**
+
+- **Chart editions can be activated for a fiscal year and rolled back before
+  first use.** `chart editions --year Y` lists installed and available
+  editions, the selection, boundaries, fiscal dates and eligibility.
+  `chart activate --from-year Y --version <full> --dry-run` performs the whole
+  proof, ledger and process preflight without writing anything and returns the
+  canonical `plan_hash`, account diff, affected vouchers/period states, opening
+  changes, downgrade warning and reviewed evidence including fiscal heads and
+  run state; `--apply --expect <plan_hash>` recomputes everything, refuses a
+  stale approval and publishes the selector through a synced unique sibling,
+  atomic rename, directory sync and fresh reopen/verify. Activation appends a
+  reviewed additive successor or extends the last selection earlier within its
+  predecessor's range, even after months are closed as long as the affected
+  fiscal years are open; an exact already-achieved retry is a success without
+  a rewrite. `chart rollback --from-year Y --version <full>` removes only the
+  last selection boundary and refuses any voucher pinned to that edition, a
+  sealed affected year, active period/close-year/filing work, or changed
+  `period_heads`/`filed_periods` evidence recorded at activation; it keeps the
+  installed snapshots and role files. Errors carry a stable code, offending
+  id, reason and next action. Guide: "Vaihda tilikarttaversio tilikaudelle" /
+  "Switch the chart edition for a fiscal year", commands and error references,
+  glossary and the initiation skill. No fiscal write or store migration.
+
+- **A second bundled chart edition is prepared for additive selection.**
   `fi-general-2026-02` adds 19 accounts for associated-company holdings,
   long-term receivables and liabilities, accrual tax accounts, dividend
   payable, non-deductible fines and tax penalties, associate income, late-tax
@@ -79,7 +102,7 @@ While the version is 0.x, a minor version bump may contain breaking changes.
   `chart-roles/<digest>.json` sidecar while leaving the active chart, `init`
   default, existing root role files and every report/hash unchanged. A new
   edition is offered only after the build-time proof shows it is a strict,
-  meaning-preserving successor. No command selects the new edition yet.
+  meaning-preserving successor, and is selected with `chart activate`.
 
 - **Year-end statements show the previous fiscal year's figures beside every
   row and subtotal.** A new `comparison` member of the statements carries the

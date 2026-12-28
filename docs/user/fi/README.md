@@ -54,6 +54,7 @@ Jos haluat mukaan ensimmäisten joukossa tai kehittämään, lue
 - [Vie kirjanpito hledgeriin](tasks/export-journal.md) muita ohjelmia varten
 - [Varmuuskopioi ja palauta kirjanpito](tasks/back-up-and-restore.md)
 - [Päivitä aggountant](tasks/upgrade.md)
+- [Vaihda tilikarttaversio tilikaudelle](tasks/select-chart-edition.md)
 
 ## Vuoden lopussa
 

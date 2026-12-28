@@ -24,6 +24,7 @@
 
 mod authority;
 mod capture_receipt;
+mod chart_change;
 mod close_notice;
 mod close_period;
 mod close_year;
@@ -47,6 +48,7 @@ pub use capture_receipt::{
     ReceiptSourceLine, ReceiptTreatmentProposal, ReceiptVatProposal, StructuredReceiptInput,
     ToolResult,
 };
+pub use chart_change::{ChartChangeMode, ChartPreflight, ChartPreflightBlocker, ChartRunState};
 pub use close_notice::CloseNotice;
 pub use close_period::{
     AccountBalance, ClosePeriodContent, ClosePeriodGate, ClosePeriodPreview, ClosePeriodRunView,

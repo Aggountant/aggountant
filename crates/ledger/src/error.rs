@@ -3,6 +3,37 @@
 
 use thiserror::Error;
 
+/// A refused chart-edition change with the stable code, offending id, reason and
+/// the next action the CLI reports in details and the message. Kept separate from
+/// `Store` so callers branch on the reason and no refusal is an opaque I/O text.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct ChartChangeError {
+    pub code: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub offending_id: Option<String>,
+    pub reason: String,
+    pub next_action: String,
+}
+
+impl std::fmt::Display for ChartChangeError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match &self.offending_id {
+            Some(id) => write!(
+                f,
+                "{}: {} [{}]; next: {}",
+                self.code, self.reason, id, self.next_action
+            ),
+            None => write!(
+                f,
+                "{}: {}; next: {}",
+                self.code, self.reason, self.next_action
+            ),
+        }
+    }
+}
+
+impl std::error::Error for ChartChangeError {}
+
 #[derive(Debug, Error)]
 pub enum LedgerError {
     #[error("ACCOUNT_NOT_FOUND: {0}")]
@@ -109,6 +140,10 @@ pub enum LedgerError {
     /// input-format failure, distinct from a store error or a projection failure.
     #[error("INVALID_HASH: {0}")]
     InvalidHash(String),
+    /// A chart-edition activation or rollback was refused with a stable code,
+    /// offending id, reason and next action (or publication was uncertain).
+    #[error("{0}")]
+    ChartChange(ChartChangeError),
     #[error("WIRE: {0}")]
     Wire(#[from] aggountant_wire::WireError),
     #[error("MODEL: {0}")]
@@ -147,6 +182,7 @@ impl LedgerError {
             LedgerError::Claimant(e) => e.error_code(),
             LedgerError::Statements(e) => e.error_code(),
             LedgerError::InvalidHash(_) => "INVALID_HASH",
+            LedgerError::ChartChange(error) => error.code,
             LedgerError::Wire(_) => "NON_CANONICAL_WIRE",
             LedgerError::Model(e) => e.error_code(),
             LedgerError::Store(_) => "STORE_ERROR",

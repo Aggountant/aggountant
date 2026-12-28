@@ -14,6 +14,7 @@
 #![forbid(unsafe_code)]
 
 mod bank_event;
+mod chart_change;
 mod claimant;
 mod employee;
 mod error;
@@ -47,9 +48,16 @@ pub use bank_event::{
     BankSourceObservation, CandidateEvidence, LegacyBankIdentity, LegacyBankVoucher,
     UnbookedBankEvent, DATE_TOLERANCE_DAYS,
 };
+pub use chart_change::{
+    ChartAccountDelta, ChartAccountDiff, ChartAffectedVouchers, ChartBoundarySummary,
+    ChartChangeAction, ChartChangeLedgerPlan, ChartEditionRecord, ChartEditionsData,
+    ChartFiscalYearDates, ChartFiscalYearHead, ChartLedgerEvidence, ChartOpeningChange,
+    ChartPeriodStateRecord, ChartProofSummary, ChartPublishSeam, ChartResolvedDates,
+    ChartScheduleView,
+};
 pub use claimant::ClaimantHistory;
 pub use employee::{EmployeeState, MissingReason, PaymentDeclaration, PaymentKind};
-pub use error::LedgerError;
+pub use error::{ChartChangeError, LedgerError};
 pub use journal_export::{
     render_hledger, JournalAccount, JournalExport, JournalFormat, JournalOpening, JournalPosting,
     JournalRange, JournalTransaction,
@@ -66,7 +74,8 @@ pub use reports::{
     MONTHLY_REPORT_SCHEMA_VERSION,
 };
 pub use store::git_masterdata::{
-    ChartBoundary, MasterdataUpgrade, UpgradeItem, UpgradeResource, UpgradeState,
+    BundledEditionInfo, ChartBoundary, ChartPeriodHead, MasterdataUpgrade, UpgradeItem,
+    UpgradeResource, UpgradeState,
 };
 pub use voucher_read::{
     SealedAttachmentReference, VoucherAttachmentReference, VoucherListQuery, VoucherListView,

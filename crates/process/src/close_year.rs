@@ -202,6 +202,14 @@ struct CloseYearState {
     liitetiedot: Option<Liitetiedot>,
 }
 
+/// Read-only close-year facts used by the chart-change preflight.
+#[derive(Debug, Clone)]
+pub(crate) struct CloseYearPreflight {
+    pub year: i32,
+    pub posting_date: Date,
+    pub archive_missing: bool,
+}
+
 /// One non-blocking warning about figures or state a reader should check.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct CloseYearWarning {
@@ -386,6 +394,23 @@ impl ProcessEngine {
             .map_err(|e| ProcessError::Store(format!("close-year state unreadable: {e}")))?;
         serde_json::from_slice(&bytes)
             .map_err(|e| ProcessError::JournalCorrupt(format!("close-year state corrupt: {e}")))
+    }
+
+    /// Read-only close-year facts for the chart-change preflight: statement and
+    /// adjustment-posting dates plus whether a completed sealed year still lacks
+    /// its archive.
+    pub(crate) fn close_year_preflight(
+        &self,
+        run_id: &str,
+    ) -> Result<CloseYearPreflight, ProcessError> {
+        let state = self.read_close_year_state(run_id)?;
+        let posting_date = parse_date(&state.posting_date)?;
+        let archive_missing = !self.archive_path(state.year).is_file();
+        Ok(CloseYearPreflight {
+            year: state.year,
+            posting_date,
+            archive_missing,
+        })
     }
 
     /// Every close-year voucher of `year` already in the books: attributed to the

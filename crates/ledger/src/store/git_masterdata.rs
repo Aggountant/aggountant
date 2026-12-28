@@ -59,7 +59,7 @@ use aggountant_domain::{
     verify_additive_edition, verify_equivalent_edition_roles, SettlementAccountRoleTable,
     VatAccountRoleTable, VatRoleTag,
 };
-use aggountant_model::{Account, AccountId, AccountKind, Date};
+use aggountant_model::{Account, AccountId, AccountKind, Date, PeriodId};
 
 use crate::error::LedgerError;
 use crate::store::MasterDataRefStore;
@@ -160,14 +160,66 @@ pub struct UpgradeItem {
     pub detail: Option<String>,
 }
 
+/// The recorded transition-log head of one affected period at activation.
+/// An absent `period_heads` entry means the period's genesis (sequence 0, zero
+/// hash). Rollback compares the current head against it so a close, reopen or
+/// filing after activation cannot be silently bypassed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChartPeriodHead {
+    pub seq: u64,
+    pub hash: String,
+}
+
 /// One chart selection boundary: from the fiscal year labelled `year`, whose
 /// fiscal year starts on `start`, the selected chart version is `version`.
+/// Activation records the affected period transition heads (`period_heads`) and
+/// the sorted filed-period ids (`filed_periods`) as rollback evidence. Absent
+/// maps/lists are a legacy or hand-built boundary whose baseline is genesis/empty.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ChartBoundary {
     pub year: i32,
     pub start: Date,
     pub version: String,
+    #[serde(
+        default,
+        skip_serializing_if = "BTreeMap::is_empty",
+        deserialize_with = "deserialize_period_heads"
+    )]
+    pub period_heads: BTreeMap<String, ChartPeriodHead>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub filed_periods: Vec<String>,
+}
+
+fn deserialize_period_heads<'de, D>(
+    deserializer: D,
+) -> Result<BTreeMap<String, ChartPeriodHead>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    struct HeadsVisitor;
+    impl<'de> serde::de::Visitor<'de> for HeadsVisitor {
+        type Value = BTreeMap<String, ChartPeriodHead>;
+        fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
+            formatter.write_str("a map of period id to transition head with unique keys")
+        }
+        fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+        where
+            A: serde::de::MapAccess<'de>,
+        {
+            let mut heads = BTreeMap::new();
+            while let Some((key, value)) = map.next_entry::<String, ChartPeriodHead>()? {
+                if heads.insert(key.clone(), value).is_some() {
+                    return Err(serde::de::Error::custom(format!(
+                        "duplicate period_heads key {key:?}"
+                    )));
+                }
+            }
+            Ok(heads)
+        }
+    }
+    deserializer.deserialize_map(HeadsVisitor)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -862,6 +914,7 @@ impl GitMasterDataRefStore {
                     _ => {}
                 }
             }
+            sync_reference_tree(&reference)?;
             check = Self::open(dir).map(|_| ());
         }
         Ok(MasterdataUpgrade {
@@ -919,6 +972,73 @@ impl GitMasterDataRefStore {
 
     pub(crate) fn chart_role_sidecar(&self, chart_version: &str) -> Option<&ChartRoleSidecar> {
         self.chart_role_sidecars.get(chart_version)
+    }
+
+    /// Validate a proposed later schedule against the installed snapshots,
+    /// sidecars and effective role tables without writing anything. This is the
+    /// same strict shape, chain, material, role and installed-edge proof `open`
+    /// runs, so dry-run and publication judge the proposed selector identically.
+    pub(crate) fn validate_proposed_schedule(
+        &self,
+        schedule: &[ChartBoundary],
+    ) -> Result<(), LedgerError> {
+        validate_chart_chain(&self.base_chart_version, schedule)?;
+        let selected_versions = selection_versions(&self.base_chart_version, schedule);
+        validate_selection_material(
+            &self.base_chart_version,
+            schedule,
+            &selected_versions,
+            &self.snapshots,
+            &self.chart_role_sidecars,
+        )?;
+        let mut vat_roles = self.vat_roles.clone();
+        let mut settlement_roles = self.settlement_roles.clone();
+        for version in &selected_versions {
+            let Some(sidecar) = self.chart_role_sidecars.get(version) else {
+                continue;
+            };
+            if !vat_roles
+                .snapshots()
+                .iter()
+                .any(|snapshot| snapshot.chart_version() == version)
+            {
+                vat_roles = vat_roles
+                    .merged(&sidecar.vat)
+                    .map_err(|error| proof_error("chart role sidecar merge failed", error))?;
+            }
+            if settlement_roles.resolve(version).is_none() {
+                settlement_roles = settlement_roles
+                    .merged(&sidecar.settlement)
+                    .map_err(|error| proof_error("chart role sidecar merge failed", error))?;
+            }
+        }
+        if !schedule.is_empty() {
+            for version in &selected_versions {
+                if settlement_roles.resolve(version).is_none() {
+                    return Err(LedgerError::MasterDataCorrupt(format!(
+                        "chart selection includes {version:?} but the home has no settlement-account roles for it; run `aggountant home upgrade --dry-run` then `--apply` to add the bundled roles"
+                    )));
+                }
+            }
+        }
+        validate_chart_vat_roles(&selected_versions, &self.snapshots, &vat_roles)?;
+        validate_chart_settlement_roles(&self.snapshots, Some(&vat_roles), &settlement_roles)?;
+        verify_selected_edges(
+            &self.base_chart_version,
+            schedule,
+            &self.snapshots,
+            &vat_roles,
+            &settlement_roles,
+            &self.chart_role_sidecars,
+        )
+    }
+
+    pub(crate) fn installed_snapshot_versions(&self) -> Vec<String> {
+        self.snapshots.keys().cloned().collect()
+    }
+
+    pub(crate) fn installed_sidecar_versions(&self) -> Vec<String> {
+        self.chart_role_sidecars.keys().cloned().collect()
     }
 
     pub(crate) fn bundled_sidecar(
@@ -997,26 +1117,8 @@ fn read_active_chart(
             version_path.display()
         ))
     })?;
-    let stored = stored_raw.trim();
-    let (base, changes, selection_document) = if stored.starts_with('{') || stored.starts_with('[')
-    {
-        let document: ChartScheduleFile = serde_json::from_str(stored).map_err(|e| {
-            LedgerError::MasterDataCorrupt(format!(
-                "{} is not a valid chart selection document: {e}",
-                version_path.display()
-            ))
-        })?;
-        if document.schema_version != 2 {
-            return Err(LedgerError::MasterDataCorrupt(format!(
-                "{} has unsupported chart selection schema_version {}",
-                version_path.display(),
-                document.schema_version
-            )));
-        }
-        (document.base, document.changes, true)
-    } else {
-        (stored.to_string(), Vec::new(), false)
-    };
+    let (base, changes, selection_document) =
+        parse_selector_document(stored_raw.trim(), &version_path.display().to_string())?;
     if base != recomputed {
         return Err(LedgerError::MasterDataCorrupt(format!(
             "chart_version base {base:?} disagrees with the chart content \
@@ -1028,7 +1130,102 @@ fn read_active_chart(
     Ok((chart, recomputed, changes, selection_document))
 }
 
-fn is_full_chart_version(version: &str) -> bool {
+/// Parse `chart_version` text strictly: a legacy full version or the v2 schedule
+/// document. The caller compares the base with the recomputed bootstrap version
+/// and validates the chain.
+pub(crate) fn parse_selector_document(
+    stored: &str,
+    source: &str,
+) -> Result<(String, Vec<ChartBoundary>, bool), LedgerError> {
+    let (base, changes, selection_document) = if stored.starts_with('{') || stored.starts_with('[')
+    {
+        let document: ChartScheduleFile = serde_json::from_str(stored).map_err(|e| {
+            LedgerError::MasterDataCorrupt(format!(
+                "{source} is not a valid chart selection document: {e}"
+            ))
+        })?;
+        if document.schema_version != 2 {
+            return Err(LedgerError::MasterDataCorrupt(format!(
+                "{source} has unsupported chart selection schema_version {}",
+                document.schema_version
+            )));
+        }
+        (document.base, document.changes, true)
+    } else {
+        (stored.to_string(), Vec::new(), false)
+    };
+    for change in &changes {
+        validate_boundary_metadata(change)?;
+    }
+    Ok((base, changes, selection_document))
+}
+
+fn validate_boundary_metadata(change: &ChartBoundary) -> Result<(), LedgerError> {
+    for (period, head) in &change.period_heads {
+        if PeriodId::parse(period).is_err() {
+            return Err(LedgerError::MasterDataCorrupt(format!(
+                "chart selection year {} has an invalid period_heads key {period:?}",
+                change.year
+            )));
+        }
+        if head.seq == 0 {
+            return Err(LedgerError::MasterDataCorrupt(format!(
+                "chart selection year {} records genesis (seq 0) in period_heads; omit the period instead",
+                change.year
+            )));
+        }
+        if !is_lower_sha256_hex(&head.hash) {
+            return Err(LedgerError::MasterDataCorrupt(format!(
+                "chart selection year {} has an invalid period_heads hash {:?} for {period}",
+                change.year, head.hash
+            )));
+        }
+    }
+    let mut previous: Option<&str> = None;
+    for period in &change.filed_periods {
+        if PeriodId::parse(period).is_err() {
+            return Err(LedgerError::MasterDataCorrupt(format!(
+                "chart selection year {} has an invalid filed_periods id {period:?}",
+                change.year
+            )));
+        }
+        if let Some(prev) = previous {
+            if period.as_str() <= prev {
+                return Err(LedgerError::MasterDataCorrupt(format!(
+                    "chart selection year {} filed_periods must be sorted and unique ({prev:?} then {period:?})",
+                    change.year
+                )));
+            }
+        }
+        previous = Some(period);
+    }
+    Ok(())
+}
+
+fn is_lower_sha256_hex(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// Render the strict v2 selector document deterministically with a trailing newline.
+pub(crate) fn render_selector_document(
+    base: &str,
+    changes: &[ChartBoundary],
+) -> Result<String, LedgerError> {
+    let document = ChartScheduleFile {
+        schema_version: 2,
+        base: base.to_string(),
+        changes: changes.to_vec(),
+    };
+    let mut text = serde_json::to_string_pretty(&document)
+        .map_err(|e| LedgerError::Store(format!("chart selector render: {e}")))?;
+    text.push('\n');
+    Ok(text)
+}
+
+pub(crate) fn is_full_chart_version(version: &str) -> bool {
     let Some((name, digest)) = version.split_once('@') else {
         return false;
     };
@@ -1302,6 +1499,48 @@ struct BundledEdition {
     chart_date: String,
     chart_version: String,
     accounts: Vec<Account>,
+}
+
+/// One bundled edition as `chart editions` reports it.
+#[derive(Debug, Clone, Serialize)]
+pub struct BundledEditionInfo {
+    pub chart_version: String,
+    pub chart: String,
+    pub chart_date: String,
+    pub account_count: usize,
+}
+
+pub(crate) fn bundled_edition_infos() -> Result<Vec<BundledEditionInfo>, LedgerError> {
+    Ok(parse_bundled_charts()?
+        .into_iter()
+        .map(|edition| BundledEditionInfo {
+            chart_version: edition.chart_version,
+            chart: edition.chart,
+            chart_date: edition.chart_date,
+            account_count: edition.accounts.len(),
+        })
+        .collect())
+}
+
+/// The reviewed forward successor of `version`, if the bundled registry has one.
+pub(crate) fn reviewed_successor(version: &str) -> Result<Option<String>, LedgerError> {
+    let editions = parse_bundled_charts()?;
+    let Some(index) = editions
+        .iter()
+        .position(|edition| edition.chart_version == version)
+    else {
+        return Ok(None);
+    };
+    Ok(BUNDLED_CHARTS[index]
+        .successor
+        .map(|next| editions[next].chart_version.clone()))
+}
+
+/// Whether `version` is one of the editions this binary bundles.
+pub(crate) fn is_bundled_edition(version: &str) -> Result<bool, LedgerError> {
+    Ok(parse_bundled_charts()?
+        .iter()
+        .any(|edition| edition.chart_version == version))
 }
 
 #[derive(Debug, Clone)]
@@ -1776,7 +2015,7 @@ fn replace_file(
             target.display()
         )));
     }
-    fsync_dir(parent);
+    sync_dir_strict(parent)?;
     Ok(())
 }
 
@@ -1811,9 +2050,9 @@ fn create_new_file(reference: &Path, path: &str, bytes: &[u8]) -> Result<(), Led
             target.display()
         ))
     })?;
-    fsync_dir(parent);
+    sync_dir_strict(parent)?;
     if parent != reference {
-        fsync_dir(reference);
+        sync_dir_strict(reference)?;
     }
     Ok(())
 }
@@ -2135,6 +2374,36 @@ fn fsync_dir(dir: &Path) {
     }
 }
 
+/// Directory durability with the error propagated, for the selector publication
+/// and upgrade install paths where a lost directory entry must not look durable.
+pub(crate) fn sync_dir_strict(dir: &Path) -> Result<(), LedgerError> {
+    let dirf = File::open(dir).map_err(|e| {
+        LedgerError::Store(format!(
+            "could not open directory {} for sync: {e}",
+            dir.display()
+        ))
+    })?;
+    dirf.sync_all()
+        .map_err(|e| LedgerError::Store(format!("could not sync directory {}: {e}", dir.display())))
+}
+
+/// Sync the selector directory and its parent after a publication or upgrade.
+pub(crate) fn sync_reference_tree(reference: &Path) -> Result<(), LedgerError> {
+    sync_dir_strict(reference)?;
+    for child in ["chart-snapshots", "chart-roles"] {
+        let path = reference.join(child);
+        if path.is_dir() {
+            sync_dir_strict(&path)?;
+        }
+    }
+    if let Some(parent) = reference.parent() {
+        if parent.is_dir() {
+            sync_dir_strict(parent)?;
+        }
+    }
+    Ok(())
+}
+
 /// Return the first suspected HETU/IBAN token in `s`, if any (fail-closed PII
 /// canary — see the module docs). Kept deliberately conservative: it recognizes
 /// Finnish IBAN (`FI` + 16 digits) and HETU (`ddmmyy` + century mark + `nnnc`)
@@ -2170,11 +2439,16 @@ PR-review changes to the chart of accounts.
   date) so you can tell which edition this is at a glance.
 - `chart_version` — either one full content-hash version of the bootstrap chart, or a
   strict v2 selection document with `schema_version`, `base` and `changes` entries
-  (`year`, `start`, `version`). The base must equal the recomputed bootstrap version;
-  each change selects a reviewed successor from a fiscal year's actual start, one
-  strictly later boundary per year. Every sealed voucher pins the exact version it was
-  recorded against; readers and writers select by the voucher's posting date or fiscal
-  year, never a latest default.
+  (`year`, `start`, `version`, `period_heads`, `filed_periods`). The base must equal
+  the recomputed bootstrap version; each change selects a reviewed successor from a
+  fiscal year's actual start, one strictly later boundary per year. `period_heads`
+  records the affected period transition heads at activation (absent means genesis)
+  and `filed_periods` the sorted affected filed-period ids, so rollback refuses when
+  completed period or filing evidence changed. Every sealed voucher pins the exact
+  version it was recorded against; readers and writers select by the voucher's posting
+  date or fiscal year, never a latest default. `chart activate` and `chart rollback`
+  write this file atomically through a synced unique sibling; orphan
+  `.chart_version.tmp.*` files in this directory are ignored on read.
 - `vat-account-roles.json` — reviewed VAT account roles keyed by the exact chart version.
   Adoption fails closed unless the active chart has complete, chart-valid role metadata.
 - `settlement-account-roles.json` — the bank and tax accounts VAT is paid and refunded
