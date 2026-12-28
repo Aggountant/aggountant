@@ -424,6 +424,10 @@ While the version is 0.x, a minor version bump may contain breaking changes.
 - Weekly wage lines in `payroll compute` cap whole weeks by the earnings
   period rather than the calendar month, so a short period or a single day
   cannot claim more whole weeks than fit it, while boundary weeks still count.
+- Weekly wage lines in `payroll compute` accept at most as many
+  weeks as the earnings period touches calendar weeks, Monday to Sunday, rather
+  than a figure derived from the length of the month. A single day cannot hold
+  a whole week.
   Structural mistakes in a pay line (a Sunday premium on a weekly line, mixed
   hourly and weekly fields, missing `weeks`) now refuse with
   `INVALID_HOURLY_PAY` and name the field, and `weeks` with leading zeros is

@@ -2,8 +2,9 @@
 
 `payroll compute` now bounds weekly wage lines by the earnings period
 `earnings_start..=earnings_end`, not by the calendar month of `earnings_end`.
-The period's maximum week slots allow boundary weeks to count, while a single
-day has no whole-week budget (it may still carry one partial week). A 2026-12-28
+The cap is the number of calendar weeks the period touches, so boundary weeks
+count, while a single day has no whole-week budget (it may still carry one
+partial week). A 2026-12-28
 to 2026-12-31 period refuses `weeks: "6"`, a one-day period refuses `weeks: "1"`,
 and a short period that touches weeks on both boundaries accepts what can have
 been earned there.
@@ -49,13 +50,12 @@ divisor or agreed hours remain outside the command.
 
 ## Decisions for later review
 
-- **Cap formula.** A period of N inclusive days allows
-  `ceil((N + 6) / 7)` week slots, and the same ceiling bounds whole weeks,
-  except that a one-day period allows zero whole weeks and one partial-week
-  slot. Alternatives were `ceil((end - start) / 7)` for whole weeks or
-  `floor(N / 7)`. The chosen bound follows the existing schedule-independent
-  rule and keeps December's five- and six-week schedules and the two boundary
-  weeks confirmed in review, while refusing a whole week on one day.
+- **Cap formula.** The cap is the number of Monday-to-Sunday weeks the period
+  touches; a one-day period holds no whole week. December 2026 takes five and
+  2026-12-28..2026-12-31 takes one. The first version, `ceil((N + 6) / 7)`,
+  left the start of the workweek open and so still accepted six and two. A
+  workplace whose week starts on another day can meet a refusal at the edge of
+  a month; refusing there is preferred to accepting a week too many.
 - **Leading-zero `weeks`.** `"03"` is refused rather than normalised. The
   alternative was to echo `"3"`; refusing keeps the input canonical and avoids
   showing a different week string on the payslip line.

@@ -491,15 +491,14 @@ fn time_rate_pay(basis: PayBasis, amount: Money) -> PayLine {
 }
 
 fn week_caps(earnings_start: Date, earnings_end: Date) -> (usize, usize) {
-    // A period may start on the last day of a workweek and end on the first day
-    // of another. Bound the weeks by the earnings period without choosing its
-    // start day: a completed workweek can have all its agreed hours in the
-    // period without all seven calendar days. A single day is too short to
-    // claim a whole week, though it may hold one partial week.
+    // Count the Monday-to-Sunday weeks the period touches. A week at either end
+    // counts, because all its agreed hours can fall in the period without all
+    // seven calendar days. A single day is too short to claim a whole week,
+    // though it may hold one partial week.
     let span_days = (earnings_end.inner() - earnings_start.inner()).get_days();
-    let period_days = usize::try_from(span_days).unwrap_or(0).saturating_add(1);
-    let week_slots = period_days.saturating_add(6).div_ceil(7);
-    let whole_weeks = if period_days == 1 { 0 } else { week_slots };
+    let from_monday = earnings_start.inner().weekday().to_monday_zero_offset();
+    let week_slots = usize::try_from((i32::from(from_monday) + span_days) / 7 + 1).unwrap_or(0);
+    let whole_weeks = if span_days == 0 { 0 } else { week_slots };
     (whole_weeks, week_slots)
 }
 
@@ -515,9 +514,6 @@ fn pay_lines(
         ));
     }
     let mut result = Vec::new();
-    // Bound the weekly lines by the earnings period without choosing the
-    // workweek's start day. A completed workweek can have all its agreed hours
-    // in the period without all seven calendar days.
     let (mut remaining_whole_weeks, mut remaining_week_slots) =
         week_caps(earnings_start, earnings_end);
     for (i, line) in lines.iter().enumerate() {
@@ -1272,7 +1268,15 @@ mod tests {
         let err = pay_lines(&[weekly("6", "500.00", &[])], short_start, short_end).unwrap_err();
         assert_eq!(err.error_code(), "INVALID_HOURLY_PAY");
         assert!(err.to_string().contains("lines[0].weeks"), "{err}");
-        assert!(pay_lines(&[weekly("2", "500.00", &[])], short_start, short_end).is_ok());
+        // Monday to Thursday touches one calendar week, December 2026 five.
+        assert!(pay_lines(&[weekly("1", "500.00", &[])], short_start, short_end).is_ok());
+        assert!(pay_lines(&[weekly("2", "500.00", &[])], short_start, short_end).is_err());
+        assert!(pay_lines(&[weekly("5", "500.00", &[])], start, end).is_ok());
+        assert!(pay_lines(&[weekly("6", "500.00", &[])], start, end).is_err());
+        // August 2026 runs from a Saturday to a Monday and touches six.
+        let (august, august_end) = period("2026-08-01", "2026-08-31");
+        assert!(pay_lines(&[weekly("6", "500.00", &[])], august, august_end).is_ok());
+        assert!(pay_lines(&[weekly("7", "500.00", &[])], august, august_end).is_err());
 
         // Two completed weeks on both sides of a period shorter than seven days.
         let (boundary_start, boundary_end) = period("2026-12-03", "2026-12-08");
