@@ -693,28 +693,44 @@ fn rewind_pii_to_v1(home: &Path) {
 }
 
 /// The existing commands whose output must not change.
-const READ_COMMANDS: &[&[&str]] = &[
-    &["chart", "list"],
-    &[
-        "voucher",
-        "list",
-        "--posting-from",
-        "2026-01-01",
-        "--posting-to",
-        "2026-12-31",
-    ],
-    &["voucher", "show", "1"],
-    &["voucher", "verify"],
-    &["period", "show", "--period", "2026-03"],
-    &["employee", "list"],
-    &["employee", "show", "--employee", "maija"],
-    &["knowledge", "company", "list"],
-];
+fn read_commands(voucher_number: u64) -> Vec<Vec<String>> {
+    let number = voucher_number.to_string();
+    vec![
+        vec!["chart".into(), "list".into()],
+        vec![
+            "voucher".into(),
+            "list".into(),
+            "--posting-from".into(),
+            "2026-01-01".into(),
+            "--posting-to".into(),
+            "2026-12-31".into(),
+        ],
+        vec!["voucher".into(), "show".into(), number],
+        vec!["voucher".into(), "verify".into()],
+        vec![
+            "period".into(),
+            "show".into(),
+            "--period".into(),
+            "2026-03".into(),
+        ],
+        vec!["employee".into(), "list".into()],
+        vec![
+            "employee".into(),
+            "show".into(),
+            "--employee".into(),
+            "maija".into(),
+        ],
+        vec!["knowledge".into(), "company".into(), "list".into()],
+    ]
+}
 
-fn read_outputs(home: &Path) -> Vec<(i32, String, String)> {
-    READ_COMMANDS
+fn read_outputs(home: &Path, commands: &[Vec<String>]) -> Vec<(i32, String, String)> {
+    commands
         .iter()
-        .map(|args| run(home, args, ""))
+        .map(|args| {
+            let args: Vec<&str> = args.iter().map(String::as_str).collect();
+            run(home, &args, "")
+        })
         .collect()
 }
 
@@ -736,13 +752,14 @@ fn a_home_without_claims_upgrades_with_unchanged_output() {
             {"account": "1910", "amount": {"amount": "124.00", "currency": "EUR"}, "side": "credit"}
         ]
     });
-    ok(
+    let sealed = ok(
         original,
         &["voucher", "seal"],
         &json!({"draft": draft, "natural_key": "esimerkki:1", "actor": "tester"}),
     );
-    let before = read_outputs(original);
-    for (args, (code, _, stderr)) in READ_COMMANDS.iter().zip(&before) {
+    let commands = read_commands(sealed["number"].as_u64().unwrap());
+    let before = read_outputs(original, &commands);
+    for (args, (code, _, stderr)) in commands.iter().zip(&before) {
         assert_eq!(*code, 0, "{args:?}: {stderr}");
     }
 
@@ -761,7 +778,7 @@ fn a_home_without_claims_upgrades_with_unchanged_output() {
         })
         .collect();
 
-    let after = read_outputs(copy);
+    let after = read_outputs(copy, &commands);
     assert_eq!(
         after, before,
         "existing commands answer the same after the upgrade"

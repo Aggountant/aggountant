@@ -268,7 +268,11 @@ fn close_preview_and_gate_show_what_the_user_approves_via_cli() {
     let home = tempfile::tempdir().unwrap();
     let home = home.path();
     assert_eq!(run(home, &["init"], "").0, 0);
-    assert_eq!(run(home, &["voucher", "seal"], SEAL_INPUT).0, 0);
+    let (code, sealed, stderr) = run(home, &["voucher", "seal"], SEAL_INPUT);
+    assert_eq!(code, 0, "{stderr}");
+    let number = serde_json::from_str::<Value>(&sealed).unwrap()["number"]
+        .as_u64()
+        .unwrap();
 
     let (code, stdout, stderr) = run(
         home,
@@ -317,7 +321,10 @@ fn close_preview_and_gate_show_what_the_user_approves_via_cli() {
         .output()
         .unwrap();
     let text = String::from_utf8(out.stdout).unwrap();
-    assert!(text.contains("1 voucher(s) #1..#1"), "{text}");
+    assert!(
+        text.contains(&format!("1 voucher(s) #{number}..#{number}")),
+        "{text}"
+    );
     assert!(text.contains("1910 Pankkitili"), "{text}");
 
     let (code, _, stderr) = run(

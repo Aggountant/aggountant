@@ -56,24 +56,28 @@ fn posting(account: &str, side: &str, amount: &str, vat: Option<&str>) -> String
     )
 }
 
-fn seal(home: &Path, key: &str, date: &str, description: &str, postings: &[String]) {
+fn seal(home: &Path, key: &str, date: &str, description: &str, postings: &[String]) -> u64 {
     let input = format!(
         r#"{{"draft":{{"document_date":"{date}","posting_date":"{date}","description":{},"postings":[{}]}},"natural_key":"{key}"}}"#,
         serde_json::to_string(description).unwrap(),
         postings.join(",")
     );
-    let (code, _, stderr) = run(home, &["--json", "voucher", "seal"], &input);
+    let (code, stdout, stderr) = run(home, &["--json", "voucher", "seal"], &input);
     assert_eq!(code, 0, "seal {key}: {stderr}");
+    serde_json::from_str::<Value>(&stdout).unwrap()["number"]
+        .as_u64()
+        .unwrap()
 }
 
 /// Esimerkki Oy moving to aggountant at the turn of 2026: opening balances
 /// dated 2025-12-31, then a purchase and sales with VAT, a payment, a credit
 /// note, an export sale (an account name with a colon) and an April sale after
 /// the March range.
-fn esimerkki_home() -> tempfile::TempDir {
+fn esimerkki_home() -> (tempfile::TempDir, Vec<u64>) {
     let home = common::initialized_home();
     let h = home.path();
-    seal(
+    let mut numbers = Vec::new();
+    numbers.push(seal(
         h,
         "opening-2025",
         "2025-12-31",
@@ -83,8 +87,8 @@ fn esimerkki_home() -> tempfile::TempDir {
             posting("2000", "credit", "2500.00", None),
             posting("2250", "credit", "2500.00", None),
         ],
-    );
-    seal(
+    ));
+    numbers.push(seal(
         h,
         "purchase-2026-01",
         "2026-01-15",
@@ -99,8 +103,8 @@ fn esimerkki_home() -> tempfile::TempDir {
             posting("1763", "debit", "25.50", None),
             posting("1910", "credit", "125.50", None),
         ],
-    );
-    seal(
+    ));
+    numbers.push(seal(
         h,
         "sale-1001",
         "2026-02-03",
@@ -110,8 +114,8 @@ fn esimerkki_home() -> tempfile::TempDir {
             posting("3000", "credit", "1000.00", Some("sales-domestic-standard")),
             posting("2939", "credit", "255.00", None),
         ],
-    );
-    seal(
+    ));
+    numbers.push(seal(
         h,
         "payment-1001",
         "2026-02-20",
@@ -120,8 +124,8 @@ fn esimerkki_home() -> tempfile::TempDir {
             posting("1910", "debit", "1255.00", None),
             posting("1700", "credit", "1255.00", None),
         ],
-    );
-    seal(
+    ));
+    numbers.push(seal(
         h,
         "credit-1002",
         "2026-03-05",
@@ -131,8 +135,8 @@ fn esimerkki_home() -> tempfile::TempDir {
             posting("2939", "debit", "51.00", None),
             posting("1700", "credit", "251.00", None),
         ],
-    );
-    seal(
+    ));
+    numbers.push(seal(
         h,
         "export-1003",
         "2026-03-12",
@@ -141,8 +145,8 @@ fn esimerkki_home() -> tempfile::TempDir {
             posting("1700", "debit", "480.00", None),
             posting("3300", "credit", "480.00", Some("sales-export-goods")),
         ],
-    );
-    seal(
+    ));
+    numbers.push(seal(
         h,
         "sale-1004",
         "2026-04-02",
@@ -152,8 +156,8 @@ fn esimerkki_home() -> tempfile::TempDir {
             posting("3000", "credit", "500.00", Some("sales-domestic-standard")),
             posting("2939", "credit", "127.50", None),
         ],
-    );
-    home
+    ));
+    (home, numbers)
 }
 
 // ---------------------------------------------------------------------------
@@ -462,7 +466,7 @@ fn export(home: &Path, range: &[&str]) -> String {
 
 #[test]
 fn journal_balances_equal_report_statements() {
-    let home = esimerkki_home();
+    let (home, numbers) = esimerkki_home();
     let h = home.path();
 
     // A month after the first period: the opening transaction carries the
@@ -483,7 +487,7 @@ fn journal_balances_equal_report_statements() {
             .iter()
             .filter_map(|t| t.voucher)
             .collect::<Vec<_>>(),
-        vec![5, 6]
+        vec![numbers[4], numbers[5]]
     );
     assert_eq!(
         march.txns[1].postings[0],
@@ -517,7 +521,7 @@ fn journal_balances_equal_report_statements() {
 
 #[test]
 fn journal_matches_the_golden_file() {
-    let home = esimerkki_home();
+    let (home, _numbers) = esimerkki_home();
     let text = export(home.path(), &["--period", "2026-03"]);
     let golden = concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -553,7 +557,7 @@ fn home_snapshot(root: &Path) -> BTreeMap<PathBuf, Option<Vec<u8>>> {
 
 #[test]
 fn export_writes_nothing_to_the_home_and_skips_unsealed_input() {
-    let home = esimerkki_home();
+    let (home, numbers) = esimerkki_home();
     let h = home.path();
     // A refused seal leaves a rejection record, never a voucher.
     let (code, _, _) = run(
@@ -601,13 +605,13 @@ fn export_writes_nothing_to_the_home_and_skips_unsealed_input() {
             .iter()
             .filter_map(|t| t.voucher)
             .collect::<Vec<_>>(),
-        vec![5, 6]
+        vec![numbers[4], numbers[5]]
     );
 }
 
 #[test]
 fn json_envelope_output_file_and_refusals() {
-    let home = esimerkki_home();
+    let (home, _numbers) = esimerkki_home();
     let h = home.path();
     let text = export(h, &["--period", "2026-03"]);
 
@@ -627,7 +631,7 @@ fn json_envelope_output_file_and_refusals() {
             "fiscal_year": 2026,
             "from": "2026-03-01",
             "to": "2026-03-31",
-            "chain_head": { "number": 7, "hash": verify["head_hash"] },
+            "chain_head": { "number": verify["head_number"], "hash": verify["head_hash"] },
             "counts": {
                 "vouchers": 2,
                 "opening_transaction": true,
@@ -758,7 +762,7 @@ fn a_quarter_across_a_fiscal_year_boundary_is_refused() {
 
 #[test]
 fn a_later_foreign_currency_voucher_does_not_block_an_earlier_range() {
-    let home = esimerkki_home();
+    let (home, _numbers) = esimerkki_home();
     let h = home.path();
     let march_before = export(h, &["--period", "2026-03"]);
     seal(

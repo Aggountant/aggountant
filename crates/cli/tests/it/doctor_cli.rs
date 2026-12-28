@@ -16,6 +16,9 @@ fn command(root: &Path) -> Command {
         .env("HOME", root)
         .env("USERPROFILE", root)
         .env("TMPDIR", std::env::temp_dir());
+    if let Ok(offset) = std::env::var("AGGOUNTANT_TEST_VOUCHER_NUMBER_OFFSET") {
+        command.env("AGGOUNTANT_TEST_VOUCHER_NUMBER_OFFSET", offset);
+    }
     command
 }
 

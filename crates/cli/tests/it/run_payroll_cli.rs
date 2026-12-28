@@ -286,6 +286,7 @@ fn weekly_example_matches_the_help_and_clears_the_sealed_december_accrual() {
         proposals[1]["requires_accrual_natural_key"],
         proposals[0]["natural_key"]
     );
+    let mut numbers = Vec::new();
     for (proposal, date) in proposals.iter().zip(["2026-12-31", "2027-01-08"]) {
         assert_eq!(proposal["draft"]["posting_date"], date);
         let input = seal_input(proposal);
@@ -293,14 +294,20 @@ fn weekly_example_matches_the_help_and_clears_the_sealed_december_accrual() {
             ok(run(home, &["voucher", "validate"], &input, true))["ok"],
             true
         );
-        ok(run(home, &["voucher", "seal"], &input, true));
+        let sealed = ok(run(home, &["voucher", "seal"], &input, true));
+        numbers.push(sealed["number"].as_u64().unwrap());
     }
     assert_eq!(
         ok(run(home, &["voucher", "verify"], "", true))["voucher_count"],
         2
     );
-    for (number, side) in [("1", "credit"), ("2", "debit")] {
-        let sealed = ok(run(home, &["voucher", "show", number], "", true));
+    for (number, side) in numbers.into_iter().zip(["credit", "debit"]) {
+        let sealed = ok(run(
+            home,
+            &["voucher", "show", &number.to_string()],
+            "",
+            true,
+        ));
         let postings = sealed["body"]["postings"].as_array().unwrap();
         let accrual: Vec<_> = postings.iter().filter(|p| p["account"] == "2760").collect();
         assert_eq!(accrual.len(), 1);

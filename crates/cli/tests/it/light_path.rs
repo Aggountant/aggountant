@@ -95,7 +95,7 @@ fn a1_light_path_end_to_end() {
     let (code, stdout, _) = run(home, &["voucher", "seal"], &seal_input);
     assert_eq!(code, 0);
     let sealed: Value = serde_json::from_str(&stdout).unwrap();
-    assert_eq!(sealed["number"], 1);
+    assert!(sealed["number"].as_u64().is_some_and(|number| number >= 1));
     assert_eq!(sealed["replayed"], false);
     let hash1 = sealed["hash"].as_str().unwrap().to_string();
 
@@ -130,11 +130,13 @@ fn eu_sale_buyer_vat_id_survives_seal_and_invalid_input_is_refused() {
     let (code, stdout, stderr) = run(home, &["voucher", "seal"], &seal_input);
     assert_eq!(code, 0, "{stderr}");
     let sealed: Value = serde_json::from_str(&stdout).unwrap();
-    assert_eq!(sealed["number"], 1);
+    let number = sealed["number"].as_u64().unwrap();
+    assert!(number >= 1);
 
-    let (code, stdout, stderr) = run(home, &["voucher", "show", "1"], "");
+    let (code, stdout, stderr) = run(home, &["voucher", "show", &number.to_string()], "");
     assert_eq!(code, 0, "{stderr}");
     let shown: Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(shown["number"], sealed["number"]);
     assert_eq!(shown["body"]["buyer_vat_id"], "SE556677889901");
 
     let invalid = draft.replace("se 556677889901", "not-a-vat-id");

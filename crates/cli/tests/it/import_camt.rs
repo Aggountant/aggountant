@@ -108,9 +108,10 @@ fn camt_parse_then_seal_round_trip() {
     assert_eq!(sealed["created_count"], 2);
     assert_eq!(sealed["replayed_count"], 0);
     let vouchers = sealed["sealed"].as_array().unwrap();
-    assert_eq!(vouchers[0]["number"], 1);
+    let first_number = vouchers[0]["number"].as_u64().unwrap();
+    assert!(first_number >= 1);
     assert_eq!(vouchers[0]["replayed"], false);
-    assert_eq!(vouchers[1]["number"], 2);
+    assert_eq!(vouchers[1]["number"], first_number + 1);
     // The original XML is retained as the attachment for the batch (KPL 2:5).
     assert_eq!(sealed["attachment_ref"].as_str().unwrap().len(), 64);
 
@@ -454,6 +455,7 @@ fn dry_run_previews_every_voucher_and_writes_nothing() {
     assert_eq!(sealed["created_count"], 2);
     assert_eq!(sealed["preparation_hash"], hash.as_str());
     assert_eq!(sealed["attachment_ref"], preview["attachment_ref"]);
+    let sealed_number = sealed["sealed"][0]["number"].as_u64().unwrap();
 
     // After the seal, a preview of the same statement shows the replay.
     let (code, stdout, stderr) = run(
@@ -468,7 +470,7 @@ fn dry_run_previews_every_voucher_and_writes_nothing() {
         replay["vouchers"][0]["outcome"],
         "duplicate_source_observation"
     );
-    assert_eq!(replay["vouchers"][0]["voucher_number"], 1);
+    assert_eq!(replay["vouchers"][0]["voucher_number"], sealed_number);
     assert_eq!(replay["new_voucher_count"], 0);
     assert_eq!(replay["duplicate_observation_count"], 2);
     assert_eq!(replay["preparation_hash"], hash.as_str());
@@ -562,12 +564,14 @@ fn dry_run_refuses_a_changed_reimport_as_the_seal_would() {
     let home = home.path();
     assert_eq!(run(home, &["init"], "").0, 0);
     let file = write_sample(home);
-    let (code, _, stderr) = run(
+    let (code, stdout, stderr) = run(
         home,
         &["import", "camt", "seal", "--file", &file],
         ASSIGNMENTS,
     );
     assert_eq!(code, 0, "{stderr}");
+    let sealed: Value = serde_json::from_str(&stdout).unwrap();
+    let conflict_number = sealed["sealed"][1]["number"].as_u64().unwrap();
 
     // The second entry is already sealed to 3000; a different account is the
     // same bank transaction booked differently, refused before any write.
@@ -581,7 +585,10 @@ fn dry_run_refuses_a_changed_reimport_as_the_seal_would() {
         assert_eq!(error["error_code"], "POSTING_PROJECTION_CHANGED");
         assert_eq!(error["details"]["conflict_count"], 1);
         assert_eq!(error["details"]["duplicate_observation_count"], 1);
-        assert_eq!(error["details"]["conflicts"][0]["voucher_number"], 2);
+        assert_eq!(
+            error["details"]["conflicts"][0]["voucher_number"],
+            conflict_number
+        );
     }
     let (_, stdout, _) = run(home, &["voucher", "verify"], "");
     let verify: Value = serde_json::from_str(&stdout).unwrap();
@@ -846,6 +853,7 @@ fn overlapping_yearly_exports_book_each_transaction_once() {
     let (code, a, err) = seal(home, &file_a, &assignments(&year_a, None));
     assert_eq!(code, 0, "{err}");
     assert_eq!(a["new_voucher_count"], 6);
+    let shared_number = a["sealed"][2]["number"].as_u64().unwrap();
 
     // The preview of year B already tells new from duplicate.
     let (code, stdout, stderr) = run(
@@ -891,7 +899,7 @@ fn overlapping_yearly_exports_book_each_transaction_once() {
         ]
     );
     // A duplicate names the voucher year A sealed for it.
-    assert_eq!(b["sealed"][0]["number"], 3);
+    assert_eq!(b["sealed"][0]["number"], shared_number);
     assert_eq!(b["sealed"][0]["bank_ref"], "REF-1229-A");
     assert_eq!(voucher_count(home), 9);
 
@@ -915,7 +923,7 @@ fn overlapping_yearly_exports_book_each_transaction_once() {
     assert!(in_a.iter().any(|o| o["event_key"] == shared_key.as_str()));
     assert!(in_b
         .iter()
-        .any(|o| o["event_key"] == shared_key.as_str() && o["voucher_number"] == 3));
+        .any(|o| o["event_key"] == shared_key.as_str() && o["voucher_number"] == shared_number));
 
     // Importing year B again records nothing new and books nothing.
     let (code, again, err) = seal(home, &file_b, &assignments(&year_b, None));
@@ -1090,14 +1098,20 @@ fn a_booked_key_whose_statement_cannot_be_read_back_is_never_booked_again() {
         },
         "natural_key": format!("bank-import:holvi:{IBAN}:REF-1229-A"),
     }));
-    let (code, _, stderr) = run(home, &["voucher", "seal"], &request);
+    let (code, stdout, stderr) = run(home, &["voucher", "seal"], &request);
     assert_eq!(code, 0, "{stderr}");
+    let sealed_number = serde_json::from_str::<Value>(&stdout).unwrap()["number"]
+        .as_u64()
+        .unwrap();
 
     let file_b = write_export(home, "b.xml", &export("YEAR-2027", &year_b));
     let (code, _, err) = seal(home, &file_b, &assignments(&year_b, None));
     assert_eq!(code, 1);
     assert_eq!(err["error_code"], "SOURCE_IDENTITY_UNKNOWN");
-    assert_eq!(err["details"]["conflicts"][0]["voucher_number"], 1);
+    assert_eq!(
+        err["details"]["conflicts"][0]["voucher_number"],
+        sealed_number
+    );
     assert_eq!(voucher_count(home), 1);
 }
 
@@ -1108,7 +1122,7 @@ fn a_booked_key_whose_statement_cannot_be_read_back_is_never_booked_again() {
 
 /// Book REF-1230-B (20.00 out on 2026-12-30) the way a company without the camt
 /// import does: `voucher seal` under a key of its own, with `description`.
-fn seal_bank_payment_by_hand(home: &std::path::Path, natural_key: &str, description: &str) {
+fn seal_bank_payment_by_hand(home: &std::path::Path, natural_key: &str, description: &str) -> u64 {
     let request = json_string(&serde_json::json!({
         "draft": {
             "document_date": "2026-12-30",
@@ -1121,19 +1135,22 @@ fn seal_bank_payment_by_hand(home: &std::path::Path, natural_key: &str, descript
         },
         "natural_key": natural_key,
     }));
-    let (code, _, stderr) = run(home, &["voucher", "seal"], &request);
+    let (code, stdout, stderr) = run(home, &["voucher", "seal"], &request);
     assert_eq!(code, 0, "{stderr}");
+    serde_json::from_str::<Value>(&stdout).unwrap()["number"]
+        .as_u64()
+        .unwrap()
 }
 
-/// The assignments for `entries` with REF-1230-B bound to voucher #1 instead.
-fn binding_input(entries: &[Entry]) -> Value {
+/// The assignments for `entries` with REF-1230-B bound to the hand-sealed voucher.
+fn binding_input(entries: &[Entry], voucher_number: u64) -> Value {
     let mut input: Value = serde_json::from_str(&assignments(entries, None)).unwrap();
     input["assignments"]
         .as_array_mut()
         .unwrap()
         .retain(|a| a["bank_ref"] != "REF-1230-B");
     input["existing_vouchers"] = serde_json::json!([
-        {"bank_ref": "REF-1230-B", "bank_account": "1910", "voucher_number": 1}
+        {"bank_ref": "REF-1230-B", "bank_account": "1910", "voucher_number": voucher_number}
     ]);
     input
 }
@@ -1143,7 +1160,7 @@ fn an_entry_booked_through_voucher_seal_stops_the_import_until_bound() {
     let home = tempfile::tempdir().unwrap();
     let home = home.path();
     assert_eq!(run(home, &["init"], "").0, 0);
-    seal_bank_payment_by_hand(home, "bank:REF-1230-B", "Toimittaja Oy");
+    let hand_number = seal_bank_payment_by_hand(home, "bank:REF-1230-B", "Toimittaja Oy");
     let (year_a, year_b) = yearly_exports();
     let file_a = write_export(home, "a.xml", &export("YEAR-2026", &year_a));
     let blobs = artifact_blobs(home).len();
@@ -1165,7 +1182,7 @@ fn an_entry_booked_through_voucher_seal_stops_the_import_until_bound() {
             conflicts[0]["event_key"],
             format!("bank-import:holvi:{IBAN}:REF-1230-B").as_str()
         );
-        assert_eq!(conflicts[0]["voucher_number"], 1);
+        assert_eq!(conflicts[0]["voucher_number"], hand_number);
         assert_eq!(conflicts[0]["evidence"], "bank_reference");
     }
     assert_eq!(voucher_count(home), 1);
@@ -1175,9 +1192,9 @@ fn an_entry_booked_through_voucher_seal_stops_the_import_until_bound() {
         "the statement was stored"
     );
 
-    // Bound to voucher #1: the preview shows the binding and the approval
-    // seals the other five.
-    let input = json_string(&binding_input(&year_a));
+    // Bound to the hand-sealed voucher: the preview shows the binding and the
+    // approval seals the other five.
+    let input = json_string(&binding_input(&year_a, hand_number));
     let (code, stdout, stderr) = run(
         home,
         &["import", "camt", "seal", "--file", &file_a, "--dry-run"],
@@ -1190,7 +1207,7 @@ fn an_entry_booked_through_voucher_seal_stops_the_import_until_bound() {
     let bound = &preview["vouchers"][3];
     assert_eq!(bound["bank_ref"], "REF-1230-B");
     assert_eq!(bound["outcome"], "bound_existing_voucher");
-    assert_eq!(bound["voucher_number"], 1);
+    assert_eq!(bound["voucher_number"], hand_number);
     assert!(bound.get("draft").is_none());
     let hash = preview["preparation_hash"].as_str().unwrap().to_string();
     let (code, stdout, stderr) = run(
@@ -1211,12 +1228,16 @@ fn an_entry_booked_through_voucher_seal_stops_the_import_until_bound() {
     assert_eq!(sealed["bound_count"], 1);
     assert_eq!(sealed["created_count"], 5);
     assert_eq!(sealed["replayed_count"], 0);
-    assert_eq!(sealed["sealed"][3]["number"], 1);
+    assert_eq!(sealed["sealed"][3]["number"], hand_number);
     assert_eq!(voucher_count(home), 6);
 
     // The overlapping export with the same binding books nothing twice.
     let file_b = write_export(home, "b.xml", &export("YEAR-2027", &year_b));
-    let (code, b, err) = seal(home, &file_b, &json_string(&binding_input(&year_b)));
+    let (code, b, err) = seal(
+        home,
+        &file_b,
+        &json_string(&binding_input(&year_b, hand_number)),
+    );
     assert_eq!(code, 0, "{err}");
     assert_eq!(b["duplicate_observation_count"], 4);
     assert_eq!(b["new_voucher_count"], 3);
@@ -1228,7 +1249,7 @@ fn a_voucher_with_the_same_amount_and_date_stops_the_import_until_ruled_out() {
     let home = tempfile::tempdir().unwrap();
     let home = home.path();
     assert_eq!(run(home, &["init"], "").0, 0);
-    seal_bank_payment_by_hand(home, "receipt-17", "Toimittaja Oy");
+    let hand_number = seal_bank_payment_by_hand(home, "receipt-17", "Toimittaja Oy");
     let (year_a, _) = yearly_exports();
     let file_a = write_export(home, "a.xml", &export("YEAR-2026", &year_a));
 
@@ -1245,7 +1266,7 @@ fn a_voucher_with_the_same_amount_and_date_stops_the_import_until_ruled_out() {
     let mut input: Value = serde_json::from_str(&assignments(&year_a, None)).unwrap();
     for row in input["assignments"].as_array_mut().unwrap() {
         if row["bank_ref"] == "REF-1230-B" {
-            row["not_booked_by"] = serde_json::json!([1]);
+            row["not_booked_by"] = serde_json::json!([hand_number]);
         }
     }
     let (code, out, err) = seal(home, &file_a, &json_string(&input));
@@ -1259,15 +1280,15 @@ fn a_binding_is_refused_when_its_input_is_inconsistent() {
     let home = tempfile::tempdir().unwrap();
     let home = home.path();
     assert_eq!(run(home, &["init"], "").0, 0);
-    seal_bank_payment_by_hand(home, "bank:REF-1230-B", "Toimittaja Oy");
+    let hand_number = seal_bank_payment_by_hand(home, "bank:REF-1230-B", "Toimittaja Oy");
     let (year_a, _) = yearly_exports();
     let file_a = write_export(home, "a.xml", &export("YEAR-2026", &year_a));
 
     // Both an assignment and a binding for the same entry.
     let mut both: Value = serde_json::from_str(&assignments(&year_a, None)).unwrap();
-    both["existing_vouchers"] = binding_input(&year_a)["existing_vouchers"].clone();
+    both["existing_vouchers"] = binding_input(&year_a, hand_number)["existing_vouchers"].clone();
     // A binding for an entry that is not in the statement.
-    let mut unknown = binding_input(&year_a);
+    let mut unknown = binding_input(&year_a, hand_number);
     unknown["existing_vouchers"][0]["bank_ref"] = "REF-NOWHERE".into();
     // A binding to a voucher whose bank leg is another amount (#1 posts 20.00,
     // REF-1229-A is 10.00). A binding on another bank account than the
@@ -1278,9 +1299,9 @@ fn a_binding_is_refused_when_its_input_is_inconsistent() {
         .unwrap()
         .retain(|a| a["bank_ref"] != "REF-1229-A");
     wrong["existing_vouchers"] = serde_json::json!([
-        {"bank_ref": "REF-1229-A", "bank_account": "1910", "voucher_number": 1}
+        {"bank_ref": "REF-1229-A", "bank_account": "1910", "voucher_number": hand_number}
     ]);
-    let mut other_account = binding_input(&year_a);
+    let mut other_account = binding_input(&year_a, hand_number);
     other_account["existing_vouchers"][0]["bank_account"] = "1911".into();
     for (input, code) in [
         (both, "INVALID_ASSIGNMENT"),
@@ -1769,7 +1790,24 @@ fn input_of(assignments: Vec<Value>) -> String {
 /// cents.
 fn account_balance(home: &std::path::Path, account: &str) -> i64 {
     let mut balance = 0;
-    for number in 1..=voucher_count(home) {
+    let (code, stdout, stderr) = run(
+        home,
+        &[
+            "voucher",
+            "list",
+            "--posting-from",
+            "2000-01-01",
+            "--posting-to",
+            "2100-12-31",
+            "--limit",
+            "100",
+        ],
+        "",
+    );
+    assert_eq!(code, 0, "{stderr}");
+    let listed: Value = serde_json::from_str(&stdout).unwrap();
+    for voucher in listed["vouchers"].as_array().unwrap() {
+        let number = voucher["number"].as_u64().unwrap();
         let (code, stdout, stderr) = run(home, &["voucher", "show", &number.to_string()], "");
         assert_eq!(code, 0, "{stderr}");
         let shown: Value = serde_json::from_str(&stdout).unwrap();
@@ -1795,10 +1833,10 @@ fn account_balance(home: &std::path::Path, account: &str) -> i64 {
 
 /// Both accounts' statements are imported: the first month books ordinary
 /// entries on each, so 1910 and 1920 are both bank accounts fed by the import.
-fn import_first_month_of_both_accounts(home: &std::path::Path) {
+fn import_first_month_of_both_accounts(home: &std::path::Path) -> (u64, u64) {
     let current = [entry("REF-1102-FEE", "2026-11-02", "4.00")];
     let file = write_export(home, "current-11.xml", &export("CUR-2026-11", &current));
-    let (code, _, err) = seal(
+    let (code, first, err) = seal(
         home,
         &file,
         &input_of(vec![transfer_assignment(
@@ -1809,6 +1847,7 @@ fn import_first_month_of_both_accounts(home: &std::path::Path) {
         )]),
     );
     assert_eq!(code, 0, "{err}");
+    let first_number = first["sealed"][0]["number"].as_u64().unwrap();
     let interest = [Entry {
         direction: "CRDT",
         ..entry("REF-1130-INT", "2026-11-30", "1.00")
@@ -1818,7 +1857,7 @@ fn import_first_month_of_both_accounts(home: &std::path::Path) {
         "savings-11.xml",
         &export_for(IBAN_SAVINGS, "SAV-2026-11", &interest),
     );
-    let (code, _, err) = seal(
+    let (code, second, err) = seal(
         home,
         &file,
         &input_of(vec![transfer_assignment(
@@ -1829,6 +1868,8 @@ fn import_first_month_of_both_accounts(home: &std::path::Path) {
         )]),
     );
     assert_eq!(code, 0, "{err}");
+    let second_number = second["sealed"][0]["number"].as_u64().unwrap();
+    (first_number, second_number)
 }
 
 #[test]
@@ -1836,7 +1877,7 @@ fn a_transfer_between_imported_accounts_books_each_leg_once_through_the_clearing
     let home = tempfile::tempdir().unwrap();
     let home = home.path();
     assert_eq!(run(home, &["init"], "").0, 0);
-    import_first_month_of_both_accounts(home);
+    let (_first_month, savings_voucher) = import_first_month_of_both_accounts(home);
     assert_eq!(voucher_count(home), 2);
 
     // 500.00 moves from the current account (1910) to savings (1920).
@@ -1884,7 +1925,7 @@ fn a_transfer_between_imported_accounts_books_each_leg_once_through_the_clearing
         format!("bank-import:holvi:{IBAN}:REF-1210-OUT")
     );
     assert_eq!(
-        conflict["voucher_number"], 2,
+        conflict["voucher_number"], savings_voucher,
         "the voucher that shows 1920 is imported"
     );
     let message = err["message"].as_str().unwrap();
@@ -1949,11 +1990,13 @@ fn a_transfer_booked_directly_before_the_other_account_was_imported_stops_its_im
         "1920",
         "500.00",
     )]);
-    let (code, _, err) = seal(home, &file_current, &direct);
+    let (code, first_sealed, err) = seal(home, &file_current, &direct);
     assert_eq!(code, 0, "{err}");
+    let first_number = first_sealed["sealed"][0]["number"].as_u64().unwrap();
     assert_eq!(voucher_count(home), 1);
 
-    // The savings statement's leg of the same transfer is already booked by #1.
+    // The savings statement's leg of the same transfer is already booked by the
+    // direct voucher.
     let into = [Entry {
         direction: "CRDT",
         ..entry("REF-1210-IN", "2026-12-10", "500.00")
@@ -1971,7 +2014,10 @@ fn a_transfer_booked_directly_before_the_other_account_was_imported_stops_its_im
     );
     assert_eq!(code, 1);
     assert_eq!(err["error_code"], "BANK_ENTRY_POSSIBLY_BOOKED");
-    assert_eq!(err["details"]["conflicts"][0]["voucher_number"], 1);
+    assert_eq!(
+        err["details"]["conflicts"][0]["voucher_number"],
+        first_number
+    );
     assert!(
         err["message"]
             .as_str()
@@ -1998,7 +2044,7 @@ fn a_transfer_booked_directly_before_the_other_account_was_imported_stops_its_im
     let (code, _, stderr) = run(home, &["voucher", "seal"], &correction);
     assert_eq!(code, 0, "{stderr}");
     let mut ruled_out = through_clearing;
-    ruled_out["not_booked_by"] = serde_json::json!([1]);
+    ruled_out["not_booked_by"] = serde_json::json!([first_number]);
     let (code, sealed, err) = seal(home, &file_savings, &input_of(vec![ruled_out]));
     assert_eq!(code, 0, "{err}");
     assert_eq!(sealed["created_count"], 1);

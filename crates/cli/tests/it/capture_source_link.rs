@@ -214,11 +214,17 @@ fn capture_example_archives_and_binds_one_fictional_original_end_to_end() {
     assert!(obligations["obligations"].as_array().unwrap().is_empty());
 
     // The public read-only CLI proves that the sealed canonical body retained the exact ref.
+    let number = verification["head_number"].as_u64().unwrap();
     let sealed = success_json(
-        invoke(home.path(), None, &["voucher", "show", "1"], ""),
+        invoke(
+            home.path(),
+            None,
+            &["voucher", "show", &number.to_string()],
+            "",
+        ),
         "voucher show",
     );
-    assert_eq!(sealed["body"]["number"], 1);
+    assert_eq!(sealed["body"]["number"], number);
     assert_eq!(sealed["body"]["attachment_ref"], artifact_ref);
     assert_run_excludes(home.path(), &run_id, &[raw_source, SOURCE_BYTES]);
 

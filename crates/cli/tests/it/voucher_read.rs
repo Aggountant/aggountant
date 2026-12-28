@@ -131,20 +131,23 @@ fn show_and_list_return_exact_stable_views_without_mutating_domain_state() {
         "2026-01-12",
         Some(attachment),
     );
-    seal(
+    let second = seal(
         home.path(),
         "fictional:two",
         "2026-02-10",
         "2026-02-12",
         None,
     );
-    seal(
+    let third = seal(
         home.path(),
         "fictional:three",
         "2026-03-10",
         "2026-03-12",
         Some(attachment),
     );
+    assert!(second["number"].as_u64().is_some());
+    assert_ne!(second["number"], first["number"]);
+    assert_ne!(third["number"], first["number"]);
 
     let ledger = Ledger::open(home.path()).unwrap();
     let before = ledger.verify().unwrap();
@@ -161,7 +164,15 @@ fn show_and_list_return_exact_stable_views_without_mutating_domain_state() {
     // no byte-immutability claim about SQLite headers or sidecars.
     let sidecars_before = sqlite_sidecars(home.path());
 
-    let shown = success(home.path(), &["voucher", "show", "1"], "");
+    let shown = success(
+        home.path(),
+        &[
+            "voucher",
+            "show",
+            &first["number"].as_u64().unwrap().to_string(),
+        ],
+        "",
+    );
     assert_eq!(shown["schema_version"], 1);
     assert_eq!(shown["number"], first["number"]);
     assert_eq!(shown["voucher_hash"], first["hash"]);
@@ -182,8 +193,8 @@ fn show_and_list_return_exact_stable_views_without_mutating_domain_state() {
     assert_eq!(by_attachment["count"], 2);
     assert_eq!(by_attachment["truncated"], false);
     assert_eq!(by_attachment["order"], "number_asc");
-    assert_eq!(by_attachment["vouchers"][0]["number"], 1);
-    assert_eq!(by_attachment["vouchers"][1]["number"], 3);
+    assert_eq!(by_attachment["vouchers"][0]["number"], first["number"]);
+    assert_eq!(by_attachment["vouchers"][1]["number"], third["number"]);
     assert_eq!(
         by_attachment["vouchers"][0]["match_status"],
         "possible_source_match"
@@ -204,7 +215,7 @@ fn show_and_list_return_exact_stable_views_without_mutating_domain_state() {
     );
     assert_eq!(limited["count"], 1);
     assert_eq!(limited["vouchers"].as_array().unwrap().len(), 1);
-    assert_eq!(limited["vouchers"][0]["number"], 1);
+    assert_eq!(limited["vouchers"][0]["number"], first["number"]);
     assert_eq!(limited["order"], "number_asc");
     assert_eq!(limited["truncated"], true);
 
@@ -223,7 +234,7 @@ fn show_and_list_return_exact_stable_views_without_mutating_domain_state() {
         "",
     );
     assert_eq!(by_both["count"], 1);
-    assert_eq!(by_both["vouchers"][0]["number"], 3);
+    assert_eq!(by_both["vouchers"][0]["number"], third["number"]);
     assert_eq!(by_both["vouchers"][0]["document_date"], "2026-03-10");
     assert_eq!(by_both["vouchers"][0]["posting_date"], "2026-03-12");
 
@@ -243,7 +254,14 @@ fn show_and_list_return_exact_stable_views_without_mutating_domain_state() {
     assert_eq!(zero["vouchers"], json!([]));
     assert_eq!(zero["truncated"], false);
 
-    let missing = error(home.path(), &["voucher", "show", "999"]);
+    let missing = error(
+        home.path(),
+        &[
+            "voucher",
+            "show",
+            &(third["number"].as_u64().unwrap() + 1000).to_string(),
+        ],
+    );
     assert_eq!(missing["error_code"], "VOUCHER_NOT_FOUND");
 
     let ledger = Ledger::open(home.path()).unwrap();

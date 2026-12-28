@@ -71,7 +71,7 @@ fn unsupported_capture_input() -> Value {
     })
 }
 
-fn seal_existing_domestic_voucher(home: &Path) {
+fn seal_existing_domestic_voucher(home: &Path) -> u64 {
     let input = json!({
         "draft": {
             "document_date": "2026-04-30",
@@ -87,7 +87,9 @@ fn seal_existing_domestic_voucher(home: &Path) {
         "actor": "fictional-cli-test"
     });
     let sealed = success(home, &["voucher", "seal"], &input.to_string());
-    assert_eq!(sealed["number"], 1);
+    let number = sealed["number"].as_u64().unwrap();
+    assert!(number >= 1);
+    number
 }
 
 fn attempt_capture(home: &Path, script: &Path) -> Value {
@@ -148,11 +150,10 @@ fn approved_draft_diagnostic_cannot_be_mistaken_for_existing_voucher_one() {
         std::fs::write(&script, CONSULT_SCRIPT).unwrap();
         success(home, &["init"], "");
 
-        if existing_voucher {
-            seal_existing_domestic_voucher(home);
-        }
+        let existing_number = existing_voucher.then(|| seal_existing_domestic_voucher(home));
         let verify_before = success(home, &["voucher", "verify"], "");
-        let show_before = existing_voucher.then(|| success(home, &["voucher", "show", "1"], ""));
+        let show_before = existing_number
+            .map(|number| success(home, &["voucher", "show", &number.to_string()], ""));
 
         let error = attempt_capture(home, &script);
         assert_eq!(error["error_code"], "INVALID_ANSWER");
@@ -192,7 +193,8 @@ fn approved_draft_diagnostic_cannot_be_mistaken_for_existing_voucher_one() {
             "a new voucher was unexpectedly sealed"
         );
         if let Some(show_before) = show_before {
-            let show_after = success(home, &["voucher", "show", "1"], "");
+            let number = existing_number.unwrap();
+            let show_after = success(home, &["voucher", "show", &number.to_string()], "");
             assert_eq!(
                 show_after, show_before,
                 "existing canonical voucher changed"

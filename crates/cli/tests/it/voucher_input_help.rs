@@ -105,7 +105,8 @@ fn printed_help_examples_execute_and_seal_replays_idempotently() {
         &["--home", home, "--json", "voucher", "seal"],
         &seal_input,
     ));
-    assert_eq!(first["number"], 1);
+    let first_number = first["number"].as_u64().unwrap();
+    assert!(first_number >= 1);
     assert_eq!(first["replayed"], false);
 
     let replay = json_stdout(run(
@@ -113,7 +114,7 @@ fn printed_help_examples_execute_and_seal_replays_idempotently() {
         &["--home", home, "--json", "voucher", "seal"],
         &seal_input,
     ));
-    assert_eq!(replay["number"], 1);
+    assert_eq!(replay["number"], first["number"]);
     assert_eq!(replay["hash"], first["hash"]);
     assert_eq!(replay["replayed"], true);
 
@@ -124,7 +125,7 @@ fn printed_help_examples_execute_and_seal_replays_idempotently() {
     ));
     assert_eq!(verification["ok"], true);
     assert_eq!(verification["voucher_count"], 1);
-    assert_eq!(verification["head_number"], 1);
+    assert_eq!(verification["head_number"], first["number"]);
 }
 
 #[test]
@@ -243,7 +244,8 @@ fn validate_accepts_the_seal_envelope_it_documents_and_checks_its_natural_key() 
         &["--home", home, "--json", "voucher", "seal"],
         &envelope,
     ));
-    assert_eq!(sealed["number"], 1);
+    let sealed_number = sealed["number"].as_u64().unwrap();
+    assert!(sealed_number >= 1);
 
     // The same file again: seal would replay, so validate warns and passes.
     let replay = json_stdout(validate(&envelope));
@@ -251,7 +253,7 @@ fn validate_accepts_the_seal_envelope_it_documents_and_checks_its_natural_key() 
     let warnings = replay["warnings"].as_array().unwrap();
     assert_eq!(warnings.len(), 1);
     assert_eq!(warnings[0]["code"], "NATURAL_KEY_ALREADY_SEALED");
-    assert_eq!(warnings[0]["voucher_number"], 1);
+    assert_eq!(warnings[0]["voucher_number"], sealed["number"]);
     assert!(warnings[0].get("posting_index").is_none());
 
     // The actor is provenance, not request content: a different actor still replays.

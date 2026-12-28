@@ -158,7 +158,12 @@ fn one_exact_source_returns_the_real_number_and_body_without_changing_the_chain(
     );
     assert!(candidates.get("duplicate").is_none());
 
-    let shown = read_json(output.path().join("source-candidate-1.json"));
+    let sealed_number = sealed["number"].as_u64().unwrap();
+    let shown = read_json(
+        output
+            .path()
+            .join(format!("source-candidate-{sealed_number}.json")),
+    );
     assert_eq!(shown["number"], sealed["number"]);
     assert_eq!(shown["voucher_hash"], sealed["hash"]);
     assert_eq!(
@@ -167,7 +172,7 @@ fn one_exact_source_returns_the_real_number_and_body_without_changing_the_chain(
             "wire_version": 1,
             "schema_version": 1,
             "record_type": "voucher",
-            "number": 1,
+            "number": sealed_number,
             "document_date": "2026-01-11",
             "posting_date": "2026-01-12",
             "description": "Fictional service fictional:exact",
@@ -195,7 +200,7 @@ fn source_lookup_does_not_hide_an_old_invoice_behind_the_current_posting_date() 
     let home = tempfile::tempdir().unwrap();
     success(home.path(), &["init"], "");
     let attachment = attach(home.path(), b"fictional recurring invoice source bytes");
-    seal(
+    let sealed = seal(
         home.path(),
         "fictional:old-invoice",
         "2025-12-20",
@@ -233,7 +238,11 @@ fn source_lookup_does_not_hide_an_old_invoice_behind_the_current_posting_date() 
     );
     assert_eq!(candidates["count"], 1);
     assert_eq!(candidates["vouchers"][0]["posting_date"], "2026-01-05");
-    let shown = read_json(output.path().join("source-candidate-1.json"));
+    let shown = read_json(
+        output
+            .path()
+            .join(format!("source-candidate-{}.json", sealed["number"])),
+    );
     assert_eq!(shown["body"]["posting_date"], "2026-01-05");
 }
 
@@ -297,8 +306,16 @@ fn two_same_source_candidates_remain_distinct_truthful_canonical_views() {
     assert_eq!(candidates["vouchers"][1]["number"], second["number"]);
     assert!(candidates.get("duplicate").is_none());
 
-    let first_body = read_json(output.path().join("source-candidate-1.json"));
-    let second_body = read_json(output.path().join("source-candidate-2.json"));
+    let first_body = read_json(
+        output
+            .path()
+            .join(format!("source-candidate-{}.json", first["number"])),
+    );
+    let second_body = read_json(
+        output
+            .path()
+            .join(format!("source-candidate-{}.json", second["number"])),
+    );
     assert_eq!(first_body["body"]["posting_date"], "2026-02-02");
     assert_eq!(second_body["body"]["posting_date"], "2026-03-02");
     assert_ne!(first_body["voucher_hash"], second_body["voucher_hash"]);

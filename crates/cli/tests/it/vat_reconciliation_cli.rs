@@ -69,8 +69,9 @@ fn an_untagged_sale_vat_leg_warns_shows_in_preview_and_blocks_filing() {
     assert_eq!(report["warnings"][0]["code"], "VAT_POSTING_UNTAGGED");
 
     let seal = json!({"draft": sale(), "natural_key": "sale-2026-0042"});
-    let (code, _, err) = run(home, None, &["voucher", "seal"], &seal.to_string());
+    let (code, sealed, err) = run(home, None, &["voucher", "seal"], &seal.to_string());
     assert_eq!(code, 0, "{err}");
+    let number = sealed["number"].as_u64().unwrap();
 
     // Before the close the same check runs on the open period, while the voucher
     // can still be corrected in it (issue `vat-reconciliation-before-close`).
@@ -82,7 +83,7 @@ fn an_untagged_sale_vat_leg_warns_shows_in_preview_and_blocks_filing() {
     assert_eq!(draft["vat_reconciliation"]["status"], "unreconciled");
     assert_eq!(draft["attention"][0]["code"], "VAT_PERIOD_NOT_SEALED");
     assert_eq!(draft["attention"][1]["code"], "VAT_ACCOUNTS_UNRECONCILED");
-    assert_eq!(draft["attention"][1]["vouchers"], json!([1]));
+    assert_eq!(draft["attention"][1]["vouchers"], json!([number]));
     let message = draft["attention"][1]["message"].as_str().unwrap();
     assert!(message.contains("before the close"), "{message}");
     assert!(!message.contains("OmaVero"), "{message}");
@@ -136,7 +137,7 @@ fn an_untagged_sale_vat_leg_warns_shows_in_preview_and_blocks_filing() {
         "503.90"
     );
     assert_eq!(preview["attention"][0]["code"], "VAT_ACCOUNTS_UNRECONCILED");
-    assert_eq!(preview["attention"][0]["vouchers"], json!([1]));
+    assert_eq!(preview["attention"][0]["vouchers"], json!([number]));
 
     // An empty script: any authority call would fail with a different code.
     let script = home.join("script.json");
