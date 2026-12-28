@@ -9,6 +9,8 @@ tilitoimiston tai kirjanpitäjän kanssa tai itse.
 ## Ennen kuin aloitat
 
 - Vuoden kaikki kuukaudet on kirjattu, suljettu ja ALV ilmoitettu.
+- Tilikausi on päättynyt: tilinpäätösajon voi aloittaa vasta viimeisen päivän
+  jälkeen.
 - Tiedät, kuka tekee tilinpäätöksen ja missä muodossa hän haluaa aineiston.
 
 ## Näin teet sen
@@ -52,8 +54,14 @@ tilitoimiston tai kirjanpitäjän kanssa tai itse.
    > Näytä vuoden 2026 poistolaskelma: kone 2 000,00 euroa koneisiin ja
    > kalustoon.
 
-   Agentti näyttää hyödykkeet, menetelmän, prosentin ja poiston. Mitään ei
-   vielä kirjata.
+   Agentti näyttää hyödykkeet, menetelmän, prosentin ja poiston. Poisto
+   pyöristetään alaspäin senttiin, jotta se ei ylitä veron enimmäismäärää.
+   Kuiva ajo näyttää myös esteet ja varoitukset: negatiivinen oma pääoma ja
+   ilmoittamattomat ALV-kaudet varoitetaan, mutta ne eivät estä sinetöintiä.
+   Mitään ei vielä kirjata. Hyödykerekisterin pitää täsmätä hyödykkeiden
+   tilien saldoihin; jos myyty tai romutettu hyödyke puuttuu
+   `removed_assets`-luettelosta, ajo kieltäytyy ja kertoo tilin, kirjanpidon
+   saldon, rekisterin arvon ja erotuksen.
 
 6. **Käynnistä ajo ja hyväksy sen vaiheet.**
 
@@ -120,6 +128,27 @@ Tarkemmin: [Mitä on valmista ja mitä ei](../reference/status.md#tilinpäätös
 
 - Jos ajo keskeytyy, agentti voi näyttää avoimen vaiheen myöhemmin
   uudelleen.
+- Jos tilikausi ei ole vielä päättynyt, ajo evätään esteellä
+  `year-not-ended`, joka nimeää ensimmäisen mahdollisen päivän.
+- `CLOSE_YEAR_BLOCKED` ja este `asset-register-mismatch`: hyödykerekisteri
+  ei vastaa hyödykkeiden tilien saldoja. Viesti antaa tilit, kirjanpidon
+  saldon, rekisterin arvon ja erotuksen. Tarkista, että jokainen kirjanpidon
+  hyödyke on rekisterissä, jokainen rekisterin hyödyke kirjanpidossa ja että
+  myynnit ja romutukset on kirjattu ja nimitetty `removed_assets`-luettelossa.
+  Yritys, jolla on hyödykkeiden saldoja mutta ei rekisteriä, saa saman
+  kieltäytymisen ohjeineen.
+- `CLOSE_YEAR_NEGATIVE_EQUITY` ja `CLOSE_YEAR_VAT_UNFILED` ovat varoituksia:
+  ne näkyvät kuivassa ajossa ja hyväksynnöissä eivätkä estä sinetöintiä, jos
+  luvut ovat oikein. Negatiivinen oma pääoma ja ilmoittamattomat ALV-kaudet
+  kannattaa silti tarkistaa ennen viimeistä hyväksyntää.
+- Samalle tilikaudelle saa olla vain yksi avoin tilinpäätösajo. Uuden
+  aloittaminen evätään koodilla `CLOSE_YEAR_ALREADY_OPEN`, ja viesti nimeää
+  olemassa olevan ajon sekä komennot sen jatkamiseen tai hylkäämiseen.
+- Hylätyn ajon jälkeen uusi ajo käyttää jo sinetöityjen poistojen,
+  jaksotusten ja oikaisujen alkuperäistä kirjauspäivää, joten niitä ei
+  kirjata uudelleen. Jos muutat jo sinetöidyn kirjauksen summaa tai muita
+  tietoja, ajo evätään koodilla `CLOSE_YEAR_ADJUSTMENT_CHANGED`, viesti nimeää
+  tositteen, ja erotus annetaan uutena poistona, jaksotuksena tai oikaisuna.
 - Jos sisältö on muuttunut vaiheen avautumisen jälkeen, agentti ei voi
   näyttää sitä etkä voi hyväksyä sitä. Hylkää vaihe ja aloita ajo alusta.
 - Jos annat edelliseltä vuodelta siirtyneelle hyödykkeelle eri luvun kuin

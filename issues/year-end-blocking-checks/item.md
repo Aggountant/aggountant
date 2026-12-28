@@ -2,12 +2,13 @@
 created: 2026-12-28
 updated: 2026-12-28
 type: bug
-status: open
+status: in-progress
 priority: high
 lane: year-end
 lane_seq: 5
 collision: [crates/process]
 preparation: ready
+assignee: agent
 ---
 
 # Month and year close refuse to seal figures that are known to be wrong

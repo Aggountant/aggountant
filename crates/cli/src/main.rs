@@ -474,14 +474,16 @@ enum CloseYearCmd {
     /// Start a year-end close from stdin JSON (year, assets, accruals, corrections).
     /// Puts nothing in the books: it computes the depreciation and stops at the first
     /// gate, `ApproveAdjustments`. Assets of the previous sealed year are carried
-    /// from its register at their closing book value. `--dry-run` shows the same
-    /// computation without starting a run.
+    /// from its register at their closing book value. The fiscal year must have ended,
+    /// the fixed-asset register must match the fixed-asset account balances, and only
+    /// one close-year run may be open for a year. `--dry-run` shows the same
+    /// computation, blockers and warnings without starting a run.
     #[command(after_help = input_help::CLOSE_YEAR_START)]
     Start {
         /// Compute and show the assets, their depreciation method, rate and amount,
-        /// and what would block the start, without creating a run or writing
-        /// anything. Takes the same stdin JSON; `{"year": N}` alone shows the
-        /// carried assets.
+        /// the blockers and the non-blocking warnings (negative equity, unfiled VAT
+        /// periods), without creating a run or writing anything. Takes the same stdin
+        /// JSON; `{"year": N}` alone shows the carried assets.
         #[arg(long)]
         dry_run: bool,
     },
@@ -532,7 +534,8 @@ enum CloseYearCmd {
     },
     /// Show the run and the content of its open gate (a read; drives nothing):
     /// depreciation and accruals, tase-erittelyt, liitetiedot or the statements,
-    /// exactly as the gate's `snapshot_hash` binds them.
+    /// exactly as the gate's `snapshot_hash` binds them, with any non-blocking
+    /// warnings.
     Show {
         /// The run to show (`cy-…`).
         #[arg(long)]
@@ -829,7 +832,8 @@ enum RunCmd {
     /// Start a Run: `run start close-period --period 2026-03`. Moves the period
     /// to Closing at once and returns the ApproveClose gate with `open_gate.content`
     /// (vouchers, income statement, closing balances, open obligations), the
-    /// `message` and the `next_command` that answers it.
+    /// `message` and the `next_command` that answers it. The period must have
+    /// ended; closing on its last day or earlier is refused with `PERIOD_NOT_ENDED`.
     Start {
         /// Workflow name (only `close-period`).
         workflow: String,
@@ -838,7 +842,8 @@ enum RunCmd {
     },
     /// Preview a close without changing anything: `run preview close-period
     /// --period 2026-03` returns the content ApproveClose would show, its
-    /// `content_hash`, and whether a close can start now (`ready`, `blockers`).
+    /// `content_hash`, and whether a close can start now (`ready`, `blockers`),
+    /// including `period-not-ended` until the period's last day has passed.
     Preview {
         /// Workflow name (only `close-period`).
         workflow: String,
@@ -1193,6 +1198,9 @@ impl From<aggountant_process::ProcessError> for CliError {
             | OpenObligation(_)
             | CloseContentChanged(_)
             | CloseYearBlocked(_)
+            | PeriodNotEnded(_)
+            | CloseYearAlreadyOpen(_)
+            | CloseYearAdjustmentChanged(_)
             | IncomesRegister { .. }
             | TaxPayments { .. } => ErrorClass::CallerActionable,
         };

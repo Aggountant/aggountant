@@ -6,7 +6,9 @@ use std::fs;
 use aggountant_domain::PolicySet;
 use aggountant_ledger::{Ledger, PeriodState, SealRequest};
 use aggountant_model::{AccountId, Currency, Date, Money, PeriodId, Posting, Side, VoucherDraft};
-use aggountant_process::{current_workflow_version, EffectStatus, ProcessEngine, RunStatus, Seam};
+use aggountant_process::{
+    current_workflow_version, EffectStatus, FixedClock, ProcessEngine, RunStatus, Seam,
+};
 
 fn q1() -> PeriodId {
     PeriodId::parse("2026-Q1").unwrap()
@@ -17,6 +19,14 @@ fn init_home() -> tempfile::TempDir {
     let home = tempfile::tempdir().unwrap();
     Ledger::init(home.path()).unwrap();
     home
+}
+
+/// An engine with a clock past every year these tests close.
+fn open_engine(home: &std::path::Path) -> ProcessEngine {
+    ProcessEngine::open_at(
+        home,
+        FixedClock::on_date(Date::parse("2030-01-01").unwrap()),
+    )
 }
 
 fn effect_status(view: &aggountant_process::RunView, key: &str) -> EffectStatus {
@@ -57,7 +67,7 @@ fn seal_voucher(
 #[test]
 fn happy_path_open_closing_gate_sealed() {
     let home = init_home();
-    let engine = ProcessEngine::open(home.path());
+    let engine = open_engine(home.path());
 
     let started = engine
         .start_close_period(&q1(), &PolicySet::default())
@@ -98,7 +108,7 @@ fn run_status_is_derived_not_stored() {
     // field in the journal to read. We assert the derivation transitions purely
     // as a function of the recorded effect states.
     let home = init_home();
-    let engine = ProcessEngine::open(home.path());
+    let engine = open_engine(home.path());
     let started = engine
         .start_close_period(&q1(), &PolicySet::default())
         .unwrap();
@@ -121,7 +131,7 @@ fn run_status_is_derived_not_stored() {
 #[test]
 fn reject_gate_returns_the_period_to_open_without_sealing() {
     let home = init_home();
-    let engine = ProcessEngine::open(home.path());
+    let engine = open_engine(home.path());
     let started = engine
         .start_close_period(&q1(), &PolicySet::default())
         .unwrap();
@@ -151,7 +161,7 @@ fn reject_gate_returns_the_period_to_open_without_sealing() {
 fn reject_record_close_seal_then_the_home_verifies() {
     let month = PeriodId::parse("2026-05").unwrap();
     let home = init_home();
-    let engine = ProcessEngine::open(home.path());
+    let engine = open_engine(home.path());
     let ledger = Ledger::open(home.path()).unwrap();
     seal_voucher(&ledger, "2026-05-04", "k:before").unwrap();
 
@@ -192,7 +202,7 @@ fn reject_record_close_seal_then_the_home_verifies() {
 #[test]
 fn resume_returns_the_period_after_a_crash_between_reject_and_reopen() {
     let home = init_home();
-    let engine = ProcessEngine::open(home.path());
+    let engine = open_engine(home.path());
     let started = engine
         .start_close_period(&q1(), &PolicySet::default())
         .unwrap();
@@ -234,7 +244,7 @@ fn resume_returns_the_period_after_a_crash_between_reject_and_reopen() {
 #[test]
 fn resume_reconciles_a_reopen_that_committed_before_the_crash() {
     let home = init_home();
-    let engine = ProcessEngine::open(home.path());
+    let engine = open_engine(home.path());
     let started = engine
         .start_close_period(&q1(), &PolicySet::default())
         .unwrap();
@@ -274,7 +284,7 @@ fn resume_reconciles_a_reopen_that_committed_before_the_crash() {
 #[test]
 fn invalid_gate_answer_is_rejected() {
     let home = init_home();
-    let engine = ProcessEngine::open(home.path());
+    let engine = open_engine(home.path());
     let started = engine
         .start_close_period(&q1(), &PolicySet::default())
         .unwrap();
@@ -289,7 +299,7 @@ fn invalid_gate_answer_is_rejected() {
 #[test]
 fn resume_reconciles_crash_between_fiscal_commit_and_effectstate() {
     let home = init_home();
-    let engine = ProcessEngine::open(home.path());
+    let engine = open_engine(home.path());
 
     // Crash the run right after the fiscal COMMIT of TransitionPeriod, before the
     // process EffectState (and the gate) are written.
@@ -312,7 +322,7 @@ fn resume_reconciles_crash_between_fiscal_commit_and_effectstate() {
 
     // Resume (fresh engine = fresh process) reconciles the process EffectState to
     // fiscal — never the reverse — and converges to the parked-at-gate state.
-    let resumed = ProcessEngine::open(home.path()).resume(&run_id).unwrap();
+    let resumed = open_engine(home.path()).resume(&run_id).unwrap();
     assert_eq!(
         effect_status(&resumed, "transition"),
         EffectStatus::Succeeded
@@ -321,7 +331,7 @@ fn resume_reconciles_crash_between_fiscal_commit_and_effectstate() {
     assert_eq!(resumed.gates.len(), 1);
 
     // And the reconciled run can be driven to a clean seal.
-    let done = ProcessEngine::open(home.path())
+    let done = open_engine(home.path())
         .answer(&run_id, "ApproveClose", "approve")
         .unwrap();
     assert_eq!(done.status, RunStatus::Completed);
@@ -338,7 +348,7 @@ fn resume_completes_an_approved_but_crashed_seal() {
     // gate is answered, so the "open the gate" converge branch is skipped — resume
     // must instead complete the seal, or the period is stuck Closing forever.
     let home = init_home();
-    let engine = ProcessEngine::open(home.path());
+    let engine = open_engine(home.path());
     let started = engine
         .start_close_period(&q1(), &PolicySet::default())
         .unwrap();
@@ -360,7 +370,7 @@ fn resume_completes_an_approved_but_crashed_seal() {
     );
 
     // Resume completes the approved-but-unsealed close.
-    let resumed = ProcessEngine::open(home.path()).resume(&run_id).unwrap();
+    let resumed = open_engine(home.path()).resume(&run_id).unwrap();
     assert_eq!(resumed.status, RunStatus::Completed);
     assert_eq!(effect_status(&resumed, "seal"), EffectStatus::Succeeded);
     assert_eq!(
@@ -373,7 +383,7 @@ fn resume_completes_an_approved_but_crashed_seal() {
 #[test]
 fn resume_is_idempotent_after_convergence() {
     let home = init_home();
-    let engine = ProcessEngine::open(home.path());
+    let engine = open_engine(home.path());
     let crashed = engine
         .start_close_period_seam(&q1(), &PolicySet::default(), Seam::CrashAfterFiscalCommit)
         .unwrap();
@@ -398,7 +408,7 @@ fn resume_is_idempotent_after_convergence() {
 #[test]
 fn a_new_close_after_a_rejection_resumes_a_crash_before_its_fiscal_commit() {
     let home = init_home();
-    let engine = ProcessEngine::open(home.path());
+    let engine = open_engine(home.path());
     let first = engine
         .start_close_period(&q1(), &PolicySet::default())
         .unwrap();
@@ -446,14 +456,16 @@ fn resume_refuses_a_version_mismatch_until_migrated() {
     let home = init_home();
     // Start under the real version.
     let v1 = current_workflow_version();
-    let engine_v1 = ProcessEngine::open_with_version(home.path(), v1);
+    let engine_v1 = ProcessEngine::open_with_version(home.path(), v1)
+        .with_clock(FixedClock::on_date(Date::parse("2030-01-01").unwrap()));
     let started = engine_v1
         .start_close_period(&q1(), &PolicySet::default())
         .unwrap();
     let run_id = started.run_id;
 
     // A newer engine version refuses to resume.
-    let engine_v2 = ProcessEngine::open_with_version(home.path(), "wf-deadbeefdeadbeef");
+    let engine_v2 = ProcessEngine::open_with_version(home.path(), "wf-deadbeefdeadbeef")
+        .with_clock(FixedClock::on_date(Date::parse("2030-01-01").unwrap()));
     let err = engine_v2.resume(&run_id).unwrap_err();
     assert_eq!(err.error_code(), "WORKFLOW_VERSION_MISMATCH");
 
@@ -469,7 +481,7 @@ fn resume_refuses_a_version_mismatch_until_migrated() {
 #[test]
 fn a_held_lease_blocks_another_driver() {
     let home = init_home();
-    let engine = ProcessEngine::open(home.path());
+    let engine = open_engine(home.path());
     let started = engine
         .start_close_period(&q1(), &PolicySet::default())
         .unwrap();
@@ -498,7 +510,7 @@ fn a_held_lease_blocks_another_driver() {
 #[test]
 fn a_stale_lease_is_stealable() {
     let home = init_home();
-    let engine = ProcessEngine::open(home.path());
+    let engine = open_engine(home.path());
     let started = engine
         .start_close_period(&q1(), &PolicySet::default())
         .unwrap();
@@ -524,7 +536,7 @@ fn a_stale_lease_is_stealable() {
 #[test]
 fn unknown_run_is_not_found() {
     let home = init_home();
-    let engine = ProcessEngine::open(home.path());
+    let engine = open_engine(home.path());
     assert_eq!(
         engine.show("cp-does-not-exist").unwrap_err().error_code(),
         "RUN_NOT_FOUND"
@@ -538,7 +550,7 @@ fn unknown_run_is_not_found() {
 #[test]
 fn tampered_journal_is_detected() {
     let home = init_home();
-    let engine = ProcessEngine::open(home.path());
+    let engine = open_engine(home.path());
     let started = engine
         .start_close_period(&q1(), &PolicySet::default())
         .unwrap();
@@ -567,7 +579,7 @@ fn tampered_journal_is_detected() {
 #[test]
 fn monthly_close_is_independent_and_overlap_obligations_block() {
     let home = init_home();
-    let engine = ProcessEngine::open(home.path());
+    let engine = open_engine(home.path());
     let july = PeriodId::parse("2026-07").unwrap();
     let quarter = PeriodId::parse("2026-Q3").unwrap();
     let obligation = engine
@@ -606,7 +618,7 @@ fn monthly_close_is_independent_and_overlap_obligations_block() {
 #[test]
 fn monthly_obligation_blocks_legacy_quarter_close() {
     let home = init_home();
-    let engine = ProcessEngine::open(home.path());
+    let engine = open_engine(home.path());
     engine
         .obligations()
         .create(
@@ -637,7 +649,7 @@ fn malformed_obligation_period_fails_visibly() {
         }"#,
     )
     .unwrap();
-    let error = ProcessEngine::open(home.path())
+    let error = open_engine(home.path())
         .start_close_period(&PeriodId::parse("2026-07").unwrap(), &PolicySet::default())
         .unwrap_err();
     assert_eq!(error.error_code(), "JOURNAL_CORRUPT");
@@ -658,7 +670,7 @@ fn malformed_resolved_obligation_does_not_block() {
         }"#,
     )
     .unwrap();
-    assert!(ProcessEngine::open(home.path())
+    assert!(open_engine(home.path())
         .start_close_period(&PeriodId::parse("2026-07").unwrap(), &PolicySet::default())
         .is_ok());
 }
@@ -668,7 +680,7 @@ fn malformed_resolved_obligation_does_not_block() {
 #[test]
 fn close_preview_changes_nothing_and_matches_the_gate_content() {
     let home = init_home();
-    let engine = ProcessEngine::open(home.path());
+    let engine = open_engine(home.path());
     let ledger = Ledger::open(home.path()).unwrap();
     let july = PeriodId::parse("2026-07").unwrap();
     seal_voucher(&ledger, "2026-06-30", "co:june").unwrap();
@@ -766,7 +778,7 @@ fn close_preview_changes_nothing_and_matches_the_gate_content() {
 #[test]
 fn approval_is_refused_when_the_shown_content_changed() {
     let home = init_home();
-    let engine = ProcessEngine::open(home.path());
+    let engine = open_engine(home.path());
     let ledger = Ledger::open(home.path()).unwrap();
     let july = PeriodId::parse("2026-07").unwrap();
     seal_voucher(&ledger, "2026-07-10", "co:july").unwrap();
@@ -808,7 +820,7 @@ fn approval_is_refused_when_the_shown_content_changed() {
 #[test]
 fn close_preview_names_what_blocks_a_close() {
     let home = init_home();
-    let engine = ProcessEngine::open(home.path());
+    let engine = open_engine(home.path());
     let july = PeriodId::parse("2026-07").unwrap();
     let obligation = engine
         .obligations()
@@ -847,7 +859,7 @@ fn a_quarter_spanning_two_fiscal_years_is_refused_before_it_closes() {
             "test",
         )
         .unwrap();
-    let engine = ProcessEngine::open(home.path());
+    let engine = open_engine(home.path());
     let err = engine
         .start_close_period(&q1(), &PolicySet::default())
         .unwrap_err();
@@ -859,7 +871,7 @@ fn a_quarter_spanning_two_fiscal_years_is_refused_before_it_closes() {
 #[test]
 fn january_closes_while_the_previous_fiscal_year_is_still_open() {
     let home = init_home();
-    let engine = ProcessEngine::open(home.path());
+    let engine = open_engine(home.path());
     let ledger = Ledger::open(home.path()).unwrap();
     let january = PeriodId::parse("2027-01").unwrap();
     seal_voucher(&ledger, "2026-12-15", "co:december").unwrap();
@@ -891,11 +903,53 @@ fn january_closes_while_the_previous_fiscal_year_is_still_open() {
 #[test]
 fn a_full_previous_year_gives_balances_with_no_opening_note() {
     let home = init_home();
-    let engine = ProcessEngine::open(home.path());
+    let engine = open_engine(home.path());
     let ledger = Ledger::open(home.path()).unwrap();
     seal_voucher(&ledger, "2026-07-10", "co:july").unwrap();
     let preview = engine
         .preview_close_period(&PeriodId::parse("2026-07").unwrap())
         .unwrap();
     assert!(preview.content.balance_sheet.opening_note.is_none());
+}
+
+#[test]
+fn a_month_cannot_close_on_or_before_its_last_day() {
+    let home = init_home();
+    let period = PeriodId::parse("2026-03").unwrap();
+    let last_day = ProcessEngine::open_at(
+        home.path(),
+        FixedClock::on_date(Date::parse("2026-03-31").unwrap()),
+    );
+    let preview = last_day.preview_close_period(&period).unwrap();
+    assert!(!preview.ready);
+    assert!(
+        preview
+            .blockers
+            .iter()
+            .any(|b| b.contains("period-not-ended") && b.contains("2026-04-01")),
+        "{:?}",
+        preview.blockers
+    );
+    let err = last_day
+        .start_close_period(&period, &PolicySet::default())
+        .unwrap_err();
+    assert_eq!(err.error_code(), "PERIOD_NOT_ENDED");
+    assert!(err.to_string().contains("2026-04-01"), "{err}");
+    assert_eq!(
+        aggountant_ledger::Ledger::open(home.path())
+            .unwrap()
+            .period_view(&period)
+            .unwrap()
+            .state,
+        PeriodState::Open,
+        "a refused close changes nothing"
+    );
+
+    let next_day = ProcessEngine::open_at(
+        home.path(),
+        FixedClock::on_date(Date::parse("2026-04-01").unwrap()),
+    );
+    assert!(next_day
+        .start_close_period(&period, &PolicySet::default())
+        .is_ok());
 }

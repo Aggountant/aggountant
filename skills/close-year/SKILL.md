@@ -50,18 +50,27 @@ täydentää.
 Aja syöte ensin kuivana (`close-year start --dry-run`). Se ei luo ajoa eikä kirjaa
 mitään, joten sen voi ajaa jo ennen kuin kuukaudet on suljettu ja niin monta kertaa
 kuin tekijän kanssa sopiminen vaatii: se näyttää hyödykkeet, poistot ja sen, mikä
-käynnistystä vielä estää. Käynnistyskään ei vielä kirjaa mitään, ja ajon, joka ei
-ole sinetöinyt mitään, voi hylätä jälkiä jättämättä.
+käynnistystä vielä estää. Kuiva ajo näyttää myös varoitukset: negatiivinen oma
+pääoma ja ilmoittamattomat ALV-kaudet eivät estä sinetöintiä, mutta ne on syytä
+tarkistaa. Tilikausi täytyy olla päättynyt ennen kuin ajon voi aloittaa, ja samalle
+vuodelle saa olla vain yksi avoin ajo: jos sellainen on, käynnistys evätään ja
+viesti nimeää ajon ja sen jatkamisen tai hylkäämisen. Käynnistyskään ei vielä
+kirjaa mitään, ja ajon, joka ei ole sinetöinyt mitään, voi hylätä jälkiä jättämättä.
 
-**Poistot.** Ohjelma laskee poiston itse hyödykeluokan enimmäisprosentilla, eikä
-määrää voi antaa. Sinetöity vuosi tallentaa hyödykkeet ja niiden menojäännöksen
-vuoden lopussa, ja seuraavan vuoden ajo jatkaa niistä itse. Syötteeseen kuuluvat
-siksi vain uudet hankinnat ja pois lähteneet hyödykkeet (`removed_assets`). Käsin annettu
-menojäännös voi olla väärä lähinnä yhdessä kohdassa: ensimmäisessä tilinpäätöksessä,
-jonka koti tekee, koska silloin rekisteriä ei vielä ole ja jokainen hyödyke annetaan
-menojäännöksineen käsin. Ota luvut edellisestä allekirjoitetusta tilinpäätöksestä ja
-näytä ne käyttäjälle kuivan ajon tuloksesta ennen käynnistystä, sillä sinetöinnin
-jälkeen ne ovat seuraavien vuosien poistojen pohja.
+**Poistot.** Ohjelma laskee poiston itse hyödykeluokan enimmäisprosentilla ja
+pyöristää sen alaspäin senttiin, eikä määrää voi antaa. Sinetöity vuosi tallentaa
+hyödykkeet ja niiden menojäännöksen vuoden lopussa, ja seuraavan vuoden ajo jatkaa
+niistä itse. Syötteeseen kuuluvat siksi vain uudet hankinnat ja pois lähteneet
+hyödykkeet (`removed_assets`). Rekisterin pitää täsmätä hyödykkeiden tilien
+saldoihin; jos ajo kieltäytyy esteellä `asset-register-mismatch`, viesti antaa
+tilit, kirjanpidon saldon, rekisterin arvon ja erotuksen. Tarkista silloin, että
+myynnit ja romutukset on kirjattu ja nimetty `removed_assets`-luettelossa ja että
+kaikki kirjanpidon hyödykkeet ovat rekisterissä. Käsin annettu menojäännös voi olla
+väärä lähinnä yhdessä kohdassa: ensimmäisessä tilinpäätöksessä, jonka koti tekee,
+koska silloin rekisteriä ei vielä ole ja jokainen hyödyke annetaan menojäännöksineen
+käsin. Ota luvut edellisestä allekirjoitetusta tilinpäätöksestä ja näytä ne
+käyttäjälle kuivan ajon tuloksesta ennen käynnistystä, sillä sinetöinnin jälkeen ne
+ovat seuraavien vuosien poistojen pohja.
 
 Jos yritys poistaa jonakin vuonna vähemmän tai muulla suunnitelmalla, merkitse
 hyödyke sille vuodelle pois lähteneeksi ja anna sen poisto oikaisuna; seuraavana
@@ -119,10 +128,13 @@ Vaiheen hylkääminen päättää ajon, mutta sen jo sinetöimät tositteet jä�
 kirjanpitoon. Kun vaiheessa löytyy virhe, hylkää vaihe ja käynnistä uusi ajo.
 Sinetöimättömän kohdan korjaat suoraan syötteeseen. Jo sinetöity kohta annetaan
 uudelle ajolle samalla tunnisteella, samoilla tileillä ja samalla summalla, koska
-ohjelma tunnistaa tositteen tunnisteesta; jos se oli väärin, se perutaan uudella
-vastaoikaisulla eikä jätetä pois. Säilytä siksi käynnistyksen syöte. Ohjelma nimeää
-kirjaukset, joita uusi ajo ei kata, ja kieltäytyy näyttämästä ja hyväksymästä
-vaihetta, jos kirjanpito on muuttunut sen avautumisen jälkeen.
+ohjelma tunnistaa tositteen tunnisteesta ja käyttää sen alkuperäistä kirjauspäivää,
+vaikka seuraavan vuoden ensimmäinen kausi olisi jo suljettu; jos se oli väärin, se
+perutaan uudella vastaoikaisulla eikä jätetä pois. Jo sinetöidyn kirjauksen summan
+tai tietojen muuttaminen evätään koodilla `CLOSE_YEAR_ADJUSTMENT_CHANGED`: anna
+erotus uutena poistona, jaksotuksena tai oikaisuna. Säilytä siksi käynnistyksen
+syöte. Ohjelma nimeää kirjaukset, joita uusi ajo ei kata, ja kieltäytyy näyttämästä
+ja hyväksymästä vaihetta, jos kirjanpito on muuttunut sen avautumisen jälkeen.
 
 Keskeytynyt ajo on eri asia: sitä ei hylätä eikä aloiteta alusta, vaan jatketaan
 komennolla `close-year resume`. Jatkaminen ei ole lukemista, sillä se vie loppuun

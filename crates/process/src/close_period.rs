@@ -24,7 +24,10 @@ use aggountant_ledger::{Ledger, PeriodState};
 use aggountant_model::{Date, PeriodId};
 
 use crate::close_year::map_domain;
-use crate::{Obligation, ProcessEngine, ProcessError, RunView, GATE_APPROVE_CLOSE};
+use crate::{
+    clock_today, next_day, Clock, Obligation, ProcessEngine, ProcessError, RunView,
+    GATE_APPROVE_CLOSE,
+};
 
 /// The vouchers whose posting date falls in the period.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -289,6 +292,15 @@ impl ProcessEngine {
         &self,
         period: &PeriodId,
     ) -> Result<ClosePeriodPreview, ProcessError> {
+        self.preview_close_period_at(period, self.clock.as_ref())
+    }
+
+    /// As [`preview_close_period`], with an explicit clock for today's date.
+    pub fn preview_close_period_at(
+        &self,
+        period: &PeriodId,
+        clock: &dyn Clock,
+    ) -> Result<ClosePeriodPreview, ProcessError> {
         let ledger = Ledger::open(&self.home)?;
         let view = ledger.period_view(period)?;
         let content = self.close_period_content(&ledger, period)?;
@@ -307,6 +319,15 @@ impl ProcessEngine {
             (PeriodState::Sealed, _) => {
                 blockers.push(format!("period {period} is already sealed"));
             }
+        }
+        let today = clock_today(clock)?;
+        let last = period.last_date();
+        if today <= last {
+            let possible = next_day(last)?;
+            blockers.push(format!(
+                "period-not-ended: period {period} ends {last} and cannot be closed before it \
+                 has ended; closing is possible from {possible}"
+            ));
         }
         if view.state == PeriodState::Open && !content.open_obligations.is_empty() {
             let ids: Vec<&str> = content
@@ -431,7 +452,7 @@ impl ProcessEngine {
 mod tests {
     use super::*;
     use crate::journal::{EventPayload, Journal};
-    use crate::Seam;
+    use crate::{FixedClock, Seam};
 
     /// A gate an older version opened bound only the period lock. Such a Run
     /// still shows the rebuilt content (unbound) and can be approved.
@@ -439,7 +460,10 @@ mod tests {
     fn a_gate_opened_before_content_existed_still_closes() {
         let home = tempfile::tempdir().unwrap();
         Ledger::init(home.path()).unwrap();
-        let engine = ProcessEngine::open(home.path());
+        let engine = ProcessEngine::open_at(
+            home.path(),
+            FixedClock::on_date(Date::parse("2026-08-01").unwrap()),
+        );
         let july = PeriodId::parse("2026-07").unwrap();
         let started = engine
             .start_close_period_seam(&july, &PolicySet::default(), Seam::CrashAfterFiscalCommit)
