@@ -27,5 +27,19 @@
     "wages": "5000", "pension_expense": "5400", "other_employer_expense": "5500",
     "accrual": "2760", "net_payable": "2790", "withholding_payable": "2770",
     "health_payable": "2780", "insurance_payable": "2740"
+  },
+  "payslip": {
+    "employer": {
+      "name": "Esimerkki Oy",
+      "business_id": "1234567-1",
+      "address": "Esimerkkikatu 1, 00000 Esimerkkilä",
+      "contact": "palkat@esimerkki.example",
+      "pension_insurer": "Eläkeyhtiö Esimerkki"
+    },
+    "employee": {
+      "name": "Aino Mallikas",
+      "number": "1",
+      "employment_start": "2026-12-01"
+    }
   }
 }

@@ -158,8 +158,9 @@ käännetään lähdekoodista Rust-työkaluilla. Windowsia ei ole testattu. Ohje
 ## Palkat
 
 [Laske tunti- tai viikkopalkka](../tasks/compute-hourly-pay.md) näyttää yhden tuetun
-rahapalkan laskelman ja ehdottaa tositteita. Aggountant ei maksa eikä ilmoita
-rahapalkkoja. Vanha `run-payroll` ei laske uusia palkkoja eikä jatka
+rahapalkan laskelman ja ehdottaa tositteita. Se voi myös kirjoittaa työntekijän
+palkkalaskelman paikalliseen tiedostoon yrityskotiin; ohjelma ei lähetä sitä
+mihinkään. Aggountant ei maksa eikä ilmoita rahapalkkoja. Vanha `run-payroll` ei laske uusia palkkoja eikä jatka
 hyväksyttyä ajoa. Hyväksyntää odottavan ajon voi hylätä ilman ilmoitusyhteyttä.
 Jos ajo on jo hyväksytty, tarkista se komennolla `run show` ja selvitä
 aiemmat kirjaus-, maksu- ja ilmoitusyritykset ennen ajon korvaamista.

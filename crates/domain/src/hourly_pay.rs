@@ -38,6 +38,10 @@ pub struct Input {
     pub estimated_annual_unemployment_payroll: Option<String>,
     pub year_totals_before: Option<YearTotalsInput>,
     pub accounts: Accounts,
+    /// Employer and employee facts for `payroll compute --payslip`. Ignored
+    /// when no payslip is requested.
+    #[serde(default)]
+    pub payslip: Option<crate::payslip::PayslipInput>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -450,6 +454,18 @@ pub struct Output<'a> {
     pub voucher_proposals: Vec<VoucherProposal>,
     pub voucher_blocker: Option<VoucherBlocker>,
     pub warnings: Vec<String>,
+}
+
+impl Output<'_> {
+    /// The employee's TyEL percentage used in this calculation, for display.
+    pub fn employee_tyel_percent(&self) -> &str {
+        &self.rates.employee_tyel.percent
+    }
+
+    /// The employee's unemployment insurance percentage used in this calculation.
+    pub fn employee_unemployment_percent(&self) -> &str {
+        &self.rates.employee_unemployment.percent
+    }
 }
 
 fn refuse(code: &'static str, message: impl Into<String>) -> DomainError {

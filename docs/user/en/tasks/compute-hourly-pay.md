@@ -82,7 +82,10 @@ The tax-card counter is separate: for a replacement card, use the earnings
 counted under that card, not the whole year's total.
 
 1. Check the calculation, pay the net amount by the payday and give the
-   employee a payslip. Recalculate if the actual payment date changes.
+   employee a payslip. To have the program write the payslip, add `--payslip`
+   to the command and give the employer and employee facts as described under
+   [The payslip for the employee](#the-payslip-for-the-employee). Recalculate
+   if the actual payment date changes.
 2. Review each JSON `calculation.voucher_proposals` item. Pass only
    `{draft, natural_key}` to `voucher validate`, then, after approval, to
    `voucher seal`. A cross-year payment names its accrual in
@@ -120,6 +123,36 @@ counted under that card, not the whole year's total.
    invoices' due dates. Compare the invoices with the estimated liabilities
    and book any difference. The command adjusts statutory deadlines that fall
    on non-working days; insurer invoice dates are not calculated.
+
+## The payslip for the employee
+
+`payroll compute --payslip` writes the employee's payslip from the same
+calculation that proposes the vouchers. The payslip is one self-contained HTML
+file in the Maksu layout: net pay and its date first, each deduction explained
+in words, and the year's totals with it. The program sends nothing; you give
+the file to the employee.
+
+Add to the input's `payslip` part the employer's name, address and pension
+insurer and the employee's name, employee number and employment start date
+(and end date if the employment has ended). The Business ID and the contact
+for questions are read from the home's profiles (`.aggountant/tulorekisteri.json`
+and `vero-filing.json`) when they are not given; do not repeat them when the
+home already knows them. Give `year_totals_before` and `daily_allowance_applies`,
+because the payslip shows the year's totals and says whether the withholding
+includes the daily allowance contribution. A missing fact is refused by its
+field name. Do not give a personal identity code or bank account number: they
+are refused and never shown on the payslip. Holiday compensation is still
+outside the supported calculation, so its payslip is refused
+(`HOLIDAY_PAY_UNSUPPORTED`) instead of being approximated.
+
+The file is written into the company home's `payslips/` directory as
+`<pay reference>-<calculation id>.html`. The directory is readable only by its
+owner (0700) and has its own `.gitignore` keeping the files out of git; the
+file is readable only by its owner (0600). The id is calculated from the
+calculation's content and appears in both the file name and the payslip's
+footer, so a corrected wage gets its own payslip under the same reference
+instead of another one overwriting it. Open the file in a browser and print or
+send it to the employee yourself; the program sends nothing.
 
 ## Supported cases
 

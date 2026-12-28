@@ -50,3 +50,17 @@ jaksotus poikkeaa laskelmasta, sitä on korjattu tai purettu erillisellä
 tositteella, tai maksukausi on suljettu, selvitä kirjaus kirjanpitäjän kanssa.
 Tarkista myös jaksotus, jos maksupäivä muuttuu. Älä muuta sinetöityä tositetta. Kirjauksen este ei siirrä
 palkanmaksua. Käyttäjä hoitaa maksun ja rahapalkan ilmoitukset erikseen.
+
+Jos käyttäjä haluaa palkkalaskelman, aja `payroll compute --payslip`. Anna
+syötteen `payslip`-osassa työnantajan nimi, osoite ja eläkevakuuttaja sekä
+työntekijän nimi, työntekijänumero ja työsuhteen alkupäivä (ja loppupäivä, jos
+työsuhde on päättynyt). Y-tunnus ja kysymysten yhteystieto luetaan kodin
+profiileista, jos niitä ei anneta. Anna `year_totals_before` ja
+`daily_allowance_applies`, muuten palkkalaskelma hylätään. Älä anna
+henkilötunnusta tai tilinumeroa; ne hylätään eivätkä ne näy laskelmassa.
+Lomakorvauksen palkkalaskelmaa ei tehdä, koska laskenta hylkää sen
+(`HOLIDAY_PAY_UNSUPPORTED`). Tiedosto syntyy kodin `payslips/`-kansioon vain
+omistajan luettavaksi ja sen oma `.gitignore` pitää sen poissa gitistä. Ohjelma
+ei lähetä tiedostoa: kerro käyttäjälle tiedoston polku ja että hän toimittaa sen
+työntekijälle itse. Korjatusta palkasta syntyy oma tiedosto uudella laskelman
+tunnisteella samalla viitteellä.

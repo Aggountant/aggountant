@@ -84,7 +84,10 @@ Verokortin kertymä on eri asia: anna muutosverokortille siihen lasketut tulot,
 ei koko vuoden tuloja.
 
 1. Tarkista laskelma, maksa nettopalkka palkkapäivään mennessä ja anna työntekijälle
-   palkkalaskelma. Jos toteutunut maksupäivä muuttuu, laske uudelleen.
+   palkkalaskelma. Jos haluat ohjelman laatiman palkkalaskelman, lisää komentoon
+   `--payslip` ja anna työnantajan ja työntekijän tiedot
+   [Palkkalaskelma työntekijälle](#palkkalaskelma-työntekijälle) -osion mukaan.
+   Jos toteutunut maksupäivä muuttuu, laske uudelleen.
 2. Tarkista jokainen JSON-tuloksen `calculation.voucher_proposals`-kohta.
    Syötä vain `{draft, natural_key}` komennolle `voucher validate` ja
    hyväksymisen jälkeen komennolle `voucher seal`. Tilikauden vaihtuessa
@@ -121,6 +124,34 @@ ei koko vuoden tuloja.
    Vertaa laskuja arvioituihin velkoihin ja kirjaa erot. Komento siirtää
    vapaapäivälle osuvat lakisääteiset määräpäivät, mutta ei laske vakuutuslaskujen
    eräpäiviä.
+
+## Palkkalaskelma työntekijälle
+
+`payroll compute --payslip` kirjoittaa työntekijän palkkalaskelman samasta
+laskelmasta, josta tositteet ehdotetaan. Palkkalaskelma on yksi itsenäinen
+HTML-tiedosto Maksu-muodossa: nettopalkka ja sen päivä ensin, jokainen vähennys
+selitettynä sanoin ja vuoden kertymä mukana. Ohjelma ei lähetä tiedostoa; annat
+sen työntekijälle itse.
+
+Lisää syötteen `payslip`-osaan työnantajan nimi, osoite ja eläkevakuuttaja sekä
+työntekijän nimi, työntekijänumero ja työsuhteen alkupäivä (ja loppupäivä, jos
+työsuhde on päättynyt). Y-tunnus ja kysymysten yhteystieto luetaan kodin
+profiileista (`.aggountant/tulorekisteri.json` ja `vero-filing.json`), jos niitä
+ei anneta; älä anna niitä uudelleen, jos koti jo tietää ne. Anna
+`year_totals_before` ja `daily_allowance_applies`, sillä palkkalaskelma näyttää
+vuoden kertymän ja kertoo, sisältyykö ennakonpidätykseen päivärahamaksu.
+Puuttuva tieto hylätään sen kentän nimellä. Älä anna henkilötunnusta äläkä
+tilinumeroa: niitä ei hyväksytä eikä palkkalaskelmassa näytetä. Lomakorvaus on
+edelleen tuetun laskennan ulkopuolella, joten sen palkkalaskelma hylätään
+(`HOLIDAY_PAY_UNSUPPORTED`) eikä sitä arvioida.
+
+Tiedosto kirjoitetaan yrityskodin kansioon `payslips/` nimellä
+`<maksun viite>-<laskelman tunniste>.html`. Kansio on vain omistajan luettavissa
+(0700) ja sen oma `.gitignore` pitää tiedostot poissa gitistä; tiedosto on vain
+omistajan luettavissa (0600). Tunniste lasketaan laskelman sisällöstä ja lukee
+sekä tiedostonimestä että laskelman jalustasta, joten korjattu palkka saa oman
+palkkalaskelmansa samalla viitteellä eikä kirjoita vanhan päälle. Avaa tiedosto
+selaimessa ja tulosta tai lähetä se työntekijälle itse; ohjelma ei lähetä mitään.
 
 ## Tuetut tilanteet
 

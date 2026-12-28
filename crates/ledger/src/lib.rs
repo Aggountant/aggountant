@@ -542,10 +542,11 @@ fn write_home_gitignore(home: &Path) {
     }
     let body = "\
 # aggountant company home — commit `masterdata/reference/` (git-native chart),
-# never the fiscal DB, artifact blobs, or the erasable PII store.
+# never the fiscal DB, artifact blobs, payslips or the erasable PII store.
 /fiscal.sqlite
 /fiscal.sqlite-*
 /artifacts/
+/payslips/
 /masterdata/pii.sqlite
 /masterdata/pii.sqlite-*
 ";

@@ -626,9 +626,24 @@ pub(crate) const PAYROLL_COMPUTE: &str = concat!(
   Confirm the payment-year total TyEL rate with the insurer. Set accident rate
   to zero only if no premium is due, not when unknown; unknown omits drafts.
   Set daily_allowance_applies after checking the annual income threshold; omit
-  if unknown (the payslip then needs manual completion).
+  if unknown (the calculation still comes out, but a payslip refuses until the
+  fact is stated).
   Use explicit zero year_totals_before for the year's confirmed first payment;
   omit the object if totals are unknown. They are separate from the card counter.
+
+  payslip (only needed with --payslip): {employer, employee}. Employer:
+    name, address and pension_insurer are given in the input. business_id and
+    contact are read from .aggountant/tulorekisteri.json or vero-filing.json
+    when omitted; give business_id or contact only when the home lacks it. If
+    the profiles give different Business IDs the command refuses.
+  Employee: {name, number, employment_start, employment_end?} uses YYYY-MM-DD
+    and names the employer's own employee number. These facts go to the
+    template, not into a stored employee record. A personal identity code or
+    bank account number in any payslip text is refused; the page never shows
+    one. Period and payment date come from the wage input, and the tax card,
+    insurer and year's totals from the calculation. A payslip needs
+    year_totals_before and daily_allowance_applies, and refuses a holiday_pay
+    case (HOLIDAY_PAY_UNSUPPORTED) instead of approximating holiday compensation.
 
 OUTPUT
   Review the resolved account ids and names. If voucher_blocker is set, the
@@ -639,13 +654,25 @@ OUTPUT
   A matching accrual already sealed is not proposed again. If it is missing
   and cannot be sealed, or it differs, ask the bookkeeper how to record the wage.
 
+  With --payslip the command also writes the employee's payslip as one
+  self-contained Finnish HTML file in the Maksu layout:
+  <home>/payslips/<pay_reference>-<calculation_id>.html. The directory is
+  owner-only (0700) with its own .gitignore and the file is owner-only (0600),
+  so the personal document stays out of git and world-readable files. The
+  payload says path and calculation_id; the page and its file name both name
+  the calculation, so a corrected wage gets its own payslip instead of another
+  one with the same reference. The command sends nothing; give the file to the
+  employee.
+
 Example JSON (Esimerkki Oy):
 ```json
 "#,
     include_str!("../data/hourly-pay-example.json"),
     r#"```
 Run it:
-  aggountant --home ./accounting --json payroll compute < hourly-pay.json"#
+  aggountant --home ./accounting --json payroll compute < hourly-pay.json
+Write the payslip:
+  aggountant --home ./accounting --json payroll compute --payslip < hourly-pay.json"#
 );
 
 pub(crate) const IMPORT_CAMT_SEAL: &str = r#"INPUT (JSON on stdin)

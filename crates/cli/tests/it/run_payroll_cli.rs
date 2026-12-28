@@ -1094,3 +1094,540 @@ fn separate_report_due_date_rolls_from_a_saturday() {
     ));
     assert_eq!(out["calculation"]["employer_report_due"], "2027-06-07");
 }
+
+#[test]
+fn payslip_writes_a_private_maksu_html_named_by_its_calculation() {
+    let dir = practice_home();
+    let home = dir.path();
+    let out = ok(run(
+        home,
+        &["payroll", "compute", "--payslip"],
+        EXAMPLE,
+        true,
+    ));
+    let id = out["payslip"]["calculation_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(id.len(), 64);
+    let path = out["payslip"]["path"].as_str().unwrap().to_string();
+    let expected_name = format!("example-2027-01-{id}.html");
+    assert!(
+        path.ends_with(&format!("payslips/{expected_name}")),
+        "{path}"
+    );
+    let file = std::path::Path::new(&path);
+    assert!(file.is_file());
+    let dir_path = home.join("payslips");
+    let html = std::fs::read_to_string(file).unwrap();
+    for expected in [
+        "<!doctype html>",
+        "<html lang=\"fi\">",
+        "<article class=\"sheet maksu\">",
+        "Aino Mallikas, sinulle maksetaan <span class=\"num\">8.1.2027</span>",
+        "794,60\u{a0}€",
+        "Mistä palkka tulee",
+        "Tuntipalkka<span class=\"basis\">20 t × 25,00 €",
+        "Sunnuntaityön lisä<span class=\"basis\">20 t × 25,00 € × 100\u{a0}%</span>",
+        "Palkka ennen vähennyksiä",
+        "Vero, jonka työnantaja maksaa puolestasi Verohallinnolle. Verokorttisi perusprosentti, <span class=\"num\">12,5\u{a0}%</span> palkasta. Sisältää sairausvakuutuksen sairaanhoito- ja päivärahamaksun.",
+        "Sinun osuutesi työeläkevakuutuksesta, <span class=\"num\">7,30\u{a0}%</span> palkasta.",
+        "Sinun osuutesi työttömyysturvan rahoituksesta, <span class=\"num\">0,74\u{a0}%</span> palkasta.",
+        "Sinulle maksetaan",
+        "Vuonna 2027 yhteensä, ensimmäinen maksu",
+        "Palkkakausi",
+        "13.–31.12.2026",
+        "Maksupäivä",
+        "Työsuhde",
+        "1.12.2026",
+        "Eläkevakuutus",
+        "Eläkeyhtiö Esimerkki",
+        "Verokortti",
+        "1.1.–31.12.2027",
+        "Tuloraja",
+        "25\u{a0}000,00",
+        "jäljellä <span class=\"num\">24\u{a0}000,00</span>",
+        "palkat@esimerkki.example",
+        "Laskelman tunniste:",
+        &id,
+    ] {
+        assert!(html.contains(expected), "missing {expected:?}\n{html}");
+    }
+    assert!(!html.contains("proto-picker"));
+    assert!(!html.contains("harness"));
+    assert!(!html.contains("Tilanne"));
+    assert!(!html.contains("http://"));
+    assert!(!html.contains("https://"));
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let dir_mode = std::fs::metadata(&dir_path).unwrap().permissions().mode() & 0o777;
+        let file_mode = std::fs::metadata(file).unwrap().permissions().mode() & 0o777;
+        assert_eq!(dir_mode, 0o700);
+        assert_eq!(file_mode, 0o600);
+    }
+    let ignore = std::fs::read_to_string(dir_path.join(".gitignore")).unwrap();
+    assert_eq!(ignore.lines().rfind(|l| !l.trim().is_empty()), Some("*"));
+    let root_ignore = std::fs::read_to_string(home.join(".gitignore")).unwrap();
+    assert!(root_ignore.contains("/payslips/"));
+
+    // The same calculation is the same file, not a second payslip.
+    let again = ok(run(
+        home,
+        &["payroll", "compute", "--payslip"],
+        EXAMPLE,
+        true,
+    ));
+    assert_eq!(
+        again["payslip"]["calculation_id"],
+        out["payslip"]["calculation_id"]
+    );
+    assert_eq!(again["payslip"]["path"], out["payslip"]["path"]);
+    assert_eq!(std::fs::read_to_string(file).unwrap(), html);
+    let count_html = |home: &Path| {
+        std::fs::read_dir(home.join("payslips"))
+            .unwrap()
+            .flatten()
+            .filter(|e| e.path().extension().is_some_and(|x| x == "html"))
+            .count()
+    };
+    assert_eq!(count_html(home), 1);
+
+    // A corrected wage under the same pay reference gets its own payslip id
+    // and file; the old payslip is not overwritten.
+    let mut corrected: Value = serde_json::from_str(EXAMPLE).unwrap();
+    corrected["lines"][0]["hours"] = json!("21");
+    let changed = ok(run(
+        home,
+        &["payroll", "compute", "--payslip"],
+        &corrected.to_string(),
+        true,
+    ));
+    let changed_id = changed["payslip"]["calculation_id"].as_str().unwrap();
+    assert_ne!(changed_id, id);
+    let changed_path = changed["payslip"]["path"].as_str().unwrap();
+    assert_ne!(changed_path, path);
+    assert!(changed_path.ends_with(&format!("payslips/example-2027-01-{changed_id}.html")));
+    assert_eq!(count_html(home), 2);
+    assert!(std::fs::read_to_string(file).unwrap().contains("794,60"));
+    assert!(!std::fs::read_to_string(changed_path)
+        .unwrap()
+        .contains("794,60\u{a0}€</p>"));
+
+    // Without --payslip nothing is written and no payslip facts are required.
+    let mut no_payslip: Value = serde_json::from_str(EXAMPLE).unwrap();
+    no_payslip.as_object_mut().unwrap().remove("payslip");
+    let plain = ok(run(
+        home,
+        &["payroll", "compute"],
+        &no_payslip.to_string(),
+        true,
+    ));
+    assert!(plain.get("payslip").is_none());
+    assert_eq!(count_html(home), 2);
+}
+
+fn prototype_example_three() -> Value {
+    let mut v: Value = serde_json::from_str(EXAMPLE).unwrap();
+    v["earnings_start"] = json!("2027-11-01");
+    v["earnings_end"] = json!("2027-11-30");
+    v["payment_date"] = json!("2027-12-08");
+    v["tax_card"]["earnings_already_counted_eur"] = json!("24600.00");
+    v["year_totals_before"] = json!({
+        "year": 2027, "gross_eur": "24600.00", "withholding_eur": "3075.01",
+        "tyel_eur": "1795.81", "unemployment_eur": "182.05",
+        "net_eur": "19547.13", "payments": 11
+    });
+    v
+}
+
+fn prototype_example_five() -> Value {
+    let mut v: Value = serde_json::from_str(EXAMPLE).unwrap();
+    v["earnings_start"] = json!("2027-05-01");
+    v["earnings_end"] = json!("2027-05-31");
+    v["payment_date"] = json!("2027-06-08");
+    v["lines"] = json!([{
+        "hours": "62", "hourly_eur": "25.00",
+        "sunday": {"hours": "8", "percent": "100"}
+    }]);
+    v["tax_card"]["earnings_already_counted_eur"] = json!("9025.00");
+    v["year_totals_before"] = json!({
+        "year": 2027, "gross_eur": "9025.00", "withholding_eur": "1128.13",
+        "tyel_eur": "658.83", "unemployment_eur": "66.79",
+        "net_eur": "7171.25", "payments": 5
+    });
+    v
+}
+
+#[test]
+fn payslip_renders_the_prototype_examples_weekly_and_a_heavy_month() {
+    let dir = practice_home();
+    let home = dir.path();
+    let nb = '\u{a0}';
+    let render = |v: &Value| -> String {
+        let out = ok(run(
+            home,
+            &["payroll", "compute", "--payslip"],
+            &v.to_string(),
+            true,
+        ));
+        std::fs::read_to_string(out["payslip"]["path"].as_str().unwrap()).unwrap()
+    };
+
+    // Example 1: the December example, now over the prototype's whole month.
+    let mut example_one: Value = serde_json::from_str(EXAMPLE).unwrap();
+    example_one["earnings_start"] = json!("2026-12-01");
+    let one = render(&example_one);
+    assert!(one.contains("Palkkakausi</dt><dd><span class=\"num\">1.–31.12.2026</span>"));
+    assert!(one.contains(&format!("794,60{nb}€")));
+
+    // Example 2: the same without the supplement.
+    let mut example_two = example_one.clone();
+    example_two["lines"] = json!([{"hours": "20", "hourly_eur": "25.00"}]);
+    let two = render(&example_two);
+    assert!(two.contains(&format!("397,30{nb}€")));
+    assert!(two.contains(&format!("−62,50")));
+    assert!(two.contains(&format!("−36,50")));
+    assert!(two.contains(&format!("−3,70")));
+    assert!(!two.contains("Sunnuntaityön lisä"));
+
+    // Example 3: a second withholding band and a crossed income ceiling.
+    let three = render(&prototype_example_three());
+    assert!(three.contains(&format!("659,60{nb}€")));
+    assert!(three.contains("Verokorttisi tuloraja ylittyi tässä maksussa."));
+    assert!(three.contains(&format!("lisäprosentti <span class=\"num\">35{nb}%</span>")));
+    assert!(three.contains(&format!("400,00{nb}€")));
+    assert!(three.contains(&format!("50,00{nb}€")));
+    assert!(three.contains(&format!("600,00{nb}€")));
+    assert!(three.contains(&format!("210,00{nb}€")));
+    assert!(three.contains("Ensimmäinen osa mahtui tulorajaan, toinen ylitti sen."));
+    assert!(three.contains("Vuonna 2027 yhteensä, 12 maksua"));
+    assert!(three.contains(&format!("25{nb}600,00{nb}€")));
+    assert!(three.contains(&format!("3{nb}335,01{nb}€")));
+    assert!(three.contains(&format!("1{nb}868,81{nb}€")));
+    assert!(three.contains(&format!("189,45{nb}€")));
+    assert!(three.contains(&format!("20{nb}206,73{nb}€")));
+    assert!(three.contains("jäljellä <span class=\"num\">0,00</span>"));
+
+    // Example 5: the year's sixth payment.
+    let five = render(&prototype_example_five());
+    assert!(five.contains(&format!("1{nb}390,55{nb}€")));
+    assert!(five.contains("Vuonna 2027 yhteensä, 6 maksua"));
+    assert!(five.contains(&format!("10{nb}775,00{nb}€")));
+    assert!(five.contains(&format!("1{nb}346,88{nb}€")));
+    assert!(five.contains(&format!("786,58{nb}€")));
+    assert!(five.contains(&format!("79,74{nb}€")));
+    assert!(five.contains(&format!("8{nb}561,80{nb}€")));
+    assert!(five.contains("62 t × 25,00 €"));
+    assert!(five.contains(&format!("8 t × 25,00 € × 100{nb}%")));
+
+    // Weekly month: whole weeks and a partial week keep their own wording.
+    let mut weekly: Value = serde_json::from_str(WEEKLY_EXAMPLE).unwrap();
+    weekly["payslip"] = example_one["payslip"].clone();
+    let weekly_out = ok(run(
+        home,
+        &["payroll", "compute", "--payslip"],
+        &weekly.to_string(),
+        true,
+    ));
+    assert_eq!(
+        weekly_out["calculation"]["pay_lines"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    let weekly_html =
+        std::fs::read_to_string(weekly_out["payslip"]["path"].as_str().unwrap()).unwrap();
+    assert!(weekly_html.contains("Viikkopalkka<span class=\"basis\">3 viikkoa × 500,00 €</span>"));
+    assert!(weekly_html.contains(
+        "Viikkopalkka, vajaa viikko<span class=\"basis\">500,00 € × 10 t ÷ 37,5 t</span>"
+    ));
+    assert!(weekly_html.contains(&format!("1{nb}297,84{nb}€")));
+
+    // Heavy month: six pay lines and a crossed ceiling.
+    let mut heavy = prototype_example_three();
+    heavy["lines"] = json!([
+        {"hours": "20", "hourly_eur": "25.00", "sunday": {"hours": "10", "percent": "100"}},
+        {"hours": "10", "hourly_eur": "26.00", "sunday": {"hours": "5", "percent": "100"}},
+        {"hours": "7", "hourly_eur": "30.00", "sunday": {"hours": "2", "percent": "50"}}
+    ]);
+    let heavy_out = ok(run(
+        home,
+        &["payroll", "compute", "--payslip"],
+        &heavy.to_string(),
+        true,
+    ));
+    assert_eq!(
+        heavy_out["calculation"]["pay_lines"]
+            .as_array()
+            .unwrap()
+            .len(),
+        6
+    );
+    assert_eq!(
+        heavy_out["calculation"]["withholding"]["ceiling_crossed"],
+        true
+    );
+    let heavy_html =
+        std::fs::read_to_string(heavy_out["payslip"]["path"].as_str().unwrap()).unwrap();
+    assert!(heavy_html.contains(&format!("876,05{nb}€")));
+    assert!(heavy_html.contains(&format!("−393,00")));
+    assert!(heavy_html.contains("Verokorttisi tuloraja ylittyi tässä maksussa."));
+    assert!(heavy_html.contains("Vuonna 2027 yhteensä, 12 maksua"));
+    assert_eq!(heavy_html.matches("<span class=\"basis\">").count(), 6);
+}
+
+#[test]
+fn payslip_refuses_missing_facts_and_sensitive_values_by_name() {
+    let dir = practice_home();
+    let home = dir.path();
+    let base: Value = serde_json::from_str(EXAMPLE).unwrap();
+    let payslips = home.join("payslips");
+    let refuse_with = |v: &Value| {
+        refuse(run(
+            home,
+            &["payroll", "compute", "--payslip"],
+            &v.to_string(),
+            true,
+        ))
+    };
+
+    let mut no_payslip = base.clone();
+    no_payslip.as_object_mut().unwrap().remove("payslip");
+    let error = refuse_with(&no_payslip);
+    assert_eq!(error["error_code"], "PAYSLIP_FACT_MISSING");
+    assert!(error["message"].as_str().unwrap().contains("payslip"));
+    assert_explained(home, "PAYSLIP_FACT_MISSING");
+
+    for pointer in [
+        "/payslip/employer/name",
+        "/payslip/employer/business_id",
+        "/payslip/employer/address",
+        "/payslip/employer/contact",
+        "/payslip/employer/pension_insurer",
+        "/payslip/employee/name",
+        "/payslip/employee/number",
+        "/payslip/employee/employment_start",
+    ] {
+        let mut v = base.clone();
+        let parent = pointer.rsplit_once('/').unwrap().0;
+        let key = pointer.rsplit_once('/').unwrap().1;
+        v.pointer_mut(parent)
+            .unwrap()
+            .as_object_mut()
+            .unwrap()
+            .remove(key);
+        let error = refuse_with(&v);
+        assert_eq!(error["error_code"], "PAYSLIP_FACT_MISSING", "{pointer}");
+        let message = error["message"].as_str().unwrap();
+        assert!(message.contains(key), "{pointer}: {message}");
+    }
+
+    let mut no_totals = base.clone();
+    no_totals
+        .as_object_mut()
+        .unwrap()
+        .remove("year_totals_before");
+    let error = refuse_with(&no_totals);
+    assert_eq!(error["error_code"], "PAYSLIP_FACT_MISSING");
+    assert!(error["message"]
+        .as_str()
+        .unwrap()
+        .contains("year_totals_before"));
+
+    let mut no_daily = base.clone();
+    no_daily["daily_allowance_applies"] = Value::Null;
+    let error = refuse_with(&no_daily);
+    assert_eq!(error["error_code"], "PAYSLIP_FACT_MISSING");
+    assert!(error["message"]
+        .as_str()
+        .unwrap()
+        .contains("daily_allowance_applies"));
+
+    let mut holiday = base.clone();
+    holiday["other_pay_cases"] = json!(["holiday_pay"]);
+    let error = refuse_with(&holiday);
+    assert_eq!(error["error_code"], "HOLIDAY_PAY_UNSUPPORTED");
+    assert!(!payslips.exists());
+
+    // A personal identity code or bank account number is refused and never
+    // echoed in the error, the output or the page.
+    for (pointer, sensitive) in [
+        ("/payslip/employer/contact", "131052-308T"),
+        ("/payslip/employee/name", "FI2112345600000785"),
+        ("/employee_label", "131052-308T"),
+    ] {
+        let mut v = base.clone();
+        *v.pointer_mut(pointer).unwrap() = json!(sensitive);
+        let out = run(
+            home,
+            &["payroll", "compute", "--payslip"],
+            &v.to_string(),
+            true,
+        );
+        assert_eq!(out.status.code(), Some(1));
+        assert!(out.stdout.is_empty());
+        let stderr = String::from_utf8_lossy(&out.stderr).to_string();
+        let error: Value = serde_json::from_str(stderr.trim()).unwrap();
+        assert_eq!(error["error_code"], "PAYSLIP_INPUT_INVALID", "{pointer}");
+        assert!(error["message"]
+            .as_str()
+            .unwrap()
+            .contains(pointer.rsplit('/').next().unwrap()));
+        assert!(!stderr.contains(sensitive), "{pointer}: {stderr}");
+    }
+    assert_explained(home, "PAYSLIP_INPUT_INVALID");
+
+    for (field, value) in [("hetu", "131052-308T"), ("iban", "FI2112345600000785")] {
+        let mut v = base.clone();
+        v["payslip"]["employee"][field] = json!(value);
+        let out = run(
+            home,
+            &["payroll", "compute", "--payslip"],
+            &v.to_string(),
+            true,
+        );
+        assert_eq!(out.status.code(), Some(1));
+        assert!(out.stdout.is_empty());
+        let stderr = String::from_utf8_lossy(&out.stderr).to_string();
+        let error: Value = serde_json::from_str(stderr.trim()).unwrap();
+        assert_eq!(error["error_code"], "INVALID_INPUT", "{field}");
+        assert!(!stderr.contains(value), "{field}: {stderr}");
+    }
+    assert!(!payslips.exists());
+
+    // An invalid Business ID is refused without being echoed.
+    let mut bad_id = base.clone();
+    bad_id["payslip"]["employer"]["business_id"] = json!("1234567-2");
+    let out = run(
+        home,
+        &["payroll", "compute", "--payslip"],
+        &bad_id.to_string(),
+        true,
+    );
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr).to_string();
+    assert!(!stderr.contains("1234567-2"), "{stderr}");
+    let error: Value = serde_json::from_str(stderr.trim()).unwrap();
+    assert_eq!(error["error_code"], "PAYSLIP_INPUT_INVALID");
+    assert!(!payslips.exists());
+}
+
+#[test]
+fn payslip_reads_employer_details_from_the_home_and_refuses_profile_conflict() {
+    let dir = practice_home();
+    let home = dir.path();
+    std::fs::create_dir_all(home.join(".aggountant")).unwrap();
+    let wage_profile = json!({
+        "schema_version": 1,
+        "mode": "disabled",
+        "business_id": "1234567-1",
+        "reporting_permission_active": false,
+        "credentials_file": null,
+        "employer_report": {
+            "registered_from": "2020-02",
+            "contact_name": "Maija Meikäläinen",
+            "contact_phone": "+358 40 1234567",
+            "pension_insurances": [{"provider_code": 46, "policy_number": "12-3456789"}]
+        }
+    });
+    std::fs::write(
+        home.join(".aggountant/tulorekisteri.json"),
+        serde_json::to_vec_pretty(&wage_profile).unwrap(),
+    )
+    .unwrap();
+    let vero_profile = json!({
+        "schema_version": 1,
+        "mode": "disabled",
+        "business_id": "1234567-1",
+        "contact_name": "Vero Contact",
+        "contact_phone": "+358 40 9999999",
+        "attestations": {}
+    });
+    std::fs::write(
+        home.join("vero-filing.json"),
+        serde_json::to_vec_pretty(&vero_profile).unwrap(),
+    )
+    .unwrap();
+
+    let mut input: Value = serde_json::from_str(EXAMPLE).unwrap();
+    input["payslip"]["employer"]
+        .as_object_mut()
+        .unwrap()
+        .remove("business_id");
+    input["payslip"]["employer"]
+        .as_object_mut()
+        .unwrap()
+        .remove("contact");
+    let out = ok(run(
+        home,
+        &["payroll", "compute", "--payslip"],
+        &input.to_string(),
+        true,
+    ));
+    let html = std::fs::read_to_string(out["payslip"]["path"].as_str().unwrap()).unwrap();
+    assert!(html.contains("Esimerkki Oy, <span class=\"num\">1234567-1</span>"));
+    assert!(html.contains("Maija Meikäläinen, +358 40 1234567"));
+    assert!(!html.contains("Vero Contact"));
+
+    // Two profiles with different Business IDs refuse; an explicit input fact
+    // resolves the question.
+    let mut conflicting = vero_profile.clone();
+    conflicting["business_id"] = json!("1572860-0");
+    std::fs::write(
+        home.join("vero-filing.json"),
+        serde_json::to_vec_pretty(&conflicting).unwrap(),
+    )
+    .unwrap();
+    let error = refuse(run(
+        home,
+        &["payroll", "compute", "--payslip"],
+        &input.to_string(),
+        true,
+    ));
+    assert_eq!(error["error_code"], "PAYSLIP_FACT_CONFLICT");
+    let message = error["message"].as_str().unwrap();
+    assert!(message.contains(".aggountant/tulorekisteri.json"));
+    assert!(message.contains("vero-filing.json"));
+    assert_explained(home, "PAYSLIP_FACT_CONFLICT");
+
+    input["payslip"]["employer"]["business_id"] = json!("1234567-1");
+    ok(run(
+        home,
+        &["payroll", "compute", "--payslip"],
+        &input.to_string(),
+        true,
+    ));
+}
+
+#[test]
+fn payslip_without_a_tax_card_omits_the_card_facts_and_renders() {
+    let dir = practice_home();
+    let home = dir.path();
+    let mut input: Value = serde_json::from_str(EXAMPLE).unwrap();
+    input["earnings_start"] = json!("2026-12-01");
+    input["payment_date"] = json!("2026-12-31");
+    input["tax_card"] = json!({"status": "no_card", "prior_year_rate_applies": false});
+    input["daily_allowance_applies"] = json!(false);
+    input["year_totals_before"] = json!({
+        "year": 2026, "gross_eur": "0.00", "withholding_eur": "0.00",
+        "tyel_eur": "0.00", "unemployment_eur": "0.00",
+        "net_eur": "0.00", "payments": 0
+    });
+    let out = ok(run(
+        home,
+        &["payroll", "compute", "--payslip"],
+        &input.to_string(),
+        true,
+    ));
+    let html = std::fs::read_to_string(out["payslip"]["path"].as_str().unwrap()).unwrap();
+    assert!(html.contains(&format!("318,10\u{a0}€")));
+    assert!(html.contains("Ei verokorttia, <span class=\"num\">60\u{a0}%</span> palkasta."));
+    assert!(html.contains("Ei verokorttia<br><span class=\"num\">60\u{a0}%</span> palkasta"));
+    assert!(html.contains("Ei tulorajaa"));
+    assert!(html.contains("Vuonna 2026 yhteensä, ensimmäinen maksu"));
+    assert!(html
+        .contains("Sisältää sairausvakuutuksen sairaanhoitomaksun; päivärahamaksua ei pidätetä."));
+}
