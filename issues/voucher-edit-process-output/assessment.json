@@ -1,0 +1,153 @@
+{
+  "schema_version": 1,
+  "source_review": "issues/voucher-edit-process-output/review.md",
+  "head_sha": "0fe3903",
+  "generated_at": "2026-12-28T19:45:00Z",
+  "findings": [
+    {
+      "id": "F1",
+      "cluster_key": "sha1:1821b699c8a89f9fc866a8c0553b04d9db063a48",
+      "title": "Undo verification does not require released dependencies to be restored",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/voucher-edit-process-output/review.md",
+          "line": null,
+          "section": "Undo verification does not require released dependencies to be restored",
+          "model": "gpt-6-astra"
+        }
+      ],
+      "target_file": "crates/ledger/src/store/journal_process_verifier.rs",
+      "target_symbol": "journal_process_verifier.rs:2189",
+      "claim": "Undo verification does not require released dependencies to be restored",
+      "suggested_fix": "Confirmed against replay and fixed in d68ca14: undo requires the target's dependency transfers/releases to be restored; regression test added.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "REGULAR",
+      "readability": "IMPROVES",
+      "architecture": "MINOR",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "manual",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "Confirmed against replay and fixed in d68ca14: undo requires the target's dependency transfers/releases to be restored; regression test added."
+    },
+    {
+      "id": "F2",
+      "cluster_key": "sha1:5ef107c64fda6a3145b98c5ffe79d55d99cba5fd",
+      "title": "Reconciliation silently drops missing obligation records, hiding close blockers",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/voucher-edit-process-output/review.md",
+          "line": null,
+          "section": "Reconciliation silently drops missing obligation records, hiding close blockers",
+          "model": "gpt-6-astra"
+        }
+      ],
+      "target_file": "crates/process/src/journal_refs.rs",
+      "target_symbol": "journal_refs.rs:308",
+      "claim": "Reconciliation silently drops missing obligation records, hiding close blockers",
+      "suggested_fix": "Confirmed: missing obligation files were skipped, hiding an open journal obligation from close blockers; fixed in d68ca14 to fail closed and reported in the capture crash test.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "REGULAR",
+      "readability": "IMPROVES",
+      "architecture": "MODERATE",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "manual",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "Confirmed: missing obligation files were skipped, hiding an open journal obligation from close blockers; fixed in d68ca14 to fail closed and reported in the capture crash test."
+    },
+    {
+      "id": "F3",
+      "cluster_key": "sha1:9855666698660cc77fa79da257f33a3801fa0e98",
+      "title": "Dependency-bearing edits break nested undo",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/voucher-edit-process-output/review.md",
+          "line": null,
+          "section": "Dependency-bearing edits break nested undo",
+          "model": "gpt-6-astra"
+        }
+      ],
+      "target_file": "crates/ledger/src/store/voucher_journal.rs",
+      "target_symbol": "voucher_journal.rs:4268",
+      "claim": "Dependency-bearing edits break nested undo",
+      "suggested_fix": "Confirmed by the A-B-C, undo C, undo B sequence; fixed in d68ca14 using the slot's logical origin and fresh representative, with regression test.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "OCCASIONAL",
+      "readability": "IMPROVES",
+      "architecture": "MODERATE",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "manual",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "Confirmed by the A-B-C, undo C, undo B sequence; fixed in d68ca14 using the slot's logical origin and fresh representative, with regression test."
+    },
+    {
+      "id": "F4",
+      "cluster_key": "sha1:072b17f8bd7cf1e6a8d05dde987760764dbcd041",
+      "title": "Split changes an obligation's amount/counterparty without its required disposition",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/voucher-edit-process-output/review.md",
+          "line": null,
+          "section": "Split changes an obligation's amount/counterparty without its required disposition",
+          "model": "gpt-6-astra"
+        }
+      ],
+      "target_file": "crates/ledger/src/store/voucher_process.rs",
+      "target_symbol": "voucher_process.rs:1582",
+      "claim": "Split changes an obligation's amount/counterparty without its required disposition",
+      "suggested_fix": "Confirmed that split routed without an obligation statement; fixed in d68ca14 to require Follow or Settle when the named part changes amount/currency/counterparty.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "OCCASIONAL",
+      "readability": "IMPROVES",
+      "architecture": "MINOR",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "manual",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "Confirmed that split routed without an obligation statement; fixed in d68ca14 to require Follow or Settle when the named part changes amount/currency/counterparty."
+    },
+    {
+      "id": "F5",
+      "cluster_key": "sha1:3586dbfbd6911e95ef1ef2974b58f345b93f4d6f",
+      "title": "Replay accepts receipt release during edit, despite the void-only rule",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/voucher-edit-process-output/review.md",
+          "line": null,
+          "section": "Replay accepts receipt release during edit, despite the void-only rule",
+          "model": "gpt-6-astra"
+        }
+      ],
+      "target_file": "crates/ledger/src/store/journal_process_verifier.rs",
+      "target_symbol": "journal_process_verifier.rs:1480",
+      "claim": "Replay accepts receipt release during edit, despite the void-only rule",
+      "suggested_fix": "Confirmed: replay lacked operation-shape validation; fixed in d68ca14 to require void for receipt releases/ended obligations and replacement for settled, with tamper test.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "OCCASIONAL",
+      "readability": "IMPROVES",
+      "architecture": "MINOR",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "manual",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "Confirmed: replay lacked operation-shape validation; fixed in d68ca14 to require void for receipt releases/ended obligations and replacement for settled, with tamper test."
+    }
+  ]
+}

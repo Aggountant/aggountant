@@ -1363,7 +1363,7 @@ fn validate_release_reason(reason: &str, what: &str) -> Result<String, LedgerErr
     Ok(reason.to_string())
 }
 
-fn draft_amount(draft: &VoucherDraft) -> rust_decimal::Decimal {
+fn draft_total_debit(draft: &VoucherDraft) -> rust_decimal::Decimal {
     let mut total = rust_decimal::Decimal::ZERO;
     for posting in draft.postings() {
         if posting.side == aggountant_model::Side::Debit {
@@ -1373,10 +1373,41 @@ fn draft_amount(draft: &VoucherDraft) -> rust_decimal::Decimal {
     total.normalize()
 }
 
+/// The payable (what the company owes the supplier or is owed): for a draft
+/// with VAT expansions the sum of the source amounts, which is net for reverse
+/// charge and gross for domestic input; without expansions the total debit is
+/// the pre-expansion convention.
+fn draft_payable(
+    draft: &VoucherDraft,
+) -> Option<(aggountant_model::Currency, rust_decimal::Decimal)> {
+    let expansions = draft.vat_expansions();
+    let first = expansions.first()?;
+    let currency = first.source_amount().currency().clone();
+    let mut total = rust_decimal::Decimal::ZERO;
+    for expansion in expansions {
+        if expansion.source_amount().currency() != &currency {
+            return None;
+        }
+        total += expansion.source_amount().amount();
+    }
+    Some((currency, total.normalize()))
+}
+
 fn draft_amount_changed(old: &VoucherDraft, new: &VoucherDraft) -> bool {
     let old_currency = &old.postings()[0].amount.currency();
     let new_currency = &new.postings()[0].amount.currency();
-    old_currency != new_currency || draft_amount(old) != draft_amount(new)
+    if old_currency != new_currency {
+        return true;
+    }
+    match (draft_payable(old), draft_payable(new)) {
+        (Some((old_currency, old_total)), Some((new_currency, new_total))) => {
+            old_currency != new_currency || old_total != new_total
+        }
+        (None, None) => draft_total_debit(old) != draft_total_debit(new),
+        // One side records VAT expansions and the other does not: the payable
+        // cannot be compared soundly, so the debt change needs a statement.
+        _ => true,
+    }
 }
 
 fn draft_counterparty_changed(old: &VoucherDraft, new: &VoucherDraft) -> bool {

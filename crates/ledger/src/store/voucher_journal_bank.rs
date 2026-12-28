@@ -2302,6 +2302,7 @@ fn exception_intent_value(
     meta: &VoucherChangeMeta,
     event_key: &str,
     snapshot: &VoucherSnapshot,
+    dependencies: &crate::DependencyDisposition,
 ) -> Value {
     json!({
         "format_version": FORMAT_VERSION,
@@ -2312,6 +2313,7 @@ fn exception_intent_value(
         "reason": meta.reason,
         "event_key": event_key,
         "voucher": snapshot_json(snapshot),
+        "dependencies": dependencies,
     })
 }
 
@@ -2437,6 +2439,7 @@ fn apply_exception(
     store: &SqliteFiscalStore,
     action: &str,
     req: &BankExceptionRequest,
+    dependencies: &crate::DependencyDisposition,
 ) -> Result<JournalBankChangeResult, LedgerError> {
     let meta = &req.change;
     validate_meta(meta)?;
@@ -2450,6 +2453,7 @@ fn apply_exception(
         meta,
         &req.event_key,
         &req.voucher,
+        dependencies,
     ))?);
     let store_path = resolve_store_path(store)?;
     let _file_lock = JournalLock::acquire(&store_path)?;
@@ -2493,7 +2497,14 @@ fn apply_exception(
     let mut savepoint = tx.savepoint()?;
     let mut ops: Vec<PendingOp> = Vec::new();
     let result = match action {
-        "bank.dismiss" => build_dismiss_ops(&savepoint, req, cs_seq, &intent_digest, &mut ops),
+        "bank.dismiss" => build_dismiss_ops(
+            &savepoint,
+            req,
+            cs_seq,
+            &intent_digest,
+            dependencies,
+            &mut ops,
+        ),
         "bank.reinstate" => build_reinstate_ops(&savepoint, req, cs_seq, &intent_digest, &mut ops),
         _ => Err(bank_reject(
             LedgerError::InvalidChangeRequest(format!("unknown bank action {action}")),
@@ -2579,6 +2590,7 @@ fn build_dismiss_ops(
     req: &BankExceptionRequest,
     cs_seq: u64,
     intent_digest: &str,
+    dependencies: &crate::DependencyDisposition,
     ops: &mut Vec<PendingOp>,
 ) -> Result<(), Reject> {
     let meta = &req.change;
@@ -2664,6 +2676,9 @@ fn build_dismiss_ops(
     }
     let owner_voucher_id = VoucherId::parse(&owner_id)
         .map_err(|e| bank_reject(e.into(), format!("fiscal:voucher:{owner_id}")))?;
+    let dependency_plans =
+        crate::store::voucher_process::plan_void_dependencies(tx, &owner_id, dependencies)
+            .map_err(|e| bank_reject(e, format!("fiscal:voucher:{owner_id}")))?;
     let reversal_id = VoucherId::generate_unused(|candidate| {
         registry_exists(tx, candidate.as_str()).unwrap_or(true)
     })
@@ -2684,11 +2699,13 @@ fn build_dismiss_ops(
             &reversal_id,
             None,
             false,
-            false,
+            true,
         )
         .map_err(|r| bank_reject(r.error, format!("fiscal:voucher:{owner_id}")))?;
     builder
         .reverse_entry(&retired, reversal_id)
+        .map_err(|r| bank_reject(r.error, format!("fiscal:voucher:{owner_id}")))?;
+    crate::store::voucher_process::apply_dependency_plans(&mut builder, &dependency_plans, &[])
         .map_err(|r| bank_reject(r.error, format!("fiscal:voucher:{owner_id}")))?;
     let (before, after) = builder
         .ops
@@ -3144,8 +3161,9 @@ pub(crate) fn apply_bank_exception(
     store: &SqliteFiscalStore,
     action: &str,
     req: &BankExceptionRequest,
+    dependencies: &crate::DependencyDisposition,
 ) -> Result<JournalBankChangeResult, LedgerError> {
-    apply_exception(store, action, req)
+    apply_exception(store, action, req, dependencies)
 }
 
 pub(crate) fn vouchers_without_bank_event(

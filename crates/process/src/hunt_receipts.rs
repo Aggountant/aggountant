@@ -479,6 +479,21 @@ impl ProcessEngine {
                         gate.snapshot_hash
                     )));
                 }
+                if let Some(id) = &intake_id {
+                    let ledger = self.open_ledger()?;
+                    if ledger.journal_enabled() {
+                        if let Some(lookup) = ledger.journal_lookup_key(id)? {
+                            if lookup.current_entries.is_empty() {
+                                return Err(ProcessError::InvalidAnswer(format!(
+                                    "{gate_id}: receipt candidate {id} was released by voiding \
+                                     its voucher; undo the void or record a different bank \
+                                     transaction, because the same natural key cannot be booked \
+                                     again"
+                                )));
+                            }
+                        }
+                    }
+                }
             }
             journal.append(EventPayload::GateAnswered {
                 gate_id: gate_id.to_string(),

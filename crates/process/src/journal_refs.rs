@@ -266,9 +266,9 @@ pub(crate) fn matched_receipt_dependency(run_id: &str, intake_id: &str) -> Proce
 pub(crate) fn reconcile_process_files(
     home: &std::path::Path,
 ) -> Result<(), crate::error::ProcessError> {
-    let Some(probe) = aggountant_ledger::inspect_fiscal_schema(home)
-        .map_err(|e| crate::error::ProcessError::Store(format!("inspect fiscal schema: {e:?}")))?
-    else {
+    // Reading process files on a legacy (gate-off) home must not depend on the
+    // fiscal store being readable; only a known journal home is reconciled.
+    let Ok(Some(probe)) = aggountant_ledger::inspect_fiscal_schema(home) else {
         return Ok(());
     };
     if probe.version != EDITABLE_VOUCHERS_SCHEMA_VERSION {
@@ -408,6 +408,13 @@ fn reconcile_intake(
             }
         }
         "released" => {
+            // A release is applied once, keyed by its changeset. A later
+            // discard or other process decision stands; reconciliation must
+            // not undo it on every read.
+            if candidate.matched_voucher.is_none() && candidate.status_changeset == dep.released_cs
+            {
+                return Ok(());
+            }
             let status = match dep.release_action.as_deref() {
                 Some("unmatched") => MatchStatus::Pending,
                 Some("discarded") => MatchStatus::Discarded,

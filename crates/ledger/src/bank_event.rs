@@ -486,11 +486,22 @@ impl Ledger {
         &self,
         req: &BankExceptionRequest,
     ) -> Result<crate::JournalBankChangeResult, LedgerError> {
+        self.dismiss_bank_event_with_dependencies(req, &crate::DependencyDisposition::default())
+    }
+
+    /// Dismiss a bank event while stating what happens to the owner's open
+    /// obligation or matched receipt (the same dispositions as a void).
+    pub fn dismiss_bank_event_with_dependencies(
+        &self,
+        req: &BankExceptionRequest,
+        dependencies: &crate::DependencyDisposition,
+    ) -> Result<crate::JournalBankChangeResult, LedgerError> {
         self.require_journal()?;
         crate::store::voucher_journal::voucher_journal_bank::apply_bank_exception(
             &self.fiscal,
             "bank.dismiss",
             req,
+            dependencies,
         )
     }
 
@@ -505,6 +516,7 @@ impl Ledger {
             &self.fiscal,
             "bank.reinstate",
             req,
+            &crate::DependencyDisposition::default(),
         )
     }
 

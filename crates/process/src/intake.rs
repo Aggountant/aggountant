@@ -152,7 +152,10 @@ impl Intake {
         let id = Self::candidate_id(bank_account, txn_id);
         if self.path(&id).exists() {
             let existing = self.get(&id)?;
-            if existing.status == MatchStatus::Matched || existing.matched_voucher.is_some() {
+            if existing.status == MatchStatus::Matched
+                || existing.matched_voucher.is_some()
+                || existing.status_changeset.is_some()
+            {
                 return Ok(existing);
             }
         }

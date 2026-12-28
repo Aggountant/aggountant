@@ -127,6 +127,17 @@ fn meta(request_id: &str) -> VoucherChangeMeta {
         reason: "test change".into(),
     }
 }
+fn human_meta(request_id: &str, reason: &str) -> VoucherChangeMeta {
+    VoucherChangeMeta {
+        request_id: request_id.into(),
+        actor: VoucherChangeActor {
+            kind: "human".into(),
+            id: "fictional-person".into(),
+        },
+        principal: "Esimerkki Oy".into(),
+        reason: reason.into(),
+    }
+}
 fn snapshot(ledger: &Ledger, id: &VoucherId) -> VoucherSnapshot {
     let view = ledger.journal_voucher(id).unwrap().unwrap();
     VoucherSnapshot::new(
@@ -1056,6 +1067,35 @@ fn end_to_end_hunt_match_to_bank_and_change_vat_treatment() {
         candidate.matched_voucher.as_ref().unwrap().current_entries[0].id,
         corrected.as_str()
     );
+    // A bank-linked matched receipt can be removed through the human bank
+    // dismissal path when the dismissal states Unmatch.
+    let dismissed = ledger
+        .dismiss_bank_event_with_dependencies(
+            &aggountant_ledger::BankExceptionRequest {
+                change: human_meta("hunt-bank-dismiss", "wrong bank entry"),
+                event_key: event_key.clone(),
+                voucher: snapshot(&ledger, &corrected),
+            },
+            &aggountant_ledger::DependencyDisposition {
+                matched_receipt: Some(aggountant_ledger::MatchedReceiptDisposition::Unmatch {
+                    reason: "wrong bank entry".into(),
+                }),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert!(dismissed.event.voucher_id.is_none());
+    let dep = ledger
+        .journal_dependency(&format!("matched-receipt:{intake_id}"))
+        .unwrap()
+        .unwrap();
+    assert_eq!(dep.state, "released");
+    assert_eq!(dep.release_action.as_deref(), Some("unmatched"));
+    engine.reconcile_journal_dependencies().unwrap();
+    let candidate = intake.get(&intake_id).unwrap();
+    assert_eq!(candidate.status, aggountant_process::MatchStatus::Pending);
+    assert!(candidate.matched_voucher.is_none());
+    assert_eq!(candidate.status_reason.as_deref(), Some("wrong bank entry"));
     assert!(ledger.verify_journal().unwrap().ok);
 }
 
@@ -1201,6 +1241,82 @@ fn void_matched_receipt_unmatch_and_discard_reconcile_intake() {
     assert_eq!(discard.status, aggountant_process::MatchStatus::Discarded);
     assert!(discard.matched_voucher.is_none());
     assert_eq!(discard.status_reason.as_deref(), Some("not a receipt"));
+    // An unmatched candidate can be discarded and the decision sticks across
+    // later reads; the release is applied once, not replayed every read.
+    let manually_discarded = intake.mark_discarded(&unmatch_id).unwrap();
+    assert_eq!(
+        manually_discarded.status,
+        aggountant_process::MatchStatus::Discarded
+    );
+    let after_discard = intake.get(&unmatch_id).unwrap();
+    assert_eq!(
+        after_discard.status,
+        aggountant_process::MatchStatus::Discarded
+    );
+    assert_eq!(
+        after_discard.status_reason.as_deref(),
+        Some("wrong bank transaction")
+    );
+    // Re-hunting and approving the same released key is refused before the gate
+    // answer is recorded, instead of parking the run on a dead end.
+    let rehunt_input: HuntReceiptsInput = serde_json::from_value(json!({
+        "transactions": [{
+            "bank_account": "FI2112345600000785",
+            "txn_id": "t-unmatch",
+            "counterparty": "Verkkokauppa Oy",
+            "amount": {"amount": "124.00", "currency": "EUR"},
+            "date": "2026-03-14",
+            "evidence_status": "missing",
+            "proposed_draft": {
+                "document_date": "2026-03-14",
+                "posting_date": "2026-03-14",
+                "description": "Verkkokauppa osto",
+                "postings": [
+                    {"account": "7690", "amount": {"amount": "124.00", "currency": "EUR"}, "side": "debit"},
+                    {"account": "1910", "amount": {"amount": "124.00", "currency": "EUR"}, "side": "credit"}
+                ]
+            }
+        }]
+    }))
+    .unwrap();
+    let rehunt_broker = hunt_broker(
+        home.path(),
+        vec![ok(
+            200,
+            json!({"document": {"receipt": "WK-UNMATCH", "amount": "124.00"}}),
+        )],
+    );
+    let rehunt = engine
+        .start_hunt_receipts(
+            &rehunt_input,
+            &rehunt_broker,
+            &PolicySet::default(),
+            &SystemClock,
+        )
+        .unwrap();
+    let err = engine
+        .answer_hunt(
+            &rehunt.run_id,
+            "ApproveMatch:FI2112345600000785:t-unmatch",
+            "approve",
+        )
+        .unwrap_err();
+    assert!(err.to_string().contains("released by voiding"), "{err}");
+    engine
+        .answer_hunt(
+            &rehunt.run_id,
+            "ApproveMatch:FI2112345600000785:t-unmatch",
+            "discard",
+        )
+        .unwrap();
+    assert_eq!(
+        intake.get(&unmatch_id).unwrap().status,
+        aggountant_process::MatchStatus::Discarded
+    );
+    assert_eq!(
+        intake.get(&unmatch_id).unwrap().status,
+        aggountant_process::MatchStatus::Discarded
+    );
     // Undo the unmatch void: the entry and matched candidate come back together.
     let undo = ledger
         .undo_changeset(&aggountant_ledger::UndoChangesetRequest {

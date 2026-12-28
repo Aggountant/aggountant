@@ -2671,3 +2671,105 @@ fn verifier_refuses_receipt_release_during_an_edit_and_missing_undo_restore() {
         "{err}"
     );
 }
+
+#[test]
+fn reverse_charge_to_domestic_vat_change_requires_obligation_statement() {
+    use aggountant_domain::{
+        vat_expand_with_role_table, ReverseChargeScope, VatAccountRoleTable, VatExpandInput,
+        VatTreatment,
+    };
+    fn expanded(treatment: VatTreatment, amount: &str, description: &str) -> VoucherDraft {
+        let d = Date::parse("2026-01-15").unwrap();
+        let input = VatExpandInput {
+            amount: Money::parse(amount, eur()).unwrap(),
+            net_account: AccountId::new("7690").unwrap(),
+            contra_account: AccountId::new("1910").unwrap(),
+            treatment,
+            document_date: d,
+            posting_date: d,
+            description: description.into(),
+            attachment_ref: None,
+            source_vat: None,
+        };
+        let roles = VatAccountRoleTable::bundled();
+        let chart = roles
+            .snapshots()
+            .iter()
+            .find(|c| c.is_active())
+            .unwrap()
+            .chart_version()
+            .to_string();
+        vat_expand_with_role_table(&input, &chart, roles).unwrap()
+    }
+    let home = tempfile::tempdir().unwrap();
+    let ledger = init_journal(home.path());
+    let reverse = expanded(
+        VatTreatment::ReverseCharge {
+            rate_class: "domestic-standard".into(),
+            scope: ReverseChargeScope::EuGoods,
+        },
+        "100.00",
+        "Synthetic reverse charge purchase",
+    );
+    let id = process_voucher(
+        &ledger,
+        "vc1",
+        "capture:2026:vat-change",
+        "run-vat-change",
+        "seal-voucher",
+        reverse,
+        vec![dep_spec(
+            "obligation:obl-run-vat-change",
+            ProcessDependencyKind::Obligation,
+            "obligation obl-run-vat-change",
+        )],
+    );
+    complete(
+        &ledger,
+        "vc2",
+        "run-vat-change",
+        "seal-voucher",
+        "capture:2026:vat-change",
+    );
+    // Domestic gross 125.50 has the same total debit as the reverse-charge
+    // 100.00 net + 25.50 VAT, but the amount owed to the supplier rises from
+    // 100.00 to 125.50. Nothing about the debt may change silently.
+    let domestic = expanded(
+        VatTreatment::DomesticInput {
+            rate_class: "domestic-standard".into(),
+        },
+        "125.50",
+        "Synthetic domestic purchase",
+    );
+    let err = ledger
+        .edit_voucher(&EditVoucherRequest {
+            change: meta("vc3", "change VAT treatment without statement"),
+            snapshot: snapshot(&ledger, &id),
+            draft: domestic.clone(),
+            policy_set: PolicySet::default(),
+        })
+        .unwrap_err();
+    assert_eq!(err.error_code(), "DEPENDENCY_PROTECTED");
+    assert!(err.to_string().contains("amount"), "{err}");
+    let edit = ledger
+        .edit_voucher_with_dependencies(
+            &EditVoucherRequest {
+                change: meta("vc4", "change VAT treatment and follow"),
+                snapshot: snapshot(&ledger, &id),
+                draft: domestic,
+                policy_set: PolicySet::default(),
+            },
+            &aggountant_ledger::DependencyDisposition {
+                obligation: Some(aggountant_ledger::ObligationDisposition::Follow),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let dep = ledger
+        .journal_dependency("obligation:obl-run-vat-change")
+        .unwrap()
+        .unwrap();
+    assert_eq!(dep.state, "open");
+    assert_eq!(dep.entry_id, edit.created[0].id);
+    assert!(ledger.verify_journal().unwrap().ok);
+}

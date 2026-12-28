@@ -187,7 +187,18 @@ journal state to the git-native files idempotently:
 * `matched-receipt:<intake_id>`: open -> candidate `matched` with the current
   journal entries under the candidate's natural key; `unmatched` -> `pending`
   with the reason; `discarded` -> `discarded` with the reason; restoration
-  returns `matched` with the fresh entries and clears the reason.
+  returns `matched` with the fresh entries and clears the reason. A release is
+  applied once, keyed by its changeset in `status_changeset`, so a later
+  discard or other process decision stands across reads and re-hunts. Approving
+  a re-hunted natural key whose voucher was voided and released is refused
+  before the gate answer is recorded, naming the undo-or-new-transaction path.
+  Missing or unreadable process records fail dependent reads closed instead of
+  disappearing from close blockers.
+
+Human bank dismissal accepts the same void dispositions
+(`dismiss_bank_event_with_dependencies`), so a bank-linked matched receipt can
+be unmatched or discarded and the event dismissed in one changeset instead of
+the two paths pointing at each other.
 
 Reconciliation runs when process files are read (`Obligations`/`Intake`
 get/list), through `ProcessEngine::reconcile_journal_dependencies`, and after
