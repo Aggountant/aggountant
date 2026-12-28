@@ -825,3 +825,35 @@ fn one_statement_spanning_new_year_books_each_entry_on_its_selected_edition_and_
     assert_eq!(replay.count(BankEventOutcome::NewVoucher), 0);
     assert_eq!(ledger.verify().unwrap().voucher_count, 2);
 }
+
+#[test]
+fn a_selected_successor_is_proved_against_the_homes_own_role_overrides() {
+    let home = tempfile::tempdir().unwrap();
+    Ledger::init(home.path()).unwrap();
+    let roles_path = reference(home.path()).join("settlement-account-roles.json");
+    let mut roles: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&roles_path).unwrap()).unwrap();
+    roles["charts"][0]["accounts"] = serde_json::json!(["1910", "2740"]);
+    fs::write(&roles_path, serde_json::to_vec_pretty(&roles).unwrap()).unwrap();
+    write_schedule(home.path(), &[(2027, "2027-01-01", B_VERSION)]);
+    let err = Ledger::open(home.path()).map(|_| ()).unwrap_err();
+    assert_eq!(err.error_code(), "MASTERDATA_CORRUPT");
+    let message = err.to_string();
+    assert!(
+        message.contains("installed chart selection edge") && message.contains("settlement roles"),
+        "{message}"
+    );
+    let plan = Ledger::upgrade_masterdata(home.path(), false).unwrap();
+    assert!(plan.masterdata_check.is_some());
+
+    // A different spelling of the same roles is compatible and opens.
+    let home = tempfile::tempdir().unwrap();
+    Ledger::init(home.path()).unwrap();
+    let roles_path = reference(home.path()).join("settlement-account-roles.json");
+    let roles: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&roles_path).unwrap()).unwrap();
+    fs::write(&roles_path, serde_json::to_vec(&roles).unwrap()).unwrap();
+    write_schedule(home.path(), &[(2027, "2027-01-01", B_VERSION)]);
+    let ledger = Ledger::open(home.path()).unwrap();
+    assert_eq!(ledger.chart_for_year(2027).unwrap().0, B_VERSION);
+}

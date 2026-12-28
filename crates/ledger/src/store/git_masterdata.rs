@@ -522,6 +522,14 @@ impl GitMasterDataRefStore {
                 }
             }
         }
+        verify_selected_edges(
+            &base_version,
+            &schedule,
+            &snapshots,
+            &vat_roles,
+            &settlement_roles,
+            &sidecars,
+        )?;
 
         let mut store = Self::from_chart(chart, base_version, vat_roles, settlement_roles);
         store.schedule = schedule;
@@ -813,6 +821,14 @@ impl GitMasterDataRefStore {
                     }
                 }
             }
+            verify_selected_edges(
+                &active_version,
+                &schedule,
+                &snapshots,
+                &vat_roles,
+                &settlement_roles,
+                &planned_sidecars,
+            )?;
             Ok(())
         })();
 
@@ -1113,6 +1129,89 @@ fn validate_selection_material(
         }
     }
     debug_assert_eq!(selected_versions.len(), schedule.len() + 1);
+    Ok(())
+}
+
+/// Prove every selected adjacent edge from the home's actual installed
+/// snapshots, effective role tables and retained-earnings roles. A company's
+/// approved override of the bootstrap edition's roles must not be silently
+/// reinterpreted by selecting a successor that was proven only against the
+/// bundled bootstrap.
+fn verify_selected_edges(
+    base: &str,
+    schedule: &[ChartBoundary],
+    snapshots: &BTreeMap<String, Vec<Account>>,
+    vat_roles: &VatAccountRoleTable,
+    settlement_roles: &SettlementAccountRoleTable,
+    sidecars: &BTreeMap<String, ChartRoleSidecar>,
+) -> Result<(), LedgerError> {
+    let mut source_version = base.to_string();
+    for change in schedule {
+        let destination_version = change.version.clone();
+        let source_accounts = snapshots.get(&source_version).ok_or_else(|| {
+            LedgerError::MasterDataCorrupt(format!(
+                "chart selection source {source_version:?} has no immutable snapshot"
+            ))
+        })?;
+        let destination_accounts = snapshots.get(&destination_version).ok_or_else(|| {
+            LedgerError::MasterDataCorrupt(format!(
+                "chart selection destination {destination_version:?} has no immutable snapshot"
+            ))
+        })?;
+        let source_vat = vat_roles.for_chart(&source_version).ok_or_else(|| {
+            LedgerError::MasterDataCorrupt(format!(
+                "chart selection source {source_version:?} has no VAT role metadata"
+            ))
+        })?;
+        let destination_vat = vat_roles.for_chart(&destination_version).ok_or_else(|| {
+            LedgerError::MasterDataCorrupt(format!(
+                "chart selection destination {destination_version:?} has no VAT role metadata"
+            ))
+        })?;
+        let source_settlement = settlement_roles
+            .for_chart(&source_version)
+            .ok_or_else(|| {
+                LedgerError::MasterDataCorrupt(format!(
+                    "chart selection source {source_version:?} has no settlement-account roles"
+                ))
+            })?;
+        let destination_settlement = settlement_roles
+            .for_chart(&destination_version)
+            .ok_or_else(|| {
+                LedgerError::MasterDataCorrupt(format!(
+                    "chart selection destination {destination_version:?} has no settlement-account roles"
+                ))
+            })?;
+        let retained = |version: &str, accounts: &[Account]| -> Result<AccountId, LedgerError> {
+            if let Some(sidecar) = sidecars.get(version) {
+                return Ok(sidecar.retained_earnings_account.clone());
+            }
+            crate::legacy_retained_earnings_account(version, accounts)
+        };
+        let source_retained = retained(&source_version, source_accounts)?;
+        let destination_retained = retained(&destination_version, destination_accounts)?;
+        verify_additive_edition(
+            &source_version,
+            source_accounts,
+            &source_vat,
+            &source_settlement,
+            &source_retained,
+            &destination_version,
+            destination_accounts,
+            &destination_vat,
+            &destination_settlement,
+            &destination_retained,
+        )
+        .map_err(|error| {
+            proof_error(
+                &format!(
+                    "installed chart selection edge {source_version} -> {destination_version} failed",
+                ),
+                error,
+            )
+        })?;
+        source_version = destination_version;
+    }
     Ok(())
 }
 
