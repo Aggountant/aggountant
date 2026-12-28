@@ -24,6 +24,7 @@
 
 mod authority;
 mod capture_receipt;
+mod close_notice;
 mod close_period;
 mod close_year;
 mod company_knowledge;
@@ -46,6 +47,7 @@ pub use capture_receipt::{
     ReceiptSourceLine, ReceiptTreatmentProposal, ReceiptVatProposal, StructuredReceiptInput,
     ToolResult,
 };
+pub use close_notice::CloseNotice;
 pub use close_period::{
     AccountBalance, ClosePeriodContent, ClosePeriodGate, ClosePeriodPreview, ClosePeriodRunView,
     PeriodBalance, PeriodIncome, PeriodVouchers,

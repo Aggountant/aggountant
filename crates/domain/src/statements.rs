@@ -615,6 +615,17 @@ pub struct TaseErittelyt {
 }
 
 impl TaseErittelyt {
+    /// Opposite-side closing balances on receivable or payable accounts. Which
+    /// accounts count comes from the statement layout: an account whose normal
+    /// row is a receivable or debt row and which has no opposite-side row where
+    /// the layout presents that balance legitimately.
+    pub fn wrong_sign_receivables_and_payables(&self) -> impl Iterator<Item = &TaseErittelyLine> {
+        self.lines.iter().filter(|line| {
+            line.closing_balance.starts_with('-')
+                && pma::is_receivable_or_payable_account(&line.account)
+        })
+    }
+
     pub fn statements_hash(&self) -> String {
         let mut h = Sha256::new();
         h.update(serde_json::to_vec(self).expect("TaseErittelyt serializes"));

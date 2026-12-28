@@ -17,15 +17,17 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 
 use aggountant_domain::{
-    compute_statements, kpa_policy, kpa_policy_version, tase_erittelyt, PolicySet,
-    StatementProvenance, StatementRow,
+    compute_derived_vat_filing, compute_statements, kpa_policy, kpa_policy_version, tase_erittelyt,
+    PolicySet, StatementProvenance, StatementRow,
 };
 use aggountant_ledger::{Ledger, PeriodState};
 use aggountant_model::{Date, PeriodId};
 
+use crate::close_notice::{vat_uncomputable_notice, wrong_sign_notices};
 use crate::close_year::map_domain;
+use crate::file_vat::derive_period_filing_figures;
 use crate::{
-    period_not_ended_message, Clock, Obligation, ProcessEngine, ProcessError, RunView,
+    period_not_ended_message, Clock, CloseNotice, Obligation, ProcessEngine, ProcessError, RunView,
     GATE_APPROVE_CLOSE,
 };
 
@@ -88,6 +90,10 @@ pub struct ClosePeriodContent {
     /// The monthly report with the same figures and their vouchers (months only).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub report_command: Option<String>,
+    /// Non-blocking findings the user should check. They never change `ready`,
+    /// `next_command`, or whether the close can start or be approved.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub notices: Vec<CloseNotice>,
 }
 
 impl ClosePeriodContent {
@@ -154,6 +160,19 @@ fn non_zero(rows: Vec<StatementRow>) -> Vec<StatementRow> {
         .collect()
 }
 
+/// The period's VAT return notice, when the filing computation refuses it. A
+/// ledger, store or masterdata failure propagates as its own error instead.
+fn vat_notice(ledger: &Ledger, period: &PeriodId) -> Result<Option<CloseNotice>, ProcessError> {
+    // Follow the filed return, not the posting-date slice: corrections sealed for
+    // this period belong here, and vouchers correcting an earlier return do not.
+    let vouchers = ledger.vat_period_vouchers(period)?;
+    let figures = derive_period_filing_figures(ledger, period, &PolicySet::default(), &vouchers)?;
+    match compute_derived_vat_filing(&figures) {
+        Ok(_) => Ok(None),
+        Err(error) => Ok(Some(vat_uncomputable_notice(period, &figures, &error))),
+    }
+}
+
 impl ProcessEngine {
     /// Build the period's close content from the sealed books (read-only).
     pub(crate) fn close_period_content(
@@ -186,15 +205,19 @@ impl ProcessEngine {
         let (opening_balance, vouchers, opening_note) =
             match ledger.fiscal_year_data(fiscal_year.year()) {
                 Ok(data) => (data.opening_balance, data.vouchers, None),
-                Err(aggountant_ledger::LedgerError::PeriodNotSealed(reason)) => (
-                    None,
-                    ledger.year_vouchers(fiscal_year.year())?,
-                    Some(format!(
-                        "Balances exclude the opening position (movements of fiscal year {} \
-                         only): {reason}",
-                        fiscal_year.year()
-                    )),
-                ),
+                Err(aggountant_ledger::LedgerError::PeriodNotSealed(reason)) => {
+                    let reason = reason.trim_end_matches('.');
+                    (
+                        None,
+                        ledger.year_vouchers(fiscal_year.year())?,
+                        Some(format!(
+                            "Balances exclude the opening position (movements of fiscal year {} \
+                             only): {reason}. The receivable and payable balance sign check was \
+                             not made without the opening balances.",
+                            fiscal_year.year()
+                        )),
+                    )
+                }
                 Err(e) => return Err(e.into()),
             };
         let chart = ledger.chart_list(None)?;
@@ -241,6 +264,25 @@ impl ProcessEngine {
         )
         .map_err(map_domain)?;
 
+        let vat_notice = vat_notice(ledger, period)?;
+        let mut locks = format!(
+            "Approving seals period {period}: nothing dated {first_date}..{last_date} \
+             can be recorded afterwards, a later correction goes to the next open period"
+        );
+        if vat_notice.is_none() {
+            locks.push_str(", and the period's VAT return is made from these figures");
+        }
+        locks.push('.');
+        let mut notices = Vec::new();
+        if let Some(notice) = vat_notice {
+            notices.push(notice);
+        }
+        // Without opening balances a payment of the previous year's invoice looks
+        // like an opposite-side balance, so the sign check is skipped and said so.
+        if opening_note.is_none() {
+            notices.extend(wrong_sign_notices(&balances, last_date));
+        }
+
         let numbers = in_period.iter().map(|v| v.number());
         let open_obligations = self.obligations().open_for_period(period)?;
         Ok(ClosePeriodContent {
@@ -275,14 +317,11 @@ impl ProcessEngine {
                 opening_note,
             },
             open_obligations,
-            locks: format!(
-                "Approving seals period {period}: nothing dated {first_date}..{last_date} \
-                 can be recorded afterwards, a later correction goes to the next open \
-                 period, and the period's VAT return is made from these figures."
-            ),
+            locks,
             report_command: period.is_month().then(|| {
                 format!("aggountant report statements --period {period} --company \"<company>\"")
             }),
+            notices,
         })
     }
 

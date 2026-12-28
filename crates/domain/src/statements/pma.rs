@@ -189,6 +189,26 @@ fn fold<'a>(
     }
 }
 
+/// Whether a balance-sheet account normally belongs to the receivable or payable
+/// side of the layout, and has no opposite-side row where the layout presents
+/// that balance legitimately (a VAT refund, an overdraft, an accrual).
+pub(crate) fn is_receivable_or_payable_account(account: &str) -> bool {
+    let policy = policy();
+    if policy.opposite.contains_key(account) {
+        return false;
+    }
+    policy
+        .rows
+        .iter()
+        .find(|row| row.accounts.iter().any(|listed| listed == account))
+        .is_some_and(|row| {
+            is_under(policy, &row.id, "BS-A-BII")
+                || is_under(policy, &row.id, LIABILITIES)
+                // "Muut saamiset" under Investments is the long-term receivable row.
+                || row.id == "BS-A-AIII6"
+        })
+}
+
 /// Whether `row_id` is `ancestor` or one of its descendants in the layout tree.
 fn is_under(policy: &Policy, row_id: &str, ancestor: &str) -> bool {
     let mut current = Some(row_id);

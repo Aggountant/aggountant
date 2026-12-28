@@ -11,6 +11,20 @@ While the version is 0.x, a minor version bump may contain breaking changes.
 
 ### Added
 
+- **Month close notices.** `run preview close-period` and the `ApproveClose`
+  gate now carry non-blocking notices in `content.notices`. `CLOSE_VAT_UNCOMPUTABLE`
+  names a period whose VAT return cannot be computed as such, for example when
+  credit notes exceed its sales, gives the reason and refers to
+  `vat-negative-period-filing`; when VAT is filed for a longer period the month
+  counts only as part of it. `CLOSE_WRONG_SIGN_BALANCE` names a receivable or
+  payable account whose closing balance is on the opposite side of its normal
+  balance and the amount; the accounts come from the chart and the statement
+  layout, so legitimate opposite-side presentations and accumulated
+  depreciation are left out. Neither notice changes `ready` or `next_command`,
+  and neither prevents starting or approving the close. When opening balances
+  are unavailable, `balance_sheet.opening_note` says the sign check was not
+  made. Guide: "Sulje kuukausi" / "Close the month"; the `capture-receipt`
+  skill describes the notices. No store migration.
 - **Compute an hourly wage.** `payroll compute` calculates one TyEL-insured
   employee's hourly cash wage for 2026 and 2027 from confirmed rates: the
   deductions, the net pay, the employer's contributions, the report lines with

@@ -34,6 +34,19 @@ ei voi perua, joten tee se vasta, kun kuukausi on valmis.
    kuukausi on valmis tai olet päättänyt, että avoimeksi nimetty asia
    kirjataan myöhemmin.
 
+   Esikatselu ja hyväksyntäportti näyttävät myös huomautukset kohdassa
+   `content.notices`. Ne eivät estä sulkua eivätkä muuta esikatselun `ready`-
+   tai `next_command`-kenttää, vaan nimeävät tarkistettavan asian. Jos kauden
+   ALV-ilmoitusta ei voi laskea sellaisenaan, esimerkiksi kun hyvityslaskut
+   ylittävät myynnin, huomautus `CLOSE_VAT_UNCOMPUTABLE` kertoo syyn ja viittaa
+   työhön `vat-negative-period-filing`. Jos ALV ilmoitetaan pidemmältä kaudelta,
+   kuin mitä suljetaan, kuukauden luku on vain osa sitä. Jos saamis- tai
+   velkatilin saldo on vastakkaisella puolella kuin tavallisesti, huomautus
+   `CLOSE_WRONG_SIGN_BALANCE` nimeää tilin ja summan. Syy voi olla ajallinen
+   ero: ostolasku on voitu maksaa ennakkoon tai maksu on kirjattu kahdesti.
+   Selvitä syy ja korjaa väärä kirjaus tarvittaessa uudella tositteella; sulku
+   on silti sallittu, koska saldo voi olla oikein.
+
 3. **Agentti aloittaa sulun.** Kuukausi siirtyy tilaan `closing`. Siihen ei voi
    enää kirjata, ja sulku jää odottamaan hyväksyntääsi.
 
@@ -54,7 +67,8 @@ ei voi perua, joten tee se vasta, kun kuukausi on valmis.
    > Hylkään sulun, kuukaudesta puuttuu vielä kuitti.
 
    Jos edellistä tilikautta ei ole vielä suljettu, saldoissa ovat vain tämän
-   tilikauden tapahtumat ilman avaavia saldoja, ja sisältö sanoo sen. Sulku ei
+   tilikauden tapahtumat ilman avaavia saldoja, ja sisältö sanoo sen. Silloin
+   myös saldon puolen tarkistus jää tekemättä, ja sisältö sanoo sen. Sulku ei
    odota tilinpäätöstä.
 
    Hyväksyt juuri sen sisällön, jonka näit. Jos kirjanpito muuttuu sen jälkeen,
@@ -86,7 +100,8 @@ Ennen sulkua `file-vat preview` vastaa `fileable: false` ja huomiokohdalla
 oltava sellaisia, jotka eivät kuulu ilmoitukseen.
 
 `run preview` ei muuta mitään. Sen `ready` ja `blockers` kertovat, voiko sulun
-aloittaa.
+aloittaa. Huomautukset ovat kentässä `content.notices`, erillään esteistä, eivätkä
+ne muuta `ready`- tai `next_command`-kenttää.
 
 Sulku odottaa hyväksyntää `ApproveClose`. `run start` ja `run show` palauttavat
 hyväksyttävän sisällön kentässä `open_gate.content` ja vastauskomennon kentässä
