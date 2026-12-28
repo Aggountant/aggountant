@@ -1,0 +1,66 @@
+{
+  "schema_version": 1,
+  "source_review": "issues/parallel-reads-inspection-failure/review.md",
+  "head_sha": "8c929ac1",
+  "generated_at": "2026-12-28T19:40:00Z",
+  "findings": [
+    {
+      "id": "F1",
+      "title": "Unchanged main file does not establish a consistent WAL snapshot",
+      "target_file": "crates/ledger/src/store/read_only.rs",
+      "claim": "Checking only the main database stamp allows a WAL generation reset or overwrite under the copied WAL while the main file stays unchanged, mixing two WAL generations with one main database.",
+      "suggested_fix": "Verify the copied WAL bytes remain a prefix of the current WAL (growth is valid, overwrite/reset is Changed) and keep the rollback-journal stamp check.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "OCCASIONAL",
+      "readability": "NEUTRAL",
+      "architecture": "MINOR",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "applicability": "manual",
+      "evidence": "Confirmed in read_only.rs: main stamp alone did not exclude WAL reset after checkpoint; follow-up adds prefix_matches and journal stamp stability with a unit test.",
+      "cluster_key": "sha1:9d67a782448a169ff5757d230d92af38c0f3669f",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/parallel-reads-inspection-failure/review.md",
+          "line": null,
+          "section": "F1",
+          "model": "gpt-6-astra"
+        }
+      ],
+      "target_symbol": null,
+      "drop_rule": null,
+      "write_up": null,
+      "user_override": false
+    },
+    {
+      "id": "F2",
+      "title": "Changed bypasses schema refusal for commands without a subsequent ledger open",
+      "target_file": "crates/cli/src/main.rs",
+      "claim": "Returning Ok(()) on Changed skips trial/store and migration guards for commands such as home upgrade that do not open the ledger.",
+      "suggested_fix": "On Changed, read the schema through a live read-only connection and still run trial_store_guard and ensure_fiscal_store_current.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "OCCASIONAL",
+      "readability": "NEUTRAL",
+      "architecture": "MINOR",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "applicability": "manual",
+      "evidence": "Confirmed in main.rs and home.rs: home upgrade calls upgrade_masterdata without opening fiscal and so could mutate an incompatible home after Changed.",
+      "cluster_key": "sha1:3c9f96fa8ac2fddef6716c798e7dfd626f837af6",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/parallel-reads-inspection-failure/review.md",
+          "line": null,
+          "section": "F2",
+          "model": "gpt-6-astra"
+        }
+      ],
+      "target_symbol": null,
+      "drop_rule": null,
+      "write_up": null,
+      "user_override": false
+    }
+  ]
+}
