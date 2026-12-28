@@ -460,12 +460,7 @@ impl Ledger {
 
         let mut source_map = BTreeMap::new();
         for projected in &ytd_vouchers {
-            let original = book.voucher(projected.number()).ok_or_else(|| {
-                LedgerError::VoucherNotFound(format!(
-                    "no sealed voucher exists with number {}",
-                    projected.number()
-                ))
-            })?;
+            let original = book.voucher(projected.number())?;
             source_map.insert(
                 projected.number(),
                 ReportVoucherSource {

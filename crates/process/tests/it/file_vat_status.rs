@@ -239,6 +239,27 @@ fn processed_return_is_reported_without_a_filing_request() {
 }
 
 #[test]
+fn status_refuses_a_corrupt_vat_voucher_instead_of_using_its_fingerprint() {
+    let home = sealed_july();
+    let server =
+        MockVeroVatServer::start_mtls(scenario(GetFiledVatReturnFixture::Matching)).unwrap();
+    file_july(home.path(), &server);
+    {
+        let connection = rusqlite::Connection::open(home.path().join("fiscal.sqlite")).unwrap();
+        connection
+            .execute(
+                "UPDATE vouchers SET prev_hash = ?1 WHERE number = 1",
+                rusqlite::params![vec![7u8; 32]],
+            )
+            .unwrap();
+    }
+    let error = ProcessEngine::open(home.path())
+        .file_vat_status_plan(&july())
+        .unwrap_err();
+    assert_eq!(error.error_code(), "VOUCHER_READ_CORRUPT", "{error}");
+}
+
+#[test]
 fn missing_after_a_receipt_is_received_not_lost() {
     let home = sealed_july();
     let server =

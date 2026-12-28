@@ -8,7 +8,7 @@
 //! without walking the chain, preserving their existing refusal semantics.
 
 use std::cell::Cell;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use aggountant_model::{FiscalCalendar, Hash, Instant, PeriodId, VoucherBody};
 
@@ -156,11 +156,67 @@ impl BookSnapshot {
         }
     }
 
-    /// The decoded view of one voucher in this snapshot.
-    pub fn voucher(&self, number: u64) -> Option<VoucherView> {
+    /// The local record checks `decode_view` makes without re-decoding the body:
+    /// the stored hash binds the stored `prev_hash` and canonical bytes, and the
+    /// body's number and chart version agree with the relational row.
+    fn local_check(entry: &SnapshotVoucher) -> Result<(), LedgerError> {
+        let stored = &entry.stored;
+        let recomputed = aggountant_wire::chain_hash(&stored.prev_hash, &stored.canonical);
+        if recomputed != stored.hash {
+            return Err(LedgerError::VoucherReadCorrupt(format!(
+                "voucher {} hash does not bind its stored prev_hash and canonical body",
+                stored.number
+            )));
+        }
+        if entry.body.number() != stored.number {
+            return Err(LedgerError::VoucherReadCorrupt(format!(
+                "row number {} holds a canonical body numbered {}",
+                stored.number,
+                entry.body.number()
+            )));
+        }
+        if entry.body.chart_version() != stored.chart_version {
+            return Err(LedgerError::VoucherReadCorrupt(format!(
+                "voucher {} chart_version column disagrees with its canonical body",
+                stored.number
+            )));
+        }
+        if stored.provenance.chart_version != stored.chart_version {
+            return Err(LedgerError::VoucherReadCorrupt(format!(
+                "voucher {} stored provenance chart_version disagrees with its row",
+                stored.number
+            )));
+        }
+        if stored.provenance.sealed_at != stored.sealed_at {
+            return Err(LedgerError::VoucherReadCorrupt(format!(
+                "voucher {} stored provenance sealed_at disagrees with its row",
+                stored.number
+            )));
+        }
+        Ok(())
+    }
+
+    fn find(&self, number: u64) -> Result<&SnapshotVoucher, LedgerError> {
+        if number == 0 {
+            return Err(LedgerError::InvalidVoucherRead(
+                "voucher number must be a positive integer, got 0".into(),
+            ));
+        }
         self.by_number
             .get(&number)
-            .map(|&index| Self::view(&self.vouchers[index]))
+            .map(|&index| &self.vouchers[index])
+            .ok_or_else(|| {
+                LedgerError::VoucherNotFound(format!(
+                    "no sealed voucher exists with number {number}"
+                ))
+            })
+    }
+
+    /// The decoded view of one voucher in this snapshot, checked against its row.
+    pub fn voucher(&self, number: u64) -> Result<VoucherView, LedgerError> {
+        let entry = self.find(number)?;
+        Self::local_check(entry)?;
+        Ok(Self::view(entry))
     }
 
     /// The decoded body of one voucher in this snapshot.
@@ -171,22 +227,14 @@ impl BookSnapshot {
     }
 
     /// One voucher's sealed hash and source fingerprint: what a filing proposal
-    /// binds about it.
-    pub fn voucher_source(&self, number: u64) -> Option<(String, Option<String>)> {
-        self.by_number.get(&number).map(|&index| {
-            let stored = &self.vouchers[index].stored;
-            (
-                stored.hash.to_hex(),
-                stored.provenance.source_fingerprint.clone(),
-            )
-        })
-    }
-
-    /// The natural key of a voucher in this snapshot.
-    pub fn voucher_natural_key(&self, number: u64) -> Option<&str> {
-        self.by_number
-            .get(&number)
-            .map(|&index| self.vouchers[index].stored.provenance.natural_key.as_str())
+    /// binds about it, checked against its row.
+    pub fn voucher_source(&self, number: u64) -> Result<(String, Option<String>), LedgerError> {
+        let entry = self.find(number)?;
+        Self::local_check(entry)?;
+        Ok((
+            entry.stored.hash.to_hex(),
+            entry.stored.provenance.source_fingerprint.clone(),
+        ))
     }
 
     /// The authoritative period row as a view, with an unseen period `Open`.
@@ -308,35 +356,6 @@ impl BookSnapshot {
             }
         }
         Ok(vouchers)
-    }
-
-    /// Natural keys of the vouchers attributed to statement year `year`.
-    pub fn attributed_natural_keys(&self, year: i32) -> BTreeSet<String> {
-        self.attributions
-            .iter()
-            .filter(|attribution| attribution.effective_year == year)
-            .filter_map(|attribution| self.voucher_natural_key(attribution.voucher_number))
-            .map(str::to_string)
-            .collect()
-    }
-
-    /// Vouchers sealed under `prefix` with no adjustment attribution.
-    pub fn unattributed_vouchers_with_key_prefix(&self, prefix: &str) -> Vec<(u64, String)> {
-        let attributed: BTreeSet<u64> =
-            self.attributions.iter().map(|a| a.voucher_number).collect();
-        self.vouchers
-            .iter()
-            .filter(|voucher| {
-                voucher.stored.provenance.natural_key.starts_with(prefix)
-                    && !attributed.contains(&voucher.stored.number)
-            })
-            .map(|voucher| {
-                (
-                    voucher.stored.number,
-                    voucher.stored.provenance.natural_key.clone(),
-                )
-            })
-            .collect()
     }
 
     /// Every stored voucher paired with its decoded body, in number order.

@@ -186,12 +186,7 @@ impl Ledger {
 
         let mut sealed = BTreeMap::new();
         for number in &wanted {
-            let view = book.voucher(*number).ok_or_else(|| {
-                LedgerError::VoucherNotFound(format!(
-                    "no sealed voucher exists with number {number}"
-                ))
-            })?;
-            sealed.insert(*number, view);
+            sealed.insert(*number, book.voucher(*number)?);
         }
 
         let mut used: BTreeSet<String> = BTreeSet::new();

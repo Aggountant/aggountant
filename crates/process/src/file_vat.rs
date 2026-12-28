@@ -2023,14 +2023,7 @@ fn voucher_sources(
 ) -> Result<Vec<(String, Option<String>)>, ProcessError> {
     vouchers
         .iter()
-        .map(|voucher| {
-            book.voucher_source(voucher.number()).ok_or_else(|| {
-                ProcessError::Ledger(aggountant_ledger::LedgerError::VoucherNotFound(format!(
-                    "no sealed voucher exists with number {}",
-                    voucher.number()
-                )))
-            })
-        })
+        .map(|voucher| Ok(book.voucher_source(voucher.number())?))
         .collect()
 }
 

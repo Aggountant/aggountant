@@ -126,6 +126,32 @@ fn single_voucher_reads_decode_only_that_voucher() {
 }
 
 #[test]
+fn close_year_keys_refuse_a_corrupt_attributed_voucher() {
+    let home = tempfile::tempdir().unwrap();
+    {
+        let ledger = Ledger::init(home.path()).unwrap();
+        seed(&ledger, 1);
+        ledger
+            .attribute_adjustment(1, 2026, "close-year-2026", "test")
+            .unwrap();
+    }
+    let connection = rusqlite::Connection::open(home.path().join("fiscal.sqlite")).unwrap();
+    connection
+        .execute(
+            "UPDATE vouchers SET prev_hash = ?1 WHERE number = 1",
+            rusqlite::params![vec![7u8; 32]],
+        )
+        .unwrap();
+    drop(connection);
+
+    let ledger = Ledger::open(home.path()).unwrap();
+    let error = ledger
+        .close_year_voucher_keys(2026, "synthetic:")
+        .unwrap_err();
+    assert_eq!(error.error_code(), "VOUCHER_READ_CORRUPT", "{error}");
+}
+
+#[test]
 fn export_and_year_snapshot_refuse_a_tampered_voucher() {
     for (mutation, expected) in [
         (

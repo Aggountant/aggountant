@@ -1260,14 +1260,14 @@ impl ProcessEngine {
         // One read of the books answers both what is attributed to the year and
         // what is unattributed, so the two lists describe the same state.
         let ledger = Ledger::open(&self.home)?;
-        let book = ledger.snapshot()?;
-        let unplanned: Vec<String> = book
-            .attributed_natural_keys(year)
+        let keys = ledger.close_year_voucher_keys(year, &close_year_key_prefix(year))?;
+        let unplanned: Vec<String> = keys
+            .attributed
             .into_iter()
             .filter(|k| !planned.contains(k))
             .collect();
-        let unattributed: Vec<String> = book
-            .unattributed_vouchers_with_key_prefix(&close_year_key_prefix(year))
+        let unattributed: Vec<String> = keys
+            .unattributed
             .into_iter()
             .filter(|(_, k)| !planned.contains(k))
             .map(|(number, k)| format!("{k} (voucher {number})"))
@@ -1339,8 +1339,9 @@ impl ProcessEngine {
         year: i32,
     ) -> Result<std::collections::BTreeSet<String>, ProcessError> {
         let ledger = Ledger::open(&self.home)?;
-        let book = ledger.snapshot()?;
-        Ok(book.attributed_natural_keys(year))
+        Ok(ledger
+            .close_year_voucher_keys(year, &close_year_key_prefix(year))?
+            .attributed)
     }
 
     /// Compute the statements deterministically from the sealed year chain + pinned

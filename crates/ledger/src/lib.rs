@@ -351,6 +351,15 @@ pub struct FiscalYearData {
     pub vouchers: Vec<VoucherBody>,
 }
 
+/// The close-year voucher keys read from one snapshot: natural keys already
+/// attributed to the year, and `(number, natural key)` rows under the run's
+/// prefix with no attribution.
+#[derive(Debug)]
+pub struct CloseYearVoucherKeys {
+    pub attributed: std::collections::BTreeSet<String>,
+    pub unattributed: Vec<(u64, String)>,
+}
+
 /// Result of `verify` — a full chain walk.
 #[derive(Debug, Clone, Serialize)]
 pub struct VerifyReport {
@@ -1901,6 +1910,56 @@ impl Ledger {
             .filter(|a| a.effective_year == year)
             .map(|a| attribution_to_view(a, false))
             .collect())
+    }
+
+    /// The natural keys of vouchers attributed to statement year `year`, and the
+    /// `(number, natural key)` rows sealed under `prefix` with no attribution,
+    /// read from one consistent snapshot. Each attributed voucher passes the same
+    /// local record check `voucher(number)` makes, so a corrupt attributed voucher
+    /// refuses here instead of being silently left out of the year's plan.
+    pub fn close_year_voucher_keys(
+        &self,
+        year: i32,
+        prefix: &str,
+    ) -> Result<CloseYearVoucherKeys, LedgerError> {
+        let snapshot = self.fiscal.verification_snapshot()?;
+        let mut attributed_keys = std::collections::BTreeSet::new();
+        for attribution in snapshot
+            .attributions
+            .iter()
+            .filter(|attribution| attribution.effective_year == year)
+        {
+            let stored = snapshot
+                .vouchers
+                .iter()
+                .find(|voucher| voucher.number == attribution.voucher_number)
+                .ok_or_else(|| {
+                    LedgerError::VoucherNotFound(format!(
+                        "no sealed voucher exists with number {}",
+                        attribution.voucher_number
+                    ))
+                })?;
+            let view = voucher_read::decode_view(stored)?;
+            attributed_keys.insert(view.provenance.natural_key);
+        }
+        let attributed: std::collections::BTreeSet<u64> = snapshot
+            .attributions
+            .iter()
+            .map(|attribution| attribution.voucher_number)
+            .collect();
+        let unattributed = snapshot
+            .vouchers
+            .into_iter()
+            .filter(|voucher| {
+                voucher.provenance.natural_key.starts_with(prefix)
+                    && !attributed.contains(&voucher.number)
+            })
+            .map(|voucher| (voucher.number, voucher.provenance.natural_key))
+            .collect();
+        Ok(CloseYearVoucherKeys {
+            attributed: attributed_keys,
+            unattributed,
+        })
     }
 
     /// Sealed vouchers whose natural key starts with `prefix` and that carry no
