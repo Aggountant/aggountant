@@ -211,8 +211,7 @@ fn dry_run_and_statement_gate_share_the_maturity_notice() {
     let home = init_home();
     setup_sealed_year(home.path(), 2025);
     let engine = ProcessEngine::open(home.path());
-    let mut input = base_input(2025);
-    input.assets.clear();
+    let input = base_input(2025);
     let policy = PolicySet::default();
     let preview = engine.preview_close_year(&input, &policy).unwrap();
     let notice = preview.maturity_notice.unwrap();
@@ -244,7 +243,7 @@ fn a_statement_refusal_leaves_the_adjustments_gate_open_and_seals_nothing() {
     let engine = ProcessEngine::open(home.path());
     let input = CloseYearInput {
         year: 2025,
-        assets: vec![],
+        assets: vec![asset()],
         accruals: vec![AccrualInput {
             accrual_id: "unknown-nature".into(),
             description: "Unclassified exceptional expense".into(),
