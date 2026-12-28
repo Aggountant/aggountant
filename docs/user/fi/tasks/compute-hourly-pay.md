@@ -76,6 +76,13 @@ peitenimeä ja erästä yksilöllistä tunnistetta, joka ei sisällä henkilöti
 Älä lisää henkilötunnusta tai tilinumeroa. Säilytä syöte ja tuloste suojatussa
 palkka-aineistossa, ei gitissä eikä jaetuissa lokeissa.
 
+Päätä nyt, antaako aggountant palkkatietoilmoituksen. Jos antaa, lisää
+syötteeseen `report_employee_id` ennen laskemista: kohdassa 2 sinetöitävään
+maksutositteeseen tulee silloin tarkiste, joka sitoo ilmoituksen siihen.
+Ilman sitä sinetöityä maksua aggountant ei voi jälkikäteen ilmoittaa, vaan sen
+ilmoitus annetaan asiointipalvelussa. Katso
+[Anna palkkatietoilmoitus](#anna-palkkatietoilmoitus).
+
 Tuloksessa näkyvät palkkarivit, vähennykset, nettopalkka, ennakonpidätyksen
 osat ja jäljellä oleva verokortin tuloraja. Anna työntekijän saman työnantajan
 aiemmat **maksuvuoden** kertymät, niin saat laskelmalle päivitetyt kertymät.
@@ -156,7 +163,13 @@ selaimessa ja tulosta tai lähetä se työntekijälle itse; ohjelma ei lähetä 
 
 Jos aiot ilmoittaa aggountantilla, lisää laskelman syötteeseen ennen tositteiden
 sinetöintiä `report_employee_id`: työntekijärekisterin tunniste, ei nimi tai
-henkilötunnus. Käytä ilmoitukseen samaa laskentasyötettä. Agentti tarkistaa, että
+henkilötunnus. Maksutositteen kuvauksen loppuun tulee silloin `[cash-v1:…]`,
+tarkiste tunnisteesta, maksupäivästä, palkkakaudesta ja ilmoituksen riveistä.
+Siinä ei ole nimeä, henkilötunnusta eikä verokortin tietoja, mutta se, jolla on
+kirjanpito ja joka tietää tai arvaa työntekijän tunnisteen, voi todeta maksun
+kuuluvan tälle työntekijälle. Jos maksu on jo sinetöity ilman tunnistetta, älä
+sinetöi sitä uudelleen: anna ilmoitus asiointipalvelussa. Käytä ilmoitukseen
+samaa laskentasyötettä. Agentti tarkistaa, että
 maksu täsmää sinetöityyn tositteeseen. Se ei kirjoita summia uudelleen.
 
 Vahvista toteutunut maksupäivä ja että tuettu palkka on ainoa tähän ilmoitukseen
@@ -186,7 +199,11 @@ ja hyväksyntätiedosto, äläkä tallenna niitä gitiin tai lokiin. Ohjelma luk
 henkilötunnuksen työntekijärekisteristä. Jos jo annetun ilmoituksen summa on
 väärä, korjaa ensin kirjanpito: sinetöi vastakirjaus kuvauksella `Reverse wage
 payment voucher #N`, jossa `N` on vanhan maksutositteen numero, ja sitten uusi
-maksutosite. Jos vanha erä tarvitsi jaksotuksen, sovita myös se kirjanpitäjän
+maksutosite, joka on laskettu uudella `pay_reference`-tunnisteella.
+Vastakirjauksessa ovat vanhan tositteen tilit ja summat puolet vaihdettuina
+eikä mitään muuta; tällä kuvauksella sinetöity tosite, joka poikkeaa tästä,
+pysäyttää ilmoituksen ja kuukauden erillisilmoituksen
+(`CASH_WAGE_VOUCHER_MISMATCH`, `MONTH_INCOMPLETE`). Jos vanha erä tarvitsi jaksotuksen, sovita myös se kirjanpitäjän
 kanssa (jaksotuksen vastakirjauksen kuvaus `Reverse wage accrual voucher #N`).
 Jos tositteita ei voi korjata näin, pyydä kirjanpitäjän apua ja käytä
 asiointipalvelua. Syötä maksun vastakirjauksen numero `reversal_voucher`-kenttään.

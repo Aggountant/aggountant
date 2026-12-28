@@ -74,6 +74,13 @@ an opaque employee label and a unique, non-personal payment reference. Do not
 include a personal identity code or bank account. Keep the input and output
 in protected payroll records, out of git and shared logs.
 
+Decide now whether aggountant will file the earnings payment report. If it
+will, add `report_employee_id` to the input before you calculate: the payment
+voucher sealed in step 2 then carries the check value that ties the report to
+it. A payment sealed without it cannot be reported by aggountant afterwards;
+its report is then given in the e-service. See
+[File the earnings payment report](#file-the-earnings-payment-report).
+
 The result gives the pay lines, deductions, net pay, split withholding and
 remaining tax-card ceiling. Supply the employee's earlier **payment-year**
 totals at this employer to get the updated totals for the payslip. Use explicit
@@ -156,7 +163,13 @@ send it to the employee yourself; the program sends nothing.
 
 If you plan to file through aggountant, set `report_employee_id` before sealing
 any voucher: use the opaque employee record ID, not a name or personal identity
-code. Reuse the same calculation input for the report. The agent checks that
+code. The payment voucher's description then ends in `[cash-v1:…]`, a check
+value over that ID, the payment date, the pay period and the report lines. It
+holds no name, identity code or tax card, but anyone who has the ledger and
+knows or guesses the employee ID can tell that the payment is that
+employee's. If the payment was already sealed without the ID, do not seal it
+again: give that report in the e-service. Reuse the same calculation input for
+the report. The agent checks that
 the computed payment matches the sealed voucher. It does not retype amounts.
 
 Confirm the payment date and that this supported wage covers all wages to
@@ -186,7 +199,11 @@ the approval file private and out of git and logs. The program reads the
 personal identity code from the employee store. If an amount already reported
 is wrong, first seal an exact reversal with the description `Reverse wage
 payment voucher #N`, where `N` is the old payment voucher number, and then
-seal the corrected payment. If the old payment required an accrual, reconcile
+seal the corrected payment, calculated with a new `pay_reference`. The
+reversal has the old voucher's accounts and amounts with the sides swapped and
+nothing else; a voucher with that description that differs from this stops
+the report and the month's separate report (`CASH_WAGE_VOUCHER_MISMATCH`,
+`MONTH_INCOMPLETE`). If the old payment required an accrual, reconcile
 that with the bookkeeper too (describe its reversal as `Reverse wage accrual
 voucher #N`). If the books cannot be corrected this way, ask the bookkeeper
 and use the e-service. Put the payment reversal's number in `reversal_voucher`.
