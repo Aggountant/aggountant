@@ -17,6 +17,7 @@ mod file_vat_status;
 mod file_wage;
 mod file_wage_correction;
 mod hunt_receipts;
+mod journal_process_refs;
 mod multi_line_receipt;
 mod structured_receipt;
 mod vat_reconciliation;

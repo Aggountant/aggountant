@@ -1,0 +1,479 @@
+//! R5 process integration on the gated journal home: capture crash recovery,
+//! matched receipt protection, and a complete close-year with the same figures
+//! as a legacy home.
+
+use std::fs;
+
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+
+use aggountant_broker::{
+    Broker, ConsultLlmAdapter, EmailPullAdapter, RawResponse, Registry, ScriptedTransport,
+    TransportError, Vault, SVC_CONSULT_LLM, SVC_EMAIL_PULL, SVC_KAUPPATILI_PULL,
+};
+use aggountant_domain::{build_draft, DraftInput, PolicySet};
+use aggountant_ledger::{
+    CreateProcessVoucherRequest, EditableVouchersGate, JournalAttributionRequest, Ledger,
+    PeriodCloseApproval, ProcessBinding, ProcessDependencyKind, ProcessDependencySpec,
+    VoucherChangeActor, VoucherChangeMeta,
+};
+use aggountant_model::{Date, PeriodId, VoucherDraft, VoucherId, VoucherSnapshot};
+use aggountant_process::{
+    CaptureReceiptInput, CloseYearInput, HuntReceiptsInput, MatchStatus,
+    ProcessEngine, RunStatus, SystemClock,
+};
+
+type Steps = Vec<Result<RawResponse, TransportError>>;
+fn ok(status: u16, body: Value) -> Result<RawResponse, TransportError> {
+    Ok(RawResponse::new(status, body))
+}
+fn consult_broker(home: &std::path::Path, script: Steps) -> Broker {
+    let mut vault = Vault::new();
+    vault.set(SVC_CONSULT_LLM, "secret");
+    let mut reg = Registry::new();
+    reg.register_stream(Box::new(ConsultLlmAdapter::new(Box::new(
+        ScriptedTransport::new(script),
+    ))));
+    Broker::new(home, vault, reg)
+}
+fn hunt_broker(home: &std::path::Path, email: Steps) -> Broker {
+    let mut vault = Vault::new();
+    vault.set(SVC_EMAIL_PULL, "secret");
+    vault.set(SVC_KAUPPATILI_PULL, "secret");
+    let mut reg = Registry::new();
+    reg.register(Box::new(EmailPullAdapter::new(Box::new(
+        ScriptedTransport::new(email),
+    ))));
+    reg.register(Box::new(
+        aggountant_broker::KauppatiliPullAdapter::new(Box::new(ScriptedTransport::new(vec![]))),
+    ));
+    Broker::new(home, vault, reg)
+}
+fn short_hash(parts: &[&str]) -> String {
+    let mut h = Sha256::new();
+    for p in parts {
+        h.update((p.len() as u64).to_be_bytes());
+        h.update(p.as_bytes());
+    }
+    hex::encode(h.finalize())[..32].to_string()
+}
+fn process_meta(action: &str, run_id: &str, effect: &str, resume: &str, reason: String) -> VoucherChangeMeta {
+    VoucherChangeMeta {
+        request_id: format!("process-{}", short_hash(&[action, run_id, effect, resume])),
+        actor: VoucherChangeActor {
+            kind: "process".into(),
+            id: "process".into(),
+        },
+        principal: "aggountant process".into(),
+        reason,
+    }
+}
+fn meta(request_id: &str) -> VoucherChangeMeta {
+    VoucherChangeMeta {
+        request_id: request_id.into(),
+        actor: VoucherChangeActor {
+            kind: "agent".into(),
+            id: "fictional-agent".into(),
+        },
+        principal: "Esimerkki Oy".into(),
+        reason: "test change".into(),
+    }
+}
+fn snapshot(ledger: &Ledger, id: &VoucherId) -> VoucherSnapshot {
+    let view = ledger.journal_voucher(id).unwrap().unwrap();
+    VoucherSnapshot::new(
+        VoucherId::parse(&view.id).unwrap(),
+        view.version,
+        aggountant_model::Hash::parse_hex(&view.content_hash).unwrap(),
+    )
+    .unwrap()
+}
+fn journal_engine(home: &std::path::Path) -> ProcessEngine {
+    ProcessEngine::open_with_gate(home, EditableVouchersGate::Enabled)
+}
+
+fn capture_input() -> CaptureReceiptInput {
+    serde_json::from_value(json!({
+        "period": "2026-Q1",
+        "topic": "vat-deductibility",
+        "question": "Is the VAT on this passenger-car lease deductible at 70%?",
+        "facts": [{"key": "expense_nature", "value": "passenger-car leasing invoice"}],
+        "raw_source": "FICTIONAL RECEIPT FIXTURE amount=124.00",
+        "nature": "passenger-car-mixed-use",
+        "receipt_vat": {"amount": "124.00", "currency": "EUR"},
+        "claimed_business_share": "0.70",
+        "document_date": "2026-03-14",
+        "obligation": {
+            "kind": "ajopaivakirja-missing",
+            "description": "ajopäiväkirja puuttuu",
+            "deadline": "2026-04-30"
+        },
+        "knowledge_slug": "passenger-car-lease-vat",
+        "draft": {
+            "document_date": "2026-03-14",
+            "posting_date": "2026-03-14",
+            "description": "Auton leasing",
+            "postings": [
+                {"account": "7690", "amount": {"amount": "124.00", "currency": "EUR"}, "side": "debit"},
+                {"account": "1910", "amount": {"amount": "124.00", "currency": "EUR"}, "side": "credit"}
+            ]
+        },
+        "tool_results": []
+    }))
+    .unwrap()
+}
+
+#[test]
+fn capture_crash_between_posting_and_obligation_converges_on_resume_once() {
+    let home = tempfile::tempdir().unwrap();
+    let mut ledger = Ledger::init_with_gate(home.path(), EditableVouchersGate::Enabled).unwrap();
+    let engine = journal_engine(home.path());
+    let broker = consult_broker(
+        home.path(),
+        vec![ok(
+            200,
+            json!({"type": "final", "advice": {"summary": "deterministic", "citations": ["fixture"]}}),
+        )],
+    );
+    let input = capture_input();
+    let run = engine
+        .start_capture_receipt(&input, &PolicySet::default())
+        .unwrap();
+    let run_id = run.run_id.clone();
+    engine
+        .answer_capture_receipt(&run_id, "ApproveConsultDisclosure", "approve", &broker, &SystemClock)
+        .unwrap();
+    // Read the persisted state to build the same process create the run would
+    // post, then post it as if the run crashed after the ledger COMMIT and
+    // before the obligation effect.
+    let state: Value = serde_json::from_slice(
+        &fs::read(home.path().join(format!("process/runs/{run_id}/capture_state.json"))).unwrap(),
+    )
+    .unwrap();
+    let draft_sent_hash = state["draft_sent_hash"].as_str().unwrap();
+    let period = state["period"].as_str().unwrap();
+    let natural_key = format!("capture:{period}:{draft_sent_hash}");
+    let draft_input: DraftInput =
+        serde_json::from_value(state["draft"].clone()).unwrap();
+    let draft = build_draft(draft_input).unwrap();
+    let effect_key = "seal-voucher";
+    let create_meta = process_meta(
+        "voucher",
+        &run_id,
+        effect_key,
+        &natural_key,
+        format!("run {run_id} effect {effect_key}: process voucher {natural_key}"),
+    );
+    ledger
+        .create_process_voucher(&CreateProcessVoucherRequest {
+            change: create_meta,
+            draft,
+            natural_keys: vec![natural_key.clone()],
+            producer: "process:capture-receipt".into(),
+            policy_set: PolicySet {
+                id: state["policy_set"].as_str().unwrap().to_string(),
+            },
+            source_fingerprint: None,
+            binding: ProcessBinding {
+                run_id: run_id.clone(),
+                effect_key: effect_key.into(),
+                resume_key: natural_key.clone(),
+                kind: "capture-receipt".into(),
+                dependencies: vec![ProcessDependencySpec {
+                    id: format!("obligation:obl-{run_id}"),
+                    kind: ProcessDependencyKind::Obligation,
+                    reference: format!(
+                        "obligation obl-{run_id} (ajopaivakirja-missing, period {period})"
+                    ),
+                }],
+            },
+        })
+        .unwrap();
+    let posted = ledger.verify_journal().unwrap().live_count;
+    assert_eq!(posted, 1);
+    // The pending effect protects the voucher before the dependent obligation.
+    let live = ledger.list_journal_live().unwrap();
+    let voucher_id = VoucherId::parse(&live[0].id).unwrap();
+    let err = ledger
+        .void_voucher(&aggountant_ledger::VoidVoucherRequest {
+            change: meta("void-open"),
+            snapshot: snapshot(&ledger, &voucher_id),
+        })
+        .unwrap_err();
+    assert_eq!(err.error_code(), "DEPENDENCY_PROTECTED");
+    assert!(err.to_string().contains(&run_id), "{err}");
+    assert!(err.to_string().contains(&format!("obl-{run_id}")), "{err}");
+
+    // Resuming the answered gate completes the obligation and the pending
+    // effect, never posting the voucher again.
+    let view = engine
+        .answer_capture_receipt(&run_id, "ApproveVoucher", "approve", &broker, &SystemClock)
+        .unwrap();
+    assert_eq!(view.status, RunStatus::AwaitingGate);
+    assert_eq!(ledger.verify_journal().unwrap().live_count, 1);
+    assert_eq!(engine.obligations().open_for_period(&PeriodId::parse("2026-Q1").unwrap()).unwrap().len(), 1);
+    assert!(ledger.verify_journal().unwrap().ok);
+
+    // Resolve the obligation; release is recorded and the voucher remains
+    // protected as process output.
+    let obligation = engine.obligations().list().unwrap().remove(0);
+    engine.obligations().resolve(&obligation.id).unwrap();
+    assert!(ledger.verify_journal().unwrap().ok);
+    let err = ledger
+        .void_voucher(&aggountant_ledger::VoidVoucherRequest {
+            change: meta("void-after"),
+            snapshot: snapshot(&ledger, &voucher_id),
+        })
+        .unwrap_err();
+    assert_eq!(err.error_code(), "DEPENDENCY_PROTECTED");
+    assert!(err.to_string().contains(&run_id), "{err}");
+    assert!(!err.to_string().contains("obligation"), "{err}");
+    let _ = &mut ledger;
+}
+
+#[test]
+fn hunt_crash_between_posting_and_matched_marker_converges_and_protects_receipt() {
+    let home = tempfile::tempdir().unwrap();
+    let mut ledger = Ledger::init_with_gate(home.path(), EditableVouchersGate::Enabled).unwrap();
+    let engine = journal_engine(home.path());
+    let found = json!({
+        "email_body": "SECRET-BODY must not persist",
+        "document": {"receipt": "WK-999", "amount": "124.00"}
+    });
+    let broker = hunt_broker(home.path(), vec![ok(200, found)]);
+    let input: HuntReceiptsInput = serde_json::from_value(json!({
+        "transactions": [{
+            "bank_account": "FI2112345600000785",
+            "txn_id": "t1",
+            "counterparty": "Verkkokauppa Oy",
+            "amount": {"amount": "124.00", "currency": "EUR"},
+            "date": "2026-03-14",
+            "evidence_status": "missing",
+            "proposed_draft": {
+                "document_date": "2026-03-14",
+                "posting_date": "2026-03-14",
+                "description": "Verkkokauppa osto",
+                "postings": [
+                    {"account": "7690", "amount": {"amount": "124.00", "currency": "EUR"}, "side": "debit"},
+                    {"account": "1910", "amount": {"amount": "124.00", "currency": "EUR"}, "side": "credit"}
+                ]
+            }
+        }]
+    }))
+    .unwrap();
+    let run = engine
+        .start_hunt_receipts(&input, &broker, &PolicySet::default(), &SystemClock)
+        .unwrap();
+    let run_id = run.run_id.clone();
+    let gate = "ApproveMatch:FI2112345600000785:t1";
+    let state: Value = serde_json::from_slice(
+        &fs::read(home.path().join(format!("process/runs/{run_id}/hunt_state.json"))).unwrap(),
+    )
+    .unwrap();
+    let txn = &state["txns"][0];
+    let draft_input: DraftInput = serde_json::from_value(txn["draft_body"].clone()).unwrap();
+    let draft = build_draft(draft_input).unwrap();
+    let natural_key = aggountant_process::Intake::candidate_id("FI2112345600000785", "t1");
+    let intake_id = txn["intake_id"].as_str().unwrap().to_string();
+    let effect_key = "seal:FI2112345600000785:t1";
+    let create_meta = process_meta(
+        "voucher",
+        &run_id,
+        effect_key,
+        &natural_key,
+        format!("run {run_id} effect {effect_key}: process voucher {natural_key}"),
+    );
+    ledger
+        .create_process_voucher(&CreateProcessVoucherRequest {
+            change: create_meta,
+            draft,
+            natural_keys: vec![natural_key.clone()],
+            producer: "process:hunt-receipts".into(),
+            policy_set: PolicySet {
+                id: state["policy_set"].as_str().unwrap().to_string(),
+            },
+            source_fingerprint: None,
+            binding: ProcessBinding {
+                run_id: run_id.clone(),
+                effect_key: effect_key.into(),
+                resume_key: natural_key.clone(),
+                kind: "hunt-receipts".into(),
+                dependencies: vec![ProcessDependencySpec {
+                    id: format!("matched-receipt:{intake_id}"),
+                    kind: ProcessDependencyKind::MatchedReceipt,
+                    reference: format!("intake candidate {intake_id}"),
+                }],
+            },
+        })
+        .unwrap();
+    assert_eq!(ledger.verify_journal().unwrap().live_count, 1);
+    let view = engine.answer_hunt(&run_id, gate, "approve").unwrap();
+    assert_eq!(view.status, RunStatus::Completed);
+    assert_eq!(ledger.verify_journal().unwrap().live_count, 1);
+    let candidate = aggountant_process::Intake::open(home.path())
+        .get(&intake_id)
+        .unwrap();
+    assert_eq!(candidate.status, MatchStatus::Matched);
+    let matched = candidate.matched_voucher.unwrap();
+    assert_eq!(matched.current_entries.len(), 1);
+    assert_eq!(matched.current_entries[0].number, 1);
+    // Matched receipt cannot be removed.
+    let id = VoucherId::parse(&matched.current_entries[0].id).unwrap();
+    let err = ledger
+        .void_voucher(&aggountant_ledger::VoidVoucherRequest {
+            change: meta("void-matched"),
+            snapshot: snapshot(&ledger, &id),
+        })
+        .unwrap_err();
+    assert_eq!(err.error_code(), "DEPENDENCY_PROTECTED");
+    assert!(err.to_string().contains(&run_id), "{err}");
+    assert!(err.to_string().contains(&intake_id), "{err}");
+    assert!(ledger.verify_journal().unwrap().ok);
+    let _ = &mut ledger;
+}
+
+#[test]
+fn close_year_on_a_journal_home_matches_the_legacy_statements() {
+    fn seed(home: &std::path::Path, journal: bool) -> ProcessEngine {
+        let ledger = if journal {
+            Ledger::init_with_gate(home, EditableVouchersGate::Enabled).unwrap()
+        } else {
+            Ledger::init(home).unwrap()
+        };
+        for (key, amount, date, debit, credit) in [
+            ("cap", "5000.00", "2026-01-05", "1910", "2000"),
+            ("sale", "10000.00", "2026-03-31", "1910", "3000"),
+            ("exp", "2000.00", "2026-06-30", "7690", "1910"),
+        ] {
+            let d = Date::parse(date).unwrap();
+            let body = VoucherDraft::new(
+                d,
+                d,
+                format!("Synthetic {key}"),
+                vec![
+                    aggountant_model::Posting {
+                        account: aggountant_model::AccountId::new(debit).unwrap(),
+                        amount: aggountant_model::Money::parse(amount, aggountant_model::Currency::new("EUR").unwrap()).unwrap(),
+                        side: aggountant_model::Side::Debit,
+                        vat_code: None,
+                    },
+                    aggountant_model::Posting {
+                        account: aggountant_model::AccountId::new(credit).unwrap(),
+                        amount: aggountant_model::Money::parse(amount, aggountant_model::Currency::new("EUR").unwrap()).unwrap(),
+                        side: aggountant_model::Side::Credit,
+                        vat_code: None,
+                    },
+                ],
+                None,
+            )
+            .unwrap();
+            if journal {
+                ledger
+                    .create_voucher(&aggountant_ledger::CreateVoucherRequest {
+                        change: meta(key),
+                        draft: body,
+                        natural_keys: vec![key.into()],
+                        producer: "voucher".into(),
+                        policy_set: PolicySet::default(),
+                        source_fingerprint: None,
+                    })
+                    .unwrap();
+            } else {
+                ledger
+                    .seal(
+                        &body,
+                        &aggountant_ledger::SealRequest {
+                            natural_key: key.into(),
+                            actor: "test".into(),
+                            policy_set: PolicySet::default(),
+                        },
+                    )
+                    .unwrap();
+            }
+        }
+        for q in 1..=4 {
+            let p = PeriodId::new(2026, q).unwrap();
+            let auth = ledger.begin_close(&p, &format!("q{q}"), "test").unwrap();
+            if journal {
+                let approval: PeriodCloseApproval = ledger.period_close_approval(&p).unwrap();
+                ledger
+                    .seal_period_with_approval(&p, &auth, &approval, &meta(&format!("seal-q{q}")))
+                    .unwrap();
+            } else {
+                ledger.seal_period(&p, &auth, "test").unwrap();
+            }
+        }
+        if journal {
+            journal_engine(home)
+        } else {
+            ProcessEngine::open(home)
+        }
+    }
+    fn close_input() -> CloseYearInput {
+        CloseYearInput {
+            year: 2026,
+            assets: vec![],
+            removed_assets: vec![],
+            accruals: vec![aggountant_domain::AccrualInput {
+                accrual_id: "sahko".into(),
+                description: "sähkölaskun jaksotus".into(),
+                debit_account: aggountant_model::AccountId::new("7010").unwrap(),
+                credit_account: aggountant_model::AccountId::new("2760").unwrap(),
+                amount: aggountant_model::Money::parse(
+                    "300.00",
+                    aggountant_model::Currency::new("EUR").unwrap(),
+                )
+                .unwrap(),
+            }],
+            corrections: vec![],
+        }
+    }
+    let legacy_home = tempfile::tempdir().unwrap();
+    let legacy_engine = seed(legacy_home.path(), false);
+    let started = legacy_engine
+        .start_close_year(
+            &close_input(),
+            &PolicySet::default(),
+        )
+        .unwrap();
+    let run_id = started.run.run_id.clone();
+    for gate in [
+        "ApproveAdjustments",
+        "ApproveTaseErittelyt",
+        "ApproveLiitetiedot",
+        "ApproveStatements",
+    ] {
+        legacy_engine.answer_close_year(&run_id, gate, "approve").unwrap();
+    }
+    assert_eq!(legacy_engine.show(&run_id).unwrap().status, RunStatus::Completed);
+    let legacy_archive: Value = serde_json::from_slice(
+        &fs::read(legacy_home.path().join("archive/2026/tilinpaatos.json")).unwrap(),
+    )
+    .unwrap();
+
+    let journal_home = tempfile::tempdir().unwrap();
+    let journal_engine = seed(journal_home.path(), true);
+    let started = journal_engine
+        .start_close_year(
+            &close_input(),
+            &PolicySet::default(),
+        )
+        .unwrap();
+    let run_id = started.run.run_id.clone();
+    for gate in [
+        "ApproveAdjustments",
+        "ApproveTaseErittelyt",
+        "ApproveLiitetiedot",
+        "ApproveStatements",
+    ] {
+        journal_engine.answer_close_year(&run_id, gate, "approve").unwrap();
+    }
+    assert_eq!(journal_engine.show(&run_id).unwrap().status, RunStatus::Completed);
+    let journal_archive: Value = serde_json::from_slice(
+        &fs::read(journal_home.path().join("archive/2026/tilinpaatos.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(journal_archive["statements"], legacy_archive["statements"]);
+    let ledger = Ledger::open_with_gate(journal_home.path(), EditableVouchersGate::Enabled).unwrap();
+    assert!(ledger.verify_journal().unwrap().ok);
+}
