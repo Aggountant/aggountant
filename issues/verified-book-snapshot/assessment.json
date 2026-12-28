@@ -1,0 +1,37 @@
+{
+  "schema_version": 1,
+  "source_review": "history/review-verified-book-snapshot.md",
+  "head_sha": "92eccb0",
+  "generated_at": "2026-12-28T12:00:00Z",
+  "findings": [
+    {
+      "id": "F1",
+      "cluster_key": "sha1:186f5a16cb91738fa48ac01e621f5adfeac14487",
+      "title": "Raw-snapshot consumers bypass existing voucher integrity checks",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "history/review-verified-book-snapshot.md",
+          "line": 14,
+          "section": "F1 — Must fix: raw-snapshot consumers bypass existing voucher integrity checks",
+          "model": "gpt-6-astra"
+        }
+      ],
+      "target_file": "crates/ledger/src/snapshot.rs",
+      "target_symbol": "BookSnapshot::voucher_source / CloseYear voucher keys",
+      "claim": "The changed raw-snapshot paths bypassed the local decode_view checks that previously refused a tampered voucher with VOUCHER_READ_CORRUPT, and silently filtered missing attributed vouchers instead of returning VOUCHER_NOT_FOUND.",
+      "suggested_fix": "Run the same local hash/number/chart/provenance checks from decode_view on snapshot accessors and use checked fallible keys for close-year attribution; keep raw snapshot consumers unverified at the full-chain level.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "RARE",
+      "readability": "IMPROVES",
+      "architecture": "MINOR",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "clean",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "Confirmed by static reading of old Ledger::voucher -> decode_view versus Ledger::snapshot. Regression tests close_year_keys_refuse_a_corrupt_attributed_voucher and status_refuses_a_corrupt_vat_voucher_instead_of_using_its_fingerprint pass with the fix in 92eccb0; removing the checks would let the tampered prev_hash path proceed."
+    }
+  ]
+}
