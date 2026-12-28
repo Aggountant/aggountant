@@ -22,10 +22,19 @@ palkkaa tai lähetä ilmoituksia Tulorekisteriin.
 
 Käytä viikkoriviä, kun palkka on sovittu viikolta, vaikka se maksettaisiin
 kerran kuussa. Älä muunna viikkopalkkaa tuntipalkaksi. Anna täysien viikkojen
-määrä kentässä `weeks` ja viikkopalkka kentässä `weekly_eur`. Anna jokaiselle
-vajaalle viikolle tehdyt tunnit ja **juuri sille viikolle** sovitut tunnit.
-Ohjelma ei päätä sovittuja tunteja. Esimerkiksi Esimerkki Oy voi korvata
-komennon ohjeen esimerkin `lines`-kentän tällä:
+määrä kentässä `weeks` ilman etunollia ja viikkopalkka kentässä `weekly_eur`.
+Vajaalle viikolle palkka lasketaan kaavalla viikkopalkka × tehdyt tunnit ÷
+viikon sovitut tunnit: anna tehdyt tunnit kentässä `hours` ja jakaja kentässä
+`agreed_hours`. Jakaja on tavallisesti juuri sen viikon sovitut tunnit; jos
+työsopimus tai sen soveltaminen määrää osaviikolle toisen jakajan, anna se
+jakaja kenttään `agreed_hours`. Ohjelma ei päätä sovittuja tunteja.
+
+Anna `hours`-kenttään kaikki tunnit, joista viikkopalkka maksetaan. Myös
+palkallinen poissaolo, kuten keskellä viikkoa oleva juhlapäivä, palkallinen
+sairausloma ja vuosiloma, merkitään tunteihin, koska viikkopalkka maksetaan
+siltäkin ajalta. Jos annat vain todella tehdyt tunnit, palkka alimaksaa ilman
+varoitusta. Esimerkiksi Esimerkki Oy voi korvata komennon ohjeen esimerkin
+`lines`-kentän tällä:
 
 ```json
 [{"weeks":"3","weekly_eur":"500.00","partial_weeks":[{"hours":"10","agreed_hours":"37.5"}]}]
@@ -34,13 +43,17 @@ komennon ohjeen esimerkin `lines`-kentän tällä:
 Aseta `earnings_start` ja `earnings_end` kattamaan työ, josta palkka maksetaan.
 Ilmoita vain yhden ansaintakuukauden viikot. Viikko on täysi, jos kaikki sen
 sovitut tunnit on tehty kuukauden aikana, vaikka vapaapäivä osuisi toiseen
-kuukauteen. Jos täysiä viikkoja ei ole, anna `"weeks":"0"`. Jos vajaita
-viikkoja ei ole, jätä `partial_weeks` pois. Jos maksat saman viikon kahdessa
-kuussa, vertaa osien summaa sovittuun viikkopalkkaan ennen maksua. Eri
-kuukausina pyöristettyjen osien summa voi erota viikkopalkasta sentillä.
-Tuloksessa näkyvät 1 500,00 € kolmelta täydeltä viikolta ja 133,33 € vajaalta
-viikolta sovittuine hintoineen ja tunteineen, tulolajilla 201. Voit laskea
-samassa erässä myös tuntipalkkaa omilla riveillään. Viikkorivi ei laske
+kuukauteen. Jos viikon sovitut tunnit tehdään kahdessa kuussa, viikko
+merkitään vajaaksi viikoksi kumpaankin kuukauteen sen kuukauden tunneilla; se
+ei ole täysi viikko kummassakaan kuussa. Jos täysiä viikkoja ei ole, anna
+`"weeks":"0"`. Jos vajaita viikkoja ei ole, jätä `partial_weeks` pois. Jos
+maksat saman viikon kahdessa kuussa, vertaa osien summaa sovittuun
+viikkopalkkaan ennen maksua. Eri kuukausina pyöristettyjen osien summa voi
+erota viikkopalkasta sentillä. Viikkoja voi olla enintään ansaintajaksoon
+mahtuva määrä: lyhyt jakso ei hyväksy täysiä viikkoja enempää kuin siihen
+mahtuu. Tuloksessa näkyvät 1 500,00 € kolmelta täydeltä viikolta ja 133,33 €
+vajaalta viikolta sovittuine hintoineen ja tunteineen, tulolajilla 201. Voit
+laskea samassa erässä myös tuntipalkkaa omilla riveillään. Viikkorivi ei laske
 sunnuntai- tai pyhätyökorotuksia eikä ylityötä. Jos niitä pitää maksaa,
 laske ne palkanlaskennassa sovitulla perusteella.
 

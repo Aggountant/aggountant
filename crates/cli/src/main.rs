@@ -220,7 +220,7 @@ enum Command {
         #[command(subcommand)]
         cmd: claimant::ClaimantCmd,
     },
-    /// Compute one hourly cash wage without recording, paying or filing it.
+    /// Compute one hourly or weekly cash wage without recording, paying or filing it.
     Payroll {
         #[command(subcommand)]
         cmd: payroll::PayrollCmd,

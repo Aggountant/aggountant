@@ -363,7 +363,7 @@ fn invalid_weekly_lines_refuse_without_figures_and_name_the_remedy() {
     for (line, code, field, remedy) in [
         (
             json!({"weeks":"1","weekly_eur":"500","sunday":{"hours":"1","percent":"100"}}),
-            "INVALID_INPUT",
+            "INVALID_HOURLY_PAY",
             "sunday",
             "agreed hourly basis",
         ),
@@ -378,6 +378,18 @@ fn invalid_weekly_lines_refuse_without_figures_and_name_the_remedy() {
             "INVALID_HOURLY_PAY",
             "weeks",
             "put fractions in partial_weeks",
+        ),
+        (
+            json!({"weekly_eur":"500"}),
+            "INVALID_HOURLY_PAY",
+            "weeks",
+            "supply weeks",
+        ),
+        (
+            json!({"weeks":"03","weekly_eur":"500"}),
+            "INVALID_HOURLY_PAY",
+            "weeks",
+            "leading zeros",
         ),
         (
             json!({"weeks":"0","weekly_eur":"500","partial_weeks":[{"hours":"37.5","agreed_hours":"37.5"}]}),
@@ -425,17 +437,17 @@ fn invalid_weekly_lines_refuse_without_figures_and_name_the_remedy() {
             json!({"weeks":"7","weekly_eur":"500"}),
             "INVALID_HOURLY_PAY",
             "weeks",
-            "only this month's weeks, once each",
+            "only this period's weeks, once each",
         ),
         (
             json!({"weeks":"4","weekly_eur":"500","partial_weeks":vec![json!({"hours":"10","agreed_hours":"37.5"}); 3]}),
             "INVALID_HOURLY_PAY",
             "partial_weeks",
-            "only this month's weeks, once each",
+            "only this period's weeks, once each",
         ),
         (
             json!({"weeks":"1","weekly_eur":"500","hours":"1","hourly_eur":"20"}),
-            "INVALID_INPUT",
+            "INVALID_HOURLY_PAY",
             "hourly_eur",
             "use a separate hourly line",
         ),
@@ -455,11 +467,11 @@ fn invalid_weekly_lines_refuse_without_figures_and_name_the_remedy() {
             "{message}"
         );
     }
-    input["lines"] = json!([{"weeks":"3","weekly_eur":"500"}, {"weeks":"3","weekly_eur":"501"}]);
-    // Six slots can fit a long month but not a 28-day February. The limit
-    // is shared between rates/lines rather than applied to each in isolation.
+    input["lines"] = json!([{"weeks":"3","weekly_eur":"500"}, {"weeks":"2","weekly_eur":"501"}]);
+    // Five whole weeks fit a 31-day December but not a 28-day February. The
+    // whole-week ceiling is shared across lines, not applied to each alone.
     let out = ok(run(home, &["payroll", "compute"], &input.to_string(), true));
-    assert_eq!(out["calculation"]["gross"]["amount"], "3003.00");
+    assert_eq!(out["calculation"]["gross"]["amount"], "2502.00");
     input["earnings_start"] = json!("2027-02-01");
     input["earnings_end"] = json!("2027-02-28");
     input["payment_date"] = json!("2027-03-08");
@@ -468,7 +480,130 @@ fn invalid_weekly_lines_refuse_without_figures_and_name_the_remedy() {
     assert!(error["message"]
         .as_str()
         .unwrap()
-        .contains("lines[1].weeks and partial_weeks together exceed"));
+        .contains("lines[1].weeks exceed the whole weeks"));
+}
+
+#[test]
+fn weekly_week_cap_follows_the_earnings_period() {
+    let dir = practice_home();
+    let home = dir.path();
+    let mut input: Value = serde_json::from_str(WEEKLY_EXAMPLE).unwrap();
+    input["tax_card"] = json!({"status":"no_card","prior_year_rate_applies":false});
+    input["year_totals_before"] = Value::Null;
+    input["earnings_start"] = json!("2026-12-28");
+    input["earnings_end"] = json!("2026-12-31");
+
+    input["lines"] = json!([{"weeks":"6","weekly_eur":"500.00"}]);
+    let error = refuse(run(home, &["payroll", "compute"], &input.to_string(), true));
+    assert_eq!(error["error_code"], "INVALID_HOURLY_PAY");
+    assert!(error["message"]
+        .as_str()
+        .unwrap()
+        .contains("lines[0].weeks"));
+
+    input["lines"] = json!([{"weeks":"1","weekly_eur":"500.00"}]);
+    let out = ok(run(home, &["payroll", "compute"], &input.to_string(), true));
+    assert_eq!(out["calculation"]["gross"]["amount"], "500.00");
+
+    input["earnings_start"] = json!("2026-12-31");
+    input["lines"] = json!([{"weeks":"1","weekly_eur":"500.00"}]);
+    let error = refuse(run(home, &["payroll", "compute"], &input.to_string(), true));
+    assert_eq!(error["error_code"], "INVALID_HOURLY_PAY");
+    assert!(error["message"]
+        .as_str()
+        .unwrap()
+        .contains("lines[0].weeks"));
+
+    input["lines"] = json!([{"weeks":"0","weekly_eur":"500.00","partial_weeks":[{"hours":"7.5","agreed_hours":"37.5"}]}]);
+    let out = ok(run(home, &["payroll", "compute"], &input.to_string(), true));
+    assert_eq!(out["calculation"]["gross"]["amount"], "100.00");
+
+    // Eight days touch two weeks at the boundary; both partial weeks fit even
+    // though only one whole week can.
+    input["earnings_start"] = json!("2026-12-01");
+    input["earnings_end"] = json!("2026-12-08");
+    input["payment_date"] = json!("2027-01-08");
+    input["tax_card"] = json!({
+        "status":"valid","valid_from":"2027-01-01","valid_to":"2027-12-31",
+        "basic_percent":"12.5","additional_percent":"35",
+        "income_ceiling_eur":"25000.00","earnings_already_counted_eur":"0.00"
+    });
+    input["lines"] = json!([{"weeks":"0","weekly_eur":"500.00","partial_weeks":[{"hours":"10","agreed_hours":"37.5"},{"hours":"20","agreed_hours":"37.5"}]}]);
+    let out = ok(run(home, &["payroll", "compute"], &input.to_string(), true));
+    assert_eq!(out["calculation"]["gross"]["amount"], "400.00");
+}
+
+#[test]
+fn weekly_week_split_over_two_months_shares_the_weekly_wage() {
+    let dir = practice_home();
+    let home = dir.path();
+    let base: Value = serde_json::from_str(WEEKLY_EXAMPLE).unwrap();
+    let mut amounts = Vec::new();
+    for (start, end, payment, hours) in [
+        ("2026-11-01", "2026-11-30", "2026-12-05", "20"),
+        ("2026-12-01", "2026-12-31", "2027-01-08", "17.5"),
+    ] {
+        let mut input = base.clone();
+        input["earnings_start"] = json!(start);
+        input["earnings_end"] = json!(end);
+        input["payment_date"] = json!(payment);
+        if payment.starts_with("2026") {
+            input["tax_card"] = json!({"status":"no_card","prior_year_rate_applies":false});
+            input["year_totals_before"] = Value::Null;
+        }
+        input["lines"] = json!([{"weeks":"0","weekly_eur":"500.00","partial_weeks":[{"hours":hours,"agreed_hours":"37.5"}]}]);
+        let out = ok(run(home, &["payroll", "compute"], &input.to_string(), true));
+        amounts.push(
+            out["calculation"]["pay_lines"][0]["amount"]["amount"]
+                .as_str()
+                .unwrap()
+                .to_owned(),
+        );
+    }
+    assert_eq!(amounts, vec!["266.67", "233.33"]);
+    let cents: i64 = amounts
+        .iter()
+        .map(|amount| {
+            let (whole, frac) = amount.split_once('.').unwrap();
+            whole.parse::<i64>().unwrap() * 100 + frac.parse::<i64>().unwrap()
+        })
+        .sum();
+    assert_eq!(cents, 50_000);
+}
+
+#[test]
+fn weekly_wage_in_the_same_fiscal_year_needs_no_accrual_and_works_without_a_card() {
+    let dir = practice_home();
+    let home = dir.path();
+    let mut input: Value = serde_json::from_str(WEEKLY_EXAMPLE).unwrap();
+    input["payment_date"] = json!("2026-12-31");
+    input["tax_card"] = json!({
+        "status":"valid","valid_from":"2026-01-01","valid_to":"2026-12-31",
+        "basic_percent":"12.5","additional_percent":"35",
+        "income_ceiling_eur":"25000.00","earnings_already_counted_eur":"0.00"
+    });
+    input["year_totals_before"] = Value::Null;
+    input["lines"] = json!([{"weeks":"3","weekly_eur":"500.00"}]);
+    let out = ok(run(home, &["payroll", "compute"], &input.to_string(), true));
+    let c = &out["calculation"];
+    assert_eq!(c["gross"]["amount"], "1500.00");
+    assert_eq!(c["withholding"]["amount"]["amount"], "187.50");
+    let proposals = c["voucher_proposals"].as_array().unwrap();
+    assert_eq!(proposals.len(), 1);
+    assert!(proposals[0].get("requires_accrual_natural_key").is_none());
+    assert_eq!(proposals[0]["draft"]["posting_date"], "2026-12-31");
+
+    input["tax_card"] = json!({"status":"no_card","prior_year_rate_applies":false});
+    let out = ok(run(home, &["payroll", "compute"], &input.to_string(), true));
+    let c = &out["calculation"];
+    assert_eq!(c["withholding"]["amount"]["amount"], "900.00");
+    assert_eq!(c["withholding"]["source"], "statutory_no_card_rate");
+    assert_eq!(c["net"]["amount"], "477.15");
+    assert_eq!(c["voucher_proposals"].as_array().unwrap().len(), 1);
+
+    input["tax_card"] = Value::Null;
+    let error = refuse(run(home, &["payroll", "compute"], &input.to_string(), true));
+    assert_eq!(error["error_code"], "TAX_CARD_MISSING");
 }
 
 #[test]
