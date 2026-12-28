@@ -149,7 +149,8 @@ Suora ilmoittaminen Verolle otetaan käyttöön `vero-fi`-skillillä, kun yritys
 haluaa; käyttöönotto ei edellytä sitä.
 
 `init` kieltäytyy olemassa olevasta kodista, joten vanhaa kotia ei korjata sillä. Kun
-aggountant on päivitetty, koti tarvitsee `aggountant home upgrade`n; sen ohje kertoo
-loput. Se, minkä päivitys jättää lisäämättä, kerrotaan käyttäjälle eikä korjata käsin:
+aggountant on päivitetty, koti saattaa tarvita komennon `aggountant home migrate --apply`,
+joka varmuuskopioi kodin ja päivittää tositetietokannan, ja komennon `aggountant home
+upgrade`; niiden ohjeet kertovat loput. Se, minkä päivitys jättää lisäämättä, kerrotaan käyttäjälle eikä korjata käsin:
 tilikartan versio on sen sisällöstä laskettu tiiviste, johon sinetöidyt tositteet
 viittaavat.

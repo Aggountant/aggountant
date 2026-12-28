@@ -583,16 +583,37 @@ fn a_payment_sealed_out_of_order_is_reported_with_its_missing_accrual() {
 }
 
 #[test]
-fn payroll_preview_reads_with_a_writer_and_without_a_migration() {
+fn payroll_preview_refuses_an_old_store_without_migrating_it_and_runs_after_migration() {
     let dir = practice_home();
     let home = dir.path();
     let mut conn = rusqlite::Connection::open(home.join("fiscal.sqlite")).unwrap();
-    // The existing calendar-only preview already accepted v7. Later additions
-    // must not be required or installed by the new period/key check.
     conn.execute_batch("DROP TABLE bank_source_observation; DROP TABLE bank_event; DROP TABLE fiscal_year_asset_register; PRAGMA user_version=7;").unwrap();
     let writer = conn
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .unwrap();
+    let out = run(home, &["payroll", "compute"], EXAMPLE, true);
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    let error: serde_json::Value = serde_json::from_str(stderr.trim()).unwrap();
+    assert_eq!(error["error_code"], "STORE_MIGRATION_REQUIRED");
+    assert!(error["message"]
+        .as_str()
+        .unwrap()
+        .contains("aggountant home migrate --apply"));
+    assert_eq!(
+        writer
+            .query_row("PRAGMA user_version", [], |r| r.get::<_, i32>(0))
+            .unwrap(),
+        7
+    );
+    drop(writer);
+    drop(conn);
+    let migrated = run(home, &["home", "migrate", "--apply"], "", true);
+    assert!(
+        migrated.status.success(),
+        "{}",
+        String::from_utf8_lossy(&migrated.stderr)
+    );
     let out = ok(run(home, &["payroll", "compute"], EXAMPLE, true));
     assert_eq!(
         out["calculation"]["voucher_proposals"]
@@ -600,12 +621,6 @@ fn payroll_preview_reads_with_a_writer_and_without_a_migration() {
             .unwrap()
             .len(),
         2
-    );
-    assert_eq!(
-        writer
-            .query_row("PRAGMA user_version", [], |r| r.get::<_, i32>(0))
-            .unwrap(),
-        7
     );
 }
 

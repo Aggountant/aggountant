@@ -149,7 +149,7 @@ enum Command {
     /// (chart of accounts + account kinds + content-hashed chart_version) as
     /// diffable plaintext. Safe to re-run — refuses to clobber an existing home.
     Init,
-    /// Maintain an existing company home: `home upgrade` after updating aggountant.
+    /// Maintain an existing company home: `home migrate` and `home upgrade` after updating aggountant.
     Home {
         #[command(subcommand)]
         cmd: HomeCmd,
@@ -1091,9 +1091,13 @@ fn classify_ledger_error(error: &aggountant_ledger::LedgerError) -> ErrorClass {
     match error {
         // Persisted chain corruption, unavailable audit, and store failures are
         // broken invariants/infrastructure: changing argv cannot repair them.
-        HashChainBroken(_) | VoucherReadCorrupt(_) | AuditUnavailable(_) | Store(_) => {
-            ErrorClass::System
-        }
+        HashChainBroken(_)
+        | VoucherReadCorrupt(_)
+        | AuditUnavailable(_)
+        | Store(_)
+        | BackupFailed(_)
+        | BackupUnverified(_)
+        | StoreMigrationFailed(_) => ErrorClass::System,
         // These name invalid input, not-found, already-exists, validation, or a
         // resolvable domain-state conflict. Keep this exhaustive so a new ledger
         // variant cannot silently acquire the wrong §2 class.
@@ -1120,6 +1124,7 @@ fn classify_ledger_error(error: &aggountant_ledger::LedgerError) -> ErrorClass {
         | ExportRangeSpansFiscalYears(_)
         | Statements(_)
         | InvalidHash(_)
+        | StoreMigrationRequired(_)
         | Wire(_)
         | Model(_) => ErrorClass::CallerActionable,
     }
@@ -1564,9 +1569,22 @@ fn home_is_initialized(home: &Path) -> bool {
 }
 
 fn existing_home(cli: &Cli) -> Result<PathBuf, CliError> {
+    existing_home_with_store_check(cli, true)
+}
+
+/// The resolved, initialized home without checking the fiscal schema version;
+/// used only by `home migrate`, which is the command that migrates it.
+fn existing_home_for_migration(cli: &Cli) -> Result<PathBuf, CliError> {
+    existing_home_with_store_check(cli, false)
+}
+
+fn existing_home_with_store_check(cli: &Cli, check_store: bool) -> Result<PathBuf, CliError> {
     let resolved = resolve_home(cli)?;
     let home = &resolved.value;
     if home_is_initialized(home) {
+        if check_store {
+            check_initialized_store(home)?;
+        }
         return Ok(resolved.value);
     }
     // A relative path is shown as the directory it names, so a wrong working
@@ -1602,6 +1620,19 @@ fn existing_home(cli: &Cli) -> Result<PathBuf, CliError> {
 /// Open the ledger of the resolved, already initialized home.
 fn open_existing_ledger(cli: &Cli) -> Result<Ledger, CliError> {
     Ledger::open(&existing_home(cli)?).map_err(Into::into)
+}
+
+/// Refuse a command on an old fiscal store with one named error that names
+/// the explicit migration command. Reads the version through doctor's
+/// private-copy inspection, so the refusal leaves the home byte for byte
+/// unchanged. `doctor` and `home migrate` do their own inspection or migration.
+fn check_initialized_store(home: &Path) -> Result<(), CliError> {
+    let probe = crate::doctor::probe_fiscal_schema(home).map_err(|problem| problem.cli_error())?;
+    let Some(probe) = probe else {
+        return Ok(());
+    };
+    Ledger::ensure_fiscal_store_current(probe.version, probe.table_count > 0)?;
+    Ok(())
 }
 
 fn parse_voucher_list_query(
@@ -2342,7 +2373,13 @@ fn run(cli: &Cli) -> Result<Value, CliError> {
         }
         Command::Knowledge { cmd } => knowledge::run(cmd, &existing_home(cli)?),
         Command::Claimant { cmd } => claimant::run(cmd, &existing_home(cli)?),
-        Command::Home { cmd } => home::run(cmd, &existing_home(cli)?),
+        Command::Home { cmd } => {
+            let home = match cmd {
+                HomeCmd::Migrate { .. } => existing_home_for_migration(cli)?,
+                _ => existing_home(cli)?,
+            };
+            home::run(cmd, &home)
+        }
         Command::Intake { cmd } => {
             let home = existing_home(cli)?;
             match cmd {

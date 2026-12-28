@@ -223,6 +223,7 @@ fn fiscal_store(ctx: &mut Context<'_>) -> Check {
         home,
         &fiscal_path(home),
         FISCAL_STORE_SCHEMA_VERSION,
+        true,
         FiscalInspection::from_connection,
     );
     match snapshot {
@@ -245,7 +246,7 @@ fn pii_store(ctx: &mut Context<'_>) -> Check {
     let Some(home) = ctx.home else {
         return Check::skipped(ID, "home.initialized");
     };
-    match database(home, &pii_path(home), PII_STORE_SCHEMA_VERSION, |conn| Ledger::check_pii_snapshot(&conn)) {
+    match database(home, &pii_path(home), PII_STORE_SCHEMA_VERSION, false, |conn| Ledger::check_pii_snapshot(&conn)) {
         Ok(Some(_)) => schema_ok(ID, PII_STORE_SCHEMA_VERSION),
         Ok(None) => Check::problem(ID, Status::Warn, "Personal-data store is absent.",
             "If the home held employee or claimant data, check the backup before opening the home with another command."),
@@ -258,9 +259,13 @@ fn outbox_store(ctx: &mut Context<'_>) -> Check {
     let Some(home) = ctx.home else {
         return Check::skipped(ID, "home.initialized");
     };
-    match database(home, &Outbox::path(home), OUTBOX_SCHEMA_VERSION, |conn| {
-        Outbox::check_snapshot(&conn)
-    }) {
+    match database(
+        home,
+        &Outbox::path(home),
+        OUTBOX_SCHEMA_VERSION,
+        false,
+        |conn| Outbox::check_snapshot(&conn),
+    ) {
         Ok(Some(_)) => schema_ok(ID, OUTBOX_SCHEMA_VERSION),
         Ok(None) => Check::ok(ID, "No delivery outbox present; it is created when needed."),
         Err(problem) => problem.check(ID, OUTBOX_SCHEMA_VERSION),
@@ -531,18 +536,23 @@ fn schema_ok(id: &'static str, expected: i32) -> Check {
     )
 }
 
-enum DatabaseProblem {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DatabaseProblem {
     Unreadable,
     SnapshotUnavailable,
     Changed,
     UnsupportedJournal,
     InvalidWalHeader,
-    Schema(i32),
+    Schema {
+        actual: i32,
+        expected: i32,
+        migration_aware: bool,
+    },
 }
 
 impl DatabaseProblem {
-    fn check(&self, id: &'static str, expected: i32) -> Check {
-        let (message, fix) = match *self {
+    fn message_fix(&self) -> (String, &'static str) {
+        match *self {
             Self::Unreadable => ("SQLite database is unreadable or failed its integrity check.".into(),
                 "Wait for commands using this home to finish and rerun doctor. If it still fails, check local file access and inspect a verified backup."),
             Self::SnapshotUnavailable => ("Could not make a private SQLite snapshot outside the company home.".into(),
@@ -553,21 +563,36 @@ impl DatabaseProblem {
                 "Keep the database and journal files together. Rerun doctor with the home idle; if it still fails, inspect a verified backup."),
             Self::InvalidWalHeader => ("SQLite WAL has an incomplete or invalid header; the store was not checked.".into(),
                 "Keep the WAL with the database. Rerun doctor with the home idle; if it still fails, inspect a verified backup."),
-            Self::Schema(actual) => (format!("SQLite schema version {actual} does not match this binary (expects {expected})."),
+            Self::Schema { actual, expected, migration_aware }
+                if (1..expected).contains(&actual) && migration_aware =>
+            {
+                (format!("SQLite schema version {actual} needs a migration to version {expected}."),
+                 "Run `aggountant home migrate --dry-run` to see what it would do, then `aggountant home migrate --apply` to back up the home and migrate it.")
+            }
+            Self::Schema { actual, expected, .. } => (
+                format!("SQLite schema version {actual} does not match this binary (expects {expected})."),
                 if (1..expected).contains(&actual) {
                     "Back up the home before opening it with a normal command (for example `aggountant voucher verify`) to apply supported migrations."
                 } else {
                     "Use the binary that supports this schema or consult a supported migration path. Do not edit the database version."
                 }),
-        };
+        }
+    }
+
+    fn check(&self, id: &'static str, _expected: i32) -> Check {
+        let (message, fix) = self.message_fix();
         Check::problem(id, Status::Fail, message, fix)
     }
-}
 
-struct Inspection<T> {
-    // Drop the reader before removing the private copy it may still be using.
-    value: T,
-    _copy: Option<tempfile::TempDir>,
+    pub(crate) fn cli_error(self) -> CliError {
+        let (message, fix) = self.message_fix();
+        match self {
+            Self::SnapshotUnavailable | Self::Changed => {
+                CliError::system("STORE_INSPECTION_FAILED", format!("{message} {fix}"))
+            }
+            _ => CliError::user("STORE_UNREADABLE", format!("{message} {fix}")),
+        }
+    }
 }
 
 #[derive(PartialEq, Eq)]
@@ -604,6 +629,46 @@ fn database<T, E>(
     home: &Path,
     path: &Path,
     expected: i32,
+    migration_aware: bool,
+    inspect: impl FnOnce(Connection) -> Result<T, E>,
+) -> Result<Option<Inspection<T>>, DatabaseProblem> {
+    inspect_database(
+        home,
+        path,
+        Some(SchemaExpectation {
+            version: expected,
+            migration_aware,
+        }),
+        inspect,
+    )
+}
+
+/// Inspect a store without requiring a schema version; used by the explicit
+/// migration command to read the old store and the outbox through doctor's
+/// private-copy path.
+pub(crate) fn inspect_without_schema<T, E>(
+    home: &Path,
+    path: &Path,
+    inspect: impl FnOnce(Connection) -> Result<T, E>,
+) -> Result<Option<Inspection<T>>, DatabaseProblem> {
+    inspect_database(home, path, None, inspect)
+}
+
+pub(crate) struct Inspection<T> {
+    // Drop the reader before removing the private copy it may still be using.
+    pub(crate) value: T,
+    _copy: Option<tempfile::TempDir>,
+}
+
+struct SchemaExpectation {
+    version: i32,
+    migration_aware: bool,
+}
+
+fn inspect_database<T, E>(
+    home: &Path,
+    path: &Path,
+    expected: Option<SchemaExpectation>,
     inspect: impl FnOnce(Connection) -> Result<T, E>,
 ) -> Result<Option<Inspection<T>>, DatabaseProblem> {
     let wal = side_path(path, "-wal");
@@ -779,7 +844,11 @@ fn immutable_connection(path: &Path) -> Result<Connection, DatabaseProblem> {
     .map_err(|_| DatabaseProblem::Unreadable)
 }
 
-fn check_schema(conn: &Connection, expected: i32, has_wal: bool) -> Result<(), DatabaseProblem> {
+fn check_schema(
+    conn: &Connection,
+    expected: Option<SchemaExpectation>,
+    has_wal: bool,
+) -> Result<(), DatabaseProblem> {
     // A diagnostic query may sort; keep SQLite's temporary state off disk too.
     conn.pragma_update(None, "temp_store", "MEMORY")
         .map_err(|_| DatabaseProblem::Unreadable)?;
@@ -791,11 +860,17 @@ fn check_schema(conn: &Connection, expected: i32, has_wal: bool) -> Result<(), D
             return Err(DatabaseProblem::UnsupportedJournal);
         }
     }
-    let actual: i32 = conn
-        .pragma_query_value(None, "user_version", |row| row.get(0))
-        .map_err(|_| DatabaseProblem::Unreadable)?;
-    if actual != expected {
-        return Err(DatabaseProblem::Schema(actual));
+    if let Some(expected) = expected {
+        let actual: i32 = conn
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .map_err(|_| DatabaseProblem::Unreadable)?;
+        if actual != expected.version {
+            return Err(DatabaseProblem::Schema {
+                actual,
+                expected: expected.version,
+                migration_aware: expected.migration_aware,
+            });
+        }
     }
     let integrity: String = conn
         .pragma_query_value(None, "quick_check", |row| row.get(0))
@@ -804,6 +879,113 @@ fn check_schema(conn: &Connection, expected: i32, has_wal: bool) -> Result<(), D
         return Err(DatabaseProblem::Unreadable);
     }
     Ok(())
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct FiscalSchemaProbe {
+    pub(crate) version: i32,
+    pub(crate) table_count: i64,
+}
+
+pub(crate) struct UnresolvedOutboxSubmission {
+    pub(crate) service: String,
+    pub(crate) effect_key: String,
+    pub(crate) attempt: u32,
+    pub(crate) outcome: &'static str,
+    pub(crate) code: String,
+}
+
+/// Read the fiscal schema version and application table count through doctor's
+/// private-copy inspection. No write or SQLite side file is created in the home.
+pub(crate) fn probe_fiscal_schema(
+    home: &Path,
+) -> Result<Option<FiscalSchemaProbe>, DatabaseProblem> {
+    let path = fiscal_path(home);
+    let inspection = inspect_without_schema(home, &path, |conn| -> Result<_, rusqlite::Error> {
+        let version: i32 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
+        let table_count: i64 = conn.query_row(
+            "SELECT count(*) FROM sqlite_master \
+             WHERE type = 'table' AND name NOT LIKE 'sqlite_%'",
+            [],
+            |r| r.get(0),
+        )?;
+        Ok(FiscalSchemaProbe {
+            version,
+            table_count,
+        })
+    })?;
+    Ok(inspection.map(|i| i.value))
+}
+
+/// Name the outbox submissions whose latest attempt has no definite outcome
+/// (an in-flight intent or an Unknown outcome), through doctor's read-only
+/// inspection. Returns an empty list when the home has no outbox.
+pub(crate) fn probe_outbox_unresolved(
+    home: &Path,
+) -> Result<Vec<UnresolvedOutboxSubmission>, DatabaseProblem> {
+    let path = Outbox::path(home);
+    let inspection = inspect_without_schema(home, &path, |conn| -> Result<_, String> {
+        let mut stmt = conn
+            .prepare(
+                "SELECT e.service, e.effect_key, a.attempt, a.status, a.outcome_json
+                 FROM outbox_entries e
+                 JOIN outbox_attempts a
+                   ON a.service = e.service AND a.effect_key = e.effect_key
+                 WHERE a.attempt = (
+                     SELECT MAX(b.attempt) FROM outbox_attempts b
+                     WHERE b.service = e.service AND b.effect_key = e.effect_key
+                 )
+                 ORDER BY e.service, e.effect_key",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, u32>(2)?,
+                    r.get::<_, String>(3)?,
+                    r.get::<_, Option<String>>(4)?,
+                ))
+            })
+            .map_err(|e| e.to_string())?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (service, effect_key, attempt, status, outcome_json) =
+                row.map_err(|e| e.to_string())?;
+            match status.as_str() {
+                "in_flight" => out.push(UnresolvedOutboxSubmission {
+                    service,
+                    effect_key,
+                    attempt,
+                    outcome: "unknown",
+                    code: "CRASH_UNRESOLVED".to_string(),
+                }),
+                "resolved" => {
+                    let json = outcome_json
+                        .ok_or_else(|| "resolved outbox attempt has no outcome".to_string())?;
+                    let outcome: Value = serde_json::from_str(&json).map_err(|e| e.to_string())?;
+                    if outcome["kind"] == "unknown" {
+                        out.push(UnresolvedOutboxSubmission {
+                            service,
+                            effect_key,
+                            attempt,
+                            outcome: "unknown",
+                            code: outcome["code"]
+                                .as_str()
+                                .unwrap_or("OUTCOME_UNKNOWN")
+                                .to_string(),
+                        });
+                    }
+                }
+                other => {
+                    return Err(format!("outbox attempt has unknown status {other:?}"));
+                }
+            }
+        }
+        Ok(out)
+    })?;
+    Ok(inspection.map(|i| i.value).unwrap_or_default())
 }
 
 pub(super) fn failed(value: &Value) -> bool {

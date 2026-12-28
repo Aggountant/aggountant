@@ -278,6 +278,14 @@ fn a_home_written_by_the_main_binary_keeps_calendar_years() {
     copy_dir(&fixture, &home);
     let home = home.as_path();
 
+    // The fixture was written before the current schema version; every normal
+    // command refuses it until the explicit migration runs.
+    let (code, _, stderr) = run(home, &["voucher", "verify"], "");
+    assert_eq!(code, 1, "{stderr}");
+    let refused: serde_json::Value = serde_json::from_str(&stderr).unwrap();
+    assert_eq!(refused["error_code"], "STORE_MIGRATION_REQUIRED");
+    ok(home, &["home", "migrate", "--apply"], "");
+
     let verify = ok(home, &["voucher", "verify"], "");
     assert_eq!(verify["ok"], true);
     assert_eq!(verify["voucher_count"], 3);
