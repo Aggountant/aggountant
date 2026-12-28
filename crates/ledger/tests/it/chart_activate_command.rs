@@ -87,7 +87,7 @@ fn selector_json(home: &Path) -> serde_json::Value {
 #[test]
 fn activation_plans_applies_republishes_and_rolls_back_before_use() {
     let home = tempfile::tempdir().unwrap();
-    Ledger::init(home.path()).unwrap();
+    crate::legacy_a_home::init_a_home(home.path());
     let ledger = Ledger::open(home.path()).unwrap();
     assert_eq!(ledger.chart_for_year(2027).unwrap().0, A_VERSION);
 
@@ -189,7 +189,7 @@ fn activation_plans_applies_republishes_and_rolls_back_before_use() {
 #[test]
 fn activation_refuses_wrong_target_sealed_year_and_stale_approval() {
     let home = tempfile::tempdir().unwrap();
-    let ledger = Ledger::init(home.path()).unwrap();
+    let ledger = crate::legacy_a_home::init_a_home(home.path());
     // A is not a forward successor; a random/unregistered version is refused.
     let err = ledger
         .plan_chart_change(ChartChangeAction::Activate, 2027, A_VERSION)
@@ -220,7 +220,7 @@ fn activation_refuses_wrong_target_sealed_year_and_stale_approval() {
 
     // A seeded fiscal year in the affected suffix blocks activation.
     let sealed = tempfile::tempdir().unwrap();
-    Ledger::init(sealed.path()).unwrap();
+    crate::legacy_a_home::init_a_home(sealed.path());
     {
         let ledger = Ledger::open(sealed.path()).unwrap();
         for quarter in 1..=4 {
@@ -251,7 +251,7 @@ fn activation_refuses_wrong_target_sealed_year_and_stale_approval() {
 
     // A stale approval is refused by publication when the home changed after plan.
     let stale_home = tempfile::tempdir().unwrap();
-    Ledger::init(stale_home.path()).unwrap();
+    crate::legacy_a_home::init_a_home(stale_home.path());
     let ledger = Ledger::open(stale_home.path()).unwrap();
     let plan = ledger
         .plan_chart_change(ChartChangeAction::Activate, 2027, B_VERSION)
@@ -277,7 +277,7 @@ fn activation_refuses_wrong_target_sealed_year_and_stale_approval() {
 #[test]
 fn activate_after_a_legacy_unexplained_pin_refuses_by_voucher_and_keeps_reads() {
     let home = tempfile::tempdir().unwrap();
-    Ledger::init(home.path()).unwrap();
+    crate::legacy_a_home::init_a_home(home.path());
     // Build a scheduled home and seal a B voucher, then restore the legacy
     // single-version selector: this is the unexplained legacy pin case.
     let ledger = Ledger::open(home.path()).unwrap();
@@ -322,7 +322,7 @@ fn activate_after_a_legacy_unexplained_pin_refuses_by_voucher_and_keeps_reads() 
 #[test]
 fn activation_extension_keeps_january_pins_and_preserves_rollback_baseline() {
     let home = tempfile::tempdir().unwrap();
-    Ledger::init(home.path()).unwrap();
+    crate::legacy_a_home::init_a_home(home.path());
     // Close a 2026 period on A before any activation, then activate B for 2027,
     // seal January on B, and extend B earlier into 2026.
     {
@@ -377,7 +377,7 @@ fn rollback_refuses_changed_period_filing_evidence_and_sealed_year() {
     // Period evidence changed after activation blocks rollback even without a
     // voucher pinned to B.
     let home = tempfile::tempdir().unwrap();
-    Ledger::init(home.path()).unwrap();
+    crate::legacy_a_home::init_a_home(home.path());
     {
         let ledger = Ledger::open(home.path()).unwrap();
         close_period(&ledger, "2026-Q1");
@@ -416,7 +416,7 @@ fn rollback_refuses_changed_period_filing_evidence_and_sealed_year() {
 
     // Filing after activation also changes the affected filed-period baseline.
     let filed = tempfile::tempdir().unwrap();
-    Ledger::init(filed.path()).unwrap();
+    crate::legacy_a_home::init_a_home(filed.path());
     {
         let ledger = Ledger::open(filed.path()).unwrap();
         close_period(&ledger, "2026-Q1");
@@ -477,7 +477,7 @@ fn rollback_refuses_changed_period_filing_evidence_and_sealed_year() {
 
     // A sealed affected year blocks rollback too (and never names git checkout).
     let sealed = tempfile::tempdir().unwrap();
-    Ledger::init(sealed.path()).unwrap();
+    crate::legacy_a_home::init_a_home(sealed.path());
     let ledger = Ledger::open(sealed.path()).unwrap();
     let plan = ledger
         .plan_chart_change(ChartChangeAction::Activate, 2027, B_VERSION)
@@ -508,7 +508,7 @@ fn rollback_refuses_changed_period_filing_evidence_and_sealed_year() {
 #[test]
 fn rollback_never_pops_a_different_edge() {
     let home = tempfile::tempdir().unwrap();
-    Ledger::init(home.path()).unwrap();
+    crate::legacy_a_home::init_a_home(home.path());
     let ledger = Ledger::open(home.path()).unwrap();
     let plan = ledger
         .plan_chart_change(ChartChangeAction::Activate, 2026, B_VERSION)
@@ -529,7 +529,7 @@ fn rollback_never_pops_a_different_edge() {
 fn activation_does_not_reselect_an_opening_only_source_year_but_can_target_the_next_year() {
     let home = tempfile::tempdir().unwrap();
     {
-        let ledger = Ledger::init(home.path()).unwrap();
+        let ledger = crate::legacy_a_home::init_a_home(home.path());
         // Opening-only source on 2026-12-31 under A (company starts in 2027).
         seal(&ledger, "2026-12-31", "1910", "2000", "2500.00", "opening");
     }
@@ -577,7 +577,7 @@ fn activation_does_not_reselect_an_opening_only_source_year_but_can_target_the_n
 fn an_earlier_year_with_ordinary_activity_is_not_an_opening_only_source() {
     let home = tempfile::tempdir().unwrap();
     {
-        let ledger = Ledger::init(home.path()).unwrap();
+        let ledger = crate::legacy_a_home::init_a_home(home.path());
         // Ordinary 2025 activity means the later 2026-12-31 balance-only entry
         // is not a company cut-over; activating 2026 must not be blocked.
         seal(&ledger, "2025-03-31", "1910", "3000", "100.00", "sale-2025");
@@ -610,7 +610,7 @@ fn injected_publication_stops_leave_only_old_or_new_and_retry_converges() {
     ];
     for (seam, new_visible) in seams {
         let home = tempfile::tempdir().unwrap();
-        Ledger::init(home.path()).unwrap();
+        crate::legacy_a_home::init_a_home(home.path());
         let ledger = Ledger::open(home.path()).unwrap();
         let plan = ledger
             .plan_chart_change(ChartChangeAction::Activate, 2027, B_VERSION)

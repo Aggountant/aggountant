@@ -491,7 +491,7 @@ fn a_vat_payment_reconciles_in_a_home_with_settlement_roles() {
 #[test]
 fn without_settlement_roles_a_vat_payment_blocks_and_the_preview_says_why() {
     let home = tempfile::tempdir().unwrap();
-    Ledger::init(home.path()).unwrap();
+    crate::legacy_a_home::init_a_home(home.path());
     store_vat_reference(home.path());
     // A home from before the role file.
     std::fs::remove_file(
@@ -673,7 +673,7 @@ fn mixed_chart_pins_in_one_vat_period_reconcile_each_exact_edition() {
         "fi-general-2026@78e58a8c564b4249568d19ad30af377a25172f3588cb6fe51becd438e5751e7c";
     let home = tempfile::tempdir().unwrap();
     {
-        let ledger = Ledger::init(home.path()).unwrap();
+        let ledger = crate::legacy_a_home::init_a_home(home.path());
         store_vat_reference(home.path());
         seal(&ledger, "a-pin", sale(Some("sales-domestic-standard")));
         assert_eq!(ledger.voucher(1).unwrap().body.chart_version(), A);

@@ -14,7 +14,7 @@ use sha2::{Digest, Sha256};
 
 fn init_home() -> tempfile::TempDir {
     let home = tempfile::tempdir().unwrap();
-    Ledger::init(home.path()).unwrap();
+    crate::legacy_a_home::init_a_home(home.path());
     home
 }
 

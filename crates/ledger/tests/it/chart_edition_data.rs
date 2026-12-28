@@ -185,7 +185,7 @@ fn evidence(ledger: &Ledger) -> Vec<String> {
 fn golden_old_home() -> tempfile::TempDir {
     let home = tempfile::tempdir().unwrap();
     {
-        let ledger = Ledger::init(home.path()).unwrap();
+        let ledger = crate::legacy_a_home::init_a_home(home.path());
         // Remove the additive B staging to recreate the old home layout.
         let reference = reference(home.path());
         fs::remove_file(reference.join(format!("chart-snapshots/{B_DIGEST}.json"))).unwrap();
@@ -287,7 +287,9 @@ fn golden_old_home_survives_upgrade_byte_for_byte() {
         assert_eq!(&after[path], bytes, "{} unchanged", path.display());
     }
     let fresh = tempfile::tempdir().unwrap();
-    Ledger::init(fresh.path()).unwrap();
+    {
+        let _ = crate::legacy_a_home::init_a_home(fresh.path());
+    }
     assert_eq!(
         after[Path::new(&format!("chart-snapshots/{B_DIGEST}.json"))],
         fs::read(reference(fresh.path()).join(format!("chart-snapshots/{B_DIGEST}.json"))).unwrap(),
@@ -322,8 +324,17 @@ fn golden_old_home_survives_upgrade_byte_for_byte() {
 fn fresh_init_stages_b_and_home_upgrade_is_a_noop() {
     let home = tempfile::tempdir().unwrap();
     let ledger = Ledger::init(home.path()).unwrap();
-    assert_eq!(ledger.chart_version().unwrap(), A_VERSION);
+    assert_eq!(ledger.chart_version().unwrap(), B_VERSION);
+    assert_eq!(ledger.chart_list(None).unwrap().len(), 117);
     let reference = reference(home.path());
+
+    // A fresh home boots on B through the strict v2 selector with base B and
+    // empty changes, so a pre-schedule reader's whole-file fence still refuses.
+    let selector: serde_json::Value =
+        serde_json::from_slice(&fs::read(reference.join("chart_version")).unwrap()).unwrap();
+    assert_eq!(selector["schema_version"], 2);
+    assert_eq!(selector["base"], B_VERSION);
+    assert_eq!(selector["changes"], serde_json::json!([]));
 
     for digest in [A_DIGEST, B_DIGEST] {
         assert!(
@@ -351,13 +362,14 @@ fn fresh_init_stages_b_and_home_upgrade_is_a_noop() {
         B_VERSION
     );
 
-    // The root legacy tables are still A-only, with the same bytes as before.
+    // The root tables are B-only for a fresh B home, identical in meaning to
+    // B's frozen sidecar; an existing A home keeps its A-only root tables.
     for file in ["vat-account-roles.json", "settlement-account-roles.json"] {
         let table: serde_json::Value =
             serde_json::from_slice(&fs::read(reference.join(file)).unwrap()).unwrap();
         let charts = table["charts"].as_array().unwrap();
         assert_eq!(charts.len(), 1, "{file}");
-        assert_eq!(charts[0]["chart_version"], A_VERSION, "{file}");
+        assert_eq!(charts[0]["chart_version"], B_VERSION, "{file}");
     }
 
     let plan = Ledger::upgrade_masterdata(home.path(), false).unwrap();
@@ -371,13 +383,15 @@ fn fresh_init_stages_b_and_home_upgrade_is_a_noop() {
         .iter()
         .all(|item| item.state == UpgradeState::Present));
     assert!(applied.masterdata_check.is_none());
+    assert_eq!(applied.base_chart_version, B_VERSION);
+    assert!(Ledger::open(home.path()).unwrap().verify().unwrap().ok);
 }
 
 #[test]
 fn interrupted_staging_keeps_old_selection_usable_and_retry_fills_only_missing() {
     let home = tempfile::tempdir().unwrap();
     {
-        let ledger = Ledger::init(home.path()).unwrap();
+        let ledger = crate::legacy_a_home::init_a_home(home.path());
         seal(&ledger, "2026-03-14", "7690", "1910", "100.00", "receipt");
     }
     let reference = reference(home.path());
@@ -414,7 +428,7 @@ fn interrupted_staging_keeps_old_selection_usable_and_retry_fills_only_missing()
 fn malformed_or_conflicting_staged_material_is_refused() {
     // Mutated B sidecar meaning.
     let home = tempfile::tempdir().unwrap();
-    Ledger::init(home.path()).unwrap();
+    crate::legacy_a_home::init_a_home(home.path());
     let sidecar_path = reference(home.path()).join(format!("chart-roles/{B_DIGEST}.json"));
     let mut sidecar: serde_json::Value =
         serde_json::from_slice(&fs::read(&sidecar_path).unwrap()).unwrap();
@@ -429,7 +443,7 @@ fn malformed_or_conflicting_staged_material_is_refused() {
 
     // Mutated B snapshot content does not match its content address.
     let home = tempfile::tempdir().unwrap();
-    Ledger::init(home.path()).unwrap();
+    crate::legacy_a_home::init_a_home(home.path());
     let snapshot_path = reference(home.path()).join(format!("chart-snapshots/{B_DIGEST}.json"));
     let raw = fs::read_to_string(&snapshot_path).unwrap();
     fs::write(&snapshot_path, raw.replace("Pankkitili", "Käyttötili")).unwrap();
@@ -438,7 +452,7 @@ fn malformed_or_conflicting_staged_material_is_refused() {
 
     // Root table and sidecar disagree about the same version.
     let home = tempfile::tempdir().unwrap();
-    Ledger::init(home.path()).unwrap();
+    crate::legacy_a_home::init_a_home(home.path());
     let reference = reference(home.path());
     let roles_path = reference.join("vat-account-roles.json");
     let mut root: serde_json::Value =
@@ -458,7 +472,7 @@ fn malformed_or_conflicting_staged_material_is_refused() {
 #[test]
 fn custom_and_retired_home_tables_are_left_or_extended_as_before() {
     let home = tempfile::tempdir().unwrap();
-    Ledger::init(home.path()).unwrap();
+    crate::legacy_a_home::init_a_home(home.path());
     let reference = reference(home.path());
     // A company-owned VAT role file with the same meaning, different bytes.
     let roles_path = reference.join("vat-account-roles.json");
@@ -507,7 +521,7 @@ fn custom_and_retired_home_tables_are_left_or_extended_as_before() {
 #[test]
 fn b_statement_roles_use_the_canonical_sidecar_projection_hash() {
     let home = tempfile::tempdir().unwrap();
-    Ledger::init(home.path()).unwrap();
+    crate::legacy_a_home::init_a_home(home.path());
     let reference = reference(home.path());
     // Make B the active bootstrap in the slice-1 format (single version).
     fs::write(
@@ -560,7 +574,7 @@ fn b_statement_roles_use_the_canonical_sidecar_projection_hash() {
 fn conflicting_home_role_table_blocks_sidecar_install_without_breaking_old_selection() {
     let home = tempfile::tempdir().unwrap();
     {
-        let ledger = Ledger::init(home.path()).unwrap();
+        let ledger = crate::legacy_a_home::init_a_home(home.path());
         seal(&ledger, "2026-03-14", "7690", "1910", "100.00", "receipt");
     }
     let reference = reference(home.path());
@@ -609,7 +623,7 @@ fn conflicting_home_role_table_blocks_sidecar_install_without_breaking_old_selec
 fn balance_only_prior_year_on_company_chart_keeps_legacy_role_hash() {
     let home = tempfile::tempdir().unwrap();
     {
-        let ledger = Ledger::init(home.path()).unwrap();
+        let ledger = crate::legacy_a_home::init_a_home(home.path());
         let reference = reference(home.path());
         let chart_path = reference.join("chart-of-accounts.json");
         let mut chart: serde_json::Value =

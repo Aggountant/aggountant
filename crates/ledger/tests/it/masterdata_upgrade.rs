@@ -339,7 +339,7 @@ fn settlement_roles_are_added_to_a_home_that_has_everything_else() {
 #[test]
 fn a_differing_settlement_role_file_is_reported_and_left_untouched() {
     let home = tempfile::tempdir().unwrap();
-    Ledger::init(home.path()).unwrap();
+    crate::legacy_a_home::init_a_home(home.path());
     let path = reference_dir(home.path()).join("settlement-account-roles.json");
     let mut roles: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     roles["charts"][0]["accounts"] = serde_json::json!(["1910"]);
@@ -386,7 +386,7 @@ const ROLES_BEFORE_EU_GOODS: &str =
 fn an_unedited_role_file_from_an_earlier_release_gains_only_the_new_target() {
     let home = tempfile::tempdir().unwrap();
     {
-        let ledger = Ledger::init(home.path()).unwrap();
+        let ledger = crate::legacy_a_home::init_a_home(home.path());
         seal_purchase(&ledger, "esimerkki:receipt-1", "100.00");
     }
     let reference = reference_dir(home.path());
@@ -425,7 +425,7 @@ fn an_unedited_role_file_from_an_earlier_release_gains_only_the_new_target() {
         }
     }
     let fresh = tempfile::tempdir().unwrap();
-    Ledger::init(fresh.path()).unwrap();
+    crate::legacy_a_home::init_a_home(fresh.path());
     assert_eq!(
         fs::read(&roles_path).unwrap(),
         fs::read(reference_dir(fresh.path()).join("vat-account-roles.json")).unwrap()

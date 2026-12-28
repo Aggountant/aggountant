@@ -642,19 +642,19 @@ impl ProcessEngine {
             .map_err(|error| ProcessError::Store(error.to_string()))?;
         let plan_hash = hex::encode(Sha256::digest(&canonical));
 
-        if mode == ChartChangeMode::Apply && !ledger_plan.already_achieved {
-            if expect != Some(plan_hash.as_str()) {
-                return Err(chart_error(
-                    CODE_STALE,
-                    expect.map(str::to_string),
-                    format!(
-                        "the approval hash {} does not match the recomputed plan hash {}",
-                        expect.unwrap_or("(none)"),
-                        plan_hash
-                    ),
-                    "run the same command with --dry-run, review the new plan and apply with its plan hash",
-                ));
-            }
+        if mode == ChartChangeMode::Apply
+            && !ledger_plan.already_achieved
+            && expect != Some(plan_hash.as_str())
+        {
+            return Err(chart_error(
+                CODE_STALE,
+                expect.map(str::to_string),
+                format!(
+                    "the approval hash {} does not match the recomputed plan hash {plan_hash}",
+                    expect.unwrap_or("(none)")
+                ),
+                "run the same command with --dry-run, review the new plan and apply with its plan hash",
+            ));
         }
 
         let published_plan = match mode {

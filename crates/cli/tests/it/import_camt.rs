@@ -2193,7 +2193,7 @@ const EDITION_B: &str =
 fn a_statement_spanning_two_chart_editions_binds_each_entry_chart_and_replays_atomically() {
     let home = tempfile::tempdir().unwrap();
     let home = home.path();
-    assert_eq!(run(home, &["init"], "").0, 0);
+    crate::legacy_a_home::init_a_home(home);
     std::fs::write(
         home.join("masterdata/reference/chart_version"),
         serde_json::json!({

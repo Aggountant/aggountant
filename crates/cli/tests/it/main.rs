@@ -31,6 +31,7 @@ mod home_required_cli;
 mod home_upgrade_cli;
 mod import_camt;
 mod journal_export;
+mod legacy_a_home;
 mod light_path;
 mod monthly_reports;
 mod run_list_cli;

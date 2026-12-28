@@ -263,7 +263,7 @@ fn settlement_roles_refuse_vat_result_equity_and_missing_accounts_by_name() {
         ("9998", "is absent from the full chart snapshot"),
     ] {
         let home = tempfile::tempdir().unwrap();
-        Ledger::init(home.path()).unwrap();
+        crate::legacy_a_home::init_a_home(home.path());
         let path = reference_dir(home.path()).join("settlement-account-roles.json");
         let mut roles: serde_json::Value =
             serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
@@ -283,7 +283,7 @@ fn settlement_roles_refuse_vat_result_equity_and_missing_accounts_by_name() {
 fn settlement_roles_accept_a_liability_account() {
     // A company that books its tax account as a liability may give it the role.
     let home = tempfile::tempdir().unwrap();
-    Ledger::init(home.path()).unwrap();
+    crate::legacy_a_home::init_a_home(home.path());
     let path = reference_dir(home.path()).join("settlement-account-roles.json");
     let mut roles: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
@@ -298,7 +298,7 @@ fn settlement_roles_accept_a_liability_account() {
 #[test]
 fn a_home_without_settlement_roles_still_opens() {
     let home = tempfile::tempdir().unwrap();
-    Ledger::init(home.path()).unwrap();
+    crate::legacy_a_home::init_a_home(home.path());
     fs::remove_file(reference_dir(home.path()).join("settlement-account-roles.json")).unwrap();
     let ledger = Ledger::open(home.path()).unwrap();
     let version = ledger.chart_version().unwrap();
@@ -351,8 +351,8 @@ fn chart_date_is_a_human_readable_edition_marker() {
     let date = doc["chart_date"].as_str().expect("chart_date is a string");
     // A concrete ISO date a human can read without recomputing the content hash.
     assert_eq!(
-        date, "2026-01-01",
-        "the bundled fi-general-2026 edition date"
+        date, "2026-12-28",
+        "the bundled fi-general-2026-02 edition date"
     );
 
     // open() must accept the edition-marked chart (drift check passes).
@@ -369,7 +369,7 @@ fn open_detects_chart_date_edited_without_reversioning() {
 
     let chart_path = reference_dir(home.path()).join("chart-of-accounts.json");
     let raw = fs::read_to_string(&chart_path).unwrap();
-    let tampered = raw.replace("2026-01-01", "2026-02-01");
+    let tampered = raw.replace("2026-12-28", "2026-01-01");
     assert_ne!(raw, tampered, "the replacement must change bytes");
     fs::write(&chart_path, tampered).unwrap();
 

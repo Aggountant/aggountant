@@ -36,6 +36,12 @@ fn init_home() -> tempfile::TempDir {
     home
 }
 
+fn init_legacy_a_home() -> tempfile::TempDir {
+    let home = tempfile::tempdir().unwrap();
+    crate::legacy_a_home::init_a_home(home.path());
+    home
+}
+
 /// An engine with a clock past every year these tests close.
 fn open_engine(home: &std::path::Path) -> ProcessEngine {
     ProcessEngine::open_at(
@@ -5472,7 +5478,7 @@ fn simple_close_input(year: i32, comparison: Option<ComparisonInput>) -> CloseYe
 
 #[test]
 fn a_previous_year_comparison_uses_the_previous_years_own_chart_selection() {
-    let home = init_home();
+    let home = init_legacy_a_home();
     {
         let ledger = Ledger::open(home.path()).unwrap();
         seal_voucher(&ledger, "2026-01-05", "1910", "2000", "5000.00", "cap");
@@ -5538,7 +5544,7 @@ fn a_previous_year_comparison_uses_the_previous_years_own_chart_selection() {
 
 #[test]
 fn a_shared_account_adjustment_may_post_in_b_and_attribute_to_a() {
-    let home = init_home();
+    let home = init_legacy_a_home();
     {
         let ledger = Ledger::open(home.path()).unwrap();
         seal_voucher(&ledger, "2026-01-05", "1910", "2000", "5000.00", "cap");
@@ -5595,7 +5601,7 @@ fn a_shared_account_adjustment_may_post_in_b_and_attribute_to_a() {
 fn a_b_only_account_adjustment_or_correction_is_refused_before_sealing_into_a() {
     // A correction whose account exists only in B is refused by name when the
     // closing year is A.
-    let home = init_home();
+    let home = init_legacy_a_home();
     {
         let ledger = Ledger::open(home.path()).unwrap();
         seal_year_quarters(&ledger, 2026);
@@ -5632,7 +5638,7 @@ fn a_b_only_account_adjustment_or_correction_is_refused_before_sealing_into_a() 
 
     // A depreciation/accrual adjustment through the same settlement path is
     // refused too.
-    let home = init_home();
+    let home = init_legacy_a_home();
     {
         let ledger = Ledger::open(home.path()).unwrap();
         seal_year_quarters(&ledger, 2026);
@@ -5675,7 +5681,7 @@ fn a_b_only_account_adjustment_or_correction_is_refused_before_sealing_into_a() 
 
 #[test]
 fn extending_b_into_the_open_prior_year_after_january_use_closes_under_b() {
-    let home = init_home();
+    let home = init_legacy_a_home();
     {
         let ledger = Ledger::open(home.path()).unwrap();
         seal_voucher(&ledger, "2026-01-05", "1910", "2000", "5000.00", "cap");

@@ -330,17 +330,30 @@ fn decode_body(
 
 /// Ledger-side validation of the proposed selection against every voucher pin,
 /// touched account, attribution, fiscal-year seal and rollback baseline.
+#[derive(Clone, Copy)]
+struct ProposedStateCheck<'a> {
+    old_base: &'a str,
+    old_schedule: &'a [ChartBoundary],
+    new_schedule: &'a [ChartBoundary],
+    action: ChartChangeAction,
+    from_year: i32,
+    target_version: &'a str,
+}
+
 fn validate_proposed_state(
     ledger: &Ledger,
     snapshot: &FiscalSnapshot,
     calendar: &FiscalCalendar,
-    old_base: &str,
-    old_schedule: &[ChartBoundary],
-    new_schedule: &[ChartBoundary],
-    action: ChartChangeAction,
-    from_year: i32,
-    target_version: &str,
+    check: &ProposedStateCheck<'_>,
 ) -> Result<(), LedgerError> {
+    let ProposedStateCheck {
+        old_base,
+        old_schedule,
+        new_schedule,
+        action,
+        from_year,
+        target_version,
+    } = *check;
     for row in &snapshot.fiscal_years {
         if row.state == FiscalYearState::Sealed && row.year >= from_year {
             return Err(blocked(
@@ -1043,12 +1056,14 @@ impl Ledger {
                 self,
                 &snapshot,
                 calendar,
-                &base,
-                &old_changes,
-                &new_changes,
-                action,
-                from_year,
-                version,
+                &ProposedStateCheck {
+                    old_base: &base,
+                    old_schedule: &old_changes,
+                    new_schedule: &new_changes,
+                    action,
+                    from_year,
+                    target_version: version,
+                },
             )?;
         }
 
@@ -1346,12 +1361,14 @@ impl Ledger {
                 &ledger,
                 &snapshot,
                 &snapshot.calendar,
-                &fresh.new_schedule.base,
-                &fresh.old_schedule.changes,
-                &changes,
-                fresh.action,
-                fresh.from_year,
-                &fresh.version,
+                &ProposedStateCheck {
+                    old_base: &fresh.new_schedule.base,
+                    old_schedule: &fresh.old_schedule.changes,
+                    new_schedule: &changes,
+                    action: fresh.action,
+                    from_year: fresh.from_year,
+                    target_version: &fresh.version,
+                },
             )
         })();
         if let Err(error) = validation {

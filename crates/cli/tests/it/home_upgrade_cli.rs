@@ -141,7 +141,7 @@ fn home_upgrade_adds_only_the_settlement_roles_to_a_recent_home() {
 fn home_upgrade_adds_the_eu_goods_target_to_an_unedited_older_role_file() {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().join("esimerkki");
-    assert_eq!(run(&home, &["init"]).0, 0);
+    crate::legacy_a_home::init_a_home(&home);
     let reference = home.join("masterdata").join("reference");
     let older = std::fs::read(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(
         "tests/fixtures/main-home-calendar-2026/masterdata/reference/vat-account-roles.json",

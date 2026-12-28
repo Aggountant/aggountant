@@ -142,7 +142,7 @@ fn report_bytes(ledger: &Ledger, month: &str) -> Vec<u8> {
 #[test]
 fn chart_selection_resolves_by_fiscal_start_and_bare_list_refuses_multiple_editions() {
     let home = tempfile::tempdir().unwrap();
-    Ledger::init(home.path()).unwrap();
+    crate::legacy_a_home::init_a_home(home.path());
     write_schedule(home.path(), &[(2027, "2027-01-01", B_VERSION)]);
 
     let ledger = Ledger::open(home.path()).unwrap();
@@ -189,7 +189,7 @@ fn chart_selection_resolves_by_fiscal_start_and_bare_list_refuses_multiple_editi
 #[test]
 fn backdated_seal_uses_the_postings_own_chart_and_a_fresh_approval_requires_it() {
     let home = tempfile::tempdir().unwrap();
-    Ledger::init(home.path()).unwrap();
+    crate::legacy_a_home::init_a_home(home.path());
     write_schedule(home.path(), &[(2027, "2027-01-01", B_VERSION)]);
     let ledger = Ledger::open(home.path()).unwrap();
 
@@ -261,7 +261,7 @@ fn backdated_seal_uses_the_postings_own_chart_and_a_fresh_approval_requires_it()
 fn extending_b_earlier_keeps_january_pinned_to_b_and_accepts_old_a_vouchers() {
     let home = tempfile::tempdir().unwrap();
     {
-        let ledger = Ledger::init(home.path()).unwrap();
+        let ledger = crate::legacy_a_home::init_a_home(home.path());
         seal(&ledger, "2026-12-15", "1910", "3000", "100.00", "a-2026");
     }
     write_schedule(home.path(), &[(2027, "2027-01-01", B_VERSION)]);
@@ -313,7 +313,7 @@ fn extending_b_earlier_keeps_january_pinned_to_b_and_accepts_old_a_vouchers() {
 fn mixed_vat_resolves_each_sealed_pin_and_uses_the_combined_role_table() {
     let home = tempfile::tempdir().unwrap();
     {
-        let ledger = Ledger::init(home.path()).unwrap();
+        let ledger = crate::legacy_a_home::init_a_home(home.path());
         let first = seal_vat_purchase(&ledger, "a-vat", "125.50", "2026-02-10");
         assert_eq!(
             ledger.voucher(first).unwrap().body.chart_version(),
@@ -346,7 +346,7 @@ fn mixed_vat_resolves_each_sealed_pin_and_uses_the_combined_role_table() {
 #[test]
 fn attribution_allows_shared_ids_from_b_into_a_and_refuses_b_only_accounts() {
     let home = tempfile::tempdir().unwrap();
-    Ledger::init(home.path()).unwrap();
+    crate::legacy_a_home::init_a_home(home.path());
     write_schedule(home.path(), &[(2027, "2027-01-01", B_VERSION)]);
     let ledger = Ledger::open(home.path()).unwrap();
 
@@ -404,7 +404,7 @@ fn attribution_allows_shared_ids_from_b_into_a_and_refuses_b_only_accounts() {
 fn prior_close_opening_uses_target_edition_role_and_old_year_bytes_stay_unchanged() {
     let home = tempfile::tempdir().unwrap();
     {
-        let ledger = Ledger::init(home.path()).unwrap();
+        let ledger = crate::legacy_a_home::init_a_home(home.path());
         seal(&ledger, "2026-01-05", "1910", "2000", "5000.00", "cap");
         seal(&ledger, "2026-03-31", "1910", "3000", "10000.00", "sale");
         seal_calendar_year(&ledger, 2026);
@@ -470,7 +470,7 @@ fn prior_close_opening_uses_target_edition_role_and_old_year_bytes_stay_unchange
 fn cutover_reconstruction_uses_target_edition_and_refuses_a_split_source() {
     let home = tempfile::tempdir().unwrap();
     {
-        let ledger = Ledger::init(home.path()).unwrap();
+        let ledger = crate::legacy_a_home::init_a_home(home.path());
         seal(
             &ledger,
             "2026-12-31",
@@ -505,7 +505,7 @@ fn cutover_reconstruction_uses_target_edition_and_refuses_a_split_source() {
     // by equal numbers.
     let split = tempfile::tempdir().unwrap();
     {
-        let ledger = Ledger::init(split.path()).unwrap();
+        let ledger = crate::legacy_a_home::init_a_home(split.path());
         seal(
             &ledger,
             "2026-12-31",
@@ -537,7 +537,7 @@ fn cutover_reconstruction_uses_target_edition_and_refuses_a_split_source() {
 #[test]
 fn b_only_accounts_flow_through_report_traces_and_journal_export_names() {
     let home = tempfile::tempdir().unwrap();
-    Ledger::init(home.path()).unwrap();
+    crate::legacy_a_home::init_a_home(home.path());
     write_schedule(home.path(), &[(2027, "2027-01-01", B_VERSION)]);
     let ledger = Ledger::open(home.path()).unwrap();
     seal(
@@ -678,7 +678,7 @@ fn non_calendar_short_extended_and_skipped_boundaries_follow_actual_starts() {
     // A short first year: its label is 2026 and it starts in July 2026.
     let short = tempfile::tempdir().unwrap();
     {
-        let ledger = Ledger::init(short.path()).unwrap();
+        let ledger = crate::legacy_a_home::init_a_home(short.path());
         ledger
             .define_fiscal_year(
                 Date::parse("2026-07-01").unwrap(),
@@ -709,7 +709,7 @@ fn non_calendar_short_extended_and_skipped_boundaries_follow_actual_starts() {
     // refused, and a moved start for 2027 is refused.
     let extended = tempfile::tempdir().unwrap();
     {
-        let ledger = Ledger::init(extended.path()).unwrap();
+        let ledger = crate::legacy_a_home::init_a_home(extended.path());
         ledger
             .define_fiscal_year(
                 Date::parse("2026-07-01").unwrap(),
@@ -738,7 +738,7 @@ fn non_calendar_short_extended_and_skipped_boundaries_follow_actual_starts() {
 #[test]
 fn calendar_redefinition_that_moves_a_selection_boundary_is_refused_before_commit() {
     let home = tempfile::tempdir().unwrap();
-    Ledger::init(home.path()).unwrap();
+    crate::legacy_a_home::init_a_home(home.path());
     write_schedule(home.path(), &[(2027, "2027-01-01", B_VERSION)]);
     let ledger = Ledger::open(home.path()).unwrap();
     let before = ledger.rejection_count().unwrap();
@@ -783,7 +783,7 @@ fn broken_selector_missing_role_and_missing_snapshot_are_refused_and_upgrade_fil
     ];
     for (index, document) in invalid_documents.iter().enumerate() {
         let home = tempfile::tempdir().unwrap();
-        Ledger::init(home.path()).unwrap();
+        crate::legacy_a_home::init_a_home(home.path());
         fs::write(reference(home.path()).join("chart_version"), document).unwrap();
         let err = Ledger::open(home.path()).map(|_| ()).unwrap_err();
         assert_eq!(
@@ -801,7 +801,7 @@ fn broken_selector_missing_role_and_missing_snapshot_are_refused_and_upgrade_fil
 
     // Missing role sidecar: open refuses by name, upgrade plans and fills it.
     let home = tempfile::tempdir().unwrap();
-    Ledger::init(home.path()).unwrap();
+    crate::legacy_a_home::init_a_home(home.path());
     write_schedule(home.path(), &[(2027, "2027-01-01", B_VERSION)]);
     fs::remove_dir_all(reference(home.path()).join("chart-roles")).unwrap();
     let err = Ledger::open(home.path()).map(|_| ()).unwrap_err();
@@ -818,7 +818,7 @@ fn broken_selector_missing_role_and_missing_snapshot_are_refused_and_upgrade_fil
 
     // Missing changed snapshot: open refuses, upgrade restores it.
     let home = tempfile::tempdir().unwrap();
-    Ledger::init(home.path()).unwrap();
+    crate::legacy_a_home::init_a_home(home.path());
     write_schedule(home.path(), &[(2027, "2027-01-01", B_VERSION)]);
     fs::remove_file(
         reference(home.path())
@@ -865,7 +865,7 @@ fn pre_schedule_reader_fence_survives_changes_and_undo_empty_schedule() {
     // version. Both the scheduled and an undone empty v2 document differ from it.
     for changes in [vec![(2027, "2027-01-01", B_VERSION)], Vec::new()] {
         let home = tempfile::tempdir().unwrap();
-        Ledger::init(home.path()).unwrap();
+        crate::legacy_a_home::init_a_home(home.path());
         write_schedule(home.path(), &changes);
         let raw = fs::read_to_string(reference(home.path()).join("chart_version")).unwrap();
         assert_ne!(raw.trim(), A_VERSION);
@@ -888,7 +888,7 @@ fn pre_schedule_reader_fence_survives_changes_and_undo_empty_schedule() {
 #[test]
 fn one_statement_spanning_new_year_books_each_entry_on_its_selected_edition_and_replays() {
     let home = tempfile::tempdir().unwrap();
-    Ledger::init(home.path()).unwrap();
+    crate::legacy_a_home::init_a_home(home.path());
     write_schedule(home.path(), &[(2027, "2027-01-01", B_VERSION)]);
     let ledger = Ledger::open(home.path()).unwrap();
     let statement = ledger
@@ -979,7 +979,7 @@ fn one_statement_spanning_new_year_books_each_entry_on_its_selected_edition_and_
 #[test]
 fn a_selected_successor_is_proved_against_the_homes_own_role_overrides() {
     let home = tempfile::tempdir().unwrap();
-    Ledger::init(home.path()).unwrap();
+    crate::legacy_a_home::init_a_home(home.path());
     let roles_path = reference(home.path()).join("settlement-account-roles.json");
     let mut roles: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(&roles_path).unwrap()).unwrap();
@@ -998,7 +998,7 @@ fn a_selected_successor_is_proved_against_the_homes_own_role_overrides() {
 
     // A different spelling of the same roles is compatible and opens.
     let home = tempfile::tempdir().unwrap();
-    Ledger::init(home.path()).unwrap();
+    crate::legacy_a_home::init_a_home(home.path());
     let roles_path = reference(home.path()).join("settlement-account-roles.json");
     let roles: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(&roles_path).unwrap()).unwrap();
@@ -1014,7 +1014,7 @@ fn legacy_single_version_keeps_reads_available_while_a_v2_schedule_checks_pins()
     // voucher pins another installed snapshot; conversion is where unexplained
     // pins are refused.
     let home = tempfile::tempdir().unwrap();
-    Ledger::init(home.path()).unwrap();
+    crate::legacy_a_home::init_a_home(home.path());
     {
         let ledger = Ledger::open(home.path()).unwrap();
         seal(&ledger, "2026-03-01", "1910", "3000", "100.00", "old-a");
@@ -1038,7 +1038,7 @@ fn legacy_single_version_keeps_reads_available_while_a_v2_schedule_checks_pins()
     // A v2 schedule does check that every pin is the posting year's selection or
     // a proven predecessor, naming the voucher and version.
     let home = tempfile::tempdir().unwrap();
-    Ledger::init(home.path()).unwrap();
+    crate::legacy_a_home::init_a_home(home.path());
     write_schedule(home.path(), &[(2027, "2027-01-01", B_VERSION)]);
     {
         let ledger = Ledger::open(home.path()).unwrap();

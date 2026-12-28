@@ -108,9 +108,14 @@ so its rules are the ones whose violation produces silently wrong bookkeeping.
   that needs something an older home cannot get by addition needs a decision,
   not a rewrite in the upgrade. So new kinds of masterdata go into a new file
   (as the settlement roles and the role sidecar did), never as a new field of a
-  file every home already has. The root role files keep emitting the legacy
-  bootstrap edition's single-version table; `init` stages the bundled editions
-  without selecting a newer one.
+  file every home already has. A fresh `init` boots the newest registered
+  edition (today B) as its bootstrap through the v2 selector with base B and
+  empty changes (the fence a pre-schedule reader still refuses) and B-only root
+  VAT and settlement tables, staging the bundled snapshots and B's sidecar with
+  identical copies coalesced. An existing A home keeps its A-only root tables;
+  `home upgrade` chooses missing root tables by the home's bootstrap version,
+  never by the binary default, and never substitutes bundled roles for a
+  company chart.
   The one sanctioned in-place change: a legacy A bundled `vat-account-roles.json`
   may gain a reverse-charge target for a scope its chart had none for (no
   voucher can have been sealed with that scope, so nothing is reinterpreted;

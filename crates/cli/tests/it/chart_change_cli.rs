@@ -62,7 +62,7 @@ fn seal_input(date: &str, key: &str, debit: &str, credit: &str, amount: &str) ->
 #[test]
 fn chart_editions_lists_installed_available_selection_and_eligibility() {
     let home = tempfile::tempdir().unwrap();
-    assert_eq!(run(home.path(), &["init"], "").0, 0);
+    crate::legacy_a_home::init_a_home(home.path());
     let (code, value, stderr) = run(home.path(), &["chart", "editions", "--year", "2026"], "");
     assert_eq!(code, 0, "{stderr}");
     assert_eq!(value["schema_version"], 1);
@@ -85,7 +85,7 @@ fn chart_editions_lists_installed_available_selection_and_eligibility() {
 #[test]
 fn activate_dry_run_writes_nothing_apply_retries_and_rollback_converges() {
     let home = tempfile::tempdir().unwrap();
-    assert_eq!(run(home.path(), &["init"], "").0, 0);
+    crate::legacy_a_home::init_a_home(home.path());
     // Give the home a completed run so the tree includes process state too.
     assert_eq!(
         run(
@@ -233,7 +233,7 @@ fn activate_dry_run_writes_nothing_apply_retries_and_rollback_converges() {
         "",
     );
     assert_eq!(code, 0, "{stderr}");
-    assert_eq!(rollback_dry["downgrade_warning"].as_str().is_some(), true);
+    assert!(rollback_dry["downgrade_warning"].as_str().is_some());
     let rollback_hash = rollback_dry["plan_hash"].as_str().unwrap().to_string();
     let (code, rollback, stderr) = run(
         home.path(),
@@ -263,7 +263,7 @@ fn activate_dry_run_writes_nothing_apply_retries_and_rollback_converges() {
 #[test]
 fn stale_approval_wrong_target_and_rollback_after_use_have_structured_details() {
     let home = tempfile::tempdir().unwrap();
-    assert_eq!(run(home.path(), &["init"], "").0, 0);
+    crate::legacy_a_home::init_a_home(home.path());
     let (_, dry, _) = run(
         home.path(),
         &[

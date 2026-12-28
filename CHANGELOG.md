@@ -70,6 +70,16 @@ While the version is 0.x, a minor version bump may contain breaking changes.
   `ASSET_BOOK_VALUE_END_INVALID`. Registers of years already sealed are read
   unchanged; no store migration.
 
+- **A fresh `init` starts on the second chart edition.** New homes use
+  `fi-general-2026-02` (117 accounts) as their bootstrap, with a strict v2
+  selector of base B and empty changes so older binaries still refuse the home
+  rather than read it as legacy A, and B-only root VAT and settlement role
+  tables beside B's frozen sidecar. Both bundled snapshots and the sidecar are
+  staged with identical copies coalesced. Existing A homes are unchanged:
+  `home upgrade` chooses missing root tables by the home's own bootstrap
+  version, never by this binary's fresh default, and never replaces a company
+  chart's roles.
+
 - **Chart editions can be activated for a fiscal year and rolled back before
   first use.** `chart editions --year Y` lists installed and available
   editions, the selection, boundaries, fiscal dates and eligibility.

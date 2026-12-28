@@ -194,9 +194,17 @@ fn init_writes_a_git_diffable_masterdata_tree() {
         "real chart includes the bank account"
     );
     assert!(chart.contains("Atk-laite- ja ohjelmistokulut"));
-    // chart_version is a plaintext file, and the README documents the tree.
-    let version = std::fs::read_to_string(reference.join("chart_version")).unwrap();
-    assert!(version.trim().starts_with("fi-general-2026@"));
+    // chart_version is the strict v2 selector document with base B and no
+    // changes, and the README documents the tree.
+    let version: Value =
+        serde_json::from_str(&std::fs::read_to_string(reference.join("chart_version")).unwrap())
+            .unwrap();
+    assert_eq!(version["schema_version"], 2);
+    assert_eq!(
+        version["base"],
+        "fi-general-2026@78e58a8c564b4249568d19ad30af377a25172f3588cb6fe51becd438e5751e7c"
+    );
+    assert_eq!(version["changes"], serde_json::json!([]));
     assert!(reference.join("README.md").exists());
     // No PII pattern (IBAN/HETU) in the plaintext (ADR-1 canary).
     assert!(
@@ -273,7 +281,7 @@ fn chart_list_at_selects_by_posting_date_and_bare_list_requires_at_on_a_schedule
         "fi-general-2026@78e58a8c564b4249568d19ad30af377a25172f3588cb6fe51becd438e5751e7c";
     let home = tempfile::tempdir().unwrap();
     let home = home.path();
-    assert_eq!(run(home, &["init"], "").0, 0);
+    crate::legacy_a_home::init_a_home(home);
     let version_path = home.join("masterdata/reference/chart_version");
     let schedule = serde_json::json!({
         "schema_version": 2,

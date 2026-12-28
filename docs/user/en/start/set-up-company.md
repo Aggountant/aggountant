@@ -31,7 +31,7 @@ already done and does not ask for it again.
    > ~/books/esimerkki-oy.
 
 2. **The agent sets up the home.** It creates the directory, the voucher
-   store, the default chart of accounts (`fi-general-2026`, 98 accounts) and a
+   store, the default chart of accounts (`fi-general-2026`, 117 accounts) and a
    `.gitignore` file. The agent recommends making the home a git repository
    and setting it as the default home, so that commands find it without a
    path. [The company home: what is stored where](../concepts/company-home.md)

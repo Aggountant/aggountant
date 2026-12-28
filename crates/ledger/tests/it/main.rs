@@ -15,6 +15,7 @@ mod employee;
 mod filing;
 mod fiscal_year;
 mod fiscal_year_definition;
+mod legacy_a_home;
 mod masterdata;
 mod masterdata_upgrade;
 mod monthly_reports;

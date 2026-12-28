@@ -18,6 +18,7 @@ mod file_vat_status;
 mod file_wage;
 mod file_wage_correction;
 mod hunt_receipts;
+mod legacy_a_home;
 mod multi_line_receipt;
 mod structured_receipt;
 mod vat_reconciliation;

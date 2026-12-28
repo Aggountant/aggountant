@@ -391,10 +391,22 @@ impl GitMasterDataRefStore {
         }
         prove_registered_editions()?;
 
-        let chart = parse_chart(DEFAULT_CHART_JSON)?;
-        let chart_version =
-            compute_chart_version(&chart.chart, &chart.chart_date, &chart.accounts)?;
+        // A fresh home boots on the newest registered edition (the additive B
+        // edition) with a v2 selector whose base is B and whose changes are
+        // empty, so a pre-schedule reader's whole-file fence still refuses it.
+        // Legacy A homes keep A: upgrade chooses root tables by the home's own
+        // bootstrap version, never by this binary's fresh default.
+        let bundled = parse_bundled_charts()?;
+        let bootstrap_index = BUNDLED_CHARTS.len() - 1;
+        let bootstrap = &bundled[bootstrap_index];
+        let chart = ChartFile {
+            chart: bootstrap.chart.clone(),
+            chart_date: bootstrap.chart_date.clone(),
+            accounts: bootstrap.accounts.clone(),
+        };
+        let chart_version = bootstrap.chart_version.clone();
         let chart_bytes = render_chart_file(&chart.chart, &chart.chart_date, &chart.accounts);
+        let selector_bytes = render_selector_document(&chart_version, &[])?;
 
         // Fail closed: never write a suspected HETU/IBAN token to plaintext
         // reference masterdata (ADR-1 binding constraint — enforced at write
@@ -406,7 +418,6 @@ impl GitMasterDataRefStore {
             )));
         }
 
-        let bundled = parse_bundled_charts()?;
         let root_vat = VatAccountRoleTable::bundled()
             .for_chart(&chart_version)
             .ok_or_else(|| {
@@ -447,10 +458,7 @@ impl GitMasterDataRefStore {
                 &staging.join("chart-of-accounts.json"),
                 chart_bytes.as_bytes(),
             )?;
-            write_file_synced(
-                &staging.join("chart_version"),
-                format!("{chart_version}\n").as_bytes(),
-            )?;
+            write_file_synced(&staging.join("chart_version"), selector_bytes.as_bytes())?;
             write_file_synced(&staging.join(VAT_ROLES_FILE), &root_vat_bytes)?;
             write_file_synced(&staging.join(SETTLEMENT_ROLES_FILE), &root_settlement_bytes)?;
             let snapshots = staging.join("chart-snapshots");
@@ -513,7 +521,9 @@ impl GitMasterDataRefStore {
         validate_chart_vat_roles(std::slice::from_ref(&chart_version), &snapshots, &root_vat)?;
         validate_chart_settlement_roles(&snapshots, Some(&root_vat), &root_settlement)?;
         validate_registered_sidecars(&snapshots, &sidecars)?;
+        check_role_table_conflicts(&root_vat, &root_settlement, &sidecars)?;
         let mut store = Self::from_chart(chart, chart_version, root_vat, root_settlement);
+        store.selection_document = true;
         store.snapshots = snapshots;
         store.chart_role_sidecars = sidecars;
         Ok(store)

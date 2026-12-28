@@ -113,7 +113,7 @@ fn activate(engine: &ProcessEngine, from_year: i32, version: &str) -> serde_json
 #[test]
 fn seal_a_year_upgrade_twice_activate_b_next_year_and_seal_on_new_accounts() {
     let home = tempfile::tempdir().unwrap();
-    let ledger = Ledger::init(home.path()).unwrap();
+    let ledger = crate::legacy_a_home::init_a_home(home.path());
     seal_voucher(&ledger, "2026-03-31", "1910", "3000", "100.00", "a-sale");
     drop(ledger);
     // Upgrade twice: first stages anything missing, second is a no-op.
@@ -145,7 +145,7 @@ fn seal_a_year_upgrade_twice_activate_b_next_year_and_seal_on_new_accounts() {
 fn after_all_months_closed_on_a_activation_posts_attributed_adjustment_and_finishes_close() {
     let home = tempfile::tempdir().unwrap();
     {
-        let ledger = Ledger::init(home.path()).unwrap();
+        let ledger = crate::legacy_a_home::init_a_home(home.path());
         seal_voucher(&ledger, "2026-01-05", "1910", "2000", "5000.00", "cap");
         seal_voucher(&ledger, "2026-03-31", "1910", "3000", "1000.00", "sale");
         seal_voucher(&ledger, "2026-06-30", "7690", "1910", "100.00", "exp");
@@ -229,7 +229,7 @@ fn preflight_blocks_affected_close_year_and_active_period_close_but_not_unaffect
     // later 2028 schedule (whose statement and posting years are both later).
     let home = tempfile::tempdir().unwrap();
     {
-        let ledger = Ledger::init(home.path()).unwrap();
+        let ledger = crate::legacy_a_home::init_a_home(home.path());
         seal_voucher(&ledger, "2026-03-31", "1910", "3000", "100.00", "sale");
         seal_quarters(&ledger, 2026);
     }
@@ -272,7 +272,7 @@ fn preflight_blocks_affected_close_year_and_active_period_close_but_not_unaffect
     // Active period close blocks any chart change.
     let period_home = tempfile::tempdir().unwrap();
     {
-        let ledger = Ledger::init(period_home.path()).unwrap();
+        let ledger = crate::legacy_a_home::init_a_home(period_home.path());
         seal_voucher(&ledger, "2026-01-05", "1910", "3000", "10.00", "sale");
     }
     let engine = open_engine(period_home.path());
@@ -299,7 +299,7 @@ fn preflight_blocks_affected_close_year_and_active_period_close_but_not_unaffect
 #[test]
 fn unreadable_run_state_blocks_chart_changes() {
     let home = tempfile::tempdir().unwrap();
-    Ledger::init(home.path()).unwrap();
+    crate::legacy_a_home::init_a_home(home.path());
     let bad = home.path().join("process/runs/bad-run/events");
     fs::create_dir_all(&bad).unwrap();
     fs::write(bad.join("000001.json"), b"{not json").unwrap();
@@ -318,7 +318,7 @@ fn unreadable_run_state_blocks_chart_changes() {
 #[test]
 fn exact_achieved_activation_stays_eligible_and_succeeds_during_a_blocking_run() {
     let home = tempfile::tempdir().unwrap();
-    Ledger::init(home.path()).unwrap();
+    crate::legacy_a_home::init_a_home(home.path());
     let engine = open_engine(home.path());
     activate(&engine, 2027, B_VERSION);
     // An active close-period run blocks a new chart change, but repeating the
@@ -348,7 +348,7 @@ fn exact_achieved_activation_stays_eligible_and_succeeds_during_a_blocking_run()
 #[test]
 fn a_duplicate_close_that_cannot_proceed_does_not_block_chart_changes() {
     let home = tempfile::tempdir().unwrap();
-    Ledger::init(home.path()).unwrap();
+    crate::legacy_a_home::init_a_home(home.path());
     let engine = open_engine(home.path());
     let period = PeriodId::parse("2026-01").unwrap();
     let first = engine
@@ -373,7 +373,7 @@ fn a_duplicate_close_that_cannot_proceed_does_not_block_chart_changes() {
 #[test]
 fn read_only_chart_planning_refuses_a_newer_fiscal_schema_without_changing_it() {
     let home = tempfile::tempdir().unwrap();
-    Ledger::init(home.path()).unwrap();
+    crate::legacy_a_home::init_a_home(home.path());
     {
         let conn = rusqlite::Connection::open(home.path().join("fiscal.sqlite")).unwrap();
         conn.execute_batch("PRAGMA user_version = 999;").unwrap();
@@ -398,7 +398,7 @@ fn read_only_chart_planning_refuses_a_newer_fiscal_schema_without_changing_it() 
 fn completed_close_year_with_missing_archive_counts_as_pending_archive() {
     let home = tempfile::tempdir().unwrap();
     {
-        let ledger = Ledger::init(home.path()).unwrap();
+        let ledger = crate::legacy_a_home::init_a_home(home.path());
         seal_voucher(&ledger, "2026-03-31", "1910", "3000", "100.00", "sale");
         seal_quarters(&ledger, 2026);
     }
