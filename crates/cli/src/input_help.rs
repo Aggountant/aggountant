@@ -403,11 +403,20 @@ pub(crate) const CLOSE_YEAR_START: &str = r#"INPUT (JSON on stdin)
                    year's dates, and are required when it cannot; given dates
                    must be that year's own dates. A previous year of another
                    length keeps its dates in the comparison. Rows must add
-                   up, the balance sheet must agree
-                   with the opening balances, and the result must agree with
-                   equity; a refusal names the row. The comparison is part of
-                   the statements approval and the year seal: a changed
-                   comparison needs a new approval.
+                   up, the balance sheet must agree with the opening balances
+                   when the ledger has earlier-year activity, and the result
+                   must agree with equity; a refusal names the row. When the
+                   ledger has no earlier-year activity (for example a mid-year
+                   change whose opening voucher lies in the closing year), the
+                   row, balance and result checks still run and the comparison
+                   records that the opening cross-check was unavailable. If the
+                   previous year is sealed in aggountant but its figures cannot
+                   be shown in the current layout, give its adopted rows this
+                   way instead: without them the start refuses naming the
+                   account and the dry run reports the `comparison-required`
+                   blocker. The comparison is part of the statements approval
+                   and the year seal: a changed comparison needs a new
+                   approval.
 
 Example JSON (input-shape demonstration only, not accounting advice):
 ```json
@@ -520,10 +529,12 @@ DRY RUN
   When the close needs a previous-year comparison and the input omits it, the
   dry run still returns every other blocker, the warnings and the current
   year's draft statements, with `comparison_missing` true and no comparison
-  column; `blockers` includes `comparison-required` saying what to give. The
-  real start still refuses that input before creating a run, and a comparison
-  that is given but wrong is refused by row in the dry run too. No statements
-  without a comparison can be approved or sealed.
+  column; `blockers` includes `comparison-required` saying what to give. This
+  includes a sealed previous year whose figures cannot be shown in the current
+  layout: the blocker names the account and asks for its adopted rows as
+  `entered`. The real start still refuses that input before creating a run,
+  and a comparison that is given but wrong is refused by row in the dry run
+  too. No statements without a comparison can be approved or sealed.
   `statements` is the income statement and balance sheet as they would be with
   this input's depreciation, accruals and corrections included, through the
   same projection the real run uses after sealing them: its `income` and

@@ -52,7 +52,7 @@ pub use payroll::{
     EmployeeIntent, PayrollIntent, Payslip, ResolvedRates, TaxCard, TulorekisteriReport,
 };
 pub use statements::{
-    check_entered_comparison_against_opening, compute_statements,
+    check_entered_comparison_against_opening, check_entered_comparison_result, compute_statements,
     compute_statements_with_comparison, entered_statement_comparison, kpa_policy,
     kpa_policy_for_chart, kpa_policy_version, kpa_policy_version_for_chart,
     retain_approved_zero_rows, statement_amount_str, statutory_policy_version, tase_erittelyt,

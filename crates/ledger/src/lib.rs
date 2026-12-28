@@ -1985,6 +1985,28 @@ impl Ledger {
         })
     }
 
+    /// Whether any sealed voucher belongs to a statement year earlier than `year`.
+    pub fn has_prior_activity(&self, year: i32) -> Result<bool, LedgerError> {
+        let snapshot = self.fiscal.verification_snapshot()?;
+        let effective_of: BTreeMap<u64, i32> = snapshot
+            .attributions
+            .iter()
+            .map(|a| (a.voucher_number, a.effective_year))
+            .collect();
+        for stored in &snapshot.vouchers {
+            let body = aggountant_wire::decode_voucher_body(&stored.canonical)?;
+            let posting_year = snapshot.calendar.year_of(body.posting_date())?.year();
+            let statement_year = effective_of
+                .get(&stored.number)
+                .copied()
+                .unwrap_or(posting_year);
+            if statement_year < year {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     /// Sealed vouchers whose statement year is `year`. Opening balances are no
     /// longer spoofed into this collection; call [`Ledger::fiscal_year_data`] when
     /// building statements.

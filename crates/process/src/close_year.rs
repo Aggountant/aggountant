@@ -764,21 +764,34 @@ impl ProcessEngine {
                 }
                 // Look at the opening evidence itself, not the closing net: a
                 // later distribution or reversal must not erase the fact that
-                // the opening balances carried an earlier result.
+                // the opening balances carried an earlier result. An opening
+                // balance already aggregates its postings; otherwise sum the
+                // candidate postings within the first voucher touching each.
                 let mut carried_amounts: BTreeMap<String, Decimal> = BTreeMap::new();
-                let postings = data
-                    .opening_balance
-                    .iter()
-                    .flat_map(|opening| opening.postings())
-                    .chain(data.vouchers.iter().flat_map(|voucher| voucher.postings()));
-                for posting in postings {
-                    let id = posting.account.as_str();
-                    let amount = posting.signed_amount();
-                    if candidates.contains(id)
-                        && !amount.is_zero()
-                        && !carried_amounts.contains_key(id)
-                    {
-                        carried_amounts.insert(id.to_string(), amount);
+                if let Some(opening) = &data.opening_balance {
+                    for posting in opening.postings() {
+                        let id = posting.account.as_str();
+                        let amount = posting.signed_amount();
+                        if candidates.contains(id) && !amount.is_zero() {
+                            *carried_amounts.entry(id.to_string()).or_default() += amount;
+                        }
+                    }
+                } else {
+                    let mut recorded = BTreeSet::new();
+                    for voucher in &data.vouchers {
+                        let mut in_voucher: BTreeMap<String, Decimal> = BTreeMap::new();
+                        for posting in voucher.postings() {
+                            let id = posting.account.as_str();
+                            let amount = posting.signed_amount();
+                            if candidates.contains(id) && !amount.is_zero() {
+                                *in_voucher.entry(id.to_string()).or_default() += amount;
+                            }
+                        }
+                        for (id, amount) in in_voucher {
+                            if !amount.is_zero() && recorded.insert(id.clone()) {
+                                carried_amounts.insert(id, amount);
+                            }
+                        }
                     }
                 }
                 let names: BTreeMap<&str, &str> = data
@@ -1327,7 +1340,8 @@ impl ProcessEngine {
         let fiscal_year = ledger.fiscal_year(year)?;
         assert_not_sealed(&ledger, year)?;
         assert_input_ids(input)?;
-        let comparison_blocker = missing_comparison_blocker(&ledger, &fiscal_year, input)?;
+        let comparison_blocker =
+            missing_comparison_blocker(&ledger, &fiscal_year, input, &policy_set.id)?;
         let comparison_missing = comparison_blocker.is_some();
         if !comparison_missing {
             validate_comparison_early(&self.home, &ledger, &fiscal_year, input, &policy_set.id)?;
@@ -3133,10 +3147,36 @@ fn missing_comparison_message(prior: Option<&aggountant_model::FiscalYear>) -> S
 /// comparison that the input omitted. A supplied comparison is validated by
 /// `validate_comparison_early`; an open previous year is reported by its own
 /// blocker instead.
+fn sealed_prior_projection_error(
+    ledger: &Ledger,
+    prior: &aggountant_model::FiscalYear,
+    policy_set: &str,
+) -> Result<Option<String>, ProcessError> {
+    let prior_data = ledger.fiscal_year_data(prior.year())?;
+    let provenance = StatementProvenance {
+        chart_version: prior_data.chart_version.clone(),
+        policy_set: policy_set.to_string(),
+        kpa_policy_version: statutory_policy_version().to_string(),
+    };
+    match compute_statements(
+        &prior_data.fiscal_year,
+        prior_data.opening_balance.as_ref(),
+        &prior_data.vouchers,
+        &prior_data.chart,
+        prior_data.kpa_policy,
+        provenance,
+    ) {
+        Ok(_) => Ok(None),
+        Err(aggountant_domain::DomainError::Statements(problem)) => Ok(Some(problem)),
+        Err(error) => Err(aggountant_ledger::LedgerError::from(error).into()),
+    }
+}
+
 fn missing_comparison_blocker(
     ledger: &Ledger,
     fiscal_year: &aggountant_model::FiscalYear,
     input: &CloseYearInput,
+    policy_set: &str,
 ) -> Result<Option<String>, ProcessError> {
     if input.comparison.is_some() {
         return Ok(None);
@@ -3152,12 +3192,177 @@ fn missing_comparison_blocker(
         None => false,
     };
     if prior_sealed {
+        let Some(prior) = prior else {
+            return Ok(None);
+        };
+        if let Some(problem) = sealed_prior_projection_error(ledger, &prior, policy_set)? {
+            return Ok(Some(format!(
+                "comparison-required: previous fiscal year {} is sealed in aggountant but \
+                 cannot be shown in the current statement layout ({problem}); give its \
+                 adopted statement rows in `comparison` (kind `entered`, fiscal_year {})",
+                prior.year(),
+                prior.year()
+            )));
+        }
         return Ok(None);
     }
     Ok(Some(format!(
         "comparison-required: {}",
         missing_comparison_message(prior.as_ref())
     )))
+}
+
+/// Resolve an `entered` comparison for a previous year kept outside the program
+/// (or a sealed year the current layout cannot project), including its row, date,
+/// balance and opening checks when opening evidence exists.
+#[allow(clippy::too_many_arguments)]
+fn resolve_entered_comparison(
+    ledger: &Ledger,
+    fiscal_year: &aggountant_model::FiscalYear,
+    prior: Option<&aggountant_model::FiscalYear>,
+    opening_balance: Option<&aggountant_model::OpeningBalance>,
+    entered_year: i32,
+    start: Option<Date>,
+    end: Option<Date>,
+    rows: &[ComparisonRowInput],
+    policy_set: &str,
+) -> Result<StatementComparison, ProcessError> {
+    use aggountant_domain::DomainError;
+    let statement_error = |message: String| -> ProcessError {
+        ProcessError::Ledger(aggountant_ledger::LedgerError::Statements(
+            DomainError::Statements(message),
+        ))
+    };
+    if entered_year >= fiscal_year.year() {
+        return Err(statement_error(format!(
+            "comparison fiscal_year {entered_year} must precede the closing fiscal year {}",
+            fiscal_year.year()
+        )));
+    }
+    if let Some(prior) = prior {
+        if entered_year != prior.year() {
+            return Err(statement_error(format!(
+                "comparison fiscal_year {entered_year} is not the previous fiscal year {}",
+                prior.year()
+            )));
+        }
+    }
+    if let Some(opening) = opening_balance {
+        if entered_year != opening.source().prior_year() {
+            return Err(statement_error(format!(
+                "comparison fiscal_year {entered_year} disagrees with the opening balances' \
+                 prior year {}",
+                opening.source().prior_year()
+            )));
+        }
+    }
+    let prior_fiscal_year = match (start, end) {
+        (Some(start), Some(end)) => {
+            let year = aggountant_model::FiscalYear::new(start, end).map_err(|error| {
+                statement_error(format!(
+                    "comparison dates {start}..{end} are not a fiscal year: {error}"
+                ))
+            })?;
+            if year.year() != entered_year {
+                return Err(statement_error(format!(
+                    "comparison dates {start}..{end} end in fiscal year {}, not {entered_year}",
+                    year.year()
+                )));
+            }
+            year
+        }
+        (None, None) => *prior.ok_or_else(|| {
+            statement_error(format!(
+                "comparison for fiscal year {entered_year} needs start and end dates \
+                 because the fiscal calendar has no previous fiscal year to take them from"
+            ))
+        })?,
+        _ => {
+            return Err(statement_error(
+                "comparison start and end must be given together".to_string(),
+            ));
+        }
+    };
+    if let Some(established) = prior {
+        if *established != prior_fiscal_year {
+            return Err(statement_error(format!(
+                "comparison dates {}..{} disagree with the previous fiscal year {} in the \
+                 fiscal calendar ({}..{}); give that year's actual dates",
+                prior_fiscal_year.start(),
+                prior_fiscal_year.end(),
+                established.year(),
+                established.start(),
+                established.end()
+            )));
+        }
+    }
+    if next_day(prior_fiscal_year.end())? != fiscal_year.start() {
+        return Err(statement_error(format!(
+            "comparison dates {}..{} must end the day before the closing fiscal year {} \
+             starts {}; the comparison must be the immediately preceding fiscal year",
+            prior_fiscal_year.start(),
+            prior_fiscal_year.end(),
+            fiscal_year.year(),
+            fiscal_year.start()
+        )));
+    }
+    let period = (!prior_fiscal_year.is_calendar_year()).then(|| StatementPeriod {
+        start: prior_fiscal_year.start(),
+        end: prior_fiscal_year.end(),
+    });
+    let eur = aggountant_model::Currency::new("EUR").expect("EUR is a valid currency");
+    let mut entered_rows = Vec::with_capacity(rows.len());
+    for row in rows {
+        if row.amount.currency() != &eur {
+            return Err(statement_error(format!(
+                "comparison row {} is {}, but statements are EUR-only",
+                row.row_id,
+                row.amount.currency()
+            )));
+        }
+        if row.amount.amount().scale() > 2 {
+            return Err(statement_error(format!(
+                "comparison row {} amount {} has more than two decimal places",
+                row.row_id,
+                row.amount.amount_str()
+            )));
+        }
+        entered_rows.push((row.row_id.clone(), row.amount.amount()));
+    }
+    let mut comparison = entered_statement_comparison(entered_year, period, &entered_rows)
+        .map_err(aggountant_ledger::LedgerError::from)?;
+    let (chart_version, chart) = ledger.chart_for_year(fiscal_year.year())?;
+    let policy = kpa_policy_for_chart(&chart_version);
+    let provenance = StatementProvenance {
+        chart_version,
+        policy_set: policy_set.to_string(),
+        kpa_policy_version: statutory_policy_version().to_string(),
+    };
+    let expected_opening = compute_statements(
+        fiscal_year,
+        opening_balance,
+        &[],
+        &chart,
+        policy,
+        provenance,
+    )
+    .map_err(aggountant_ledger::LedgerError::from)?;
+    if opening_balance.is_some() || ledger.has_prior_activity(fiscal_year.year())? {
+        check_entered_comparison_against_opening(&comparison, &expected_opening)
+            .map_err(aggountant_ledger::LedgerError::from)?;
+    } else {
+        aggountant_domain::check_entered_comparison_result(&comparison)
+            .map_err(aggountant_ledger::LedgerError::from)?;
+        if let StatementComparison::Entered(figures) = &mut comparison {
+            figures.message = Some(
+                "There was no earlier-year activity in aggountant, so the entered comparison \
+                 was checked to add up, balance and agree its result with equity, but could \
+                 not be checked against opening balances."
+                    .to_string(),
+            );
+        }
+    }
+    Ok(comparison)
 }
 
 /// Validate the comparison input at start and in the dry run before a run is
@@ -3218,13 +3423,6 @@ fn resolve_comparison(
     };
     if prior_sealed {
         let prior = prior.expect("prior_sealed implies a prior fiscal year");
-        if let Some(comparison) = &input.comparison {
-            return Err(statement_error(format!(
-                "previous fiscal year {} is sealed in aggountant, so its comparison comes \
-                 from the ledger; remove `comparison` (given {comparison:?})",
-                prior.year()
-            )));
-        }
         let prior_data = ledger.fiscal_year_data(prior.year())?;
         // The previous year's comparison uses the chart selected for that year,
         // never the closing year's selection or a global latest chart.
@@ -3236,15 +3434,55 @@ fn resolve_comparison(
             policy_set: policy_set.to_string(),
             kpa_policy_version: statutory_policy_version().to_string(),
         };
-        let mut prior_statements = compute_statements(
+        let mut prior_statements = match compute_statements(
             &prior_data.fiscal_year,
             prior_data.opening_balance.as_ref(),
             &prior_data.vouchers,
             chart,
             prior_kpa_policy,
             provenance,
-        )
-        .map_err(aggountant_ledger::LedgerError::from)?;
+        ) {
+            Ok(statements) => {
+                if let Some(comparison) = &input.comparison {
+                    return Err(statement_error(format!(
+                        "previous fiscal year {} is sealed in aggountant, so its comparison \
+                         comes from the ledger; remove `comparison` (given {comparison:?})",
+                        prior.year()
+                    )));
+                }
+                statements
+            }
+            Err(aggountant_domain::DomainError::Statements(problem)) => {
+                if let Some(ComparisonInput::Entered {
+                    fiscal_year: entered_year,
+                    start,
+                    end,
+                    rows,
+                }) = &input.comparison
+                {
+                    return resolve_entered_comparison(
+                        ledger,
+                        fiscal_year,
+                        Some(&prior),
+                        opening_balance,
+                        *entered_year,
+                        *start,
+                        *end,
+                        rows,
+                        policy_set,
+                    );
+                }
+                return Err(statement_error(format!(
+                    "previous fiscal year {} is sealed in aggountant, but its figures cannot \
+                     be shown in the current statement layout: {problem}. Give its adopted \
+                     statement rows in `comparison` with kind `entered` and fiscal_year {}; \
+                     that comparison is checked against the opening balances.",
+                    prior.year(),
+                    prior.year()
+                )));
+            }
+            Err(error) => return Err(aggountant_ledger::LedgerError::from(error).into()),
+        };
         let prior_view = ledger.fiscal_year_view(prior.year())?;
         let sealed_hash = prior_view.statements_hash;
         let approved = sealed_hash.as_deref().and_then(|hash| {
@@ -3355,131 +3593,17 @@ fn resolve_comparison(
             start,
             end,
             rows,
-        }) => {
-            if *entered_year >= fiscal_year.year() {
-                return Err(statement_error(format!(
-                    "comparison fiscal_year {entered_year} must precede the closing fiscal year \
-                     {}",
-                    fiscal_year.year()
-                )));
-            }
-            if let Some(prior) = &prior {
-                if *entered_year != prior.year() {
-                    return Err(statement_error(format!(
-                        "comparison fiscal_year {entered_year} is not the previous fiscal year \
-                         {}",
-                        prior.year()
-                    )));
-                }
-            }
-            if let Some(opening) = opening_balance {
-                if *entered_year != opening.source().prior_year() {
-                    return Err(statement_error(format!(
-                        "comparison fiscal_year {entered_year} disagrees with the opening \
-                         balances' prior year {}",
-                        opening.source().prior_year()
-                    )));
-                }
-            }
-            let prior_fiscal_year = match (start, end) {
-                (Some(start), Some(end)) => {
-                    let year =
-                        aggountant_model::FiscalYear::new(*start, *end).map_err(|error| {
-                            statement_error(format!(
-                                "comparison dates {}..{} are not a fiscal year: {error}",
-                                start, end
-                            ))
-                        })?;
-                    if year.year() != *entered_year {
-                        return Err(statement_error(format!(
-                            "comparison dates {}..{} end in fiscal year {}, not {entered_year}",
-                            start,
-                            end,
-                            year.year()
-                        )));
-                    }
-                    year
-                }
-                (None, None) => prior.ok_or_else(|| {
-                    statement_error(format!(
-                        "comparison for fiscal year {entered_year} needs start and end dates \
-                         because the fiscal calendar has no previous fiscal year to take them from"
-                    ))
-                })?,
-                _ => {
-                    return Err(statement_error(
-                        "comparison start and end must be given together".to_string(),
-                    ));
-                }
-            };
-            if let Some(established) = prior {
-                if established != prior_fiscal_year {
-                    return Err(statement_error(format!(
-                        "comparison dates {}..{} disagree with the previous fiscal year {} in \
-                         the fiscal calendar ({}..{}); give that year's actual dates",
-                        prior_fiscal_year.start(),
-                        prior_fiscal_year.end(),
-                        established.year(),
-                        established.start(),
-                        established.end()
-                    )));
-                }
-            }
-            if next_day(prior_fiscal_year.end())? != fiscal_year.start() {
-                return Err(statement_error(format!(
-                    "comparison dates {}..{} must end the day before the closing fiscal year \
-                     {} starts {}; the comparison must be the immediately preceding fiscal year",
-                    prior_fiscal_year.start(),
-                    prior_fiscal_year.end(),
-                    fiscal_year.year(),
-                    fiscal_year.start()
-                )));
-            }
-            let period = (!prior_fiscal_year.is_calendar_year()).then(|| StatementPeriod {
-                start: prior_fiscal_year.start(),
-                end: prior_fiscal_year.end(),
-            });
-            let eur = aggountant_model::Currency::new("EUR").expect("EUR is a valid currency");
-            let mut entered_rows = Vec::with_capacity(rows.len());
-            for row in rows {
-                if row.amount.currency() != &eur {
-                    return Err(statement_error(format!(
-                        "comparison row {} is {}, but statements are EUR-only",
-                        row.row_id,
-                        row.amount.currency()
-                    )));
-                }
-                if row.amount.amount().scale() > 2 {
-                    return Err(statement_error(format!(
-                        "comparison row {} amount {} has more than two decimal places",
-                        row.row_id,
-                        row.amount.amount_str()
-                    )));
-                }
-                entered_rows.push((row.row_id.clone(), row.amount.amount()));
-            }
-            let comparison = entered_statement_comparison(*entered_year, period, &entered_rows)
-                .map_err(aggountant_ledger::LedgerError::from)?;
-            let (chart_version, chart) = ledger.chart_for_year(fiscal_year.year())?;
-            let policy = kpa_policy_for_chart(&chart_version);
-            let provenance = StatementProvenance {
-                chart_version,
-                policy_set: policy_set.to_string(),
-                kpa_policy_version: statutory_policy_version().to_string(),
-            };
-            let expected_opening = compute_statements(
-                fiscal_year,
-                opening_balance,
-                &[],
-                &chart,
-                policy,
-                provenance,
-            )
-            .map_err(aggountant_ledger::LedgerError::from)?;
-            check_entered_comparison_against_opening(&comparison, &expected_opening)
-                .map_err(aggountant_ledger::LedgerError::from)?;
-            Ok(comparison)
-        }
+        }) => resolve_entered_comparison(
+            ledger,
+            fiscal_year,
+            prior.as_ref(),
+            opening_balance,
+            *entered_year,
+            *start,
+            *end,
+            rows,
+            policy_set,
+        ),
     }
 }
 

@@ -70,8 +70,16 @@ tilitoimiston tai kirjanpitäjän kanssa tai itse.
    laskelmia ei muuteta. Kun teet ensimmäisen tilinpäätöksesi aggountantilla,
    anna edellisen vuoden hyväksytyn tilinpäätöksen rivit syötteen
    `comparison`-kohdassa käyttäen laskelmien `row_id`-tunnuksia. Ohjelma
-   tarkistaa, että rivit summautuvat, tase täsmää avaaviin saldoihin ja tulos
-   omaan pääomaan, ja kieltäytyy nimeämällä rivin, jos jokin ei täsmää.
+   tarkistaa, että rivit summautuvat, tase täsmää avaaviin saldoihin kun
+   kirjanpidossa on aiempien vuosien toimintaa, ja tulos omaan pääomaan, ja
+   kieltäytyy nimeämällä rivin, jos jokin ei täsmää. Jos aiempien vuosien
+   toimintaa ei ole (esimerkiksi kesken tilikauden siirtymä, jonka avaustosite
+   on tällä tilikaudella), rivi-, tase- ja tulos-tarkistukset tehdään silti ja
+   vertailuun merkitään, ettei sitä voitu tarkistaa avaavia saldoja vasten. Jos
+   edellinen vuosi on sinetöity aggountantissa, mutta sen lukuja ei voi esittää
+   nykyisellä rivikaavalla (esimerkiksi kaava hylkää tilin), anna sen
+   hyväksytyt rivit sen sijaan `entered`-muodossa; kuiva ajo nimeää tilin
+   `comparison-required`-esteessä.
    Yrityksen ensimmäisellä tilikaudella kerro nimenomaisesti, että vertailua ei
    ole (`first_fiscal_year`); puuttuvaa `comparison`-tietoa ei tulkita
    ensimmäiseksi tilikaudeksi. Järjestelmän vaihtaminen kesken ensimmäisen
@@ -112,7 +120,9 @@ tilitoimiston tai kirjanpitäjän kanssa tai itse.
    luvut eikä `comparison`-tietoa ole annettu, kuiva ajo näyttää silti muut
    esteet, varoitukset ja kuluvan vuoden luonnoslaskelmat ilman
    vertailusaraketta, kentällä `comparison_missing` merkittyinä, ja luettelee
-   nimetyn esteen `comparison-required`, joka kertoo mitä antaa. Oikea ajo
+   nimetyn esteen `comparison-required`, joka kertoo mitä antaa (myös
+   `entered`-rivit sinetöidylle edelliselle vuodelle, jota nykyinen kaava ei
+   voi näyttää). Oikea ajo
    evää syötteen yhä ennen mitään luomista, ja annettu mutta väärä vertailu
    evätään rivittäin myös esikatselussa; laskelmia ilman vertailua ei voi
    hyväksyä eikä sinetöidä.
@@ -239,7 +249,8 @@ Tarkemmin: [Mitä on valmista ja mitä ei](../reference/status.md#tilinpäätös
   nimeää rivin tai tilin. Tarkista ensimmäisen tilinpäätöksen
   `comparison`-rivit, edellisen vuoden tili tai avaavat saldot ja korjaa
   syöte tai kirjaus ennen hyväksyntää. Kuivassa ajossa puuttuva tarvittava
-  vertailu näkyy esteenä `comparison-required` ja luonnoslaskelmat on merkitty
+  vertailu (myös sinetöidylle edelliselle vuodelle, jota nykyinen kaava ei voi
+  näyttää) näkyy esteenä `comparison-required` ja luonnoslaskelmat on merkitty
   kentällä `comparison_missing`; oikea ajo evää sen yhä.
 - `CLOSE_YEAR_NEGATIVE_EQUITY`, `CLOSE_YEAR_VAT_UNFILED`,
   `CLOSE_YEAR_ASSET_NOT_DEPRECIATED`,

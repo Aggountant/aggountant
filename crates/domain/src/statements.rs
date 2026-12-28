@@ -1065,31 +1065,32 @@ pub fn entered_statement_comparison(
     )?))
 }
 
-/// Check an entered comparison's balance sheet against the opening balances the
-/// current year actually carries. The previous year's result is transferred to
-/// retained earnings in the opening position, so it is checked through that roll.
-pub fn check_entered_comparison_against_opening(
+fn entered_comparison_figures(
     entered: &StatementComparison,
-    expected_opening: &Statements,
-) -> Result<(), DomainError> {
-    let figures = entered.figures().ok_or_else(|| {
+) -> Result<&ComparisonFigures, DomainError> {
+    entered.figures().ok_or_else(|| {
         DomainError::Statements("the entered comparison carries no statement figures".into())
-    })?;
-    let amount_of = |value: &str| -> Result<Decimal, DomainError> {
-        value.parse::<Decimal>().map_err(|e| {
-            DomainError::Statements(format!("unreadable comparison amount {value:?}: {e}"))
-        })
-    };
-    let mut expected: BTreeMap<String, Decimal> = BTreeMap::new();
-    for row in &expected_opening.balance {
-        expected.insert(row.row_id.clone(), amount_of(&row.amount)?);
-    }
-    let mut actual: BTreeMap<String, Decimal> = BTreeMap::new();
-    for row in &figures.balance {
-        actual.insert(row.row_id.clone(), amount_of(&row.amount)?);
-    }
-    let result = amount_of(&figures.result)?;
-    let result_row = actual.get("BS-LAVI").copied().unwrap_or(Decimal::ZERO);
+    })
+}
+
+fn comparison_amount(value: &str) -> Result<Decimal, DomainError> {
+    value.parse::<Decimal>().map_err(|e| {
+        DomainError::Statements(format!("unreadable comparison amount {value:?}: {e}"))
+    })
+}
+
+/// Check the entered comparison's own result row against its balance-sheet
+/// result row, without comparing it to any opening position.
+pub fn check_entered_comparison_result(entered: &StatementComparison) -> Result<(), DomainError> {
+    let figures = entered_comparison_figures(entered)?;
+    let result = comparison_amount(&figures.result)?;
+    let result_row = figures
+        .balance
+        .iter()
+        .find(|row| row.row_id == "BS-LAVI")
+        .map(|row| comparison_amount(&row.amount))
+        .transpose()?
+        .unwrap_or(Decimal::ZERO);
     if result_row != result {
         return Err(DomainError::Statements(format!(
             "comparison row BS-LAVI ({}) is {} but result row IS-15 ({}) is {}",
@@ -1099,6 +1100,27 @@ pub fn check_entered_comparison_against_opening(
             statement_amount_str(result),
         )));
     }
+    Ok(())
+}
+
+/// Check an entered comparison's balance sheet against the opening balances the
+/// current year actually carries. The previous year's result is transferred to
+/// retained earnings in the opening position, so it is checked through that roll.
+pub fn check_entered_comparison_against_opening(
+    entered: &StatementComparison,
+    expected_opening: &Statements,
+) -> Result<(), DomainError> {
+    check_entered_comparison_result(entered)?;
+    let figures = entered_comparison_figures(entered)?;
+    let mut expected: BTreeMap<String, Decimal> = BTreeMap::new();
+    for row in &expected_opening.balance {
+        expected.insert(row.row_id.clone(), comparison_amount(&row.amount)?);
+    }
+    let mut actual: BTreeMap<String, Decimal> = BTreeMap::new();
+    for row in &figures.balance {
+        actual.insert(row.row_id.clone(), comparison_amount(&row.amount)?);
+    }
+    let result = comparison_amount(&figures.result)?;
     let mut row_ids: std::collections::BTreeSet<String> = expected.keys().cloned().collect();
     row_ids.extend(actual.keys().cloned());
     let mut mismatches = Vec::new();

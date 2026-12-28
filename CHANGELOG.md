@@ -160,7 +160,12 @@ While the version is 0.x, a minor version bump may contain breaking changes.
   or retained earnings now gives the non-blocking warning
   `CLOSE_YEAR_FIRST_YEAR_PRIOR_RESULT` naming the account in the dry run and
   at the gates, because a mid-year change of system in the first fiscal year
-  is legitimate. Help, guide and skill describe both.
+  is legitimate. An entered comparison with no earlier-year activity still
+  checks its own rows, balance and result and records that the opening
+  cross-check was unavailable; a sealed previous year whose figures cannot be
+  shown in the current layout takes entered adopted rows instead, named by the
+  `comparison-required` blocker with the account. Help, guide and skill
+  describe these paths.
 - **The year-end dry run shows the financial statements before anything is
   sealed.** `close-year start --dry-run` now includes `statements`: the income
   statement and balance sheet as they would be with the input's depreciation,

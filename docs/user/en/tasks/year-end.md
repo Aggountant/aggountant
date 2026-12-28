@@ -75,8 +75,16 @@ with an accounting firm or a bookkeeper, or by yourself.
    statements you do with aggountant, give the adopted financial statements'
    rows of the previous year in the `comparison` input using the statements'
    `row_id` codes. The program checks that the rows add up, that the balance
-   sheet agrees with the opening balances and that the result agrees with
-   equity, and refuses naming the row when something does not agree. State
+   sheet agrees with the opening balances when the ledger has earlier-year
+   activity, and that the result agrees with equity, and refuses naming the row
+   when something does not agree. If the ledger has no earlier-year activity
+   (for example a mid-year change whose opening voucher lies in this year), the
+   row, balance and result checks still run, and the comparison records that it
+   could not be checked against opening balances. If the previous year is
+   sealed in aggountant but its figures cannot be shown in the current
+   statement layout (for example an account the new layout refuses), give its
+   adopted rows as `entered` instead; the dry run names the account under the
+   `comparison-required` blocker. State
    explicitly that a company's very first fiscal year has no comparison
    (`first_fiscal_year`); missing `comparison` input is never taken as a first
    year. A mid-year change of system in the first fiscal year is allowed: if
@@ -116,7 +124,8 @@ with an accounting firm or a bookkeeper, or by yourself.
    figures and `comparison` is missing, the dry run still shows every other
    blocker, the warnings and the current year's draft statements without a
    comparison column, marked `comparison_missing`, and lists the named blocker
-   `comparison-required` saying what to give. The real run still refuses
+   `comparison-required` saying what to give (including the `entered` rows for
+   a sealed previous year the current layout cannot show). The real run still refuses
    before creating anything, and a comparison that is given but wrong is
    refused by row in the preview too; no statements without a comparison can
    be approved or sealed.
@@ -250,9 +259,10 @@ More detail: [What is ready and what is not](../reference/status.md#year-end-fin
   not agree. The message names the row or account. Check the first financial
   statements' `comparison` rows, the previous year's figures or the opening
   balances, and fix the input or posting before approval. In a dry run, a
-  missing required comparison is shown as the blocker `comparison-required`
-  with the draft statements marked `comparison_missing`; the real run still
-  refuses it.
+  missing required comparison (including one for a sealed previous year whose
+  figures cannot be shown in the current layout) is shown as the blocker
+  `comparison-required` with the draft statements marked `comparison_missing`;
+  the real run still refuses it.
 - `CLOSE_YEAR_NEGATIVE_EQUITY`, `CLOSE_YEAR_VAT_UNFILED`,
   `CLOSE_YEAR_ASSET_NOT_DEPRECIATED`,
   `CLOSE_YEAR_ASSET_OUTSIDE_REGISTER` and

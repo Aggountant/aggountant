@@ -75,8 +75,15 @@ on luokiteltu uudelleen; älä muokkaa aiemmin sinetöityjä laskelmia. Kun teet
 ensimmäisen tilinpäätöksesi aggountantilla ja edellinen vuosi on ollut toisessa
 ohjelmassa, anna edellisen vuoden hyväksytyn tilinpäätöksen rivit syötteen
 `comparison`-kohdassa (`kind: "entered"`) nykyisin `row_id`-tunnuksin. Ohjelma
-tarkistaa, että rivit summautuvat, tase täsmää avaaviin saldoihin ja tulos omaan
-pääomaan, ja kieltäytyy nimeämällä rivin. Yrityksen ensimmäisellä tilikaudella
+tarkistaa, että rivit summautuvat, tase täsmää avaaviin saldoihin kun
+kirjanpidossa on aiempien vuosien toimintaa, ja tulos omaan pääomaan, ja
+kieltäytyy nimeämällä rivin. Jos aiempien vuosien toimintaa ei ole (esimerkiksi
+kesken tilikauden siirtymä, jonka avaustosite on tällä tilikaudella), rivi-,
+tase- ja tulos-tarkistukset tehdään silti ja vertailuun merkitään, ettei sitä
+voitu tarkistaa avaavia saldoja vasten. Jos edellinen vuosi on sinetöity
+aggountantissa mutta sen lukuja ei voi esittää nykyisellä rivikaavalla, anna
+sen hyväksytyt rivit `entered`-muodossa; kuiva ajo nimeää esteen
+`comparison-required`, ja oikea ajo evää ilman niitä. Yrityksen ensimmäisellä tilikaudella
 kerro nimenomaisesti `{"kind": "first_fiscal_year"}`; puuttuvaa
 `comparison`-tietoa ei tulkita ensimmäiseksi tilikaudeksi. Kesken ensimmäisen
 tilikauden tapahtuva järjestelmän vaihto on sallittua: jos avaavissa saldoissa
