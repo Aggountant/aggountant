@@ -214,7 +214,8 @@ steps are in [Prepare the financial statements](../tasks/year-end.md).
 - Depreciation is calculated at the asset class's maximum rate and rounded
   down to the cent. A sealed year stores the assets and their book values,
   and the next year-end run depreciates them from there. The register must
-  match the fixed-asset account balances, or the run refuses. If the company
+  match the depreciable fixed-asset account balances (land and advances are
+  outside it), or the run refuses. If the company
   depreciates less in some year, or follows another plan, mark the asset as
   removed for that year, give its depreciation as a correction and give the
   asset again with its book value the next year.

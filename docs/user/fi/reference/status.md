@@ -209,7 +209,8 @@ tilikauden. Sinetöintiä ei voi perua. Vaiheet ovat sivulla
 - Poisto lasketaan hyödykeluokan enimmäisprosentilla ja pyöristetään
   alaspäin senttiin. Sinetöity vuosi tallentaa hyödykkeet ja niiden
   menojäännöksen, ja seuraava tilinpäätösajo poistaa ne siitä eteenpäin.
-  Hyödykerekisterin pitää täsmätä hyödykkeiden tilien saldoihin tai ajo
+  Hyödykerekisterin pitää täsmätä poistokelpoisten hyödykkeiden tilien
+  saldoihin (maa-alueet ja ennakkomaksut eivät kuulu siihen) tai ajo
   kieltäytyy. Jos yritys poistaa jonakin vuonna vähemmän tai muulla
   suunnitelmalla, merkitse hyödyke sille vuodelle poistuneeksi, anna sen
   poisto oikaisuna ja anna hyödyke menojäännöksineen uudelleen seuraavana
