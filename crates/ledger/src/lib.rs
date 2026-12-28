@@ -728,6 +728,25 @@ impl Ledger {
         self.masterdata.chart_version()
     }
 
+    /// The evidence hash for a prior-year opening. A balance-only prior year
+    /// never names the retained-earnings account, so a company chart without a
+    /// statement-role snapshot keeps the legacy whole-file evidence hash it had
+    /// before editions existed; a registered newer edition still requires its
+    /// sidecar definition.
+    fn opening_role_policy_hash(
+        &self,
+        chart_version: &str,
+        chart: &[Account],
+    ) -> Result<Hash, LedgerError> {
+        let has_legacy = legacy_statement_role_account(chart_version)?.is_some();
+        let has_edition_definition = self.masterdata.chart_role_sidecar(chart_version).is_some()
+            || GitMasterDataRefStore::bundled_sidecar(chart_version)?.is_some();
+        if !has_legacy && !has_edition_definition {
+            return Ok(legacy_statement_account_roles_hash());
+        }
+        Ok(self.statement_account_roles_for(chart_version, chart)?.1)
+    }
+
     /// Resolve the retained-earnings account and the role-evidence hash together
     /// for one target chart version: A keeps the frozen legacy file and its
     /// whole-file hash; a newer edition uses its canonical sidecar projection,
@@ -757,7 +776,8 @@ impl Ledger {
         if let Some(bundled) = GitMasterDataRefStore::bundled_sidecar(chart_version)? {
             if bundled.retained_earnings_account != account {
                 return Err(LedgerError::MasterDataCorrupt(format!(
-                    "chart_version {chart_version:?} retained-earnings account {account}                      disagrees with the bundled edition definition {}",
+                    "chart_version {chart_version:?} retained-earnings account {account} \
+                     disagrees with the bundled edition definition {}",
                     bundled.retained_earnings_account
                 )));
             }
@@ -1555,11 +1575,7 @@ impl Ledger {
                 Some(prior) if prior.state == FiscalYearState::Sealed => {
                     let role_policy_hash = match &statement_roles {
                         Some((_, hash)) => *hash,
-                        None => {
-                            let (_, hash) =
-                                self.statement_account_roles_for(&active_chart_version, &chart)?;
-                            hash
-                        }
+                        None => self.opening_role_policy_hash(&active_chart_version, &chart)?,
                     };
                     OpeningBalanceSource::PriorFiscalYear {
                         prior_year,

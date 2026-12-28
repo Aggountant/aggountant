@@ -689,22 +689,37 @@ impl GitMasterDataRefStore {
 
         // Frozen single-edition role sidecars.
         let bundled_sidecars = bundled_sidecars()?;
+        let planned_root_vat = roles.as_ref().ok();
+        let planned_root_settlement = settlement.as_ref().ok().and_then(|table| table.as_ref());
         let mut sidecar_plan: Vec<(String, ChartRoleSidecar, &'static str)> = Vec::new();
         for bundled_sidecar in &bundled_sidecars {
             let version = &bundled_sidecar.sidecar.chart_version;
             let path = sidecar_path(version)?;
-            let state = plan_file(&reference, &path, bundled_sidecar.bytes.as_bytes())?;
-            let detail = (state == UpgradeState::Differs).then(|| {
+            let mut state = plan_file(&reference, &path, bundled_sidecar.bytes.as_bytes())?;
+            let mut detail = (state == UpgradeState::Differs).then(|| {
                 "existing role sidecar differs from the bundled one; left untouched".to_string()
             });
+            let conflict = root_table_conflict(
+                version,
+                &bundled_sidecar.sidecar,
+                planned_root_vat,
+                planned_root_settlement,
+            )?;
             if state == UpgradeState::Create {
-                sidecar_creates.push((path.clone(), bundled_sidecar.bytes.as_bytes().to_vec()));
+                if let Some(conflict) = conflict {
+                    state = UpgradeState::Unavailable;
+                    detail = Some(format!("{conflict}; the missing sidecar was not installed"));
+                } else {
+                    sidecar_creates.push((path.clone(), bundled_sidecar.bytes.as_bytes().to_vec()));
+                }
             }
-            sidecar_plan.push((
-                version.clone(),
-                bundled_sidecar.sidecar.clone(),
-                bundled_sidecar.bytes,
-            ));
+            if state != UpgradeState::Unavailable {
+                sidecar_plan.push((
+                    version.clone(),
+                    bundled_sidecar.sidecar.clone(),
+                    bundled_sidecar.bytes,
+                ));
+            }
             items.push(UpgradeItem {
                 resource: UpgradeResource::ChartRoleSidecar,
                 path,
@@ -1188,6 +1203,43 @@ fn validate_registered_sidecars(
     Ok(())
 }
 
+fn root_table_conflict(
+    version: &str,
+    sidecar: &ChartRoleSidecar,
+    vat: Option<&VatAccountRoleTable>,
+    settlement: Option<&SettlementAccountRoleTable>,
+) -> Result<Option<String>, LedgerError> {
+    if let Some(root) = vat.and_then(|table| {
+        table
+            .snapshots()
+            .iter()
+            .find(|snapshot| snapshot.chart_version() == version)
+    }) {
+        let side_roles = sidecar
+            .vat
+            .resolve(version)
+            .map_err(|error| proof_error("sidecar VAT roles", error))?;
+        if !root.same_resolved_roles(side_roles) {
+            return Ok(Some(format!(
+                "chart {version:?} has conflicting VAT roles in the home table and its sidecar"
+            )));
+        }
+    }
+    if let Some(root) = settlement.and_then(|table| table.resolve(version)) {
+        let side_accounts = sidecar.settlement.resolve(version).ok_or_else(|| {
+            LedgerError::MasterDataCorrupt(format!(
+                "chart {version:?} sidecar has no settlement roles to compare"
+            ))
+        })?;
+        if root.accounts() != side_accounts.accounts() {
+            return Ok(Some(format!(
+                "chart {version:?} has conflicting settlement roles in the home table and its sidecar"
+            )));
+        }
+    }
+    Ok(None)
+}
+
 /// A home table and a role sidecar may both mention one version only when they
 /// resolve to the same meaning; a conflict is refused, never silently preferred.
 fn check_role_table_conflicts(
@@ -1196,32 +1248,9 @@ fn check_role_table_conflicts(
     sidecars: &BTreeMap<String, ChartRoleSidecar>,
 ) -> Result<(), LedgerError> {
     for (version, sidecar) in sidecars {
-        if let Some(root) = vat
-            .snapshots()
-            .iter()
-            .find(|snapshot| snapshot.chart_version() == version)
+        if let Some(conflict) = root_table_conflict(version, sidecar, Some(vat), Some(settlement))?
         {
-            let side_roles = sidecar
-                .vat
-                .resolve(version)
-                .map_err(|error| proof_error("sidecar VAT roles", error))?;
-            if !root.same_resolved_roles(side_roles) {
-                return Err(LedgerError::MasterDataCorrupt(format!(
-                    "chart {version:?} has conflicting VAT roles in the home table and its sidecar"
-                )));
-            }
-        }
-        if let Some(root) = settlement.resolve(version) {
-            let side_accounts = sidecar.settlement.resolve(version).ok_or_else(|| {
-                LedgerError::MasterDataCorrupt(format!(
-                    "chart {version:?} sidecar has no settlement roles to compare"
-                ))
-            })?;
-            if root.accounts() != side_accounts.accounts() {
-                return Err(LedgerError::MasterDataCorrupt(format!(
-                    "chart {version:?} has conflicting settlement roles in the home table and its sidecar"
-                )));
-            }
+            return Err(LedgerError::MasterDataCorrupt(conflict));
         }
     }
     Ok(())

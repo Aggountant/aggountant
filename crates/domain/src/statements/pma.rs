@@ -82,48 +82,60 @@ const ASSETS: &str = "BS-A";
 const FUNDING: &str = "BS-L";
 const LIABILITIES: &str = "BS-LD";
 
+fn parse_policy(json: &str, label: &str) -> Policy {
+    let policy: Policy = serde_json::from_str(json)
+        .unwrap_or_else(|error| panic!("{label} PMA rows parse: {error}"));
+    let mut ids = std::collections::BTreeSet::new();
+    let mut accounts = std::collections::BTreeSet::new();
+    for row in &policy.rows {
+        assert!(ids.insert(row.id.as_str()), "duplicate PMA row {}", row.id);
+        if let Some(parent) = &row.parent {
+            assert!(
+                parent != &row.id && ids.contains(parent.as_str()),
+                "PMA parents must precede their children"
+            );
+        }
+        for id in &row.accounts {
+            assert!(accounts.insert(id), "duplicate PMA account {id}");
+            assert!(
+                !policy.refused.contains_key(id),
+                "ambiguous PMA account {id}"
+            );
+        }
+    }
+    for (account, opposite) in &policy.opposite {
+        let normal = policy
+            .rows
+            .iter()
+            .find(|r| r.accounts.contains(account))
+            .expect("PMA normal row exists");
+        let opposite = policy
+            .rows
+            .iter()
+            .find(|r| &r.id == opposite)
+            .expect("PMA opposite row exists");
+        assert!(matches!(
+            (normal.nature, opposite.nature),
+            (RowNature::Assets, RowNature::EquityLiabilities)
+                | (RowNature::EquityLiabilities, RowNature::Assets)
+        ));
+    }
+    policy
+}
+
 pub(crate) fn policy() -> &'static Policy {
     static POLICY: OnceLock<Policy> = OnceLock::new();
-    POLICY.get_or_init(|| {
-        let policy: Policy = serde_json::from_str(include_str!("../../data/pma-rows.json"))
-            .expect("bundled PMA rows parse");
-        let mut ids = std::collections::BTreeSet::new();
-        let mut accounts = std::collections::BTreeSet::new();
-        for row in &policy.rows {
-            assert!(ids.insert(row.id.as_str()), "duplicate PMA row {}", row.id);
-            if let Some(parent) = &row.parent {
-                assert!(
-                    parent != &row.id && ids.contains(parent.as_str()),
-                    "PMA parents must precede their children"
-                );
-            }
-            for id in &row.accounts {
-                assert!(accounts.insert(id), "duplicate PMA account {id}");
-                assert!(
-                    !policy.refused.contains_key(id),
-                    "ambiguous PMA account {id}"
-                );
-            }
-        }
-        for (account, opposite) in &policy.opposite {
-            let normal = policy
-                .rows
-                .iter()
-                .find(|r| r.accounts.contains(account))
-                .expect("PMA normal row exists");
-            let opposite = policy
-                .rows
-                .iter()
-                .find(|r| &r.id == opposite)
-                .expect("PMA opposite row exists");
-            assert!(matches!(
-                (normal.nature, opposite.nature),
-                (RowNature::Assets, RowNature::EquityLiabilities)
-                    | (RowNature::EquityLiabilities, RowNature::Assets)
-            ));
-        }
-        policy
-    })
+    POLICY.get_or_init(|| parse_policy(include_str!("../../data/pma-rows.json"), "bundled"))
+}
+
+/// Frozen A evidence for the proof: the pma-1 policy before edition B's additive
+/// account lists were extended. Comparing the current policy against this data
+/// catches an old account moved between rows, a changed refusal, contra,
+/// opposite, maturity or row definition, because the source is not a copy of
+/// the mutated destination.
+pub(super) fn legacy_policy() -> &'static Policy {
+    static LEGACY: OnceLock<Policy> = OnceLock::new();
+    LEGACY.get_or_init(|| parse_policy(include_str!("../../data/pma-rows-a.json"), "legacy A"))
 }
 
 /// The default for an open year. Its version is independent of the chart edition.
@@ -491,7 +503,7 @@ pub(crate) fn verify_chart_extension(
     destination_retained: &AccountId,
 ) -> Result<(), DomainError> {
     verify_extension_with_policies(
-        policy(),
+        legacy_policy(),
         policy(),
         source_version,
         destination_version,

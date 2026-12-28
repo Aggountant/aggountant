@@ -487,7 +487,7 @@ fn prove(
 
 #[test]
 fn pma_proof_accepts_the_bundled_extension_and_refuses_every_changed_dimension() {
-    let source = policy().clone();
+    let source = legacy_policy().clone();
     let destination = policy().clone();
     let a = a_accounts();
     let b = b_accounts();

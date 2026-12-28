@@ -555,3 +555,103 @@ fn b_statement_roles_use_the_canonical_sidecar_projection_hash() {
         "B retains through 2250 from its sidecar"
     );
 }
+
+#[test]
+fn conflicting_home_role_table_blocks_sidecar_install_without_breaking_old_selection() {
+    let home = tempfile::tempdir().unwrap();
+    {
+        let ledger = Ledger::init(home.path()).unwrap();
+        seal(&ledger, "2026-03-14", "7690", "1910", "100.00", "receipt");
+    }
+    let reference = reference(home.path());
+    fs::remove_dir_all(reference.join("chart-roles")).unwrap();
+    let roles_path = reference.join("vat-account-roles.json");
+    let mut root: serde_json::Value =
+        serde_json::from_slice(&fs::read(&roles_path).unwrap()).unwrap();
+    let mut b_chart =
+        serde_json::from_str::<serde_json::Value>(B_SIDECAR).unwrap()["vat"]["charts"][0].clone();
+    b_chart["reverse_charge_targets"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|target| target["scope"] != "eu-goods");
+    root["charts"].as_array_mut().unwrap().push(b_chart);
+    let company_root = serde_json::to_vec_pretty(&root).unwrap();
+    fs::write(&roles_path, &company_root).unwrap();
+    // The old A selection still opens before the upgrade.
+    Ledger::open(home.path()).unwrap();
+
+    let plan = Ledger::upgrade_masterdata(home.path(), false).unwrap();
+    let sidecar = plan
+        .items
+        .iter()
+        .find(|item| item.resource == UpgradeResource::ChartRoleSidecar)
+        .unwrap();
+    assert_eq!(sidecar.state, UpgradeState::Unavailable);
+    assert!(sidecar
+        .detail
+        .as_deref()
+        .unwrap()
+        .contains("conflicting VAT roles"));
+    assert!(plan.masterdata_check.is_none());
+
+    let applied = Ledger::upgrade_masterdata(home.path(), true).unwrap();
+    assert!(applied.masterdata_check.is_none());
+    assert!(!reference
+        .join(format!("chart-roles/{B_DIGEST}.json"))
+        .exists());
+    assert_eq!(fs::read(&roles_path).unwrap(), company_root);
+    let ledger = Ledger::open(home.path()).unwrap();
+    assert_eq!(ledger.chart_version().unwrap(), A_VERSION);
+    assert!(ledger.verify().unwrap().ok);
+}
+
+#[test]
+fn balance_only_prior_year_on_company_chart_keeps_legacy_role_hash() {
+    let home = tempfile::tempdir().unwrap();
+    {
+        let ledger = Ledger::init(home.path()).unwrap();
+        let reference = reference(home.path());
+        let chart_path = reference.join("chart-of-accounts.json");
+        let mut chart: serde_json::Value =
+            serde_json::from_slice(&fs::read(&chart_path).unwrap()).unwrap();
+        chart["chart"] = serde_json::json!("company-chart");
+        let canonical = aggountant_wire::canonical_bytes(&chart).unwrap();
+        let version = format!("company-chart@{}", hex::encode(Sha256::digest(canonical)));
+        let chart_bytes = serde_json::to_vec_pretty(&chart).unwrap();
+        fs::write(&chart_path, &chart_bytes).unwrap();
+        fs::write(reference.join("chart_version"), format!("{version}\n")).unwrap();
+        let digest = version.rsplit_once('@').unwrap().1;
+        fs::write(
+            reference
+                .join("chart-snapshots")
+                .join(format!("{digest}.json")),
+            &chart_bytes,
+        )
+        .unwrap();
+        for file in ["vat-account-roles.json", "settlement-account-roles.json"] {
+            let raw = fs::read_to_string(reference.join(file)).unwrap();
+            fs::write(reference.join(file), raw.replace(A_VERSION, &version)).unwrap();
+        }
+        drop(ledger);
+        let ledger = Ledger::open(home.path()).unwrap();
+        assert_eq!(ledger.chart_version().unwrap(), version);
+        seal(&ledger, "2025-01-05", "1910", "2000", "5000.00", "capital");
+        seal_fiscal_year(&ledger, 2025);
+        let opening = ledger
+            .fiscal_year_data(2026)
+            .unwrap()
+            .opening_balance
+            .unwrap();
+        let OpeningBalanceSource::PriorFiscalYear {
+            role_policy_hash, ..
+        } = opening.source()
+        else {
+            panic!("expected prior-year opening");
+        };
+        assert_eq!(
+            role_policy_hash.to_hex(),
+            hex::encode(Sha256::digest(STATEMENT_ROLES.as_bytes())),
+            "a balance-only prior year needs no retained-earnings role"
+        );
+    }
+}
