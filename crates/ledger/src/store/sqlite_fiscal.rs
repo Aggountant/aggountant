@@ -2934,6 +2934,66 @@ mod migration_tests {
         assert_eq!(user_version(&conn), newer);
     }
 
+    /// Every path that opens the fiscal store, read-only ones included, refuses a
+    /// store that is older or newer than this binary with the same named error.
+    #[test]
+    fn every_opening_path_refuses_an_old_or_new_store_with_the_same_error() {
+        type OpeningPath<'a> = (&'a str, Box<dyn Fn() -> Result<(), LedgerError> + 'a>);
+        let latest = SCHEMA_VERSION;
+        for (kind, version, expected_code) in [
+            ("old", latest - 1, "STORE_MIGRATION_REQUIRED"),
+            ("new", latest + 1, "STORE_ERROR"),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let home = dir.path().join("Esimerkki Oy");
+            drop(crate::Ledger::init(&home).unwrap());
+            let path = home.join("fiscal.sqlite");
+            {
+                let conn = Connection::open(&path).unwrap();
+                conn.pragma_update(None, "user_version", version).unwrap();
+            }
+
+            let opening_paths: [OpeningPath; 4] = [
+                (
+                    "SqliteFiscalStore::open",
+                    Box::new(|| SqliteFiscalStore::open(&path).map(|_| ())),
+                ),
+                (
+                    "SqliteFiscalStore::open_read_only",
+                    Box::new(|| SqliteFiscalStore::open_read_only(&path).map(|_| ())),
+                ),
+                (
+                    "Ledger::open",
+                    Box::new(|| crate::Ledger::open(&home).map(|_| ())),
+                ),
+                (
+                    "Ledger::voucher_proposal_context",
+                    Box::new(|| crate::Ledger::voucher_proposal_context(&home).map(|_| ())),
+                ),
+            ];
+
+            let mut errors = Vec::new();
+            for (label, open) in opening_paths {
+                let err = match open() {
+                    Ok(()) => panic!("{kind} store must be refused by {label}"),
+                    Err(err) => err,
+                };
+                assert_eq!(err.error_code(), expected_code, "{kind} {label}: {err}");
+                errors.push((label, err));
+            }
+            let first = errors[0].1.to_string();
+            for (label, err) in &errors[1..] {
+                assert_eq!(
+                    err.to_string(),
+                    first,
+                    "{kind} {label} must give the same named error as {}",
+                    errors[0].0
+                );
+            }
+            assert_eq!(user_version(&Connection::open(&path).unwrap()), version);
+        }
+    }
+
     /// Re-opening an already-migrated fiscal DB is a no-op (no error, version
     /// unchanged) — the common steady-state path.
     #[test]
