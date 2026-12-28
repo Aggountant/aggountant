@@ -286,6 +286,7 @@ fn a_payment_sealed_without_the_commitment_is_refused_by_name() {
     seal_cash(h.path(), &plain);
     let error = prepare_cash(&e, &input).err().unwrap();
     assert_eq!(error.error_code(), "CASH_WAGE_VOUCHER_MISMATCH");
+    assert!(error.to_string().contains("e-service"), "{error}");
     input["calculation"]["report_employee_id"] = json!("emp-2");
     assert_eq!(
         code(prepare_cash(&e, &input)),

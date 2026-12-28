@@ -101,6 +101,15 @@ impl ProcessEngine {
                     proposal.natural_key
                 ),
             )),
+            // The ledger's own advice here (seal under a new key) would book
+            // the same wage twice.
+            Err(aggountant_ledger::LedgerError::IdempotencyKeyReuse(_)) => Err(refused(
+                "CASH_WAGE_VOUCHER_MISMATCH",
+                format!(
+                    "{} is sealed from a different calculation, or without report_employee_id, so this report cannot be built from it. Do not seal the payment again: use the exact input the voucher was sealed from, or file this report in the e-service",
+                    proposal.natural_key
+                ),
+            )),
             Err(error) => Err(refused(
                 "CASH_WAGE_VOUCHER_MISMATCH",
                 format!("{}: {error}", proposal.natural_key),
