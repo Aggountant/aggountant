@@ -263,9 +263,12 @@ fn start_help_explains_the_register_and_the_dry_run() {
         "statements",
         "CLOSE_YEAR_ASSET_NOT_DEPRECIATED",
         "CLOSE_YEAR_ASSET_OUTSIDE_REGISTER",
+        "CLOSE_YEAR_FIRST_YEAR_PRIOR_RESULT",
         "ASSET_DEPRECIATION_ACCOUNTS_REQUIRED",
         "long_term_accounts",
         "comparison",
+        "comparison_missing",
+        "comparison-required",
         "first_fiscal_year",
     ] {
         assert!(
@@ -346,6 +349,7 @@ fn start_dry_run_prints_the_projected_statements_without_starting_a_run() {
     );
     let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(value["dry_run"], true);
+    assert_eq!(value["comparison_missing"], false);
     assert_eq!(value["would_start"], true, "{:?}", value["blockers"]);
     let statements = &value["statements"];
     assert_eq!(statements["result"], "8700.00");
@@ -389,7 +393,7 @@ fn an_asset_without_class_or_stated_book_value_is_refused_with_an_explained_code
     };
     let asset = |extra: &str| {
         format!(
-            r#"{{"year": 2024, "assets": [{{"asset_id": "kone-1", "expense_account": "6000",
+            r#"{{"year": 2024, "comparison": {{"kind": "first_fiscal_year"}}, "assets": [{{"asset_id": "kone-1", "expense_account": "6000",
             "accumulated_account": "1160",
             "acquisition_cost": {{"amount": "10000.00", "currency": "EUR"}},
             "book_value_start": {{"amount": "10000.00", "currency": "EUR"}}{extra}}}]}}"#
@@ -433,7 +437,7 @@ fn an_asset_that_would_book_depreciation_needs_its_accounts_and_the_code_is_expl
     let home = tempfile::tempdir().unwrap();
     let home_str = home.path().to_str().unwrap();
     assert_eq!(invoke(&["--home", home_str, "init"]).status.code(), Some(0));
-    let input = r#"{"year": 2024, "assets": [{
+    let input = r#"{"year": 2024, "comparison": {"kind": "first_fiscal_year"}, "assets": [{
         "asset_id": "kone-1", "asset_class": "koneet-ja-kalusto",
         "acquisition_cost": {"amount": "10000.00", "currency": "EUR"},
         "book_value_start": {"amount": "10000.00", "currency": "EUR"}}]}"#;

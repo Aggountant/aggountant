@@ -695,11 +695,11 @@ impl Ledger {
     /// without running store migrations, seeding masterdata or opening the PII store.
     pub fn voucher_proposal_context(home: &Path) -> Result<VoucherProposalContext, LedgerError> {
         let masterdata = GitMasterDataRefStore::open(&home.join("masterdata"))?;
-        let fiscal = SqliteFiscalStore::open_read_only(&home.join("fiscal.sqlite"))?;
-        let chart_version = masterdata.chart_version()?;
+        let fiscal = SqliteFiscalStore::open_read_only_preview(&home.join("fiscal.sqlite"))?;
+        let chart_version = masterdata.chart_base_version();
         let vat_roles = masterdata.vat_roles().resolve(&chart_version)?.clone();
         Ok(VoucherProposalContext {
-            chart: masterdata.list_accounts()?,
+            chart: masterdata.list_accounts_at(&chart_version)?,
             chart_version,
             vat_roles,
             calendar: fiscal.fiscal_calendar()?,
@@ -816,6 +816,21 @@ impl Ledger {
     /// Resolve an immutable chart snapshot by the exact version pinned in a voucher.
     pub fn chart_at_version(&self, chart_version: &str) -> Result<Vec<Account>, LedgerError> {
         self.masterdata.list_accounts_at(chart_version)
+    }
+
+    /// The chart edition's retained-earnings account when its role metadata
+    /// defines one (the legacy role table or the edition's frozen sidecar).
+    pub fn chart_retained_earnings_account(
+        &self,
+        chart_version: &str,
+    ) -> Result<Option<AccountId>, LedgerError> {
+        if let Some(account) = legacy_statement_role_account(chart_version)? {
+            return Ok(Some(account));
+        }
+        Ok(self
+            .masterdata
+            .chart_role_sidecar(chart_version)
+            .map(|sidecar| sidecar.retained_earnings_account.clone()))
     }
 
     fn chart_for_year_in(

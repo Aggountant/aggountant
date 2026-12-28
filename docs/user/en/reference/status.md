@@ -240,6 +240,13 @@ steps are in [Prepare the financial statements](../tasks/year-end.md).
   aggountant the previous year's adopted rows are given in the input and
   checked against the opening balances, or the first fiscal year is stated
   explicitly. The comparison is part of the approved and archived statements.
+  A dry run missing the needed comparison still shows every other blocker, the
+  warnings and the current year's draft statements without a comparison column,
+  marked `comparison_missing` with the blocker `comparison-required`; start
+  still refuses it and no statements without a comparison can be approved.
+  Declaring the first fiscal year while opening balances carry an earlier
+  year's result or retained earnings warns with
+  `CLOSE_YEAR_FIRST_YEAR_PRIOR_RESULT` naming the account without blocking.
 - Negative equity and unfiled VAT periods are warnings in the dry run and at
   the gates; they do not stop the close. Only one year-end run may be open
   for a fiscal year, and a new run after a rejected one reuses the posting

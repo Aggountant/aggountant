@@ -17,7 +17,7 @@ use aggountant_process::{
     CloseYearInput, CloseYearNext, CloseYearNextFor, CloseYearShow, ComparisonInput,
     ComparisonRowInput, CorrectionInput, EffectStatus, FixedClock, GateContent, ProcessEngine,
     RunStatus, RunView, WARNING_ASSET_NOT_DEPRECIATED, WARNING_ASSET_OUTSIDE_REGISTER,
-    WARNING_NEGATIVE_EQUITY, WARNING_VAT_UNFILED,
+    WARNING_FIRST_YEAR_PRIOR_RESULT, WARNING_NEGATIVE_EQUITY, WARNING_VAT_UNFILED,
 };
 
 fn eur() -> Currency {
@@ -3730,6 +3730,7 @@ fn depreciation_booked_by_hand_closes_with_the_asset_at_its_stated_book_value() 
     // The depreciation alone, as a correction: the register would hold nothing
     // while the books hold 9 000.00.
     let mut input = no_assets_input(2026);
+    input.comparison = Some(ComparisonInput::FirstFiscalYear);
     input.corrections = vec![correction("poisto-2026", "6000", "1160", "1000.00")];
     let blocker = refused_as_previewed(&engine, &input);
     assert!(
@@ -3831,6 +3832,7 @@ fn a_first_year_that_is_not_twelve_months_closes_with_its_asset_and_the_next_yea
 
     // A computed depreciation is refused in both, and the refusal names the way.
     let mut input = no_assets_input(2026);
+    input.comparison = Some(ComparisonInput::FirstFiscalYear);
     input.assets = vec![machine_with_class.clone()];
     for err in [
         engine
@@ -3898,6 +3900,7 @@ fn a_wrong_depreciation_sealed_by_a_rejected_run_is_reversed_and_the_year_closes
 
     // The first run seals 2 500.00 of depreciation and is rejected afterwards.
     let mut input = no_assets_input(2026);
+    input.comparison = Some(ComparisonInput::FirstFiscalYear);
     input.assets = vec![machine.clone()];
     let a = engine
         .start_close_year(&input, &PolicySet::default())
@@ -3923,6 +3926,7 @@ fn a_wrong_depreciation_sealed_by_a_rejected_run_is_reversed_and_the_year_closes
     // ...and leaving the asset out leaves the sealed voucher outside the plan. That
     // refusal advises the remedy below.
     let mut left_out = no_assets_input(2026);
+    left_out.comparison = Some(ComparisonInput::FirstFiscalYear);
     left_out.assets = vec![hand_kept("10000.00", "7500.00")];
     let err = engine
         .start_close_year(&left_out, &PolicySet::default())
@@ -3998,6 +4002,7 @@ fn an_asset_kept_by_hand_opens_the_next_year_at_its_stored_book_value() {
     seal_quarters(&ledger, 2026);
     let engine = open_engine(home.path());
     let mut input = no_assets_input(2026);
+    input.comparison = Some(ComparisonInput::FirstFiscalYear);
     input.assets = vec![hand_kept("10000.00", "9000.00")];
     input.corrections = vec![correction("poisto-2026", "6000", "1160", "1000.00")];
     let started = start_as_previewed(&engine, &input);
@@ -4100,6 +4105,7 @@ fn a_missing_or_impossible_stated_book_value_is_refused_with_its_own_code() {
     let engine = open_engine(home.path());
     let refused = |asset: AssetInput| {
         let mut input = no_assets_input(2026);
+        input.comparison = Some(ComparisonInput::FirstFiscalYear);
         input.assets = vec![asset];
         let preview = engine
             .preview_close_year(&input, &PolicySet::default())
@@ -4157,6 +4163,7 @@ fn a_long_first_fiscal_year_closes_with_its_asset_and_the_next_year_computes_aga
         ..hand_kept("10000.00", "0.00")
     };
     let mut input = no_assets_input(2026);
+    input.comparison = Some(ComparisonInput::FirstFiscalYear);
     input.assets = vec![machine_with_class.clone()];
     for err in [
         engine
@@ -4220,6 +4227,7 @@ fn the_non_twelve_month_refusal_carried_asset_remedy_works_literally() {
     seal_quarters(&ledger, 2025);
     let engine = open_engine(home.path());
     let mut first = no_assets_input(2025);
+    first.comparison = Some(ComparisonInput::FirstFiscalYear);
     first.assets = vec![AssetInput {
         book_value_start: money("10000.00"),
         ..asset()
@@ -4302,6 +4310,7 @@ fn an_already_sealed_old_rounding_adjustment_has_a_way_through() {
     let sealed_before = serde_json::to_string(&ledger.voucher(sealed_number).unwrap()).unwrap();
     let engine = open_engine(home.path());
     let mut input = no_assets_input(2026);
+    input.comparison = Some(ComparisonInput::FirstFiscalYear);
     input.assets = vec![AssetInput {
         book_value_start: money("2812.50"),
         book_value_end: Some(money("2109.38")),
@@ -4353,6 +4362,7 @@ fn an_asset_not_depreciated_at_all_need_not_name_depreciation_accounts() {
     seal_quarters(&ledger, 2026);
     let engine = open_engine(home.path());
     let mut input = no_assets_input(2026);
+    input.comparison = Some(ComparisonInput::FirstFiscalYear);
     input.assets = vec![AssetInput {
         asset_id: "kone-1".into(),
         asset_class: None,
@@ -4386,6 +4396,7 @@ fn a_computed_depreciation_without_accounts_is_refused_with_its_code_and_remedy(
     seal_quarters(&ledger, 2026);
     let engine = open_engine(home.path());
     let mut input = no_assets_input(2026);
+    input.comparison = Some(ComparisonInput::FirstFiscalYear);
     input.assets = vec![AssetInput {
         expense_account: None,
         ..AssetInput {
@@ -4442,6 +4453,7 @@ fn a_mistyped_opening_value_sealed_by_a_legacy_run_has_a_way_through() {
     );
     let engine = open_engine(home.path());
     let mut input = no_assets_input(2026);
+    input.comparison = Some(ComparisonInput::FirstFiscalYear);
     input.assets = vec![
         AssetInput {
             asset_id: "kone-old".into(),
@@ -4507,6 +4519,7 @@ fn a_fully_depreciated_carried_asset_gives_no_depreciation_warning() {
     seal_quarters(&ledger, 2026);
     let engine = open_engine(home.path());
     let mut input = no_assets_input(2026);
+    input.comparison = Some(ComparisonInput::FirstFiscalYear);
     input.assets = vec![hand_kept("10000.00", "0.00")];
     input.corrections = vec![correction("poisto-2026", "6000", "1160", "10000.00")];
     let started = start_as_previewed(&engine, &input);
@@ -4826,6 +4839,45 @@ fn comparison_rows_have_explicit_zero_counterparts_in_both_directions_and_splits
     assert!(current_other["presentation"].get("long_term").is_none());
     assert!(current_other["presentation"].get("short_term").is_none());
 
+    // Adding the non-subtotal rows of each balance-sheet column gives its totals,
+    // with the explicit zero counterparts present on both sides.
+    for (rows, assets_total, equity_total) in [
+        (
+            statements["balance"].as_array().unwrap(),
+            statements["assets_total"].as_str().unwrap(),
+            statements["equity_liabilities_total"].as_str().unwrap(),
+        ),
+        (
+            statements["comparison"]["balance"].as_array().unwrap(),
+            statements["comparison"]["assets_total"].as_str().unwrap(),
+            statements["comparison"]["equity_liabilities_total"]
+                .as_str()
+                .unwrap(),
+        ),
+    ] {
+        let mut assets = rust_decimal::Decimal::ZERO;
+        let mut funding = rust_decimal::Decimal::ZERO;
+        for row in rows {
+            if row["presentation"]["subtotal"].as_bool() == Some(true) {
+                continue;
+            }
+            let amount: rust_decimal::Decimal = row["amount"].as_str().unwrap().parse().unwrap();
+            match row["nature"].as_str().unwrap() {
+                "assets" => assets += amount,
+                "equity_liabilities" => funding += amount,
+                _ => {}
+            }
+        }
+        assert_eq!(
+            aggountant_domain::statement_amount_str(assets),
+            assets_total
+        );
+        assert_eq!(
+            aggountant_domain::statement_amount_str(funding),
+            equity_total
+        );
+    }
+
     // A row present in both years keeps its existing maturity split unchanged.
     let current_debt = current_row("balance", "BS-LD");
     assert_eq!(current_debt["presentation"]["long_term"], "1200.00");
@@ -4905,6 +4957,43 @@ fn entered_comparison_accepts_a_memo_disclosure_row() {
         .find(|row| row["row_id"] == "BS-A-AII1-lease")
         .expect("memo disclosure row");
     assert_eq!(lease["amount"], "500.00");
+    assert_eq!(lease["presentation"]["subtotal"], true);
+    let sum_non_subtotal = |rows: &[aggountant_domain::StatementRow]| {
+        let mut assets = rust_decimal::Decimal::ZERO;
+        let mut funding = rust_decimal::Decimal::ZERO;
+        for row in rows {
+            if row.presentation.as_ref().is_some_and(|p| p.subtotal) {
+                continue;
+            }
+            let amount: rust_decimal::Decimal = row.amount.parse().unwrap();
+            match row.nature {
+                aggountant_domain::RowNature::Assets => assets += amount,
+                aggountant_domain::RowNature::EquityLiabilities => funding += amount,
+                _ => {}
+            }
+        }
+        (assets, funding)
+    };
+    let statements = preview.statements.as_ref().unwrap();
+    let (assets, funding) = sum_non_subtotal(&statements.balance);
+    assert_eq!(
+        aggountant_domain::statement_amount_str(assets),
+        statements.assets_total
+    );
+    assert_eq!(
+        aggountant_domain::statement_amount_str(funding),
+        statements.equity_liabilities_total
+    );
+    let figures = statements.comparison.as_ref().unwrap().figures().unwrap();
+    let (assets, funding) = sum_non_subtotal(&figures.balance);
+    assert_eq!(
+        aggountant_domain::statement_amount_str(assets),
+        figures.assets_total
+    );
+    assert_eq!(
+        aggountant_domain::statement_amount_str(funding),
+        figures.equity_liabilities_total
+    );
 }
 
 #[test]
@@ -5002,11 +5091,18 @@ fn entered_comparison_refuses_by_row_when_it_disagrees() {
             row.amount = money("9000.00");
         }
     }
-    let err = engine
-        .start_close_year(&entered_input(wrong_item), &PolicySet::default())
-        .unwrap_err();
-    assert_eq!(err.error_code(), "STATEMENTS", "{err}");
-    assert!(err.to_string().contains("BS-A-BIV"), "{err}");
+    let wrong_item_input = entered_input(wrong_item);
+    for err in [
+        engine
+            .preview_close_year(&wrong_item_input, &PolicySet::default())
+            .unwrap_err(),
+        engine
+            .start_close_year(&wrong_item_input, &PolicySet::default())
+            .unwrap_err(),
+    ] {
+        assert_eq!(err.error_code(), "STATEMENTS", "{err}");
+        assert!(err.to_string().contains("BS-A-BIV"), "{err}");
+    }
 
     // A subtotal that does not equal the rows below it is refused naming it.
     let mut wrong_subtotal = entered_2025_rows();
@@ -5015,11 +5111,18 @@ fn entered_comparison_refuses_by_row_when_it_disagrees() {
             row.amount = money("2500.00");
         }
     }
-    let err = engine
-        .start_close_year(&entered_input(wrong_subtotal), &PolicySet::default())
-        .unwrap_err();
-    assert_eq!(err.error_code(), "STATEMENTS", "{err}");
-    assert!(err.to_string().contains("IS-9"), "{err}");
+    let wrong_subtotal_input = entered_input(wrong_subtotal);
+    for err in [
+        engine
+            .preview_close_year(&wrong_subtotal_input, &PolicySet::default())
+            .unwrap_err(),
+        engine
+            .start_close_year(&wrong_subtotal_input, &PolicySet::default())
+            .unwrap_err(),
+    ] {
+        assert_eq!(err.error_code(), "STATEMENTS", "{err}");
+        assert!(err.to_string().contains("IS-9"), "{err}");
+    }
 
     // A result row that disagrees with the balance-sheet result is refused.
     let mut wrong_result = entered_2025_rows();
@@ -5028,11 +5131,18 @@ fn entered_comparison_refuses_by_row_when_it_disagrees() {
             row.amount = money("2500.00");
         }
     }
-    let err = engine
-        .start_close_year(&entered_input(wrong_result), &PolicySet::default())
-        .unwrap_err();
-    assert_eq!(err.error_code(), "STATEMENTS", "{err}");
-    assert!(err.to_string().contains("BS-LAVI"), "{err}");
+    let wrong_result_input = entered_input(wrong_result);
+    for err in [
+        engine
+            .preview_close_year(&wrong_result_input, &PolicySet::default())
+            .unwrap_err(),
+        engine
+            .start_close_year(&wrong_result_input, &PolicySet::default())
+            .unwrap_err(),
+    ] {
+        assert_eq!(err.error_code(), "STATEMENTS", "{err}");
+        assert!(err.to_string().contains("BS-LAVI"), "{err}");
+    }
 
     // A result that does not agree with the opening balance's equity is refused.
     let mut result_not_in_equity = entered_2025_rows();
@@ -5056,11 +5166,18 @@ fn entered_comparison_refuses_by_row_when_it_disagrees() {
             row.amount = money("10500.00");
         }
     }
-    let err = engine
-        .start_close_year(&entered_input(result_not_in_equity), &PolicySet::default())
-        .unwrap_err();
-    assert_eq!(err.error_code(), "STATEMENTS", "{err}");
-    assert!(err.to_string().contains("BS-LAV"), "{err}");
+    let result_not_in_equity_input = entered_input(result_not_in_equity);
+    for err in [
+        engine
+            .preview_close_year(&result_not_in_equity_input, &PolicySet::default())
+            .unwrap_err(),
+        engine
+            .start_close_year(&result_not_in_equity_input, &PolicySet::default())
+            .unwrap_err(),
+    ] {
+        assert_eq!(err.error_code(), "STATEMENTS", "{err}");
+        assert!(err.to_string().contains("BS-LAV"), "{err}");
+    }
 
     // Dates that disagree with the previous fiscal year in the calendar are
     // refused, even when the year label and the closing-year boundary match.
@@ -5077,11 +5194,17 @@ fn entered_comparison_refuses_by_row_when_it_disagrees() {
         accruals: vec![],
         corrections: vec![],
     };
-    let err = engine
-        .start_close_year(&wrong_dates, &PolicySet::default())
-        .unwrap_err();
-    assert_eq!(err.error_code(), "STATEMENTS", "{err}");
-    assert!(err.to_string().contains("disagree"), "{err}");
+    for err in [
+        engine
+            .preview_close_year(&wrong_dates, &PolicySet::default())
+            .unwrap_err(),
+        engine
+            .start_close_year(&wrong_dates, &PolicySet::default())
+            .unwrap_err(),
+    ] {
+        assert_eq!(err.error_code(), "STATEMENTS", "{err}");
+        assert!(err.to_string().contains("disagree"), "{err}");
+    }
 
     // The right dates for the same calendar previous year are accepted.
     let right_dates = CloseYearInput {
@@ -5121,26 +5244,65 @@ fn missing_comparison_is_not_taken_as_a_first_fiscal_year() {
     let input = CloseYearInput {
         year: 2026,
         comparison: None,
-        assets: vec![asset()],
+        assets: vec![],
         removed_assets: vec![],
         accruals: vec![],
         corrections: vec![],
     };
-    for err in [
-        engine
-            .preview_close_year(&input, &PolicySet::default())
-            .unwrap_err(),
-        engine
-            .start_close_year(&input, &PolicySet::default())
-            .unwrap_err(),
-    ] {
-        assert_eq!(err.error_code(), "STATEMENTS", "{err}");
-        assert!(err.to_string().contains("comparison is required"), "{err}");
-    }
+    // The dry run shows every blocker, the warnings and the current year's draft
+    // statements without the comparison column, marked as missing it.
+    let preview = engine
+        .preview_close_year(&input, &PolicySet::default())
+        .unwrap();
+    assert!(!preview.would_start);
+    assert!(preview.comparison_missing);
+    assert!(
+        preview
+            .blockers
+            .iter()
+            .any(|b| b.starts_with("comparison-required:")
+                && b.contains("entered")
+                && b.contains("first_fiscal_year")),
+        "{:?}",
+        preview.blockers
+    );
+    assert!(
+        preview
+            .blockers
+            .iter()
+            .any(|b| b.starts_with("asset-register-mismatch")),
+        "{:?}",
+        preview.blockers
+    );
+    assert!(
+        preview
+            .warnings
+            .iter()
+            .any(|w| w.code == WARNING_VAT_UNFILED),
+        "{:?}",
+        preview.warnings
+    );
+    let draft = preview.statements.as_ref().expect("draft statements");
+    assert!(draft.comparison.is_none());
+    assert!(!draft.income.is_empty());
+    assert_eq!(draft.result, "8000.00");
+
+    // The real start still refuses before creating a run.
+    let err = engine
+        .start_close_year(&input, &PolicySet::default())
+        .unwrap_err();
+    assert_eq!(err.error_code(), "STATEMENTS", "{err}");
+    assert!(err.to_string().contains("comparison is required"), "{err}");
+    assert_eq!(
+        std::fs::read_dir(home.path().join("process/runs")).map_or(0, |d| d.count()),
+        0
+    );
+
     let preview = engine
         .preview_close_year(&base_input(2026), &PolicySet::default())
         .unwrap();
     assert!(preview.would_start, "{:?}", preview.blockers);
+    assert!(!preview.comparison_missing);
     let comparison = preview
         .statements
         .as_ref()
@@ -5760,4 +5922,397 @@ fn extending_b_into_the_open_prior_year_after_january_use_closes_under_b() {
     );
     assert_eq!(archived["statements"]["result"], "890.00");
     assert!(ledger.verify().unwrap().ok);
+}
+
+#[test]
+fn first_fiscal_year_with_earlier_retained_earnings_warns_without_blocking() {
+    // Opening balances at the prior year's end carry retained earnings from an
+    // earlier system (external cut-over), and the user declares the first year.
+    let home = opening_2025_home();
+    let engine = open_engine(home.path());
+    let mut input = no_assets_input(2026);
+    input.comparison = Some(ComparisonInput::FirstFiscalYear);
+    let preview = engine
+        .preview_close_year(&input, &PolicySet::default())
+        .unwrap();
+    assert!(preview.would_start, "{:?}", preview.blockers);
+    let warning = preview
+        .warnings
+        .iter()
+        .find(|w| w.code == WARNING_FIRST_YEAR_PRIOR_RESULT)
+        .unwrap_or_else(|| panic!("no first-year warning: {:?}", preview.warnings));
+    assert!(warning.message.contains("2250"), "{}", warning.message);
+    assert!(warning.message.contains("7500.00"), "{}", warning.message);
+    assert_eq!(
+        serde_json::to_value(
+            preview
+                .statements
+                .as_ref()
+                .unwrap()
+                .comparison
+                .as_ref()
+                .unwrap()
+        )
+        .unwrap()["kind"],
+        "first_fiscal_year"
+    );
+
+    let started = engine
+        .start_close_year(&input, &PolicySet::default())
+        .unwrap();
+    assert!(started
+        .warnings
+        .iter()
+        .any(|w| w.code == WARNING_FIRST_YEAR_PRIOR_RESULT));
+    let run_id = started.run.run_id;
+    approve(&engine, &run_id, "ApproveAdjustments");
+    approve(&engine, &run_id, "ApproveTaseErittelyt");
+    approve(&engine, &run_id, "ApproveLiitetiedot");
+    let shown = engine.show_close_year(&run_id).unwrap();
+    let gate = shown.open_gate.unwrap();
+    assert_eq!(gate.gate_id, "ApproveStatements");
+    let gate_warning = gate
+        .warnings
+        .iter()
+        .find(|w| w.code == WARNING_FIRST_YEAR_PRIOR_RESULT)
+        .unwrap_or_else(|| panic!("no first-year warning at gate: {:?}", gate.warnings));
+    assert!(
+        gate_warning.message.contains("2250"),
+        "{}",
+        gate_warning.message
+    );
+    assert_eq!(
+        approve(&engine, &run_id, "ApproveStatements").status,
+        RunStatus::Completed
+    );
+
+    // A mid-year change of system records its opening balances inside the first
+    // fiscal year; those are warned about too.
+    let midyear = init_home();
+    let ledger = Ledger::open(midyear.path()).unwrap();
+    seal_voucher(
+        &ledger,
+        "2026-01-01",
+        "1910",
+        "2250",
+        "7500.00",
+        "midyear-retained",
+    );
+    seal_voucher(
+        &ledger,
+        "2026-01-01",
+        "1910",
+        "2000",
+        "2500.00",
+        "midyear-capital",
+    );
+    seal_quarters(&ledger, 2026);
+    let engine = open_engine(midyear.path());
+    let mut input = no_assets_input(2026);
+    input.comparison = Some(ComparisonInput::FirstFiscalYear);
+    let preview = engine
+        .preview_close_year(&input, &PolicySet::default())
+        .unwrap();
+    assert!(preview.would_start, "{:?}", preview.blockers);
+    let warning = preview
+        .warnings
+        .iter()
+        .find(|w| w.code == WARNING_FIRST_YEAR_PRIOR_RESULT)
+        .unwrap_or_else(|| panic!("no mid-year warning: {:?}", preview.warnings));
+    assert!(warning.message.contains("2250"), "{}", warning.message);
+    let started = engine
+        .start_close_year(&input, &PolicySet::default())
+        .unwrap();
+    assert!(started
+        .warnings
+        .iter()
+        .any(|w| w.code == WARNING_FIRST_YEAR_PRIOR_RESULT && w.message.contains("2250")));
+}
+
+#[test]
+fn a_hand_kept_asset_works_with_comparison_and_warnings_on_the_second_chart_edition() {
+    let home = init_home();
+    let ledger = Ledger::open(home.path()).unwrap();
+    let (version, chart) = ledger.chart_for_year(2026).unwrap();
+    assert_eq!(version, EDITION_B);
+    assert!(chart.iter().any(|account| account.id.as_str() == "1210"));
+    assert!(chart.iter().any(|account| account.id.as_str() == "1220"));
+    seal_voucher(&ledger, "2026-01-05", "1910", "2000", "13000.00", "cap");
+    seal_voucher(&ledger, "2026-01-05", "1150", "1910", "10000.00", "machine");
+    seal_voucher(
+        &ledger,
+        "2026-01-05",
+        "1210",
+        "1910",
+        "2000.00",
+        "associate",
+    );
+    seal_voucher(
+        &ledger,
+        "2026-01-05",
+        "1220",
+        "1910",
+        "1000.00",
+        "receivable",
+    );
+    seal_quarters(&ledger, 2026);
+    let engine = open_engine(home.path());
+    let mut input = no_assets_input(2026);
+    input.comparison = Some(ComparisonInput::FirstFiscalYear);
+    input.assets = vec![hand_kept("10000.00", "9000.00")];
+    input.corrections = vec![correction("poisto-2026", "6000", "1160", "1000.00")];
+    let preview = engine
+        .preview_close_year(&input, &PolicySet::default())
+        .unwrap();
+    assert!(preview.would_start, "{:?}", preview.blockers);
+    let outside = preview
+        .warnings
+        .iter()
+        .find(|w| w.code == WARNING_ASSET_OUTSIDE_REGISTER)
+        .unwrap_or_else(|| panic!("no outside-register warning: {:?}", preview.warnings));
+    for needle in ["1210", "1220", "2000.00", "1000.00"] {
+        assert!(outside.message.contains(needle), "{}", outside.message);
+    }
+    assert_eq!(
+        serde_json::to_value(
+            preview
+                .statements
+                .as_ref()
+                .unwrap()
+                .comparison
+                .as_ref()
+                .unwrap()
+        )
+        .unwrap()["kind"],
+        "first_fiscal_year"
+    );
+    let started = start_as_previewed(&engine, &input);
+    assert_eq!(
+        started.asset_register.assets[0].book_value_end,
+        money("9000.00")
+    );
+    assert_eq!(
+        seal_corrections_and_approve_all(&engine, &started.run.run_id, &input).status,
+        RunStatus::Completed
+    );
+
+    // The next year, also on B, carries the hand-kept asset and keeps the B-only
+    // balances visible in the outside-register warning beside a real comparison.
+    seal_quarters(&ledger, 2027);
+    let preview = engine
+        .preview_close_year(&no_assets_input(2027), &PolicySet::default())
+        .unwrap();
+    assert!(preview.would_start, "{:?}", preview.blockers);
+    let carried = preview
+        .warnings
+        .iter()
+        .find(|w| w.code == WARNING_ASSET_NOT_DEPRECIATED)
+        .unwrap_or_else(|| panic!("no carried-asset warning: {:?}", preview.warnings));
+    assert!(carried.message.contains("kone-1"), "{}", carried.message);
+    assert!(carried.message.contains("9000.00"), "{}", carried.message);
+    let outside = preview
+        .warnings
+        .iter()
+        .find(|w| w.code == WARNING_ASSET_OUTSIDE_REGISTER)
+        .unwrap_or_else(|| panic!("no second-year outside warning: {:?}", preview.warnings));
+    for needle in ["1210", "1220"] {
+        assert!(outside.message.contains(needle), "{}", outside.message);
+    }
+    let comparison = preview
+        .statements
+        .as_ref()
+        .unwrap()
+        .comparison
+        .as_ref()
+        .unwrap();
+    assert_eq!(comparison.figures().unwrap().fiscal_year, 2026);
+    assert_eq!(serde_json::to_value(comparison).unwrap()["kind"], "sealed");
+}
+
+#[test]
+fn replaying_an_older_depreciation_line_across_chart_editions_keeps_the_sealed_comparison() {
+    let home = init_legacy_a_home();
+    {
+        let ledger = Ledger::open(home.path()).unwrap();
+        seal_voucher(&ledger, "2025-01-05", "1910", "2000", "5000.00", "cap-2025");
+        seal_voucher(
+            &ledger,
+            "2025-03-31",
+            "1910",
+            "3000",
+            "1000.00",
+            "sale-2025",
+        );
+        seal_year_quarters(&ledger, 2025);
+    }
+    let engine = open_engine(home.path());
+    let started = engine
+        .start_close_year(
+            &simple_close_input(2025, Some(ComparisonInput::FirstFiscalYear)),
+            &PolicySet::default(),
+        )
+        .unwrap();
+    assert_eq!(
+        approve_all(&engine, &started.run.run_id).status,
+        RunStatus::Completed
+    );
+    let archive_2025 = home.path().join("archive/2025/tilinpaatos.json");
+    let bytes_2025 = fs::read(&archive_2025).unwrap();
+
+    write_edition_schedule(home.path(), &[(2027, "2027-01-01", EDITION_B)]);
+    {
+        let ledger = Ledger::open(home.path()).unwrap();
+        assert_eq!(ledger.chart_for_year(2025).unwrap().0, EDITION_A);
+        assert_eq!(ledger.chart_for_year(2026).unwrap().0, EDITION_A);
+        assert_eq!(ledger.chart_for_year(2027).unwrap().0, EDITION_B);
+        seal_voucher(
+            &ledger,
+            "2026-01-10",
+            "1150",
+            "1910",
+            "100.04",
+            "machine-2026",
+        );
+        let draft = VoucherDraft::new(
+            Date::parse("2026-12-31").unwrap(),
+            Date::parse("2027-01-01").unwrap(),
+            "Poisto kone-1 (aineettomat-oikeudet)".into(),
+            vec![
+                posting("6000", "100.00", Side::Debit),
+                posting("1160", "100.00", Side::Credit),
+            ],
+            None,
+        )
+        .unwrap();
+        let number = seal_attributed_draft(
+            &ledger,
+            &draft,
+            "closeyear:2026:dep:kone-1",
+            2026,
+            "old-run",
+        );
+        assert_eq!(
+            ledger.voucher(number).unwrap().body.chart_version(),
+            EDITION_B
+        );
+        seal_year_quarters(&ledger, 2026);
+    }
+    let engine = open_engine(home.path());
+    let mut input = simple_close_input(2026, None);
+    input.assets = vec![AssetInput {
+        asset_id: "kone-1".into(),
+        asset_class: Some("aineettomat-oikeudet".into()),
+        expense_account: Some(acct("6000")),
+        accumulated_account: Some(acct("1160")),
+        acquisition_cost: money("1000.04"),
+        book_value_start: money("100.04"),
+        book_value_end: None,
+    }];
+    let preview = engine
+        .preview_close_year(&input, &PolicySet::default())
+        .unwrap();
+    assert!(preview.would_start, "{:?}", preview.blockers);
+    assert_eq!(preview.depreciation[0].amount, money("100.00"));
+    assert_eq!(
+        preview.asset_register.assets[0].book_value_end,
+        money("0.04")
+    );
+    let started = engine
+        .start_close_year(&input, &PolicySet::default())
+        .unwrap();
+    assert_eq!(started.depreciation[0].amount, money("100.00"));
+    assert_eq!(
+        approve_all(&engine, &started.run.run_id).status,
+        RunStatus::Completed
+    );
+    assert_eq!(fs::read(&archive_2025).unwrap(), bytes_2025);
+    let archive_2026 = home.path().join("archive/2026/tilinpaatos.json");
+    let bytes_2026 = fs::read(&archive_2026).unwrap();
+    let archived_2026: serde_json::Value = serde_json::from_slice(&bytes_2026).unwrap();
+    assert_eq!(
+        archived_2026["statements"]["provenance"]["chart_version"],
+        EDITION_A
+    );
+    assert_eq!(archived_2026["statements"]["result"], "-100.00");
+    assert_eq!(archived_2026["statements"]["comparison"]["kind"], "sealed");
+    assert_eq!(
+        archived_2026["statements"]["comparison"]["fiscal_year"],
+        2025
+    );
+
+    {
+        let ledger = Ledger::open(home.path()).unwrap();
+        seal_year_quarters(&ledger, 2027);
+    }
+    let started = engine
+        .start_close_year(&simple_close_input(2027, None), &PolicySet::default())
+        .unwrap();
+    assert_eq!(
+        approve_all(&engine, &started.run.run_id).status,
+        RunStatus::Completed
+    );
+    assert_eq!(fs::read(&archive_2025).unwrap(), bytes_2025);
+    assert_eq!(fs::read(&archive_2026).unwrap(), bytes_2026);
+    let archived_2027: serde_json::Value = serde_json::from_slice(
+        &fs::read(home.path().join("archive/2027/tilinpaatos.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        archived_2027["statements"]["provenance"]["chart_version"],
+        EDITION_B
+    );
+    let comparison = &archived_2027["statements"]["comparison"];
+    assert_eq!(comparison["kind"], "sealed");
+    assert_eq!(comparison["fiscal_year"], 2026);
+    assert_eq!(comparison["result"], archived_2026["statements"]["result"]);
+    for statement in ["income", "balance"] {
+        let sealed_rows = archived_2026["statements"][statement].as_array().unwrap();
+        let compared_rows = comparison[statement].as_array().unwrap();
+        for sealed_row in sealed_rows {
+            let id = sealed_row["row_id"].as_str().unwrap();
+            let compared = compared_rows
+                .iter()
+                .find(|row| row["row_id"] == id)
+                .unwrap_or_else(|| panic!("{statement} row {id} missing from comparison"));
+            assert_eq!(compared["amount"], sealed_row["amount"], "{statement} {id}");
+        }
+    }
+}
+
+#[test]
+fn statements_without_a_comparison_cannot_be_approved() {
+    let home = opening_2025_home();
+    let engine = open_engine(home.path());
+    let input = entered_input(entered_2025_rows());
+    let run_id = engine
+        .start_close_year(&input, &PolicySet::default())
+        .unwrap()
+        .run
+        .run_id;
+    approve(&engine, &run_id, "ApproveAdjustments");
+    approve(&engine, &run_id, "ApproveTaseErittelyt");
+    approve(&engine, &run_id, "ApproveLiitetiedot");
+    let path = state_path(home.path(), &run_id);
+    let mut state: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    state["statements"]
+        .as_object_mut()
+        .unwrap()
+        .remove("comparison");
+    fs::write(&path, serde_json::to_vec_pretty(&state).unwrap()).unwrap();
+    let err = engine
+        .answer_close_year(&run_id, "ApproveStatements", "approve")
+        .unwrap_err();
+    assert_eq!(err.error_code(), "JOURNAL_CORRUPT", "{err}");
+    assert!(
+        err.to_string().contains("no previous-year comparison"),
+        "{err}"
+    );
+    assert_eq!(
+        Ledger::open(home.path())
+            .unwrap()
+            .fiscal_year_view(2026)
+            .unwrap()
+            .state,
+        FiscalYearState::Open
+    );
 }

@@ -640,8 +640,8 @@ fn statements_sealed_before_comparisons_keep_their_exact_bytes() {
 }
 
 #[test]
-fn a_shown_memo_child_does_not_add_to_its_parent_but_marks_it_subtotal() {
-    let rows = vec![
+fn a_shown_memo_child_does_not_add_to_its_parent_or_mark_it_subtotal() {
+    let rows = [
         Row {
             id: "IS-10d".into(),
             label: "Other interest income".into(),
@@ -675,6 +675,66 @@ fn a_shown_memo_child_does_not_add_to_its_parent_but_marks_it_subtotal() {
     );
     fold(&mut figures, rows.iter());
     assert_eq!(figures.get("IS-10d").unwrap().amount, Decimal::ZERO);
-    assert!(figures.get("IS-10d").unwrap().subtotal);
-    assert_eq!(figures.get("IS-10d-group").unwrap().amount, Decimal::from(1000));
+    assert!(!figures.get("IS-10d").unwrap().subtotal);
+    assert_eq!(
+        figures.get("IS-10d-group").unwrap().amount,
+        Decimal::from(1000)
+    );
+}
+
+#[test]
+fn statements_sealed_before_maturity_and_comparison_changes_keep_bytes_and_hash() {
+    // Current projection with both current and long-term balances gives the newer
+    // notice shape; removing `long_term_accounts` reconstructs an old sealed set.
+    let statements = compute(&[
+        ("1910", 4500, 0),
+        ("1700", 500, 0),
+        ("2000", 0, 3000),
+        ("2500", 0, 2000),
+    ])
+    .unwrap();
+    let current = String::from_utf8(statements.canonical_bytes()).unwrap();
+    let key = "\"long_term_accounts\":";
+    let key_at = current.find(key).expect("long-term notice field");
+    let comma_at = current[..key_at].rfind(',').expect("field separator");
+    let bracket_at = current[key_at..].find('[').unwrap() + key_at;
+    let mut depth = 0usize;
+    let mut in_string = false;
+    let mut escaped = false;
+    let mut end = None;
+    for (offset, ch) in current[bracket_at..].char_indices() {
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                in_string = false;
+            }
+            continue;
+        }
+        match ch {
+            '"' => in_string = true,
+            '[' => depth += 1,
+            ']' => {
+                depth -= 1;
+                if depth == 0 {
+                    end = Some(bracket_at + offset + 1);
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+    let end = end.expect("closing array bracket");
+    let old_bytes = format!("{}{}", &current[..comma_at], &current[end..]).into_bytes();
+    assert!(!String::from_utf8_lossy(&old_bytes).contains("long_term_accounts"));
+    assert!(!String::from_utf8_lossy(&old_bytes).contains("comparison"));
+
+    let decoded: Statements = serde_json::from_slice(&old_bytes).unwrap();
+    assert_eq!(decoded.canonical_bytes(), old_bytes);
+    use sha2::{Digest, Sha256};
+    let mut digest = Sha256::new();
+    digest.update(&old_bytes);
+    assert_eq!(decoded.statements_hash(), hex::encode(digest.finalize()));
 }

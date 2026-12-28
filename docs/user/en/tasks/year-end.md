@@ -79,10 +79,14 @@ with an accounting firm or a bookkeeper, or by yourself.
    equity, and refuses naming the row when something does not agree. State
    explicitly that a company's very first fiscal year has no comparison
    (`first_fiscal_year`); missing `comparison` input is never taken as a first
-   year. A previous year of another length keeps its dates in the comparison.
-   A row that either year does not show is zero for that year. The comparison
-   is part of the statements you approve and that are sealed, so a changed
-   comparison needs a new approval.
+   year. A mid-year change of system in the first fiscal year is allowed: if
+   its opening balances contain an earlier year's result or retained earnings,
+   the dry run and the gates warn with `CLOSE_YEAR_FIRST_YEAR_PRIOR_RESULT`
+   naming the account, such as `2250`, without blocking the close. A previous
+   year of another length keeps its dates in the comparison. A row that either
+   year does not show is zero for that year. The comparison is part of the
+   statements you approve and that are sealed, so a changed comparison needs a
+   new approval.
 
 5. **Check the preview before the run.**
 
@@ -108,7 +112,14 @@ with an accounting firm or a bookkeeper, or by yourself.
    balances of the depreciable fixed-asset accounts (land, advances and
    investments are outside it); if an asset sold or scrapped is missing from
    `removed_assets`, the run refuses and gives the account, ledger balance,
-   register value and difference.
+   register value and difference. If the close needs the previous year's
+   figures and `comparison` is missing, the dry run still shows every other
+   blocker, the warnings and the current year's draft statements without a
+   comparison column, marked `comparison_missing`, and lists the named blocker
+   `comparison-required` saying what to give. The real run still refuses
+   before creating anything, and a comparison that is given but wrong is
+   refused by row in the preview too; no statements without a comparison can
+   be approved or sealed.
 
 6. **Start the run and approve its steps.**
 
@@ -238,14 +249,19 @@ More detail: [What is ready and what is not](../reference/status.md#year-end-fin
 - `STATEMENTS`: the statements could not be computed or the comparison does
   not agree. The message names the row or account. Check the first financial
   statements' `comparison` rows, the previous year's figures or the opening
-  balances, and fix the input or posting before approval.
+  balances, and fix the input or posting before approval. In a dry run, a
+  missing required comparison is shown as the blocker `comparison-required`
+  with the draft statements marked `comparison_missing`; the real run still
+  refuses it.
 - `CLOSE_YEAR_NEGATIVE_EQUITY`, `CLOSE_YEAR_VAT_UNFILED`,
-  `CLOSE_YEAR_ASSET_NOT_DEPRECIATED` and
-  `CLOSE_YEAR_ASSET_OUTSIDE_REGISTER` are warnings: they appear in the dry run
+  `CLOSE_YEAR_ASSET_NOT_DEPRECIATED`,
+  `CLOSE_YEAR_ASSET_OUTSIDE_REGISTER` and
+  `CLOSE_YEAR_FIRST_YEAR_PRIOR_RESULT` are warnings: they appear in the dry run
   and at the gates and do not stop the seal when the figures are correct.
   Check the negative equity, the unfiled VAT periods, an undepreciated carried
-  asset and balances on fixed-asset accounts outside the register before the
-  final approval anyway.
+  asset, balances on fixed-asset accounts outside the register and a
+  first-fiscal-year declaration whose opening balances name an earlier result
+  or retained earnings before the final approval anyway.
 - Only one close-year run may be open for a fiscal year. Starting another is
   refused with `CLOSE_YEAR_ALREADY_OPEN`, and the message names the existing
   run and the commands to continue or reject it.

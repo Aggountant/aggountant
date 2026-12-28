@@ -37,9 +37,9 @@ use aggountant_domain::{
     depreciation_rate_table, depreciation_voucher, entered_statement_comparison,
     kpa_policy_for_chart, kpa_policy_version, kpa_policy_version_for_chart,
     legacy_depreciation_lines, plan_asset_year, retain_approved_zero_rows,
-    statutory_policy_version, tase_erittelyt, AccrualInput, AssetInput, AssetRegister,
-    AssetSource, ComparisonFigures, DepreciationLine, Liitetiedot, PolicySet,
-    StatementComparison, StatementPeriod, StatementProvenance, Statements, TaseErittelyt,
+    statutory_policy_version, tase_erittelyt, AccrualInput, AssetInput, AssetRegister, AssetSource,
+    ComparisonFigures, DepreciationLine, Liitetiedot, PolicySet, StatementComparison,
+    StatementPeriod, StatementProvenance, Statements, TaseErittelyt,
 };
 use aggountant_ledger::{FiscalYearState, Ledger, PeriodState, VoucherView};
 use aggountant_model::{AccountId, AccountKind, Date, Money, PeriodId, VoucherDraft};
@@ -71,6 +71,10 @@ pub const WARNING_ASSET_NOT_DEPRECIATED: &str = "CLOSE_YEAR_ASSET_NOT_DEPRECIATE
 /// Fixed-asset accounts outside the depreciation register hold balances; the
 /// register comparison leaves them out.
 pub const WARNING_ASSET_OUTSIDE_REGISTER: &str = "CLOSE_YEAR_ASSET_OUTSIDE_REGISTER";
+/// Declaring the first fiscal year while balances already carry an earlier
+/// year's result or retained earnings: a warning, not a blocker, so a mid-year
+/// change of system remains possible while a forgotten comparison is visible.
+pub const WARNING_FIRST_YEAR_PRIOR_RESULT: &str = "CLOSE_YEAR_FIRST_YEAR_PRIOR_RESULT";
 
 /// Fixed-asset accounts that hold non-depreciable assets (advances and land);
 /// the depreciation register cannot represent them, so the register check leaves
@@ -242,6 +246,10 @@ pub struct CloseYearPreview {
     /// True when `close-year start` with the same input would start a Run that can
     /// proceed past its first approval now (`blockers` is empty).
     pub would_start: bool,
+    /// True when the dry run needed a previous-year comparison and the input did
+    /// not give one: `statements` is then the current year's draft without a
+    /// comparison column, and the start is blocked until the comparison is given.
+    pub comparison_missing: bool,
     /// What blocks the start (same items `close-year start` reports).
     pub blockers: Vec<String>,
     pub opening_register_year: Option<i32>,
@@ -738,6 +746,73 @@ impl ProcessEngine {
         asset_register: Option<&AssetRegister>,
     ) -> Result<Vec<CloseYearWarning>, ProcessError> {
         let mut warnings = Vec::new();
+        if matches!(
+            plan.input.comparison,
+            Some(ComparisonInput::FirstFiscalYear)
+        ) {
+            if let Ok(data) = ledger.fiscal_year_data(plan.fiscal_year.year()) {
+                let mut candidates = BTreeSet::new();
+                if let Some(account) =
+                    ledger.chart_retained_earnings_account(&data.chart_version)?
+                {
+                    candidates.insert(account.as_str().to_string());
+                }
+                for id in ["2250", "2251"] {
+                    if data.chart.iter().any(|account| account.id.as_str() == id) {
+                        candidates.insert(id.to_string());
+                    }
+                }
+                let mut balances: BTreeMap<String, Decimal> = BTreeMap::new();
+                let mut add = |posting: &aggountant_model::Posting| {
+                    let id = posting.account.as_str();
+                    if candidates.contains(id) {
+                        *balances.entry(id.to_string()).or_default() += posting.signed_amount();
+                    }
+                };
+                if let Some(opening) = &data.opening_balance {
+                    for posting in opening.postings() {
+                        add(posting);
+                    }
+                }
+                for voucher in &data.vouchers {
+                    for posting in voucher.postings() {
+                        add(posting);
+                    }
+                }
+                let names: BTreeMap<&str, &str> = data
+                    .chart
+                    .iter()
+                    .map(|account| (account.id.as_str(), account.name.as_str()))
+                    .collect();
+                let carried: Vec<String> = balances
+                    .iter()
+                    .filter(|(_, amount)| !amount.is_zero())
+                    .map(|(id, amount)| {
+                        format!(
+                            "{} {} ({})",
+                            id,
+                            names.get(id.as_str()).copied().unwrap_or(""),
+                            aggountant_domain::statement_amount_str(amount.abs())
+                        )
+                    })
+                    .collect();
+                if !carried.is_empty() {
+                    warnings.push(CloseYearWarning {
+                        code: WARNING_FIRST_YEAR_PRIOR_RESULT.to_string(),
+                        message: format!(
+                            "`comparison` declares fiscal year {} the company's first fiscal year, \
+                             but the opening balances carry an earlier year's result or retained \
+                             earnings on {}; a mid-year change of system in the first fiscal year \
+                             is allowed, but otherwise give the previous year's adopted statement \
+                             rows in `comparison` (kind `entered`) so the comparison column is not \
+                             missing",
+                            plan.fiscal_year.year(),
+                            carried.join("; ")
+                        ),
+                    });
+                }
+            }
+        }
         if let Some(register) = asset_register {
             for asset in &register.assets {
                 if asset.source == AssetSource::Carried
@@ -1251,12 +1326,19 @@ impl ProcessEngine {
         let fiscal_year = ledger.fiscal_year(year)?;
         assert_not_sealed(&ledger, year)?;
         assert_input_ids(input)?;
-        validate_comparison_early(&self.home, &ledger, &fiscal_year, input, &policy_set.id)?;
+        let comparison_blocker = missing_comparison_blocker(&ledger, &fiscal_year, input)?;
+        let comparison_missing = comparison_blocker.is_some();
+        if !comparison_missing {
+            validate_comparison_early(&self.home, &ledger, &fiscal_year, input, &policy_set.id)?;
+        }
         let mut assets = plan_assets(&ledger, &fiscal_year, input)?;
         let subperiods = ledger.year_close_periods(year)?;
         let last_period = subperiods.last().map(ToString::to_string);
         let today = clock_today(clock)?;
         let mut blockers = self.close_year_blockers(&ledger, &fiscal_year, &subperiods, today)?;
+        if let Some(blocker) = comparison_blocker {
+            blockers.push(blocker);
+        }
         if let Some((run_id, status, gate)) =
             self.open_close_year_run(year, last_period.as_deref())?
         {
@@ -1334,7 +1416,7 @@ impl ProcessEngine {
             liitetiedot: None,
         });
         let mut maturity_notice = None;
-        let statements = match self.project_year_statements(&state, true) {
+        let statements = match self.project_year_statements(&state, true, comparison_missing) {
             Ok(statements) => {
                 if !statements.balanced {
                     blockers.push(format!(
@@ -1375,6 +1457,7 @@ impl ProcessEngine {
             dry_run: true,
             year,
             would_start,
+            comparison_missing,
             blockers,
             opening_register_year: assets.opening_register_year,
             asset_register: assets.register,
@@ -1606,7 +1689,7 @@ impl ProcessEngine {
                     // Before the depreciation is sealed on it.
                     self.asset_register_to_seal(&state)?;
                     self.gate_view(run_id, &f, gate_id)?;
-                    self.project_year_statements(&state, true)?;
+                    self.project_year_statements(&state, true, false)?;
                 }
                 // The approval is given on the shown content, so it is refused when
                 // that content no longer hashes to what the gate recorded.
@@ -2157,6 +2240,13 @@ impl ProcessEngine {
             .statements
             .as_ref()
             .ok_or_else(|| ProcessError::JournalCorrupt("no persisted statements".into()))?;
+        if persisted.comparison.is_none() {
+            return Err(ProcessError::JournalCorrupt(
+                "ApproveStatements: the statements have no previous-year comparison and \
+                 cannot be approved or sealed"
+                    .into(),
+            ));
+        }
         let persisted_hash = persisted.statements_hash();
         let fresh = self.compute_year_statements(&state)?;
         let fresh_hash = fresh.statements_hash();
@@ -2360,13 +2450,20 @@ impl ProcessEngine {
     /// Compute the statements deterministically from the sealed year chain + pinned
     /// KPA policy (the authoritative sealed-chain fold — Fork B).
     fn compute_year_statements(&self, state: &CloseYearState) -> Result<Statements, ProcessError> {
-        self.project_year_statements(state, false)
+        let statements = self.project_year_statements(state, false, false)?;
+        if statements.comparison.is_none() {
+            return Err(ProcessError::JournalCorrupt(
+                "statements were computed without the required previous-year comparison".into(),
+            ));
+        }
+        Ok(statements)
     }
 
     fn project_year_statements(
         &self,
         state: &CloseYearState,
         include_pending_adjustments: bool,
+        allow_missing_comparison: bool,
     ) -> Result<Statements, ProcessError> {
         let ledger = Ledger::open(&self.home)?;
         let mut data = ledger.fiscal_year_data(state.year)?;
@@ -2421,14 +2518,18 @@ impl ProcessEngine {
                 )?;
             }
         }
-        let comparison = resolve_comparison(
-            &self.home,
-            &ledger,
-            &data.fiscal_year,
-            data.opening_balance.as_ref(),
-            &state.input,
-            &state.policy_set,
-        )?;
+        let comparison = if allow_missing_comparison {
+            None
+        } else {
+            Some(resolve_comparison(
+                &self.home,
+                &ledger,
+                &data.fiscal_year,
+                data.opening_balance.as_ref(),
+                &state.input,
+                &state.policy_set,
+            )?)
+        };
         compute_statements_with_comparison(
             &data.fiscal_year,
             data.opening_balance.as_ref(),
@@ -2436,7 +2537,7 @@ impl ProcessEngine {
             &chart,
             data.kpa_policy,
             provenance,
-            Some(comparison),
+            comparison,
         )
         .map_err(|error| ProcessError::from(aggountant_ledger::LedgerError::from(error)))
     }
@@ -3003,6 +3104,61 @@ fn blocked_message(error: ProcessError) -> Result<String, ProcessError> {
     }
 }
 
+/// The previous fiscal year from the calendar, if the calendar defines one.
+fn previous_fiscal_year(
+    ledger: &Ledger,
+    fiscal_year: &aggountant_model::FiscalYear,
+) -> Result<Option<aggountant_model::FiscalYear>, ProcessError> {
+    match ledger.fiscal_calendar()?.previous(fiscal_year) {
+        Ok(prior) => Ok(Some(prior)),
+        Err(aggountant_model::ModelError::FiscalYearUndefined(_)) => Ok(None),
+        Err(error) => Err(aggountant_ledger::LedgerError::from(error).into()),
+    }
+}
+
+fn missing_comparison_message(prior: Option<&aggountant_model::FiscalYear>) -> String {
+    let prior_label = prior
+        .map(|p| format!("fiscal year {}", p.year()))
+        .unwrap_or_else(|| "the previous fiscal year".to_string());
+    format!(
+        "comparison is required: {prior_label} is not sealed in aggountant. Give its \
+         adopted statement rows in `comparison` (kind `entered`) or state \
+         {{\"kind\":\"first_fiscal_year\"}} explicitly if this is the company's first \
+         fiscal year"
+    )
+}
+
+/// For the dry run only: a named blocker when the close needs a previous-year
+/// comparison that the input omitted. A supplied comparison is validated by
+/// `validate_comparison_early`; an open previous year is reported by its own
+/// blocker instead.
+fn missing_comparison_blocker(
+    ledger: &Ledger,
+    fiscal_year: &aggountant_model::FiscalYear,
+    input: &CloseYearInput,
+) -> Result<Option<String>, ProcessError> {
+    if input.comparison.is_some() {
+        return Ok(None);
+    }
+    match ledger.fiscal_year_data(fiscal_year.year()) {
+        Ok(_) => {}
+        Err(aggountant_ledger::LedgerError::PeriodNotSealed(_)) => return Ok(None),
+        Err(error) => return Err(error.into()),
+    }
+    let prior = previous_fiscal_year(ledger, fiscal_year)?;
+    let prior_sealed = match &prior {
+        Some(prior) => ledger.fiscal_year_view(prior.year())?.state == FiscalYearState::Sealed,
+        None => false,
+    };
+    if prior_sealed {
+        return Ok(None);
+    }
+    Ok(Some(format!(
+        "comparison-required: {}",
+        missing_comparison_message(prior.as_ref())
+    )))
+}
+
 /// Validate the comparison input at start and in the dry run before a run is
 /// created, so a missing or inconsistent comparison is refused by row rather
 /// than surfacing only at a late gate. A still-open previous year with real
@@ -3180,36 +3336,11 @@ fn resolve_comparison(
         return Ok(StatementComparison::Sealed(figures));
     }
     match &input.comparison {
-        None => {
-            let prior_label = prior
-                .map(|p| format!("fiscal year {}", p.year()))
-                .unwrap_or_else(|| "the previous fiscal year".to_string());
-            Err(statement_error(format!(
-                "comparison is required: {prior_label} is not sealed in aggountant. Give its \
-                 adopted statement rows in `comparison` (kind `entered`) or state \
-                 {{\"kind\":\"first_fiscal_year\"}} explicitly if this is the company's first \
-                 fiscal year"
-            )))
-        }
+        None => Err(statement_error(missing_comparison_message(prior.as_ref()))),
         Some(ComparisonInput::FirstFiscalYear) => {
-            if let Some(opening) = opening_balance {
-                return Err(statement_error(format!(
-                    "comparison declares the company's first fiscal year, but the books carry \
-                     opening balances from fiscal year {}; give the previous year's adopted \
-                     statement rows instead",
-                    opening.source().prior_year()
-                )));
-            }
-            if let Some(prior) = &prior {
-                if !ledger.year_vouchers(prior.year())?.is_empty() {
-                    return Err(statement_error(format!(
-                        "fiscal year {} is not the company's first fiscal year: fiscal year {} \
-                         already has vouchers in aggountant",
-                        fiscal_year.year(),
-                        prior.year()
-                    )));
-                }
-            }
+            // A mid-year change of system can legitimately declare the first
+            // fiscal year while its opening balances carry earlier equity; the
+            // warning names those accounts without blocking the close.
             Ok(StatementComparison::FirstFiscalYear {
                 message: format!(
                     "Fiscal year {} is the company's first fiscal year; there is no previous \

@@ -386,8 +386,12 @@ pub(crate) const CLOSE_YEAR_START: &str = r#"INPUT (JSON on stdin)
                  {"kind": "first_fiscal_year"}
                    the company's very first fiscal year, stated explicitly; it
                    has no comparison and says so. This is refused when a
-                   previous year is sealed or opening balances carry a prior
-                   year. Missing `comparison` is never taken as a first year.
+                   previous year is sealed in aggountant. A mid-year change of
+                   system in the first fiscal year is allowed; if its opening
+                   balances carry an earlier year's result or retained
+                   earnings, the warning CLOSE_YEAR_FIRST_YEAR_PRIOR_RESULT
+                   names the account. Missing `comparison` is never taken as a
+                   first year.
                  {"kind": "entered", "fiscal_year": 2025,
                   "start": "YYYY-MM-DD", "end": "YYYY-MM-DD",
                   "rows": [{"row_id": "IS-1",
@@ -498,10 +502,12 @@ BLOCKERS AND WARNINGS
   `warnings` lists non-blocking findings, also shown at the gates:
   `CLOSE_YEAR_NEGATIVE_EQUITY`, `CLOSE_YEAR_VAT_UNFILED`,
   `CLOSE_YEAR_ASSET_NOT_DEPRECIATED` (a carried asset without a class whose
-  depreciation was not booked this year) and
+  depreciation was not booked this year),
   `CLOSE_YEAR_ASSET_OUTSIDE_REGISTER` (balances on fixed-asset accounts the
-  register does not cover). They do not stop the close because the figures
-  can be correct.
+  register does not cover) and `CLOSE_YEAR_FIRST_YEAR_PRIOR_RESULT` (a
+  `first_fiscal_year` declaration whose opening balances carry an earlier
+  year's result or retained earnings; the message names the account). They do
+  not stop the close because the figures can be correct.
 
 DRY RUN
   `close-year start --dry-run` takes the same input and writes nothing. It
@@ -510,7 +516,14 @@ DRY RUN
   depreciation yourself), `depreciation` (method and rate_percent per
   computed asset), `accruals`, `corrections`, `opening_register_year` (the sealed year
   the carried assets come from, null when there is none), `statements`,
-  `warnings`, `blockers` and `would_start`.
+  `comparison_missing`, `warnings`, `blockers` and `would_start`.
+  When the close needs a previous-year comparison and the input omits it, the
+  dry run still returns every other blocker, the warnings and the current
+  year's draft statements, with `comparison_missing` true and no comparison
+  column; `blockers` includes `comparison-required` saying what to give. The
+  real start still refuses that input before creating a run, and a comparison
+  that is given but wrong is refused by row in the dry run too. No statements
+  without a comparison can be approved or sealed.
   `statements` is the income statement and balance sheet as they would be with
   this input's depreciation, accruals and corrections included, through the
   same projection the real run uses after sealing them: its `income` and

@@ -239,7 +239,14 @@ tilikauden. Sinetöintiä ei voi perua. Vaiheet ovat sivulla
   jos vuosi sinetöitiin vanhemmalla kaavalla); ensimmäisen tilinpäätöksen
   edellisen vuoden rivit annetaan syötteessä ja tarkistetaan avaaviin
   saldoihin, tai ensimmäinen tilikausi ilmoitetaan nimenomaisesti. Vertailu
-  kuuluu hyväksyttyihin ja arkistoituihin laskelmiin.
+  kuuluu hyväksyttyihin ja arkistoituihin laskelmiin. Kuiva ajo, jolta
+  tarvittava vertailu puuttuu, näyttää silti muut esteet, varoitukset ja
+  kuluvan vuoden luonnoslaskelmat ilman vertailusaraketta, merkittynä kentällä
+  `comparison_missing` ja esteellä `comparison-required`; oikea ajo evää sen
+  yhä, eikä laskelmia ilman vertailua voi hyväksyä. Ensimmäisen tilikauden
+  ilmoitus, jonka avaavissa saldoissa on aiemman vuoden tulos tai edellisten
+  tilikausien voitto, varoittaa koodilla `CLOSE_YEAR_FIRST_YEAR_PRIOR_RESULT`
+  ja nimeää tilin estämättä ajoa.
 - Negatiivinen oma pääoma ja ilmoittamattomat ALV-kaudet ovat varoituksia
   kuivassa ajossa ja hyväksynnöissä; ne eivät estä sulkua. Samalle
   tilikaudelle saa olla vain yksi avoin tilinpäätösajo, ja hylätyn ajon

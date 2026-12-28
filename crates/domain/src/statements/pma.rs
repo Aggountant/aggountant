@@ -193,15 +193,12 @@ fn fold<'a>(
         // child of anything: it must not turn a row that carries its own
         // postings into a subtotal.
         let contributes = figure.visible || !figure.amount.is_zero() || !figure.long.is_zero();
+        if is_memo(row) {
+            // A memo row ("of which") does not add to its parent and does not
+            // turn a leaf carrying its own postings into a subtotal.
+            continue;
+        }
         if let Some(parent) = row.parent.as_deref() {
-            if is_memo(row) {
-                // A memo row ("of which") does not add to its parent, but a row
-                // that is actually shown still marks the parent as a subtotal.
-                if contributes {
-                    figures.entry(parent).or_default().subtotal = true;
-                }
-                continue;
-            }
             if contributes {
                 let amount = figure.amount;
                 let long = figure.long;
@@ -217,8 +214,6 @@ fn fold<'a>(
                 parent_figure.long += long;
                 parent_figure.visible |= visible;
                 parent_figure.subtotal = true;
-            }
-        }
             }
         }
     }
@@ -689,7 +684,7 @@ pub(super) fn entered_statements(
             amount: statement_amount_str(figure.amount),
             presentation: Some(PmaRowPresentation {
                 parent: row.parent.clone(),
-                subtotal: figure.subtotal,
+                subtotal: figure.subtotal || is_memo(row),
                 micro: !row.detail && (!row.income() || row.parent.is_none()),
                 long_term: None,
                 short_term: None,
@@ -844,7 +839,9 @@ pub(super) fn project(
             amount,
             presentation: Some(PmaRowPresentation {
                 parent: row.parent.clone(),
-                subtotal: figure.subtotal,
+                // A memo row is not an additional posting amount: it is
+                // already included in its parent, so it does not sum.
+                subtotal: figure.subtotal || is_memo(row),
                 // Chapter 4 §1: show the top-level income rows with turnover
                 // (do not elect gross profit); §2: retain named equity items.
                 micro: !row.detail && (!row.income() || row.parent.is_none()),

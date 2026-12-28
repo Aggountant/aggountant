@@ -2,12 +2,13 @@
 created: 2026-12-28
 updated: 2026-12-28
 type: improvement
-status: open
+status: in-progress
 priority: high
 preparation: ready
 lane: year-end
 lane_seq: 5
 collision: [crates/process/src/close_year.rs]
+assignee: agent
 ---
 
 # Year-end dry run without the previous year's figures still shows blockers and drafts

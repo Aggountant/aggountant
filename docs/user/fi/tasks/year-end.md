@@ -74,9 +74,13 @@ tilitoimiston tai kirjanpitäjän kanssa tai itse.
    omaan pääomaan, ja kieltäytyy nimeämällä rivin, jos jokin ei täsmää.
    Yrityksen ensimmäisellä tilikaudella kerro nimenomaisesti, että vertailua ei
    ole (`first_fiscal_year`); puuttuvaa `comparison`-tietoa ei tulkita
-   ensimmäiseksi tilikaudeksi. Jos edellinen tilikausi oli eri pituinen, sen
-   päivämäärät näkyvät vertailussa. Rivi, jota toinen vuosi ei näytä, on siltä
-   vuodelta nolla. Vertailu on osa hyväksyttäviä ja sinetöitäviä laskelmia, joten
+   ensimmäiseksi tilikaudeksi. Järjestelmän vaihtaminen kesken ensimmäisen
+   tilikauden on sallittua: jos avaavissa saldoissa on aiemman vuoden tulos tai
+   edellisten tilikausien voitto, kuiva ajo ja hyväksynnät varoittavat koodilla
+   `CLOSE_YEAR_FIRST_YEAR_PRIOR_RESULT` ja nimeävät tilin, esimerkiksi `2250`,
+   estämättä ajoa. Jos edellinen tilikausi oli eri pituinen, sen päivämäärät
+   näkyvät vertailussa. Rivi, jota toinen vuosi ei näytä, on siltä vuodelta
+   nolla. Vertailu on osa hyväksyttäviä ja sinetöitäviä laskelmia, joten
    muuttunut vertailu vaatii uuden hyväksynnän.
 
 5. **Tarkista esikatselu ennen ajoa.**
@@ -104,7 +108,14 @@ tilitoimiston tai kirjanpitäjän kanssa tai itse.
    poistokelpoisten hyödykkeiden tilien saldoihin (maa-alueet,
    ennakkomaksut ja sijoitukset eivät kuulu siihen); jos myyty tai romutettu hyödyke puuttuu
    `removed_assets`-luettelosta, ajo kieltäytyy ja kertoo tilin, kirjanpidon
-   saldon, rekisterin arvon ja erotuksen.
+   saldon, rekisterin arvon ja erotuksen. Jos ajo tarvitsee edellisen vuoden
+   luvut eikä `comparison`-tietoa ole annettu, kuiva ajo näyttää silti muut
+   esteet, varoitukset ja kuluvan vuoden luonnoslaskelmat ilman
+   vertailusaraketta, kentällä `comparison_missing` merkittyinä, ja luettelee
+   nimetyn esteen `comparison-required`, joka kertoo mitä antaa. Oikea ajo
+   evää syötteen yhä ennen mitään luomista, ja annettu mutta väärä vertailu
+   evätään rivittäin myös esikatselussa; laskelmia ilman vertailua ei voi
+   hyväksyä eikä sinetöidä.
 
 6. **Käynnistä ajo ja hyväksy sen vaiheet.**
 
@@ -227,14 +238,19 @@ Tarkemmin: [Mitä on valmista ja mitä ei](../reference/status.md#tilinpäätös
 - `STATEMENTS`: laskelmia ei voitu laskea tai vertailu ei täsmää. Viesti
   nimeää rivin tai tilin. Tarkista ensimmäisen tilinpäätöksen
   `comparison`-rivit, edellisen vuoden tili tai avaavat saldot ja korjaa
-  syöte tai kirjaus ennen hyväksyntää.
+  syöte tai kirjaus ennen hyväksyntää. Kuivassa ajossa puuttuva tarvittava
+  vertailu näkyy esteenä `comparison-required` ja luonnoslaskelmat on merkitty
+  kentällä `comparison_missing`; oikea ajo evää sen yhä.
 - `CLOSE_YEAR_NEGATIVE_EQUITY`, `CLOSE_YEAR_VAT_UNFILED`,
-  `CLOSE_YEAR_ASSET_NOT_DEPRECIATED` ja
-  `CLOSE_YEAR_ASSET_OUTSIDE_REGISTER` ovat varoituksia: ne näkyvät kuivassa
+  `CLOSE_YEAR_ASSET_NOT_DEPRECIATED`,
+  `CLOSE_YEAR_ASSET_OUTSIDE_REGISTER` ja
+  `CLOSE_YEAR_FIRST_YEAR_PRIOR_RESULT` ovat varoituksia: ne näkyvät kuivassa
   ajossa ja hyväksynnöissä eivätkä estä sinetöintiä, jos luvut ovat oikein.
   Negatiivinen oma pääoma, ilmoittamattomat ALV-kaudet, poistamatta jäänyt
-  siirtynyt hyödyke ja rekisterin ulkopuolisten hyödyketilien saldot kannattaa
-  silti tarkistaa ennen viimeistä hyväksyntää.
+  siirtynyt hyödyke, rekisterin ulkopuolisten hyödyketilien saldot ja
+  ensimmäisen tilikauden ilmoitus, jonka avaavissa saldoissa on aiempien
+  tilikausien tulos tai voitto, kannattaa silti tarkistaa ennen viimeistä
+  hyväksyntää.
 - Samalle tilikaudelle saa olla vain yksi avoin tilinpäätösajo. Uuden
   aloittaminen evätään koodilla `CLOSE_YEAR_ALREADY_OPEN`, ja viesti nimeää
   olemassa olevan ajon sekä komennot sen jatkamiseen tai hylkäämiseen.

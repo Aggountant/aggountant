@@ -52,7 +52,13 @@ mitään, joten sen voi ajaa jo ennen kuin kuukaudet on suljettu ja niin monta k
 kuin tekijän kanssa sopiminen vaatii: se näyttää hyödykkeet, poistot, tuloslaskelman
 ja taseen sellaisina kuin ne olisivat syötteen poistojen, jaksotusten ja oikaisujen
 jälkeen (tulos ennen veroja, verot, tilikauden tulos ja taseen loppusumma) sekä sen,
-mikä käynnistystä vielä estää. Näytä esikatselu tekijälle ja tarkista luvut ennen kuin
+mikä käynnistystä vielä estää. Jos tarvittava edellisen vuoden vertailu puuttuu
+syötteestä, kuiva ajo näyttää silti muut esteet, varoitukset ja kuluvan vuoden
+luonnoslaskelmat ilman vertailusaraketta, merkittyinä kentällä `comparison_missing`,
+ja luettelee esteen `comparison-required` ja mitä siihen pitää antaa. Oikea
+`close-year start` evää sellaisen syötteen yhä ennen ajon luomista, ja väärä annettu
+vertailu evätään rivittäin myös kuivassa ajossa; laskelmia ilman vertailua ei voi
+hyväksyä eikä sinetöidä. Näytä esikatselu tekijälle ja tarkista luvut ennen kuin
 aloitat ajon; oikea ajo samoilla kirjoilla ja syötteellä antaa samat laskelmat. Kuiva
 ajo näyttää myös huomautukset ja varoitukset: negatiivinen oma pääoma ja
 ilmoittamattomat ALV-kaudet eivät estä sinetöintiä, mutta ne on syytä tarkistaa. Tilikausi täytyy olla päättynyt ennen kuin ajon voi aloittaa, ja samalle
@@ -72,7 +78,11 @@ ohjelmassa, anna edellisen vuoden hyväksytyn tilinpäätöksen rivit syötteen
 tarkistaa, että rivit summautuvat, tase täsmää avaaviin saldoihin ja tulos omaan
 pääomaan, ja kieltäytyy nimeämällä rivin. Yrityksen ensimmäisellä tilikaudella
 kerro nimenomaisesti `{"kind": "first_fiscal_year"}`; puuttuvaa
-`comparison`-tietoa ei tulkita ensimmäiseksi tilikaudeksi. Jos edellinen vuosi
+`comparison`-tietoa ei tulkita ensimmäiseksi tilikaudeksi. Kesken ensimmäisen
+tilikauden tapahtuva järjestelmän vaihto on sallittua: jos avaavissa saldoissa
+on aiemman vuoden tulos tai edellisten tilikausien voitto, kuiva ajo ja
+hyväksynnät varoittavat koodilla `CLOSE_YEAR_FIRST_YEAR_PRIOR_RESULT` ja
+nimeävät tilin (esimerkiksi `2250`) estämättä ajoa. Jos edellinen vuosi
 oli eri pituinen, vertailussa näkyvät sen päivämäärät. Rivi, jota toinen vuosi
 ei näytä, on siltä vuodelta nolla. Vertailu kuuluu hyväksyttäviin ja
 sinetöitäviin laskelmiin: sen muutos vaatii uuden hyväksynnän.

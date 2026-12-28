@@ -148,6 +148,19 @@ While the version is 0.x, a minor version bump may contain breaking changes.
   reports each voucher's `chart_version` instead of one top-level field. No
   command creates a selection yet.
 
+- **The year-end dry run keeps showing the close without the previous year's
+  figures.** `close-year start --dry-run` without a needed `comparison` now
+  returns every other blocker, the warnings and the current year's draft
+  statements, marked `comparison_missing` and lacking the comparison column,
+  with the named blocker `comparison-required` saying what to give. The real
+  start still refuses before creating a run and no statements without a
+  comparison can be approved or sealed; a comparison that is given but wrong
+  is still refused by row in the dry run too. Declaring
+  `first_fiscal_year` while opening balances contain an earlier year's result
+  or retained earnings now gives the non-blocking warning
+  `CLOSE_YEAR_FIRST_YEAR_PRIOR_RESULT` naming the account in the dry run and
+  at the gates, because a mid-year change of system in the first fiscal year
+  is legitimate. Help, guide and skill describe both.
 - **The year-end dry run shows the financial statements before anything is
   sealed.** `close-year start --dry-run` now includes `statements`: the income
   statement and balance sheet as they would be with the input's depreciation,
