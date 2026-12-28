@@ -1,0 +1,124 @@
+{
+  "schema_version": 1,
+  "source_review": "issues/year-end-income-tax/review.md",
+  "head_sha": "ef4e5dab",
+  "generated_at": "2026-12-28T17:46:08Z",
+  "findings": [
+    {
+      "id": "F1",
+      "cluster_key": "sha1:3d9884f0e2b08aa68eff15dce8c6477f21f268d7",
+      "title": "A rejected close could not correct an already-booked computed tax",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/year-end-income-tax/review.md",
+          "line": null,
+          "section": "F1 — A rejected close could not correct an already-booked computed tax (must-fix, high)",
+          "model": "gpt-6-astra"
+        }
+      ],
+      "target_file": "crates/process/src/close_year.rs",
+      "target_symbol": "ProcessEngine::plan_income_tax",
+      "claim": "After a rejected run sealed the computed tax voucher, a new run with changed figures could not compare the sealed entry or accept a separate correction for the difference.",
+      "suggested_fix": "Treat an existing program tax voucher as an already-booked entry, keep it in the plan, compare it with the calculated tax and allow a correction for the difference.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "OCCASIONAL",
+      "readability": "IMPROVES",
+      "architecture": "MODERATE",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "manual",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "Confirmed locally: changed figures hit CLOSE_YEAR_ADJUSTMENT_CHANGED or the old key became unplanned. Fixed in ef4e5dab; a rejected run with a missing expense and a tax reversal correction closes with the original voucher only and difference 0.00."
+    },
+    {
+      "id": "F2",
+      "cluster_key": "sha1:8962ad9fa88f4c4147ea0f4e9e537e100d70364f",
+      "title": "Income tax was not checked against books changed while the gate was open",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/year-end-income-tax/review.md",
+          "line": null,
+          "section": "F2 — Income tax was not checked against books changed while the gate was open (must-fix, high)",
+          "model": "gpt-6-astra"
+        }
+      ],
+      "target_file": "crates/process/src/close_year.rs",
+      "target_symbol": "ProcessEngine::assert_state_adjustments_unchanged",
+      "claim": "The tax calculation was made only at start/preview; a reopened period with a new expense before approval could seal stale tax against changed books.",
+      "suggested_fix": "Recompute the income tax from the current books and compare it with the bound calculation before the adjustments approval, before sealing adjustments and before the statements binding.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "OCCASIONAL",
+      "readability": "IMPROVES",
+      "architecture": "MODERATE",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "manual",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "Confirmed locally: a Q4 reopen and new expense before approving adjustments left the stale 2 000,00 tax. Fixed in ef4e5dab; assert_income_tax_unchanged blocks with CLOSE_YEAR_BLOCKED and a test covers the reopened period."
+    },
+    {
+      "id": "F3",
+      "cluster_key": "sha1:4be1b01221f8d12b024cb3a0f76bf66f6b7d50c0",
+      "title": "Account 8360 was incorrectly treated as universally non-deductible",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/year-end-income-tax/review.md",
+          "line": null,
+          "section": "F3 — Account 8360 was incorrectly treated as universally non-deductible (must-fix, high)",
+          "model": "gpt-6-astra"
+        }
+      ],
+      "target_file": "crates/domain/data/income-tax-account-rules.json",
+      "target_symbol": "charts[1].general_accounts",
+      "claim": "Impairment of non-current investments on 8360 was automatically added back as non-deductible although EVL 42 § does not make every investment impairment non-deductible.",
+      "suggested_fix": "Move 8360 to the general accounts asked about by name and require the preparer to specify the non-deductible portion and reason.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "OCCASIONAL",
+      "readability": "IMPROVES",
+      "architecture": "NONE",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "manual",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "Confirmed locally against the account name and EVL 42 §/Vero guidance; fixed in ef4e5dab and tested with a missing answer and a zero non-deductible answer."
+    },
+    {
+      "id": "F4",
+      "cluster_key": "sha1:4c50e53234bdc37505f0146db34aa56f7f672d66",
+      "title": "An unrelated liability posting made a prepayment look like a hand-booked tax entry",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/year-end-income-tax/review.md",
+          "line": null,
+          "section": "F4 — An unrelated liability posting made a prepayment look like a hand-booked tax entry (should-fix, high)",
+          "model": "gpt-6-astra"
+        }
+      ],
+      "target_file": "crates/process/src/close_year.rs",
+      "target_symbol": "inspect_manual_tax_postings",
+      "claim": "Any liability or equity posting with an 8900 posting classified the voucher as a hand-booked closing tax entry, suppressing the proposed entry.",
+      "suggested_fix": "Recognise hand-booked tax entries through explicit tax-accrual counterpart accounts and treat vouchers with a payment account as prepayments.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "OCCASIONAL",
+      "readability": "IMPROVES",
+      "architecture": "NONE",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "manual",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "Confirmed locally with a mixed payment voucher; fixed in ef4e5dab and then strengthened in df2d6fe2 for a bank payment covering 2761 and 8900 and for a receivable set-off."
+    }
+  ]
+}

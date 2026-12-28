@@ -1,0 +1,182 @@
+{
+  "schema_version": 1,
+  "source_review": "issues/year-end-income-tax/review-opus.md",
+  "head_sha": "df2d6fe2",
+  "generated_at": "2026-12-28T17:46:08Z",
+  "findings": [
+    {
+      "id": "F5",
+      "cluster_key": "sha1:f0be1a1ba58f3ea2f2559d1fcadc7f3eee618bda",
+      "title": "A prepayment paid with last year residual tax was taken as a hand-booked tax entry",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/year-end-income-tax/review-opus.md",
+          "line": null,
+          "section": "F5 — A prepayment paid with last year's residual tax was taken as a hand-booked tax entry (high)",
+          "model": "claude-opus-5-6"
+        }
+      ],
+      "target_file": "crates/process/src/close_year.rs",
+      "target_symbol": "inspect_manual_tax_postings",
+      "claim": "A bank payment covering last year residual tax on 2761 and this year prepayment on 8900 touched an accrual counterpart and suppressed the proposed tax entry.",
+      "suggested_fix": "Treat vouchers with a payment account as prepayments/settlements and ignore a credit to the receivable against a tax expense debit.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "REGULAR",
+      "readability": "IMPROVES",
+      "architecture": "NONE",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "manual",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "Confirmed locally against the new entry trigger; fixed in df2d6fe2 with payment-account exclusion and receivable set-off handling, and the mixed-payment test now uses 2761 plus 1910."
+    },
+    {
+      "id": "F6",
+      "cluster_key": "sha1:8626eaceb66f17bc19bd756d7fd3635564bdbef5",
+      "title": "not_computed after a rejected run accepted the earlier program tax voucher",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/year-end-income-tax/review-opus.md",
+          "line": null,
+          "section": "F6 — `not_computed` after a rejected run accepted the earlier program tax voucher (high)",
+          "model": "claude-opus-5-6"
+        }
+      ],
+      "target_file": "crates/process/src/close_year.rs",
+      "target_symbol": "ProcessEngine::planned_natural_keys",
+      "claim": "An existing closeyear:<year>:tax voucher was added to planned keys regardless of mode, so a not_computed rerun with a manual tax correction could book both taxes.",
+      "suggested_fix": "Cover an existing program tax key only in computed mode and block not_computed until the run compares and corrects the sealed voucher.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "OCCASIONAL",
+      "readability": "IMPROVES",
+      "architecture": "NONE",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "manual",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "Confirmed locally; fixed in df2d6fe2 with a test that not_computed after a rejected run is blocked and names computed mode."
+    },
+    {
+      "id": "F7",
+      "cluster_key": "sha1:0259aea6879a23c39dc42b7b0c5843ddac0de708",
+      "title": "The negative-equity warning ignored the proposed tax",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/year-end-income-tax/review-opus.md",
+          "line": null,
+          "section": "F7 — The negative-equity warning ignored the proposed tax (medium)",
+          "model": "claude-opus-5-6"
+        }
+      ],
+      "target_file": "crates/process/src/close_year.rs",
+      "target_symbol": "ProcessEngine::close_year_warnings_for",
+      "claim": "The warning projection omitted the proposed tax entry while the statements included it, so equity turning negative only after tax gave no warning.",
+      "suggested_fix": "Add the proposed tax voucher postings to the warning projection when not yet attributed.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "OCCASIONAL",
+      "readability": "IMPROVES",
+      "architecture": "NONE",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "manual",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "Confirmed locally: equity 500,00 before a 1 000,00 proposed tax gave no warning; fixed in df2d6fe2 and tested with -500,00 named."
+    },
+    {
+      "id": "F8",
+      "cluster_key": "sha1:e8c9797abb4beb680a05ed677dc7376b16246f1f",
+      "title": "Impairment of operating assets and extraordinary costs were deducted without asking",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/year-end-income-tax/review-opus.md",
+          "line": null,
+          "section": "F8 — Impairment of operating assets and extraordinary costs were deducted without asking (medium)",
+          "model": "claude-opus-5-6"
+        }
+      ],
+      "target_file": "crates/domain/data/income-tax-account-rules.json",
+      "target_symbol": "charts[1].general_accounts",
+      "claim": "Accounts 6100, 6110, 6120, 8650 and 8800/8820 were not asked about, so write-downs whose tax conditions the program cannot judge were silently deducted.",
+      "suggested_fix": "Add the accounts to the general accounts asked about by name as non-deductible.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "OCCASIONAL",
+      "readability": "IMPROVES",
+      "architecture": "NONE",
+      "confidence": "MED",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "manual",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "Confirmed locally: a balance on 6110 computed without INCOME_TAX_INPUT_REQUIRED; fixed in df2d6fe2 by adding 6100, 6110, 6120, 8650, 8800 and 8820 as general questions. Exact statutory paragraphs remain as cited in the review."
+    },
+    {
+      "id": "F9",
+      "cluster_key": "sha1:5e46772e17038723a1cb750bd32f7e460ef62488",
+      "title": "Later years were accepted without a confirmed rate edition",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/year-end-income-tax/review-opus.md",
+          "line": null,
+          "section": "F9 — Later years were accepted without a confirmed rate edition (medium)",
+          "model": "claude-opus-5-6"
+        }
+      ],
+      "target_file": "crates/domain/data/income-tax-rules.json",
+      "target_symbol": "corporate_rate / entertainment / loss_carryforward",
+      "claim": "Open-ended rules made 2028 and later use 18 % as confirmed, contrary to refusing a year without a confirmed edition.",
+      "suggested_fix": "End the confirmed editions at 2027 and test that 2028 is refused; add the next year with its source.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "OCCASIONAL",
+      "readability": "IMPROVES",
+      "architecture": "NONE",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "manual",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "Confirmed locally: compute_income_tax(2028, ...) succeeded; fixed in df2d6fe2 with tax_year_to/loss_year_to 2027 and a 2028 refusal test."
+    },
+    {
+      "id": "F10",
+      "cluster_key": "sha1:9bbe6a68be5ffa833e3aac0f5f8a2e8886883e35",
+      "title": "One ownership answer covered all loss years",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/year-end-income-tax/review-opus.md",
+          "line": null,
+          "section": "F10 — One ownership answer covered all loss years (low)",
+          "model": "claude-opus-5-6"
+        }
+      ],
+      "target_file": "crates/domain/src/income_tax.rs",
+      "target_symbol": "IncomeTaxInput / IncomeTaxLossInput",
+      "claim": "A single top-level ownership_change could not distinguish loss years with different ownership histories under TVL 122 §.",
+      "suggested_fix": "Move ownership_change onto each losses[] entry and ask per loss year.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "OCCASIONAL",
+      "readability": "IMPROVES",
+      "architecture": "MINOR",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "manual",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "Confirmed locally: two loss years with different answers could not be represented; fixed in df2d6fe2 with per-loss ownership_change, per-loss lines and a mixed test."
+    }
+  ]
+}
