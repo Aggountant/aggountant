@@ -216,10 +216,10 @@ impl Obligations {
         let ledger = Ledger::open_existing(&self.home)?;
         if ledger.journal_enabled() {
             crate::journal_refs::release_obligation_dependency(&ledger, id, "process:obligation")?;
+            o.resolution_action = Some("settled".into());
+            o.resolution_reason = Some("obligation resolved".into());
         }
         o.status = ObligationStatus::Resolved;
-        o.resolution_action = Some("settled".into());
-        o.resolution_reason = Some("obligation resolved".into());
         self.write(&o)?;
         Ok(o)
     }

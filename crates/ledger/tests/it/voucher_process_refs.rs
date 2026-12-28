@@ -1421,6 +1421,38 @@ fn obligation_amount_counterparty_and_period_change_need_a_statement() {
         .unwrap_err();
     assert_eq!(err.error_code(), "DEPENDENCY_PROTECTED");
     assert!(err.to_string().contains("counterparty"), "{err}");
+
+    // An open matched receipt is protected from a period move too.
+    let receipt_id = process_voucher(
+        &ledger,
+        "o11",
+        "capture:2026:receipt-move",
+        "run-move",
+        "seal-voucher",
+        draft("40.00", "2026-01-15"),
+        vec![dep_spec(
+            "matched-receipt:voucher-match:bank:move",
+            ProcessDependencyKind::MatchedReceipt,
+            "intake candidate voucher-match:bank:move of run run-hunt",
+        )],
+    );
+    complete(
+        &ledger,
+        "o12",
+        "run-move",
+        "seal-voucher",
+        "capture:2026:receipt-move",
+    );
+    let err = ledger
+        .edit_voucher(&EditVoucherRequest {
+            change: meta("o13", "move matched receipt period"),
+            snapshot: snapshot(&ledger, &receipt_id),
+            draft: draft("40.00", "2026-02-15"),
+            policy_set: PolicySet::default(),
+        })
+        .unwrap_err();
+    assert_eq!(err.error_code(), "DEPENDENCY_PROTECTED");
+    assert!(err.to_string().contains("another period"), "{err}");
     assert!(ledger.verify_journal().unwrap().ok);
     let _ = AccountId::new("1910").unwrap();
 }
@@ -1593,6 +1625,83 @@ fn split_names_the_dependency_part_and_merge_refuses_untrue_joins() {
     assert_eq!(err.error_code(), "DEPENDENCY_PROTECTED");
     assert!(err.to_string().contains("obl-join-a"), "{err}");
     assert!(err.to_string().contains("obl-join-b"), "{err}");
+    assert!(err.to_string().contains("join"), "{err}");
+
+    // The same refusal applies to two different matched receipts.
+    let two_receipts = process_voucher(
+        &ledger,
+        "mr1",
+        "capture:2026:two-receipts",
+        "run-two-receipts",
+        "seal-voucher",
+        draft("70.00", "2026-01-15"),
+        vec![
+            dep_spec(
+                "matched-receipt:voucher-match:bank:join-a",
+                ProcessDependencyKind::MatchedReceipt,
+                "intake candidate voucher-match:bank:join-a of run run-hunt",
+            ),
+            dep_spec(
+                "matched-receipt:voucher-match:bank:join-b",
+                ProcessDependencyKind::MatchedReceipt,
+                "intake candidate voucher-match:bank:join-b of run run-hunt",
+            ),
+        ],
+    );
+    complete(
+        &ledger,
+        "mr2",
+        "run-two-receipts",
+        "seal-voucher",
+        "capture:2026:two-receipts",
+    );
+    let mut receipt_targets = std::collections::BTreeMap::new();
+    receipt_targets.insert(
+        "matched-receipt:voucher-match:bank:join-a".to_string(),
+        0usize,
+    );
+    receipt_targets.insert(
+        "matched-receipt:voucher-match:bank:join-b".to_string(),
+        1usize,
+    );
+    let split_receipts = ledger
+        .split_voucher_with_dependencies(
+            &SplitVoucherRequest {
+                change: meta("mr3", "split two receipts"),
+                snapshot: snapshot(&ledger, &two_receipts),
+                drafts: vec![
+                    draft_desc("left", "30.00", "2026-01-15"),
+                    draft_desc("right", "40.00", "2026-01-15"),
+                ],
+                continuing_index: 0,
+                policy_set: PolicySet::default(),
+            },
+            &aggountant_ledger::DependencyDisposition {
+                target_indices: receipt_targets,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let rleft = VoucherId::parse(&split_receipts.created[0].id).unwrap();
+    let rright = VoucherId::parse(&split_receipts.created[1].id).unwrap();
+    let err = ledger
+        .merge_vouchers_with_dependencies(
+            &MergeVoucherRequest {
+                change: meta("mr4", "merge two receipts"),
+                snapshots: vec![snapshot(&ledger, &rleft), snapshot(&ledger, &rright)],
+                survivor_entry_id: rleft.clone(),
+                draft: draft_desc("joined", "70.00", "2026-01-15"),
+                policy_set: PolicySet::default(),
+            },
+            &aggountant_ledger::DependencyDisposition {
+                matched_receipt: Some(aggountant_ledger::MatchedReceiptDisposition::Follow),
+                ..Default::default()
+            },
+        )
+        .unwrap_err();
+    assert_eq!(err.error_code(), "DEPENDENCY_PROTECTED");
+    assert!(err.to_string().contains("join-a"), "{err}");
+    assert!(err.to_string().contains("join-b"), "{err}");
     assert!(err.to_string().contains("join"), "{err}");
     assert!(ledger.verify_journal().unwrap().ok);
 }
