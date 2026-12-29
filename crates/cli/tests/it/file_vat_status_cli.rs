@@ -592,6 +592,35 @@ fn restoring_an_unknown_filing_still_refuses_a_new_run_and_allows_reconciliation
         .contains("Do not resend"));
     assert!(!diagnostics.to_string().contains(&run_id));
 
+    // A failed voucher chain must not become books that settle the filing
+    // outcome: the journal's do-not-resend warning must survive.
+    let broken_chain = fixture.path().join("broken-chain");
+    copy_home(restored, &broken_chain);
+    rusqlite::Connection::open(broken_chain.join("fiscal.sqlite"))
+        .unwrap()
+        .execute_batch("UPDATE chain_head SET head_num=999;")
+        .unwrap();
+    let (code, diagnostics, err) = run(&broken_chain, None, &["doctor"], "");
+    assert_eq!(code, 1, "{diagnostics} {err}");
+    let check = |id: &str| {
+        diagnostics["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|check| check["id"] == id)
+            .unwrap()
+    };
+    assert_eq!(check("ledger.voucher_chain")["status"], "fail");
+    assert_eq!(check("process.unknown_filings")["status"], "warn");
+    assert!(check("process.unknown_filings")["fix_suggestion"]
+        .as_str()
+        .unwrap()
+        .contains("Do not resend"));
+    assert!(check("process.unknown_filings")["message"]
+        .as_str()
+        .unwrap()
+        .contains("books could not be consulted"));
+
     // Even without fiscal, the journal independently proves a filing is in
     // doubt. The home still fails, but the do-not-resend warning must survive.
     let unreadable = fixture.path().join("unreadable-fiscal");
@@ -604,7 +633,16 @@ fn restoring_an_unknown_filing_still_refuses_a_new_run_and_allows_reconciliation
         assert_eq!(super::doctor_cli::snapshot(&unreadable), before);
         assert_eq!(code, 1, "{diagnostics} {err}");
         assert_eq!(diagnostics["summary"]["fail"], fails);
-        assert_eq!(diagnostics["summary"]["skipped"], 1);
+        assert_eq!(diagnostics["summary"]["skipped"], 2);
+        for skipped in ["ledger.voucher_chain", "ledger.artifact_references"] {
+            let check = diagnostics["checks"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|check| check["id"] == skipped)
+                .unwrap();
+            assert_eq!(check["status"], "skipped", "{diagnostics}");
+        }
         let filing_check = diagnostics["checks"]
             .as_array()
             .unwrap()
