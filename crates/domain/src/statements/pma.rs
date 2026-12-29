@@ -286,7 +286,11 @@ fn find_row<'a>(policy: &'a Policy, account: &str) -> Option<&'a Row> {
 /// The ordinary row for an account whose movements can matter even when its
 /// closing balance is zero. This is not a classification of a closing balance.
 pub(crate) fn account_in_row(account: &str, row_id: &str) -> bool {
-    find_row(policy(), account).is_some_and(|row| row.id == row_id)
+    row_of_account(account) == Some(row_id)
+}
+
+pub(crate) fn row_of_account(account: &str) -> Option<&'static str> {
+    find_row(policy(), account).map(|row| row.id.as_str())
 }
 
 fn validate_pma_shape(policy: &Policy) -> Result<(), DomainError> {

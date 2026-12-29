@@ -129,6 +129,38 @@ fn three_item(item: &DocumentParagraph) -> String {
     )
 }
 
+fn note_table(table: &super::interview::NoteTable) -> String {
+    let heads: String = table
+        .columns
+        .iter()
+        .map(|head| format!(r##"<th scope="col" class="n">{}</th>"##, breakable(head)))
+        .collect();
+    let body: String = table
+        .rows
+        .iter()
+        .map(|row| {
+            let cells: String = row
+                .values
+                .iter()
+                .map(|value| {
+                    format!(
+                        r##"<td class="n">{}</td>"##,
+                        esc(value.as_deref().unwrap_or_default())
+                    )
+                })
+                .collect();
+            format!(
+                r##"<tr class="{}"><th scope="row">{}</th>{cells}</tr>"##,
+                if row.total { "k" } else { "r" },
+                esc(&row.label)
+            )
+        })
+        .collect();
+    format!(
+        r##"<table><thead><tr><th scope="col">Euroa</th>{heads}</tr></thead><tbody>{body}</tbody></table>"##
+    )
+}
+
 /// The numbered slip of one point, shown again where the document will hold it.
 fn point_slip(point: &DocumentPoint) -> String {
     format!(
@@ -209,6 +241,8 @@ wbr { display: none; }
 .ask > li > div > * + * { margin-top: 4px; }
 .ask .detail { font-size: 14px; }
 .ask > li { break-inside: avoid; overflow-wrap: anywhere; }
+.ask .cases { margin: 0; padding-left: 1.2em; }
+.ask .cases li { padding: 1px 0; }
 .ask dt { font-weight: 700; }
 .ask dd { color: var(--soft); }
 .ask dl { display: grid; gap: 3px 8px; grid-template-columns: max-content 1fr; }
@@ -351,9 +385,16 @@ wbr { display: none; }
         .as_ref()
         .map(|tax| format!("<div><dt>Tulovero</dt><dd>{}</dd></div>", esc(&tax.text)))
         .unwrap_or_default();
+    let people: String = doc
+        .people
+        .iter()
+        .map(|[office, names]| {
+            format!("<div><dt>{}</dt><dd>{}</dd></div>", esc(office), esc(names))
+        })
+        .collect();
     let _ = write!(
         out,
-        r##"<section><h2>Yhtiö ja tilikausi</h2><dl class="facts"><div><dt>Nimi</dt><dd>{name}</dd></div><div><dt>Y-tunnus</dt><dd>{id}</dd></div><div><dt>Kotipaikka</dt><dd>{domicile}</dd></div><div><dt>Tilikausi</dt><dd>{}</dd></div><div><dt>Edellinen tilikausi</dt><dd>{}</dd></div>{rules}{tax}</dl></section>"##,
+        r##"<section><h2>Yhtiö ja tilikausi</h2><dl class="facts"><div><dt>Nimi</dt><dd>{name}</dd></div><div><dt>Y-tunnus</dt><dd>{id}</dd></div><div><dt>Kotipaikka</dt><dd>{domicile}</dd></div><div><dt>Tilikausi</dt><dd>{}</dd></div><div><dt>Edellinen tilikausi</dt><dd>{}</dd></div>{rules}{people}{tax}</dl></section>"##,
         esc(&doc.comparison.current_income_label),
         esc(&comparison_text(doc))
     );
@@ -362,23 +403,54 @@ wbr { display: none; }
         .points
         .iter()
         .map(|point| {
-            let context = point.interview.as_ref().map(|card| format!(
-                "<dl><dt>Kirjanpidosta</dt><dd>{}</dd><dt>Miksi kysytään</dt><dd>{}</dd><dt>Esimerkiksi</dt><dd>{} (Kuvitteellinen vastaus.)</dd></dl>",
-                esc(&card.known), esc(&card.why), esc(&card.example),
-            )).unwrap_or_default();
+            let Some(card) = &point.interview else {
+                return format!(
+                    r##"<li id="kohta-{}"><span><span class="no">{}</span></span><div><h3>{}</h3><p class="detail"><b class="st missing">{}</b> {}</p></div></li>"##,
+                    esc(&point.key),
+                    point.number,
+                    esc(&point.title),
+                    point.status.fi(),
+                    esc(&point.detail)
+                );
+            };
+            let detail = if point.detail.is_empty() {
+                String::new()
+            } else {
+                format!(r##"<p class="detail">{}</p>"##, esc(&point.detail))
+            };
+            let items: String = card
+                .items
+                .iter()
+                .map(|item| format!("<li>{}</li>", esc(&item.text)))
+                .collect();
+            let items = if items.is_empty() {
+                items
+            } else {
+                format!(r##"<ul class="cases">{items}</ul>"##)
+            };
+            let known = card
+                .known
+                .as_ref()
+                .map(|known| format!("<dt>Kirjanpidosta</dt><dd>{}</dd>", esc(known)))
+                .unwrap_or_default();
+            let law = card
+                .law
+                .as_ref()
+                .map(|law| format!(" ({})", esc(law)))
+                .unwrap_or_default();
             format!(
-                r##"<li id="kohta-{}"><span><span class="no">{}</span></span><div><h3>{}</h3><p class="detail"><b class="st missing">{}</b> {}</p>{context}</div></li>"##,
+                r##"<li id="kohta-{}"><span><span class="no">{}</span></span><div><h3>{}</h3>{detail}{items}<dl>{known}<dt>Miksi kysytään</dt><dd>{}{law}</dd><dt>Esimerkiksi</dt><dd>”{}”</dd></dl></div></li>"##,
                 esc(&point.key),
                 point.number,
                 esc(&point.title),
-                point.status.fi(),
-                esc(&point.detail)
+                esc(&card.why),
+                esc(card.example.trim_end_matches('.')),
             )
         })
         .collect();
     let _ = write!(
         out,
-        r##"<section id="luonnos"><h2>{count} ennen allekirjoitusta</h2><p class="intro">Vastaa agentillesi omin sanoin, kohdan numero riittää viitteeksi. Lue agentin kanssa, mitä vastauksestasi tulee liitetietoon. Allekirjoitukset tehdään erikseen, ei tähän luonnokseen.</p><ol class="ask">{items}</ol></section>"##,
+        r##"<section id="luonnos"><h2>{count} ennen allekirjoitusta</h2><p class="intro">Vastaa agentillesi omin sanoin, kohdan numero riittää viitteeksi. Agentti näyttää, mitä vastauksestasi tulee tilinpäätökseen. Jos vastaus on ”ei”, siihen ei yleensä tule mitään. Esimerkit ovat keksittyjä.</p><ol class="ask">{items}</ol></section>"##,
     );
 
     if !doc.warnings.is_empty() {
@@ -440,11 +512,21 @@ wbr { display: none; }
             .collect()
     };
     let note_markup = |note: &super::interview::Note| {
+        let table = note.table.as_ref().map(note_table).unwrap_or_default();
+        let text = if note.text.is_empty() {
+            String::new()
+        } else {
+            format!("<p>{}</p>", esc(&note.text))
+        };
+        // The proposal's section heading already says what it is.
+        let title = if note.id == "proposal" {
+            String::new()
+        } else {
+            format!("<h3>{}</h3>", esc(&note.title))
+        };
         format!(
-            r##"<div class="note" id="liite-{}"><h3>{}</h3><p>{}</p></div>"##,
-            esc(&note.id),
-            esc(&note.title),
-            esc(&note.text)
+            r##"<div class="note" id="liite-{}">{title}{table}{text}</div>"##,
+            esc(&note.id)
         )
     };
     let notes: String = doc
@@ -471,7 +553,7 @@ wbr { display: none; }
         esc(&doc.notes_message),
         format_args!("{}{notes}", slips(&["notes"])),
         format_args!("{}{proposal}", slips(&["board-proposal"])),
-        slips(&["place-and-date", "signers"]),
+        slips(&["place-and-date"]),
     );
     out
 }

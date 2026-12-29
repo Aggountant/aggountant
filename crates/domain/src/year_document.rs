@@ -2,9 +2,11 @@
 //! Selitys draft with plain-language summary sentences, named missing pieces and
 //! an HTML rendering. The draft never fills a gap with zero or a guess.
 
+mod equity;
 mod explain;
 pub mod interview;
 mod layout;
+mod questions;
 mod render;
 #[cfg(test)]
 mod tests;
@@ -153,9 +155,23 @@ pub struct DocumentTaxStatus {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InterviewCard {
-    pub known: String,
+    /// What this company's books already say; absent when they say nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub known: Option<String>,
     pub why: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub law: Option<String>,
     pub example: String,
+    /// The listed cases or movements the owner reads, with the key the recorded
+    /// answer uses for each.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub items: Vec<InterviewItem>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InterviewItem {
+    pub key: String,
+    pub text: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -205,6 +221,9 @@ pub struct YearDocument {
     pub notes_message: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub company_identity: Option<[String; 3]>,
+    /// The officeholders at the time of signing, as `[office, names]`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub people: Vec<[String; 2]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rules: Option<interview::Rules>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -464,6 +483,7 @@ pub fn build_year_document(
             notes_available: false,
             notes_message: NOTES_MESSAGE.to_string(),
             company_identity: None,
+            people: Vec::new(),
             rules: None,
             notes: Vec::new(),
         });
@@ -581,6 +601,7 @@ pub fn build_year_document(
         notes_available: false,
         notes_message: NOTES_MESSAGE.to_string(),
         company_identity: None,
+        people: Vec::new(),
         rules: None,
         notes: Vec::new(),
     })

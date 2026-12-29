@@ -993,7 +993,7 @@ fn document_show_writes_a_new_private_file_and_leaves_the_home_unchanged() {
     assert!(html.contains("5\u{a0}000,00"));
     assert!(html.contains("Avoimet kysymykset ovat luonnoksen alussa"));
     assert!(html.contains("Miksi kysytään"));
-    assert!(html.contains("Kuvitteellinen vastaus"));
+    assert!(html.contains("Esimerkiksi"));
     assert!(!html.contains("<script"));
     assert_eq!(
         snapshot(home_dir.path()),
@@ -1047,7 +1047,10 @@ fn document_show_writes_a_new_private_file_and_leaves_the_home_unchanged() {
     let human = String::from_utf8_lossy(&human.stdout);
     assert!(human.contains("year-end draft 2025"), "{human}");
     assert!(human.contains(second.to_str().unwrap()), "{human}");
-    assert!(human.contains("[Vastaa] Henkilöstön määrä"), "{human}");
+    assert!(
+        human.contains("[Vastaa] Mikä on yhtiön virallinen nimi"),
+        "{human}"
+    );
 
     // The same command follows a run by --run-id.
     let started = invoke_with_stdin(&["--home", home, "--json", "close-year", "start"], input);

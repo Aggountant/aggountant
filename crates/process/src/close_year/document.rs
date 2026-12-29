@@ -7,9 +7,11 @@ use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use aggountant_domain::year_document::interview::{
-    is_loan_receivable_account, Answer, InterviewContext, InterviewIssue, LoanActivity, Note,
-    Question, Rules,
+    equity_row, is_loan_receivable_account, is_other_expense_account, sort_notes, Answer, Answers,
+    Auditor, EquityBooks, EquityMovement, EquityPeriod, InterviewContext, InterviewIssue,
+    LargestExpense, LoanActivity, Note, People, Question, Rules,
 };
+use aggountant_domain::{DocumentPoint, DocumentPointStatus};
 use aggountant_model::Instant;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -144,10 +146,7 @@ impl YearFile {
         Ok(file)
     }
 
-    fn active(
-        &self,
-        ctx: &InterviewContext<'_>,
-    ) -> Result<BTreeMap<Question, Answer>, ProcessError> {
+    fn active(&self, ctx: &InterviewContext<'_>) -> Result<Answers, ProcessError> {
         let mut active = BTreeMap::new();
         for q in Question::ORDER {
             if let Some(r) = self.latest(q) {
@@ -243,8 +242,10 @@ pub(super) struct Projection {
     blockers: Vec<String>,
     warnings: Vec<CloseYearWarning>,
     run: Option<String>,
-    equity_activity: Option<String>,
+    equity: Option<EquityBooks>,
     loan_activity: Option<LoanActivity>,
+    depreciation: Vec<DepreciationLine>,
+    largest_expense: Option<LargestExpense>,
     start: Date,
     end: Date,
     today: Date,
@@ -260,21 +261,12 @@ impl Projection {
         run: Option<String>,
         ledger: &Ledger,
         input: &CloseYearInput,
+        depreciation: Vec<DepreciationLine>,
         clock: &dyn Clock,
     ) -> Result<Self, ProcessError> {
         let fiscal = ledger.fiscal_year(document.year)?;
-        let (equity_activity, loan_activity) = if statements.is_some() {
+        let (equity, loan_activity, largest_expense) = if statements.is_some() {
             let data = ledger.fiscal_year_data(document.year)?;
-            let equity = |id: &AccountId| {
-                data.chart
-                    .iter()
-                    .any(|a| a.id == *id && a.kind == AccountKind::Equity)
-            };
-            let vouchers: Vec<_> = data
-                .vouchers
-                .iter()
-                .filter(|v| v.postings().iter().any(|p| equity(&p.account)))
-                .collect();
             let loan = |id: &AccountId| is_loan_receivable_account(id.as_str());
             let mut covered = BTreeSet::new();
             for attribution in ledger.adjustment_attributions_for_year(document.year)? {
@@ -288,21 +280,52 @@ impl Projection {
             let pending = |c: &&CorrectionInput| {
                 !covered.contains(&correction_natural_key(document.year, &c.correction_id))
             };
-            let corrections: Vec<_> = input
-                .corrections
+            let mut current = equity_period(&data);
+            let end = fiscal.end();
+            // Adjustments the draft projects but the books do not hold yet.
+            for c in input.corrections.iter().filter(pending) {
+                current.movements.extend(planned_equity(
+                    &format!("correction:{}", c.correction_id),
+                    end,
+                    &c.description,
+                    (&c.debit_account, &c.credit_account, &c.amount),
+                ));
+            }
+            for a in input
+                .accruals
                 .iter()
-                .filter(pending)
-                .filter(|c| equity(&c.debit_account) || equity(&c.credit_account))
-                .collect();
-            let equity_activity = if vouchers.is_empty() && corrections.is_empty() {
-                String::new()
-            } else {
-                let movements: Vec<_> = vouchers
-                    .iter()
-                    .map(|v| (v.number(), v.postings()))
-                    .collect();
-                digest(&(movements, corrections))?
+                .filter(|a| !covered.contains(&accrual_natural_key(document.year, &a.accrual_id)))
+            {
+                current.movements.extend(planned_equity(
+                    &format!("accrual:{}", a.accrual_id),
+                    end,
+                    &a.description,
+                    (&a.debit_account, &a.credit_account, &a.amount),
+                ));
+            }
+            let previous = match document.comparison.previous_year {
+                Some(year)
+                    if ledger.fiscal_year_view(year)?.state
+                        == aggountant_ledger::FiscalYearState::Sealed =>
+                {
+                    Some(equity_period(&ledger.fiscal_year_data(year)?))
+                }
+                _ => None,
             };
+            let equity = EquityBooks { current, previous };
+            let largest_expense = data
+                .vouchers
+                .iter()
+                .flat_map(|v| v.postings().iter().map(move |p| (v, p)))
+                .filter(|(_, p)| {
+                    p.side == Side::Debit && is_other_expense_account(p.account.as_str())
+                })
+                .max_by_key(|(v, p)| (p.amount.amount(), std::cmp::Reverse(v.number())))
+                .map(|(v, p)| LargestExpense {
+                    amount: p.amount.amount(),
+                    date: v.document_date(),
+                    description: v.description().to_owned(),
+                });
             let mut movements = Vec::new();
             let (mut debit, mut credit) = (Decimal::ZERO, Decimal::ZERO);
             for voucher in &data.vouchers {
@@ -349,9 +372,9 @@ impl Projection {
                 credit: credit.to_string(),
                 fingerprint: digest(&(movements, corrections, accruals))?,
             };
-            (Some(equity_activity), Some(loan_activity))
+            (Some(equity), Some(loan_activity), largest_expense)
         } else {
-            (None, None)
+            (None, None, None)
         };
         Ok(Self {
             document,
@@ -359,8 +382,10 @@ impl Projection {
             blockers,
             warnings,
             run,
-            equity_activity,
+            equity,
             loan_activity,
+            depreciation,
+            largest_expense,
             start: fiscal.start(),
             end: fiscal.end(),
             today: clock_today(clock)?,
@@ -374,8 +399,10 @@ impl Projection {
             start: self.start,
             end: self.end,
             today: self.today,
-            equity_activity: self.equity_activity.as_deref(),
+            equity: self.equity.as_ref(),
             loan_activity: self.loan_activity.as_ref(),
+            depreciation: &self.depreciation,
+            largest_expense: self.largest_expense.as_ref(),
         }
     }
 
@@ -386,8 +413,9 @@ impl Projection {
             self.end,
             &self.run,
             self.statements.as_ref().map(Statements::statements_hash),
-            &self.equity_activity,
+            &self.equity,
             &self.loan_activity,
+            &self.depreciation,
             self.today,
         ))
     }
@@ -402,56 +430,79 @@ impl Projection {
         let mut points = Vec::new();
         let mut notes = Vec::new();
         let mut identity = None;
-        let rules = context.rules(&active).ok().flatten();
+        let mut people = Vec::new();
+        let rules = match context.rules(&active) {
+            Ok(rules) => rules,
+            Err(issue) => {
+                points.push(settle_first(
+                    "size-class",
+                    "Millä säännöillä tilinpäätös tehdään?",
+                    issue.message,
+                ));
+                None
+            }
+        };
+        match context.derived_notes(&active) {
+            Ok(derived) => notes = derived,
+            Err(issue) if issue.key == Question::EquityMovements => points.push(settle_first(
+                "equity-mismatch",
+                "Miksi oma pääoma ei täsmää edelliseen tilinpäätökseen?",
+                issue.message,
+            )),
+            // The size class already has its point.
+            Err(_) => {}
+        }
         for q in Question::ORDER {
             if !context.applies(q, &active).map_err(map_document_domain)? {
                 continue;
             }
-            let question = |changed| {
-                Ok::<_, ProcessError>(q.point(
-                    context.evidence_summary(q).map_err(map_document_domain)?,
-                    changed,
-                ))
+            let question = |last: Option<&Answer>| {
+                context.point(q, &active, last).map_err(map_document_domain)
             };
-            if let Some(answer) = active.get(&q) {
-                match context.notes(answer, &active) {
-                    Ok(mut published) => {
-                        if let Answer::Company(c) = answer {
+            let Some(answer) = active.get(&q) else {
+                points.push(question(file.latest(q).map(|r| &r.answer))?);
+                continue;
+            };
+            match context.notes(answer, &active) {
+                Ok(published) => {
+                    match answer {
+                        Answer::Company(c) => {
                             identity =
                                 Some([c.name.clone(), c.business_id.clone(), c.domicile.clone()]);
                         }
-                        notes.append(&mut published);
+                        Answer::People(p) => people = office_facts(p),
+                        _ => {}
                     }
-                    Err(issue) => {
-                        let mut point = question(false)?;
-                        point.detail = format!("{} {}", issue.message, point.detail);
-                        points.push(point);
+                    for note in published {
+                        if !notes.iter().any(|n| n.id == note.id) {
+                            notes.push(note);
+                        }
                     }
                 }
-            } else {
-                points.push(question(file.latest(q).is_some())?);
+                // The size class and the equity mismatch have points of their own.
+                Err(issue) if issue.key != q && !points.is_empty() => {}
+                Err(issue) => {
+                    let mut point = question(None)?;
+                    point.detail = format!("{} {}", issue.message, point.detail);
+                    points.push(point);
+                }
             }
         }
-        if rules.is_none()
-            && active.contains_key(&Question::Scope)
-            && active.contains_key(&Question::Staff)
-            && !points.iter().any(|p| p.key == Question::Scope.key())
-        {
-            let mut point = Question::Scope.point(String::new(), false);
-            point.detail = "Kokoluokkaa ei vielä voitu todeta. Täydennä vertailu ja henkilöstömäärät tai vahvista ensimmäisen tilikauden säännöt.".into();
-            points.push(point);
-        }
-        let answered = points.is_empty() && rules.is_some();
+        sort_notes(&mut notes);
+        let everything_is_current = context.everything_is_current();
         let proposal = notes
             .iter()
             .find(|n| n.id == "proposal")
             .map(|n| n.text.clone());
         self.document.points.retain(|p| {
-            !matches!(
+            // The interview asks for the officeholders, and one rare case asks
+            // about due dates when everything is shown as current.
+            !(matches!(
                 p.key.as_str(),
-                "company-details" | "notes" | "board-proposal"
-            )
+                "company-details" | "notes" | "board-proposal" | "signers"
+            ) || (p.key == "maturity-check" && everything_is_current))
         });
+        let answered = points.is_empty() && rules.is_some();
         points.append(&mut self.document.points);
         if let Some(date) = points.iter_mut().find(|p| p.key == "place-and-date") {
             if let Ok(deadline) = self.end.inner().checked_add(jiff::Span::new().months(4)) {
@@ -466,7 +517,8 @@ impl Projection {
                 } else {
                     ""
                 };
-                date.detail = format!("Tilinpäätös on laadittava viimeistään {deadline_fi} (KPL 3:6). Päiväys on todellinen allekirjoituspäivä.{status}");
+                date.title = "Milloin ja missä tilinpäätös allekirjoitetaan?".into();
+                date.detail = format!("Allekirjoitus tehdään viimeisenä, viimeistään {deadline_fi} (KPL 3:6).{status}");
             }
         }
         for (i, p) in points.iter_mut().enumerate() {
@@ -474,11 +526,12 @@ impl Projection {
         }
         self.document.points = points;
         self.document.notes = notes;
+        self.document.people = people;
         self.document.notes_available = answered;
         self.document.notes_message = if answered {
-            "Haastattelu on valmis. Tämä on yhä luonnos, ei hyväksytty tilinpäätös."
+            "Kysymyksiin on vastattu. Tämä on yhä luonnos, ei hyväksytty tilinpäätös."
         } else {
-            "Vahvistetut liitetiedot ovat alla. Avoimet kysymykset ovat luonnoksen alussa."
+            "Tässä ovat liitetiedot, jotka on saatu kirjanpidosta ja vastauksistasi. Avoimet kysymykset ovat luonnoksen alussa."
         }
         .into();
         self.document.company_identity = identity;
@@ -515,20 +568,112 @@ impl Projection {
 fn read_back(
     ctx: &InterviewContext<'_>,
     answer: &Answer,
-    active: &BTreeMap<Question, Answer>,
+    active: &Answers,
 ) -> Result<Vec<Note>, ProcessError> {
     let mut notes = ctx.notes(answer, active).map_err(map_issue)?;
     if answer.key() == Question::Staff {
-        if let Some(scope) = active.get(&Question::Scope) {
-            // Headcount may settle the layout as well as PMA 3:11. If the
-            // elected class conflicts, keep the headcount and reopen scope.
-            if let Ok(mut framework) = ctx.notes(scope, active) {
-                framework.append(&mut notes);
-                notes = framework;
-            }
-        }
+        // The headcount can settle the size class as well as its own note.
+        notes.extend(ctx.framework_note(active).map_err(map_issue)?);
+        sort_notes(&mut notes);
     }
     Ok(notes)
+}
+
+/// The period's opening equity and every voucher's net change by component.
+fn equity_period(data: &aggountant_ledger::FiscalYearData) -> EquityPeriod {
+    // Equity grows on the credit side.
+    let by_row = |postings: &[aggountant_model::Posting]| {
+        let mut rows = BTreeMap::<String, Decimal>::new();
+        for p in postings {
+            if let Some(row) = equity_row(p.account.as_str()) {
+                *rows.entry(row.into()).or_default() -= p.signed_amount();
+            }
+        }
+        rows
+    };
+    EquityPeriod {
+        opening: data.opening_balance.as_ref().map(|o| by_row(o.postings())),
+        movements: data
+            .vouchers
+            .iter()
+            .flat_map(|v| {
+                by_row(v.postings())
+                    .into_iter()
+                    .filter(|(_, amount)| !amount.is_zero())
+                    .map(|(row_id, amount)| EquityMovement {
+                        id: format!("{}:{row_id}", v.number()),
+                        date: v.posting_date(),
+                        row_id,
+                        amount,
+                        description: v.description().to_owned(),
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .collect(),
+    }
+}
+
+fn planned_equity(
+    id: &str,
+    date: Date,
+    description: &str,
+    (debit, credit, amount): (&AccountId, &AccountId, &Money),
+) -> Vec<EquityMovement> {
+    let (from, to) = (equity_row(debit.as_str()), equity_row(credit.as_str()));
+    if from == to {
+        return Vec::new();
+    }
+    [(from, -amount.amount()), (to, amount.amount())]
+        .into_iter()
+        .filter_map(|(row, amount)| {
+            Some(EquityMovement {
+                id: format!("{id}:{}", row?),
+                date,
+                row_id: row?.into(),
+                amount,
+                description: description.to_owned(),
+            })
+        })
+        .collect()
+}
+
+/// Something the owner cannot answer: the books or the figures come first.
+fn settle_first(key: &str, title: &str, detail: &str) -> DocumentPoint {
+    DocumentPoint {
+        number: 0,
+        key: key.into(),
+        status: DocumentPointStatus::Tee,
+        title: title.into(),
+        detail: detail.into(),
+        interview: None,
+    }
+}
+
+/// Who holds each office now, for the draft's facts.
+fn office_facts(p: &People) -> Vec<[String; 2]> {
+    let names = |people: &[aggountant_domain::year_document::interview::Person]| {
+        let now: Vec<String> = people
+            .iter()
+            .filter(|p| p.until.is_none())
+            .map(|p| p.name.clone())
+            .collect();
+        aggountant_domain::join_fi(&now)
+    };
+    let auditor = match &p.auditor {
+        Auditor::None => "Ei valittu".to_owned(),
+        Auditor::Firm { name } => name.clone(),
+        Auditor::Individual { name, deputy } => format!("{name}, varalla {deputy}"),
+    };
+    [
+        ("Hallitus", names(&p.board)),
+        ("Varajäsen", names(&p.deputies)),
+        ("Toimitusjohtaja", names(&p.managing_directors)),
+        ("Tilintarkastaja", auditor),
+    ]
+    .into_iter()
+    .filter(|(_, names)| !names.is_empty())
+    .map(|(office, names)| [office.to_owned(), names])
+    .collect()
 }
 
 impl ProcessEngine {

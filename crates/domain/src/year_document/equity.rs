@@ -1,0 +1,347 @@
+//! Changes in equity by component (PMA 1:1), from the postings. A movement
+//! other than the year's own result has a reason the books do not state, so the
+//! person who knows it explains each one.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use aggountant_model::Date;
+use rust_decimal::Decimal;
+use serde::Serialize;
+
+use super::interview::{
+    Answer, Answers, EquityExplanation, EquityMovements, EquityReason, InterviewContext,
+    InterviewIssue, Note, NoteTable, NoteTableRow, Question,
+};
+use super::{date_fi, format_eur, format_eur_unit, parse_amount};
+
+/// One voucher's net effect on one equity component.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct EquityMovement {
+    /// Stable over redraws of the same books; the answer refers to it.
+    pub id: String,
+    pub date: Date,
+    pub row_id: String,
+    /// Positive when the component grew.
+    #[serde(serialize_with = "amount_text")]
+    pub amount: Decimal,
+    pub description: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct EquityPeriod {
+    /// The components' opening balances; `None` when the books begin in the period.
+    #[serde(serialize_with = "opening_text")]
+    pub opening: Option<BTreeMap<String, Decimal>>,
+    pub movements: Vec<EquityMovement>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct EquityBooks {
+    pub current: EquityPeriod,
+    /// The previous fiscal year, when it was kept in these books.
+    pub previous: Option<EquityPeriod>,
+}
+
+pub(super) fn amount_text<S: serde::Serializer>(value: &Decimal, s: S) -> Result<S::Ok, S::Error> {
+    s.collect_str(value)
+}
+
+fn opening_text<S: serde::Serializer>(
+    value: &Option<BTreeMap<String, Decimal>>,
+    s: S,
+) -> Result<S::Ok, S::Error> {
+    value
+        .as_ref()
+        .map(|rows| {
+            rows.iter()
+                .map(|(row, amount)| (row, amount.to_string()))
+                .collect::<BTreeMap<_, _>>()
+        })
+        .serialize(s)
+}
+
+/// The equity component an account belongs to.
+pub fn equity_row(account: &str) -> Option<&'static str> {
+    crate::statements::pma_row_of_account(account).filter(|row| row.starts_with("BS-LA"))
+}
+
+const RETAINED: &str = "BS-LAV";
+const RESULT: &str = "BS-LAVI";
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+struct Component {
+    opening: Decimal,
+    increases: Decimal,
+    decreases: Decimal,
+}
+
+impl Component {
+    fn of(period: &EquityPeriod, row: &str, opens: &BTreeSet<&str>) -> Self {
+        let mut out = Self {
+            opening: period
+                .opening
+                .as_ref()
+                .and_then(|o| o.get(row).copied())
+                .unwrap_or_default(),
+            ..Self::default()
+        };
+        for m in period.movements.iter().filter(|m| m.row_id == row) {
+            if opens.contains(m.id.as_str()) {
+                out.opening += m.amount;
+            } else if m.amount.is_sign_negative() {
+                out.decreases += m.amount;
+            } else {
+                out.increases += m.amount;
+            }
+        }
+        out
+    }
+
+    fn closing(&self) -> Decimal {
+        self.opening + self.increases + self.decreases
+    }
+
+    fn moved(&self) -> bool {
+        !self.increases.is_zero() || !self.decreases.is_zero()
+    }
+}
+
+impl InterviewContext<'_> {
+    fn explanations<'b>(&self, active: &'b Answers) -> Option<&'b [EquityExplanation]> {
+        match active.get(&Question::EquityMovements) {
+            Some(Answer::EquityMovements(e)) => Some(&e.explanations),
+            _ => None,
+        }
+    }
+
+    pub(super) fn check_equity_explanations(
+        &self,
+        answer: &EquityMovements,
+    ) -> Result<(), InterviewIssue> {
+        let invalid = |message| InterviewIssue::invalid(Question::EquityMovements, message);
+        let movements = self.equity.map_or(&[][..], |e| &e.current.movements);
+        let mut seen = BTreeSet::new();
+        for e in &answer.explanations {
+            let m = movements
+                .iter()
+                .find(|m| m.id == e.movement && seen.insert(&m.id))
+                .ok_or_else(|| invalid("Selitä jokainen lueteltu oman pääoman muutos kerran."))?;
+            let grew = m.amount.is_sign_positive();
+            let fits = match &e.reason {
+                EquityReason::Dividend => !grew && m.row_id == RETAINED,
+                EquityReason::CapitalReturn => {
+                    !grew && matches!(m.row_id.as_str(), "BS-LAI" | "BS-LAIV1")
+                }
+                EquityReason::Investment => {
+                    grew && matches!(m.row_id.as_str(), "BS-LAI" | "BS-LAII" | "BS-LAIV1")
+                }
+                EquityReason::OpeningBalance => !self.first(),
+                EquityReason::ErrorCorrection { text } | EquityReason::Other { text } => {
+                    if text.trim().is_empty() || text.trim() != text {
+                        return Err(invalid("Kuvaa, mistä oman pääoman muutos johtui."));
+                    }
+                    true
+                }
+            };
+            if !fits {
+                return Err(invalid(
+                    "Selitys ei sovi kirjaukseen. Tarkista, kasvoiko vai pienenikö erä ja mikä oman pääoman erä muuttui.",
+                ));
+            }
+        }
+        if seen.len() != movements.len() {
+            return Err(invalid(
+                "Selitä jokainen lueteltu oman pääoman muutos kerran.",
+            ));
+        }
+        Ok(())
+    }
+
+    /// The table by component, once every movement in it has a reason. Refused
+    /// when the components do not lead from the previous balance sheet to this one.
+    pub(super) fn equity_note(&self, active: &Answers) -> Result<Option<Note>, InterviewIssue> {
+        let (Some(statements), Some(books)) = (self.statements, self.equity) else {
+            return Ok(None);
+        };
+        let explanations = self.explanations(active).unwrap_or_default();
+        if (!books.current.movements.is_empty() && explanations.is_empty())
+            || (self.previous().is_none() && !self.first())
+        {
+            return Ok(None);
+        }
+        let mismatch = |_| {
+            InterviewIssue::invalid(
+                Question::EquityMovements,
+                "Oman pääoman kirjaukset eivät johda edellisen tilinpäätöksen luvuista tämän taseen lukuihin. Agentti selvittää eron kirjanpidosta.",
+            )
+        };
+        let opens: BTreeSet<&str> = explanations
+            .iter()
+            .filter(|e| e.reason == EquityReason::OpeningBalance)
+            .map(|e| e.movement.as_str())
+            .collect();
+        let nothing = BTreeSet::new();
+        let has_previous = self.previous().is_some();
+        let mut rows = Vec::new();
+        let mut add = |label: String, total, current: Decimal, previous: Option<Decimal>| {
+            let mut values = vec![Some(format_eur(current))];
+            if has_previous {
+                values.push(previous.map(format_eur));
+            }
+            rows.push(NoteTableRow {
+                label,
+                total,
+                values,
+            });
+        };
+        for r in statements.balance.iter().filter(|r| {
+            r.row_id.starts_with("BS-LA")
+                && r.row_id != "BS-LA"
+                && r.row_id != RESULT
+                && !r.presentation.as_ref().is_some_and(|p| p.subtotal)
+        }) {
+            let now = Component::of(&books.current, &r.row_id, &opens);
+            let closing = parse_amount(&r.amount, &r.row_id).map_err(mismatch)?;
+            let before = self.previous_balance(&r.row_id).map_err(mismatch)?;
+            let carried = before
+                + if r.row_id == RETAINED {
+                    self.previous_balance(RESULT).map_err(mismatch)?
+                } else {
+                    Decimal::ZERO
+                };
+            if now.closing() != closing || now.opening != carried {
+                return Err(mismatch(crate::DomainError::Statements(String::new())));
+            }
+            // The previous year's own opening and movements, when its books show
+            // them and they lead to its balance sheet.
+            let then = books
+                .previous
+                .as_ref()
+                .filter(|p| p.opening.is_some())
+                .map(|p| Component::of(p, &r.row_id, &nothing))
+                .filter(|c| c.closing() == before);
+            if [now.opening, closing, before].iter().all(Decimal::is_zero)
+                && !now.moved()
+                && !then.is_some_and(|c| c.moved())
+            {
+                continue;
+            }
+            if !now.moved() && then.is_some_and(|c| !c.moved()) {
+                add(
+                    format!("{}, ei muutoksia", r.label),
+                    false,
+                    closing,
+                    Some(before),
+                );
+                continue;
+            }
+            add(
+                format!("{}, tilikauden alussa", r.label),
+                false,
+                now.opening,
+                then.map(|c| c.opening),
+            );
+            for (label, pick) in [
+                ("Lisäykset", (|c| c.increases) as fn(&Component) -> Decimal),
+                ("Vähennykset", |c| c.decreases),
+            ] {
+                let previous = then.as_ref().map(pick);
+                if !pick(&now).is_zero() || previous.is_some_and(|v| !v.is_zero()) {
+                    add(label.into(), false, pick(&now), previous);
+                }
+            }
+            add(
+                format!("{}, tilikauden lopussa", r.label),
+                false,
+                closing,
+                Some(before),
+            );
+        }
+        let result = self.current_balance(RESULT).map_err(mismatch)?;
+        let previous_result = self.previous_balance(RESULT).map_err(mismatch)?;
+        add(
+            "Tilikauden voitto (tappio)".into(),
+            false,
+            result,
+            Some(previous_result),
+        );
+        add(
+            "Oma pääoma yhteensä, tilikauden lopussa".into(),
+            true,
+            self.current_balance("BS-LA").map_err(mismatch)?,
+            Some(self.previous_balance("BS-LA").map_err(mismatch)?),
+        );
+        let sentences: Vec<String> = explanations
+            .iter()
+            .filter_map(|e| {
+                let m = books
+                    .current
+                    .movements
+                    .iter()
+                    .find(|m| m.id == e.movement)?;
+                let size = format_eur_unit(m.amount.abs());
+                let day = date_fi(m.date);
+                Some(match &e.reason {
+                    EquityReason::OpeningBalance => return None,
+                    EquityReason::Dividend => format!("Osinkoa on jaettu {size} ({day})."),
+                    EquityReason::CapitalReturn => {
+                        format!("Pääomaa on palautettu {size} ({day}).")
+                    }
+                    EquityReason::Investment => {
+                        format!("Yhtiöön on sijoitettu omaa pääomaa {size} ({day}).")
+                    }
+                    EquityReason::ErrorCorrection { text } => format!(
+                        "Aikaisempien tilikausien virheen oikaisu {} ({day}): {text}",
+                        format_eur_unit(m.amount)
+                    ),
+                    EquityReason::Other { text } => {
+                        format!("Muutos {} ({day}): {text}", format_eur_unit(m.amount))
+                    }
+                })
+            })
+            .collect();
+        let mut columns = vec![self.doc.comparison.current_income_label.clone()];
+        if has_previous {
+            columns.extend(self.doc.comparison.previous_income_label.clone());
+        }
+        Ok(Some(Note {
+            id: "equity".into(),
+            title: "Oman pääoman muutokset".into(),
+            text: sentences.join(" "),
+            table: Some(NoteTable { columns, rows }),
+            question: (!explanations.is_empty()).then_some(Question::EquityMovements),
+        }))
+    }
+
+    /// The movements as the owner reads them, with the id the answer refers to.
+    pub(super) fn equity_movement_lines(&self) -> Vec<(String, String)> {
+        let Some(books) = self.equity else {
+            return Vec::new();
+        };
+        books
+            .current
+            .movements
+            .iter()
+            .map(|m| {
+                let label = self
+                    .statements
+                    .and_then(|s| s.balance.iter().find(|r| r.row_id == m.row_id))
+                    .map_or("Oma pääoma", |r| r.label.as_str());
+                let verb = if m.amount.is_sign_negative() {
+                    "pieneni"
+                } else {
+                    "kasvoi"
+                };
+                (
+                    m.id.clone(),
+                    format!(
+                        "{}: {label} {verb} {}. Tositteella lukee ”{}”.",
+                        date_fi(m.date),
+                        format_eur_unit(m.amount.abs()),
+                        m.description
+                    ),
+                )
+            })
+            .collect()
+    }
+}

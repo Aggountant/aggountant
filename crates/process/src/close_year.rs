@@ -1797,6 +1797,7 @@ impl ProcessEngine {
             None,
             &ledger,
             input,
+            class_method_lines(preview.depreciation, Some(&preview.asset_register)),
             clock,
         )
     }
@@ -1890,6 +1891,7 @@ impl ProcessEngine {
             Some(run_id.to_string()),
             &ledger,
             &state.input,
+            class_method_lines(depreciation, state.asset_register.as_ref()),
             self.clock.as_ref(),
         )
     }
@@ -3398,21 +3400,7 @@ impl ProcessEngine {
         let depreciation = self.depreciation_lines(state)?;
         let mut notes: BTreeMap<String, aggountant_domain::statements::DepreciationNote> =
             BTreeMap::new();
-        for line in &depreciation {
-            // A stated closing value stores the asset without a class, so a line
-            // kept only to replay or reverse a sealed voucher is not a class
-            // method actually depreciating the asset.
-            let classed_in_register = match &state.asset_register {
-                Some(register) => register
-                    .assets
-                    .iter()
-                    .find(|asset| asset.asset_id == line.asset_id)
-                    .is_some_and(|asset| asset.asset_class.is_some()),
-                None => true,
-            };
-            if !classed_in_register {
-                continue;
-            }
+        for line in class_method_lines(depreciation, state.asset_register.as_ref()) {
             notes.insert(
                 line.asset_class.clone(),
                 aggountant_domain::statements::DepreciationNote {
@@ -4005,6 +3993,26 @@ fn blocker_for_owner(
         title,
         detail,
     }
+}
+
+/// The lines whose asset is depreciated by its class. A stated closing value
+/// stores the asset without a class, so a line kept only to replay or reverse a
+/// sealed voucher is not a class method actually depreciating the asset.
+fn class_method_lines(
+    lines: Vec<DepreciationLine>,
+    register: Option<&AssetRegister>,
+) -> Vec<DepreciationLine> {
+    lines
+        .into_iter()
+        .filter(|line| {
+            register.is_none_or(|register| {
+                register
+                    .assets
+                    .iter()
+                    .any(|a| a.asset_id == line.asset_id && a.asset_class.is_some())
+            })
+        })
+        .collect()
 }
 
 fn finish_document(

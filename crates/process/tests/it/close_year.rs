@@ -7881,7 +7881,7 @@ fn seal_signed_table(ledger: &Ledger, date: &str, key: &str, entries: &[(&str, &
     }
     assert_eq!(total, Decimal::ZERO, "fixture voucher {key} must balance");
     let d = Date::parse(date).unwrap();
-    let draft = VoucherDraft::new(d, d, format!("Synthetic {key}"), postings, None).unwrap();
+    let draft = VoucherDraft::new(d, d, key.to_string(), postings, None).unwrap();
     ledger
         .seal(
             &draft,
@@ -7906,11 +7906,41 @@ fn stated_asset(id: &str, cost: &str, start: &str, end: &str) -> AssetInput {
     }
 }
 
-const SHORT_2025: &[(&str, &str)] = &[
-    ("1700", "6275.00"),
-    ("1910", "24000.00"),
+/// What each company carried over from 2024, when its books were kept elsewhere.
+const SHORT_OPENING: &[(&str, &str)] = &[
+    ("1910", "12500.00"),
     ("2000", "-2500.00"),
     ("2250", "-10000.00"),
+];
+
+const LONG_OPENING: &[(&str, &str)] = &[
+    ("1910", "56437.95"),
+    ("2000", "-8000.00"),
+    ("2050", "-30000.00"),
+    ("2250", "-18437.95"),
+];
+
+fn opening_comparison(cash: &str, components: &[(&str, &str)]) -> ComparisonInput {
+    let mut rows = vec![
+        comparison_row("IS-15", "0.00"),
+        comparison_row("BS-A", cash),
+        comparison_row("BS-A-B", cash),
+        comparison_row("BS-A-BIV", cash),
+        comparison_row("BS-L", cash),
+        comparison_row("BS-LA", cash),
+    ];
+    rows.extend(components.iter().map(|(row, v)| comparison_row(row, v)));
+    ComparisonInput::Entered {
+        fiscal_year: 2024,
+        start: None,
+        end: None,
+        rows,
+    }
+}
+
+const SHORT_2025: &[(&str, &str)] = &[
+    ("1700", "6275.00"),
+    ("1910", "11500.00"),
     ("2761", "-3500.00"),
     ("2700", "-275.00"),
     ("3020", "-64000.00"),
@@ -7921,12 +7951,12 @@ const SHORT_2025: &[(&str, &str)] = &[
 
 const SHORT_2026: &[(&str, &str)] = &[
     ("1700", "3055.00"),
-    ("1910", "45130.00"),
+    ("1910", "47280.00"),
     ("2761", "500.00"),
     ("2700", "275.00"),
     ("3020", "-80000.00"),
     ("4400", "8000.00"),
-    ("7690", "11640.00"),
+    ("7690", "9490.00"),
     ("8900", "11400.00"),
 ];
 
@@ -7944,10 +7974,7 @@ const LONG_2025: &[(&str, &str)] = &[
     ("1700", "168236.18"),
     ("1710", "12000.00"),
     ("1750", "7902.75"),
-    ("1910", "48915.06"),
-    ("2000", "-8000.00"),
-    ("2050", "-30000.00"),
-    ("2250", "-18437.95"),
+    ("1910", "-7522.89"),
     ("2600", "-36000.00"),
     ("2500", "-178000.00"),
     ("2620", "-8600.00"),
@@ -7976,12 +8003,11 @@ const LONG_2026_VOUCHER: &[(&str, &str)] = &[
     ("1500", "-9582.50"),
     ("1510", "-9640.00"),
     ("1520", "-4584.45"),
-    ("1700", "-25364.24"),
+    ("1700", "-4064.24"),
     ("1710", "-4000.00"),
     ("1730", "3148.26"),
     ("1750", "-1661.25"),
-    ("1910", "-27477.24"),
-    ("2510", "-20000.00"),
+    ("1910", "-47477.24"),
     ("2500", "36000.00"),
     ("2620", "-3800.00"),
     ("2700", "12742.12"),
@@ -7997,7 +8023,7 @@ const LONG_2026_VOUCHER: &[(&str, &str)] = &[
     ("5400", "62138.41"),
     ("5500", "11231.96"),
     ("6000", "38919.03"),
-    ("7690", "186427.29"),
+    ("7690", "165127.29"),
     ("8000", "-118.62"),
     ("8300", "15937.44"),
 ];
@@ -8022,12 +8048,16 @@ fn seed_short_example() -> (tempfile::TempDir, CloseYearInput) {
     let home = init_home();
     {
         let ledger = Ledger::open(home.path()).unwrap();
-        seal_signed_table(&ledger, "2025-12-31", "short-2025", SHORT_2025);
+        seal_signed_table(&ledger, "2024-12-31", "Avaava tase", SHORT_OPENING);
+        seal_signed_table(&ledger, "2025-12-31", "Vuosi 2025", SHORT_2025);
         seal_quarters(&ledger, 2025);
     }
     let engine = open_engine(home.path());
     let mut prior = no_assets_input(2025);
-    prior.comparison = Some(ComparisonInput::FirstFiscalYear);
+    prior.comparison = Some(opening_comparison(
+        "12500.00",
+        &[("BS-LAI", "2500.00"), ("BS-LAV", "10000.00")],
+    ));
     let started = engine
         .start_close_year(&prior, &PolicySet::default())
         .unwrap();
@@ -8037,7 +8067,13 @@ fn seed_short_example() -> (tempfile::TempDir, CloseYearInput) {
     );
     {
         let ledger = Ledger::open(home.path()).unwrap();
-        seal_signed_table(&ledger, "2026-12-31", "short-2026", SHORT_2026);
+        seal_signed_table(
+            &ledger,
+            "2026-05-12",
+            "Ohjelmiston vuosimaksu",
+            &[("7690", "2150.00"), ("1910", "-2150.00")],
+        );
+        seal_signed_table(&ledger, "2026-12-31", "Vuosi 2026", SHORT_2026);
         seal_quarters(&ledger, 2026);
     }
     let input = CloseYearInput {
@@ -8056,12 +8092,21 @@ fn seed_long_example() -> (tempfile::TempDir, CloseYearInput) {
     let home = init_home();
     {
         let ledger = Ledger::open(home.path()).unwrap();
-        seal_signed_table(&ledger, "2025-12-31", "long-2025", LONG_2025);
+        seal_signed_table(&ledger, "2024-12-31", "Avaava tase", LONG_OPENING);
+        seal_signed_table(&ledger, "2025-12-31", "Vuosi 2025", LONG_2025);
         seal_quarters(&ledger, 2025);
     }
     let engine = open_engine(home.path());
     let mut prior = no_assets_input(2025);
-    prior.comparison = Some(ComparisonInput::FirstFiscalYear);
+    prior.comparison = Some(opening_comparison(
+        "56437.95",
+        &[
+            ("BS-LAI", "8000.00"),
+            ("BS-LAIV", "30000.00"),
+            ("BS-LAIV1", "30000.00"),
+            ("BS-LAV", "18437.95"),
+        ],
+    ));
     prior.assets = long_assets_2025();
     let started = engine
         .start_close_year(&prior, &PolicySet::default())
@@ -8072,7 +8117,19 @@ fn seed_long_example() -> (tempfile::TempDir, CloseYearInput) {
     );
     {
         let ledger = Ledger::open(home.path()).unwrap();
-        seal_signed_table(&ledger, "2026-12-31", "long-2026", LONG_2026_VOUCHER);
+        seal_signed_table(
+            &ledger,
+            "2026-09-30",
+            "Luottotappio, asiakkaan konkurssi",
+            &[("7690", "21300.00"), ("1700", "-21300.00")],
+        );
+        seal_signed_table(
+            &ledger,
+            "2026-11-02",
+            "Pääomalaina",
+            &[("1910", "20000.00"), ("2510", "-20000.00")],
+        );
+        seal_signed_table(&ledger, "2026-12-31", "Vuosi 2026", LONG_2026_VOUCHER);
         seal_quarters(&ledger, 2026);
     }
     let input = CloseYearInput {
@@ -8117,17 +8174,14 @@ fn document_show_short_matches_prototype_and_changes_nothing_before_start() {
     assert_eq!(
         shown.stable_keys,
         [
-            "scope",
-            "staff",
             "company",
-            "policies",
-            "period_events",
-            "after_period",
+            "people",
+            "staff",
+            "special_cases",
             "commitments",
-            "equity_and_proposal",
-            "maturity-check",
-            "place-and-date",
-            "signers"
+            "after_period",
+            "proposal",
+            "place-and-date"
         ]
     );
     assert!(shown.next_action.contains("document update"));
@@ -8208,44 +8262,141 @@ fn document_show_short_matches_prototype_and_changes_nothing_before_start() {
     assert!(doc.tax.is_some(), "tax status stays visible");
 }
 
+fn answer(key: &str, value: serde_json::Value) -> serde_json::Value {
+    serde_json::json!({"key": key, "value": value})
+}
+
+fn disclose(text: &str) -> serde_json::Value {
+    serde_json::json!({"kind": "disclose", "text": text})
+}
+
+fn company_answer() -> serde_json::Value {
+    answer(
+        "company",
+        serde_json::json!({"name":"Esimerkki Oy","business_id":"1234567-1","domicile":"Helsinki","private_oy":true}),
+    )
+}
+
+fn people_answer(auditor: serde_json::Value) -> serde_json::Value {
+    answer(
+        "people",
+        serde_json::json!({"board":[{"name":"Maija Malli"}],"deputies":[{"name":"Matti Meikäläinen"}],
+            "managing_directors":[],"auditor":auditor,"articles_require_audit":false}),
+    )
+}
+
+/// Every question of the example in the order the draft asks them.
 fn interview_answers(long: bool) -> Vec<serde_json::Value> {
     use serde_json::json;
     let none = json!({"kind":"none"});
-    let disclose = |text| json!({"kind":"disclose", "text":text});
-    let mut answers = vec![
-        json!({"key":"scope","value":{"private_oy":true,"finnish_pma":true,"consolidated_statements":false,
-            "mandatory_management_report":false,"rules":if long {"small"} else {"micro"},"first_year_eligibility_confirmed":false}}),
-        json!({"key":"staff","value":{"current":if long {"9"} else {"0"},"previous":if long {"10"} else {"0"}}}),
-        json!({"key":"company","value":{"name":"Esimerkki Oy","business_id":"1234567-1","domicile":"Helsinki",
-            "appointments":[{"name":"Maija Malli","role":"chair","since":"2025-01-01"}],"checked_through":"2027-03-22",
-            "no_managing_director":true,"no_acting_deputy":true,"auditors":if long {json!({"kind":"firm","name":"Esimerkin Tilintarkastus Oy"})} else {none.clone()},
-            "articles_require_audit":false,"significant_influence_holding_company":false,"other_audit_duty":false,"startup_exception":false}}),
-        json!({"key":"policies","value":{"choices": if long {disclose("Suunnitelman mukaiset poistot ovat tasapoistoja: rakennukset 25 vuotta, koneet ja kalusto 3–8 vuotta ja aineettomat oikeudet 5 vuotta.")} else {none.clone()},
-            "revaluation":none,"fair_value_basis":false,"derivatives":false}}),
-        json!({"key":"period_events","value":{"exceptional":if long {disclose("Liiketoiminnan muihin kuluihin sisältyy yhden asiakkaan konkurssista johtuva luottotappio 21 300,00 €.")} else {none.clone()},
-            "interested_parties":if long {disclose("Hallituksen jäsen antoi yhtiölle 20 000,00 euron korottoman ja vakuudettoman pääomalainan.")} else {none.clone()},
-            "own_shares":none,"parent":null}}),
-        json!({"key":"after_period","value":{"through":"2027-03-22","events":if long {disclose("Yhtiö sai helmikuussa tilauksen, jonka arvo on noin 180 000,00 €. Rahoittajan myöntämä lyhennysvapaa siirtää lyhennyksiä 18 000,00 €.")} else {none.clone()},
-            "going_concern":true,"uncertainty":if long {disclose("Oma pääoma on negatiivinen. Arvio toiminnan jatkumisesta perustuu uuteen tilaukseen, kulusäästöihin ja lyhennysvapaaseen.")} else {none.clone()},"small_supplement":none}}),
-        json!({"key":"commitments","value":{
-            "collateral":if long {json!([
+    if !long {
+        return vec![
+            company_answer(),
+            people_answer(none.clone()),
+            answer("staff", json!({"current":"0","previous":"0"})),
+            answer("special_cases", json!({"apply":[]})),
+            answer(
+                "commitments",
+                json!({"payments":[],"arrangements":none,"uninsured_pensions":none,"collateral_given":false}),
+            ),
+            answer(
+                "after_period",
+                json!({"through":"2027-03-22","events":none}),
+            ),
+            answer(
+                "proposal",
+                json!({"kind":"dividend","amount":"30000.00","shares":100,"restrictions":"0.00","solvent_after":true}),
+            ),
+        ];
+    }
+    vec![
+        company_answer(),
+        people_answer(json!({"kind":"firm","name":"Esimerkin Tilintarkastus Oy"})),
+        answer("staff", json!({"current":"9","previous":"10"})),
+        answer("special_cases", json!({"apply":["exceptional"]})),
+        answer(
+            "exceptional",
+            json!({"text":"Liiketoiminnan muihin kuluihin sisältyy yhden asiakkaan konkurssista johtuva luottotappio 21 300,00 €."}),
+        ),
+        answer(
+            "accounting",
+            json!({"own_depreciation":disclose("Suunnitelman mukaiset poistot ovat tasapoistoja: rakennukset 25 vuotta, koneet ja kalusto 3–8 vuotta ja aineettomat oikeudet 5 vuotta."),"deviations":none}),
+        ),
+        answer(
+            "management",
+            json!({"loans":[{"body":"board","opening":"12000.00","increases":"0.00","repayments":"4000.00","closing":"8000.00",
+                "terms":"Lainan korko on 4 %, ja laina maksetaan takaisin vuosina 2027 ja 2028."}],
+                "other_borrowers":false,"guarantees_and_pensions":none}),
+        ),
+        answer(
+            "interested_parties",
+            disclose("Hallituksen jäsen antoi yhtiölle 20 000,00 euron korottoman ja vakuudettoman pääomalainan."),
+        ),
+        answer(
+            "commitments",
+            json!({"payments":[{"description":"Leasingsopimukset","remaining":"24000.00"}],"arrangements":none,
+                "uninsured_pensions":none,"collateral_given":true}),
+        ),
+        answer(
+            "collateral",
+            json!({"items":[
                 {"kind":"property_mortgage","value":"100000.00","obligation":"100000.00","basis":"Mortgage certificate and allocated bank debt","for_party":"own"},
                 {"kind":"business_mortgage","value":"100000.00","obligation":"78000.00","basis":"Mortgage certificate and allocated bank debt","for_party":"own"}
-            ])} else {json!([])},"leasing":if long {"24000.00"} else {"0.00"},"other_commitments":none,
-            "off_balance_arrangements":none,"uninsured_pensions":none,"management_loans":if long {json!([{"body":"board","opening":"12000.00","increases":"0.00","repayments":"4000.00","closing":"8000.00","terms":"Lainan korko on 4 %, ja laina maksetaan takaisin vuosina 2027 ja 2028."}])} else {json!([])},
-            "other_opening_loan_receivables":"0.00","other_loan_increases":"0.00","other_loan_repayments":"0.00","other_closing_loan_receivables":"0.00","management_other":none}}),
-    ];
-    if long {
-        answers.push(json!({"key":"loans","value":{"repayments":[{"due":"2031-12-31","amount":"102000.00"},{"due":"2032-01-01","amount":"60000.00"}]}}));
-    }
-    answers.push(json!({"key":"equity_and_proposal","value":{"movements":none,"earlier_capital_loss":false,"restrictions":"0.00",
-        "distribution":if long {json!({"kind":"retain"})} else {json!({"kind":"dividend","amount":"30000.00","shares":100,"per_share":"300.00","solvent_after":true})}}}));
-    if long {
-        answers.push(json!({"key":"capital_loss","value":{"earlier_observation":false,"qualifying_capital_loans":"20000.00",
-            "prudent_excess_value":"0.00","explanation":"Recorded terms meet chapter 12; not already in book equity.","notice_date":"2027-03-15",
-            "public_reason":"Material to understanding the going-concern assessment."}}));
-    }
-    answers
+            ]}),
+        ),
+        answer(
+            "loans",
+            json!({"repayments":[{"due":"2031-12-31","amount":"102000.00"},{"due":"2032-01-01","amount":"60000.00"}]}),
+        ),
+        answer(
+            "going_concern",
+            json!({"continues":true,"grounds":"Oma pääoma on negatiivinen. Arvio toiminnan jatkumisesta perustuu uuteen tilaukseen, kulusäästöihin ja lyhennysvapaaseen."}),
+        ),
+        answer(
+            "after_period",
+            json!({"through":"2027-03-22","events":disclose("Yhtiö sai helmikuussa tilauksen, jonka arvo on noin 180 000,00 €. Rahoittajan myöntämä lyhennysvapaa siirtää lyhennyksiä 18 000,00 €.")}),
+        ),
+        answer(
+            "capital_loss",
+            json!({"qualifying_capital_loans":"20000.00","prudent_excess_value":"0.00",
+                "explanation":"Recorded terms meet chapter 12; not already in book equity.","notice_date":"2027-03-15",
+                "public_reason":"Material to understanding the going-concern assessment."}),
+        ),
+        answer("proposal", json!({"kind":"retain"})),
+    ]
+}
+
+fn march_2027(home: &std::path::Path) -> ProcessEngine {
+    ProcessEngine::open_at(
+        home,
+        FixedClock::on_date(Date::parse("2027-03-22").unwrap()),
+    )
+}
+
+fn draft_of(
+    engine: &ProcessEngine,
+    input: &CloseYearInput,
+) -> aggountant_process::CloseYearDocument {
+    engine
+        .document_show_from_input(input, &PolicySet::default())
+        .unwrap()
+}
+
+/// Record the answer against a fresh draft, as an agent does.
+fn try_answer(
+    engine: &ProcessEngine,
+    input: &CloseYearInput,
+    answer: serde_json::Value,
+) -> Result<aggountant_process::DocumentUpdated, aggountant_process::ProcessError> {
+    let mut request = document_request(&draft_of(engine, input), input, answer);
+    request["reason"] = serde_json::json!("Synthetic correction");
+    engine.document_update(serde_json::from_value(request).unwrap(), false)
+}
+
+fn note_text(updated: &aggountant_process::DocumentUpdated) -> String {
+    serde_json::to_string(&updated.notes)
+        .unwrap()
+        .replace('\u{a0}', " ")
 }
 
 fn document_request(
@@ -8278,7 +8429,7 @@ fn document_interview_both_examples_and_private_correction() {
                 .iter()
                 .filter(|p| p.interview.is_some())
                 .count(),
-            if long { 10 } else { 8 }
+            if long { 14 } else { 7 }
         );
         let before = fs::read(home.path().join("fiscal.sqlite")).unwrap();
         let year_file = home.path().join("archive/2026/document-input.json");
@@ -8319,8 +8470,15 @@ fn document_interview_both_examples_and_private_correction() {
         assert!(fresh
             .points
             .iter()
-            .any(|p| p.key == "after_period" && p.detail.contains("peruste muuttui")));
-        let mut old = document_request(&fresh, &input, interview_answers(long)[5].clone());
+            .any(|p| p.key == "after_period" && p.detail.contains("viimeksi 22.3.2027")));
+        let mut old = document_request(
+            &fresh,
+            &input,
+            interview_answers(long)
+                .into_iter()
+                .find(|a| a["key"] == "after_period")
+                .unwrap(),
+        );
         old["reason"] = serde_json::json!("Confirmation from yesterday");
         assert_eq!(
             tomorrow
@@ -8331,7 +8489,10 @@ fn document_interview_both_examples_and_private_correction() {
         );
         let text = shown.html.replace('\u{a0}', " ");
         if long {
-            let mut answer = interview_answers(true).pop().unwrap();
+            let mut answer = interview_answers(true)
+                .into_iter()
+                .find(|a| a["key"] == "capital_loss")
+                .unwrap();
             answer["value"]["prudent_excess_value"] = serde_json::json!("1000.00");
             let mut extra = document_request(&shown, &input, answer);
             extra["reason"] =
@@ -8339,10 +8500,12 @@ fn document_interview_both_examples_and_private_correction() {
             let bridge = engine
                 .document_update(serde_json::from_value(extra).unwrap(), true)
                 .unwrap()
-                .notes[0]
-                .text
-                .replace('\u{a0}', " ");
-            assert!(bridge.contains("todennäköinen luovutushinta: 1 000,00"));
+                .notes
+                .iter()
+                .map(|note| serde_json::to_string(note).unwrap().replace('\u{a0}', " "))
+                .collect::<String>();
+            assert!(bridge.contains("todennäköinen luovutushinta"));
+            assert!(bridge.contains("1 000,00"));
             assert!(bridge.contains("−20 427,39"));
             for want in [
                 "60 000,00",
@@ -8362,7 +8525,9 @@ fn document_interview_both_examples_and_private_correction() {
                 "72 288,00",
                 "30 000,00",
                 "42 288,00",
-                "Mikroyritys",
+                "mikroyrityssäännösten",
+                // 2026 opens with 2025's 10,000 + 14,000 as retained earnings.
+                "24 000,00",
                 "Lyhytaikainen vieras pääoma",
             ] {
                 assert!(text.contains(want), "missing {want}");
@@ -8383,17 +8548,17 @@ fn document_interview_both_examples_and_private_correction() {
             })
             .into();
             let refreshed = show(&repaid);
-            assert!(refreshed
-                .points
-                .iter()
-                .any(|p| p.key == "commitments" && p.detail.contains("peruste muuttui")));
+            assert!(refreshed.stable_keys.contains(&"management".into()));
             assert_ne!(shown.binding, refreshed.binding);
-            let mut none =
-                document_request(&refreshed, &repaid, interview_answers(false)[6].clone());
-            none["reason"] = serde_json::json!("No lending claimed despite gross movements");
+            let none = serde_json::json!({"key":"management","value":{"loans":[],"other_borrowers":false,
+                "guarantees_and_pensions":{"kind":"none"}}});
             assert_eq!(
                 engine
-                    .document_update(serde_json::from_value(none).unwrap(), true)
+                    .document_update(
+                        serde_json::from_value(document_request(&refreshed, &repaid, none))
+                            .unwrap(),
+                        true
+                    )
                     .unwrap_err()
                     .error_code(),
                 "DOCUMENT_ANSWER"
@@ -8413,7 +8578,7 @@ fn document_interview_both_examples_and_private_correction() {
             let point = refreshed
                 .points
                 .iter()
-                .find(|p| p.key == "equity_and_proposal")
+                .find(|p| p.key == "proposal")
                 .unwrap();
             assert!(point.detail.contains("Aiemman vastauksen peruste muuttui"));
             assert!(!refreshed.stable_keys.contains(&"staff".into()));
@@ -8460,14 +8625,526 @@ fn document_interview_both_examples_and_private_correction() {
         let history: serde_json::Value =
             serde_json::from_slice(&fs::read(year_file).unwrap()).unwrap();
         assert_eq!(
-            history["answers"][1]["answer"]["value"]["current"],
+            history["answers"][2]["answer"]["value"]["current"],
             if long { "9" } else { "0" }
         );
         assert_eq!(
             history["answers"][saved.revision as usize - 1]["supersedes"],
-            2
+            3
         );
     }
+}
+
+/// One accepted and one contradicting answer for every question that the two
+/// examples do not already settle.
+#[test]
+fn document_interview_rare_cases_are_worded_or_refused() {
+    use serde_json::json;
+    let none = || json!({"kind":"none"});
+    let (home, input) = seed_short_example();
+    let engine = march_2027(home.path());
+    let refused = |value: serde_json::Value, code: &str| {
+        let error = try_answer(&engine, &input, value.clone()).unwrap_err();
+        assert_eq!(error.error_code(), code, "{value}: {error}");
+    };
+    let accepted = |value: serde_json::Value| {
+        note_text(
+            &try_answer(&engine, &input, value.clone()).unwrap_or_else(|e| panic!("{value}: {e}")),
+        )
+    };
+    let company = |field: &str, value: serde_json::Value| {
+        let mut a = company_answer();
+        a["value"][field] = value;
+        a
+    };
+    refused(company("private_oy", json!(false)), "DOCUMENT_UNSUPPORTED");
+    refused(
+        company("business_id", json!("1234567-2")),
+        "DOCUMENT_ANSWER",
+    );
+    let mut nobody = people_answer(none());
+    nobody["value"]["board"] = json!([]);
+    refused(nobody, "DOCUMENT_ANSWER");
+    let mut articles = people_answer(none());
+    articles["value"]["articles_require_audit"] = json!(true);
+    refused(articles, "DOCUMENT_ANSWER");
+    refused(
+        answer("staff", json!({"current":"0","previous":null})),
+        "DOCUMENT_ANSWER",
+    );
+    for case in ["derivatives", "due_after_year"] {
+        refused(
+            answer("special_cases", json!({"apply":[case]})),
+            "DOCUMENT_UNSUPPORTED",
+        );
+    }
+    // A micro company from its figures alone is not asked about these two.
+    let listed = draft_of(&engine, &input);
+    let keys: Vec<_> = listed
+        .points
+        .iter()
+        .find(|p| p.key == "special_cases")
+        .and_then(|p| p.interview.as_ref())
+        .unwrap()
+        .items
+        .iter()
+        .map(|i| i.key.clone())
+        .collect();
+    assert!(!keys.contains(&"other_framework".to_string()), "{keys:?}");
+
+    // A named case opens exactly its own question.
+    accepted(answer(
+        "special_cases",
+        json!({"apply":["exceptional","management","interested_parties","own_shares","group","unusual_method","continuity"]}),
+    ));
+    let opened = draft_of(&engine, &input).stable_keys;
+    for key in [
+        "exceptional",
+        "management",
+        "interested_parties",
+        "own_shares",
+        "group",
+        "accounting",
+        "going_concern",
+    ] {
+        assert!(
+            opened.contains(&key.to_string()),
+            "{key} missing: {opened:?}"
+        );
+    }
+    for key in ["exceptional", "own_shares"] {
+        refused(answer(key, json!({"text":""})), "DOCUMENT_ANSWER");
+    }
+    assert!(accepted(answer(
+        "exceptional",
+        json!({"text":"Vakuutuskorvaus 9 000,00 €."})
+    ))
+    .contains("Poikkeukselliset erät"));
+    assert!(accepted(answer(
+        "own_shares",
+        json!({"text":"Yhtiö hankki 10 omaa osaketta 500,00 eurolla."})
+    ))
+    .contains("Omat osakkeet"));
+    let management = |guarantees| {
+        answer(
+            "management",
+            json!({"loans":[],"other_borrowers":false,"guarantees_and_pensions":guarantees}),
+        )
+    };
+    refused(management(none()), "DOCUMENT_ANSWER");
+    assert!(accepted(management(disclose(
+        "Yhtiö on taannut hallituksen jäsenen lainan 10 000,00 €."
+    )))
+    .contains("10 000,00 €"));
+    // Naming the case and then denying it is a contradiction.
+    refused(answer("interested_parties", none()), "DOCUMENT_ANSWER");
+    accepted(answer(
+        "interested_parties",
+        disclose("Omistaja vuokraa toimitilan yhtiölle ilman korvausta."),
+    ));
+    let group = |consolidated| {
+        answer(
+            "group",
+            json!({"parent":{"name":"Esimerkkikonserni Oy","domicile":"Helsinki"},
+            "consolidated_statements":consolidated,"securities_holding_company":false}),
+        )
+    };
+    refused(group(true), "DOCUMENT_UNSUPPORTED");
+    assert!(accepted(group(false)).contains("Esimerkkikonserni Oy"));
+    let accounting = |own, deviations| {
+        answer(
+            "accounting",
+            json!({"own_depreciation":own,"deviations":deviations}),
+        )
+    };
+    refused(accounting(none(), none()), "DOCUMENT_ANSWER");
+    // The short example has no depreciation at all.
+    refused(
+        accounting(disclose("Tasapoisto."), disclose("Tuloutus.")),
+        "DOCUMENT_ANSWER",
+    );
+    assert!(accepted(accounting(
+        none(),
+        disclose("Pitkä urakka tuloutetaan valmiusasteen mukaan.")
+    ))
+    .contains("valmiusasteen"));
+    let going = |continues| {
+        answer(
+            "going_concern",
+            json!({"continues":continues,"grounds":"Uudet sopimukset kattavat kulut."}),
+        )
+    };
+    refused(going(false), "DOCUMENT_UNSUPPORTED");
+    accepted(going(true));
+
+    let commitments = |remaining: &str, collateral| {
+        answer(
+            "commitments",
+            json!({"payments":[{"description":"Leasingsopimukset","remaining":remaining}],
+            "arrangements":none(),"uninsured_pensions":none(),"collateral_given":collateral}),
+        )
+    };
+    refused(commitments("0.00", false), "DOCUMENT_ANSWER");
+    assert!(accepted(commitments("480.00", true)).contains("480,00 €"));
+    refused(answer("collateral", json!({"items":[]})), "DOCUMENT_ANSWER");
+    // The collateral counts up to the obligation it covers: min(9,000, 5,000).
+    assert!(accepted(answer(
+        "collateral",
+        json!({"items":[{"kind":"pledge","value":"9000.00",
+        "obligation":"5000.00","basis":"Rental agreement","for_party":"own"}]})
+    ))
+    .contains("Pantit omasta puolesta: 5 000,00 €"));
+    refused(
+        answer(
+            "after_period",
+            json!({"through":"2027-03-21","events":none()}),
+        ),
+        "DOCUMENT_ANSWER",
+    );
+    let dividend = |amount: &str, solvent| {
+        answer(
+            "proposal",
+            json!({"kind":"dividend","amount":amount,"restrictions":"0.00","solvent_after":solvent}),
+        )
+    };
+    // Free equity is 24,000.00 + 48,288.00 = 72,288.00.
+    refused(dividend("72288.01", true), "DOCUMENT_ANSWER");
+    refused(dividend("30000.00", false), "DOCUMENT_ANSWER");
+    assert!(accepted(dividend("72288.00", true)).contains("72 288,00 €"));
+    // Nothing the short example's books hold raises these.
+    for value in [
+        answer("loans", json!({"repayments":[]})),
+        answer("equity_movements", json!({"explanations":[]})),
+        answer("revaluation", json!({"text":"Ei ole."})),
+    ] {
+        refused(value, "DOCUMENT_ANSWER");
+    }
+}
+
+#[test]
+fn document_interview_long_example_refuses_what_contradicts_the_books() {
+    use serde_json::json;
+    let (home, input) = seed_long_example();
+    let engine = march_2027(home.path());
+    let refused = |value: serde_json::Value, code: &str| {
+        let error = try_answer(&engine, &input, value.clone()).unwrap_err();
+        assert_eq!(error.error_code(), code, "{value}: {error}");
+    };
+    let changed = |key: &str, field: &str, value: serde_json::Value| {
+        let mut a = interview_answers(true)
+            .into_iter()
+            .find(|a| a["key"] == key)
+            .unwrap();
+        a["value"][field] = value;
+        a
+    };
+    // Turnover and assets each exceed the audit limits in both years.
+    refused(people_answer(json!({"kind":"none"})), "DOCUMENT_ANSWER");
+    refused(
+        changed("accounting", "own_depreciation", json!({"kind":"none"})),
+        "DOCUMENT_ANSWER",
+    );
+    refused(
+        changed("management", "other_borrowers", json!(true)),
+        "DOCUMENT_ANSWER",
+    );
+    refused(changed("management", "loans", json!([])), "DOCUMENT_ANSWER");
+    // One cent less than the 162,000.00 of long-term liabilities.
+    refused(
+        changed(
+            "loans",
+            "repayments",
+            json!([{"due":"2031-12-31","amount":"161999.99"}]),
+        ),
+        "DOCUMENT_ANSWER",
+    );
+    // −41,427.39 + 20,000.00 stays negative, so the register must be notified.
+    refused(
+        changed("capital_loss", "notice_date", json!(null)),
+        "DOCUMENT_ANSWER",
+    );
+    refused(
+        answer(
+            "proposal",
+            json!({"kind":"dividend","amount":"1.00","restrictions":"0.00","solvent_after":true}),
+        ),
+        "DOCUMENT_ANSWER",
+    );
+    refused(
+        answer("special_cases", json!({"apply":["other_framework"]})),
+        "DOCUMENT_UNSUPPORTED",
+    );
+    try_answer(
+        &engine,
+        &input,
+        answer("special_cases", json!({"apply":["other_information"]})),
+    )
+    .unwrap();
+    refused(
+        answer("other_information", json!({"text":" "})),
+        "DOCUMENT_ANSWER",
+    );
+    let saved = try_answer(
+        &engine,
+        &input,
+        answer(
+            "other_information",
+            json!({"text":"Yhtiö siirtyi valmistuksesta maahantuontiin."}),
+        ),
+    )
+    .unwrap();
+    assert!(note_text(&saved).contains("maahantuontiin"));
+}
+
+/// A dividend, an investment and a revaluation: each movement is asked about by
+/// date and amount, and the table leads from one balance sheet to the next.
+#[test]
+fn document_equity_table_follows_the_postings_by_component() {
+    use serde_json::json;
+    let (home, input) = seed_short_example();
+    {
+        // Free equity stays positive: the year's own entries are unchanged.
+        let ledger = Ledger::open(home.path()).unwrap();
+        assert_eq!(
+            ledger.fiscal_year_data(2026).unwrap().vouchers.len(),
+            2,
+            "the fixture's own vouchers"
+        );
+    }
+    let engine = march_2027(home.path());
+    let mut input = input;
+    input.corrections = [
+        ("osinko", "Osinko vuodelta 2025", "2250", "1910", "5000.00"),
+        (
+            "sijoitus",
+            "Sijoitus SVOP-rahastoon",
+            "1910",
+            "2050",
+            "3000.00",
+        ),
+        ("korotus", "Arvonkorotus", "1910", "2020", "1000.00"),
+    ]
+    .map(|(id, text, debit, credit, amount)| CorrectionInput {
+        correction_id: id.into(),
+        description: text.into(),
+        debit_account: acct(debit),
+        credit_account: acct(credit),
+        amount: money(amount),
+    })
+    .into();
+    let shown = draft_of(&engine, &input);
+    let point = shown
+        .points
+        .iter()
+        .find(|p| p.key == "equity_movements")
+        .unwrap();
+    let items = &point.interview.as_ref().unwrap().items;
+    let id = |needle: &str| {
+        items
+            .iter()
+            .find(|i| i.text.contains(needle))
+            .unwrap_or_else(|| panic!("{needle} missing: {items:?}"))
+            .key
+            .clone()
+    };
+    assert_eq!(items.len(), 3);
+    let first = items[0].text.replace('\u{a0}', " ");
+    assert!(
+        first.contains("31.12.2026") && first.contains("5 000,00 €"),
+        "{first}"
+    );
+    assert!(
+        !shown.html.contains("id=\"liite-equity\""),
+        "no table before the reasons"
+    );
+    let explain = |dividend: &str| {
+        answer(
+            "equity_movements",
+            json!({"explanations":[
+                {"movement":id("Osinko"),"reason":{"kind":dividend}},
+                {"movement":id("SVOP"),"reason":{"kind":"investment"}},
+                {"movement":id("Arvonkorotus"),"reason":{"kind":"other","text":"Arvonkorotus."}},
+            ]}),
+        )
+    };
+    // A decrease cannot be an investment, and none may be left out.
+    for wrong in [
+        explain("investment"),
+        answer("equity_movements", json!({"explanations":[]})),
+    ] {
+        assert_eq!(
+            try_answer(&engine, &input, wrong).unwrap_err().error_code(),
+            "DOCUMENT_ANSWER"
+        );
+    }
+    let saved = try_answer(&engine, &input, explain("dividend")).unwrap();
+    let table = saved.notes[0].table.as_ref().unwrap();
+    let row = |label: &str| -> Vec<Option<String>> {
+        table
+            .rows
+            .iter()
+            .find(|r| r.label.starts_with(label))
+            .unwrap_or_else(|| panic!("{label}: {:?}", table.rows))
+            .values
+            .iter()
+            .map(|v| v.as_ref().map(|v| v.replace('\u{a0}', " ")))
+            .collect()
+    };
+    let cells = |now: &str, before: &str| vec![Some(now.to_string()), Some(before.to_string())];
+    // Share capital 2,500.00 did not move in either year.
+    assert_eq!(row("Osake-, osuus-"), cells("2 500,00", "2 500,00"));
+    // 10,000.00 + 2025's 14,000.00 = 24,000.00; less the 5,000.00 dividend.
+    let retained: Vec<_> = table
+        .rows
+        .iter()
+        .skip_while(|r| !r.label.starts_with("Edellisten tilikausien"))
+        .take(3)
+        .map(|r| r.values[0].clone().unwrap().replace('\u{a0}', " "))
+        .collect();
+    assert_eq!(retained, ["24 000,00", "−5 000,00", "19 000,00"]);
+    assert_eq!(row("Tilikauden voitto"), cells("48 288,00", "14 000,00"));
+    // 74,788.00 − 5,000.00 + 3,000.00 + 1,000.00; 2025: 2,500 + 10,000 + 14,000.
+    assert_eq!(row("Oma pääoma yhteensä"), cells("73 788,00", "26 500,00"));
+
+    let empty = try_answer(&engine, &input, answer("revaluation", json!({"text":""})));
+    assert_eq!(empty.unwrap_err().error_code(), "DOCUMENT_ANSWER");
+    let saved = try_answer(
+        &engine,
+        &input,
+        answer(
+            "revaluation",
+            json!({"text":"Tontin arvoa korotettiin 1 000,00 €."}),
+        ),
+    )
+    .unwrap();
+    assert!(note_text(&saved).contains("Arvonkorotusrahasto"));
+}
+
+/// A company's first year: no previous figures are asked for, the class comes
+/// from one year, and no auditor is needed below the limits.
+#[test]
+fn document_interview_first_fiscal_year() {
+    use serde_json::json;
+    let home = init_home();
+    {
+        let ledger = Ledger::open(home.path()).unwrap();
+        seal_signed_table(
+            &ledger,
+            "2026-01-15",
+            "Osakepääoma",
+            &[("1910", "2500.00"), ("2000", "-2500.00")],
+        );
+        seal_signed_table(
+            &ledger,
+            "2026-06-30",
+            "Myynti",
+            &[("1910", "10000.00"), ("3020", "-10000.00")],
+        );
+        seal_quarters(&ledger, 2026);
+    }
+    let mut input = no_assets_input(2026);
+    input.comparison = Some(ComparisonInput::FirstFiscalYear);
+    let engine = march_2027(home.path());
+    let shown = draft_of(&engine, &input);
+    assert!(shown.stable_keys.contains(&"equity_movements".to_string()));
+    let refused = try_answer(
+        &engine,
+        &input,
+        answer("staff", json!({"current":"0","previous":"0"})),
+    );
+    assert_eq!(refused.unwrap_err().error_code(), "DOCUMENT_ANSWER");
+    let staff = try_answer(
+        &engine,
+        &input,
+        answer("staff", json!({"current":"0","previous":null})),
+    )
+    .unwrap();
+    assert!(note_text(&staff).contains("mikroyrityssäännösten"));
+    try_answer(&engine, &input, people_answer(json!({"kind":"none"}))).unwrap();
+    let movement = shown
+        .points
+        .iter()
+        .find(|p| p.key == "equity_movements")
+        .and_then(|p| p.interview.as_ref())
+        .unwrap()
+        .items[0]
+        .key
+        .clone();
+    let explained = |kind: &str| {
+        answer(
+            "equity_movements",
+            json!({"explanations":[{"movement":movement,"reason":{"kind":kind}}]}),
+        )
+    };
+    // Books that begin with the company have no earlier balance to bring in.
+    assert_eq!(
+        try_answer(&engine, &input, explained("opening_balance"))
+            .unwrap_err()
+            .error_code(),
+        "DOCUMENT_ANSWER"
+    );
+    let saved = try_answer(&engine, &input, explained("investment")).unwrap();
+    let table = saved.notes[0].table.as_ref().unwrap();
+    assert_eq!(table.columns.len(), 1);
+    assert_eq!(
+        table
+            .rows
+            .iter()
+            .find(|r| r.label == "Lisäykset")
+            .unwrap()
+            .values,
+        [Some("2\u{a0}500,00".to_string())]
+    );
+}
+
+/// An 18-month first year with 1,000,000 of turnover: over the yearly limit as
+/// such and under it when scaled to a year (about 666,000). The assets are over
+/// theirs, so the headcount would leave the class to that comparison, and the
+/// program says it cannot decide instead of choosing one.
+#[test]
+fn document_interview_does_not_guess_the_class_of_a_long_period() {
+    let home = init_home();
+    let period = (
+        Date::parse("2025-07-01").unwrap(),
+        Date::parse("2026-12-31").unwrap(),
+    );
+    {
+        let ledger = Ledger::open(home.path()).unwrap();
+        ledger
+            .define_fiscal_year(period.0, period.1, "test")
+            .unwrap();
+        seal_signed_table(
+            &ledger,
+            "2025-07-15",
+            "Osakepääoma",
+            &[("1910", "2500.00"), ("2000", "-2500.00")],
+        );
+        seal_signed_table(
+            &ledger,
+            "2026-06-30",
+            "Myynti",
+            &[("1910", "1000000.00"), ("3020", "-1000000.00")],
+        );
+        for period in ledger.year_close_periods(2026).unwrap() {
+            let auth = ledger
+                .begin_close(&period, &format!("cp-{period}"), "test")
+                .unwrap();
+            ledger.seal_period(&period, &auth, "test").unwrap();
+        }
+    }
+    let mut input = no_assets_input(2026);
+    input.comparison = Some(ComparisonInput::FirstFiscalYear);
+    let engine = march_2027(home.path());
+    let shown = draft_of(&engine, &input);
+    assert!(!shown.html.contains("id=\"liite-framework\""));
+    let refused = try_answer(
+        &engine,
+        &input,
+        answer("staff", serde_json::json!({"current":"0","previous":null})),
+    )
+    .unwrap_err();
+    assert_eq!(refused.error_code(), "DOCUMENT_UNSUPPORTED");
+    assert!(refused.to_string().contains("12 kuukautta"), "{refused}");
 }
 
 #[test]
@@ -8835,7 +9512,9 @@ fn document_show_prior_only_row_has_explicit_zero_current_value() {
     let shown = engine
         .document_show_from_input(&input, &PolicySet::default())
         .unwrap();
-    let wages = document_row(&shown.document, "IS-6a");
+    // The figures alone make this a micro company, whose layout shows personnel
+    // costs as one row (PMA chapter 4).
+    let wages = document_row(&shown.document, "IS-6");
     assert_eq!(wages.current.as_deref(), Some("0,00"));
     assert_eq!(wages.previous.as_deref(), Some("−500,00"));
     let sale = document_row(&shown.document, "IS-1");
