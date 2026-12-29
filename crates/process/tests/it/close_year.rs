@@ -7938,6 +7938,19 @@ fn opening_comparison(cash: &str, components: &[(&str, &str)]) -> ComparisonInpu
     }
 }
 
+/// The year's ordinary other expenses, one voucher a month from January.
+fn seal_monthly_costs(ledger: &Ledger, amounts: &[&str]) {
+    for (i, amount) in amounts.iter().enumerate() {
+        let month = i + 1;
+        seal_signed_table(
+            ledger,
+            &format!("2026-{month:02}-28"),
+            &format!("Muut kulut {month}/2026"),
+            &[("7690", amount), ("1910", &format!("-{amount}"))],
+        );
+    }
+}
+
 const SHORT_2025: &[(&str, &str)] = &[
     ("1700", "6275.00"),
     ("1910", "11500.00"),
@@ -7951,12 +7964,11 @@ const SHORT_2025: &[(&str, &str)] = &[
 
 const SHORT_2026: &[(&str, &str)] = &[
     ("1700", "3055.00"),
-    ("1910", "47280.00"),
+    ("1910", "56770.00"),
     ("2761", "500.00"),
     ("2700", "275.00"),
     ("3020", "-80000.00"),
     ("4400", "8000.00"),
-    ("7690", "9490.00"),
     ("8900", "11400.00"),
 ];
 
@@ -8007,7 +8019,7 @@ const LONG_2026_VOUCHER: &[(&str, &str)] = &[
     ("1710", "-4000.00"),
     ("1730", "3148.26"),
     ("1750", "-1661.25"),
-    ("1910", "-47477.24"),
+    ("1910", "117650.05"),
     ("2500", "36000.00"),
     ("2620", "-3800.00"),
     ("2700", "12742.12"),
@@ -8023,7 +8035,6 @@ const LONG_2026_VOUCHER: &[(&str, &str)] = &[
     ("5400", "62138.41"),
     ("5500", "11231.96"),
     ("6000", "38919.03"),
-    ("7690", "165127.29"),
     ("8000", "-118.62"),
     ("8300", "15937.44"),
 ];
@@ -8073,6 +8084,7 @@ fn seed_short_example() -> (tempfile::TempDir, CloseYearInput) {
             "Ohjelmiston vuosimaksu",
             &[("7690", "2150.00"), ("1910", "-2150.00")],
         );
+        seal_monthly_costs(&ledger, &["1898.00"; 5]);
         seal_signed_table(&ledger, "2026-12-31", "Vuosi 2026", SHORT_2026);
         seal_quarters(&ledger, 2026);
     }
@@ -8129,6 +8141,9 @@ fn seed_long_example() -> (tempfile::TempDir, CloseYearInput) {
             "Pääomalaina",
             &[("1910", "20000.00"), ("2510", "-20000.00")],
         );
+        let mut costs = ["13760.60"; 12];
+        costs[11] = "13760.69";
+        seal_monthly_costs(&ledger, &costs);
         seal_signed_table(&ledger, "2026-12-31", "Vuosi 2026", LONG_2026_VOUCHER);
         seal_quarters(&ledger, 2026);
     }
@@ -8526,6 +8541,7 @@ fn document_interview_both_examples_and_private_correction() {
                 "30 000,00",
                 "42 288,00",
                 "mikroyrityssäännösten",
+                "Edellisten tilikausien voitto (tappio), tilikauden alussa",
                 // 2026 opens with 2025's 10,000 + 14,000 as retained earnings.
                 "24 000,00",
                 "Lyhytaikainen vieras pääoma",
@@ -8902,15 +8918,6 @@ fn document_interview_long_example_refuses_what_contradicts_the_books() {
 fn document_equity_table_follows_the_postings_by_component() {
     use serde_json::json;
     let (home, input) = seed_short_example();
-    {
-        // Free equity stays positive: the year's own entries are unchanged.
-        let ledger = Ledger::open(home.path()).unwrap();
-        assert_eq!(
-            ledger.fiscal_year_data(2026).unwrap().vouchers.len(),
-            2,
-            "the fixture's own vouchers"
-        );
-    }
     let engine = march_2027(home.path());
     let mut input = input;
     input.corrections = [

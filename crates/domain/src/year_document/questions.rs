@@ -227,7 +227,11 @@ impl InterviewContext<'_> {
                 )
                 .detail("Mainitse myös varajäsenet ja tilikauden alun jälkeen vaihtuneet.");
                 match self.audit_required(active)? {
-                    Over::Yes => card.known("Yhtiön on valittava tilintarkastaja."),
+                    Over::Yes => {
+                        let mut card = card.known("Yhtiön on valittava tilintarkastaja.");
+                        card.example = "Maija Malli, varajäsen Matti Meikäläinen. Ei toimitusjohtajaa. Tilintarkastaja on Esimerkin Tilintarkastus Oy.";
+                        card
+                    }
                     Over::No => card.known("Lukujen perusteella tilintarkastajaa ei tarvitse valita, ellei yhtiöjärjestys vaadi sitä."),
                     Over::NeedsStaff | Over::PeriodLength => card,
                 }

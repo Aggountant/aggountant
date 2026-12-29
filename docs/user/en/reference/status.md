@@ -289,9 +289,14 @@ steps are in [Prepare the financial statements](../tasks/year-end.md).
   draft only: it does not change approvals or produce the signed document.
   The interview supports private Finnish limited companies using small- or
   micro-company rules for fiscal years starting on or after January 1, 2025.
+  The program works out the size class from the figures. If the fiscal year is
+  not 12 months and the class depends on how its turnover is compared with the
+  yearly limit, the program does not choose a class for you.
   It does not cover consolidated statements, mandatory management reports,
   fair valuation, derivatives or mandatory digital disclosures. Unresolved
   due-date splits are listed in the draft; the interview cannot supply them.
+  The program checks the figures in an answer against the books when the books
+  hold them. Otherwise the note rests on your wording and your source.
   The official financial statements, filing with the trade register and tax
   return are done outside aggountant.
 

@@ -383,6 +383,46 @@ pub(crate) const CLOSE_YEAR_DOCUMENT_UPDATE: &str = r#"INPUT (JSON on stdin)
    "source_date":"2026-12-31","evidence":"No employees in either period."}
 ```
 
+ANSWER VALUES BY KEY
+  Dates are "YYYY-MM-DD" and amounts strings such as "480.00". WORDS is
+  {"kind":"none"} or {"kind":"disclose","text":"..."}, the note text in Finnish.
+  company            {name, business_id, domicile, private_oy: true|false,
+                     prefer_small_rules?: true|false}
+  people             {board:[PERSON], deputies:[PERSON],
+                     managing_directors:[PERSON], auditor, articles_require_audit}
+                     PERSON {name, since?, until?}: since only when the person
+                     started during or after the year, until when they left.
+                     auditor {"kind":"none"}, {"kind":"firm","name"} or
+                     {"kind":"individual","name","deputy"}
+  staff              {current, previous}: averages; previous null in the first year
+  special_cases      {apply:[KEY,...]}: the keys listed in the point's
+                     interview.items that the owner named; [] for none of them
+  exceptional, own_shares, revaluation, other_information   {text}
+  accounting         {own_depreciation: WORDS, deviations: WORDS}
+  management         {loans:[{body, opening, increases, repayments, closing,
+                     terms}], other_borrowers, guarantees_and_pensions: WORDS}
+                     body: board, managing_director, equivalent
+  interested_parties WORDS
+  group              {parent: null|{name, domicile}, consolidated_statements,
+                     securities_holding_company}
+  commitments        {payments:[{description, remaining}], arrangements: WORDS,
+                     uninsured_pensions: WORDS, collateral_given}
+  collateral         {items:[{kind, value, obligation, basis, for_party}]}
+                     kind: pledge, property_mortgage, business_mortgage,
+                     vehicle_mortgage, other; for_party: own, group, associate,
+                     other
+  loans              {repayments:[{due, amount}]}: long-term instalments only
+  equity_movements   {explanations:[{movement, reason}]}: movement is a key in
+                     interview.items; reason {"kind"}: dividend,
+                     capital_return, investment, opening_balance,
+                     error_correction (with text), other (with text)
+  going_concern      {continues, grounds}
+  after_period       {through: today's date, events: WORDS}
+  capital_loss       {qualifying_capital_loans, prudent_excess_value,
+                     explanation, notice_date: null|date, public_reason: null|text}
+  proposal           {"kind":"retain"} or {"kind":"dividend", amount, shares?,
+                     restrictions, solvent_after}
+
 OUTPUT
   Returns revision, key, proposed note text and next_action. --dry-run returns
   the proposed wording without writing. Show again to refresh the points.

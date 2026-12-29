@@ -184,11 +184,14 @@ tilitoimiston tai kirjanpitäjän kanssa tai itse.
    jälkeen, ja päärivien alla lukee, mitä rivi tarkoittaa. Luvut ovat samat
    kuin tilinpäätösajossa.
 
-   Lue ensin alun luettelo. *Vastaa* on kysymys sinulle, *Puuttuu* tarkoittaa
-   puuttuvaa tietoa, *Tarkista* varmistettavaa asiaa ja *Tee* tehtävää. Vastaa
-   omin sanoin numeron mukaan, esimerkiksi ”2 ei ollut työntekijöitä
-   kummallakaan tilikaudella”. Agentti kirjaa yhden vastauksen kerrallaan ja
-   lukee takaisin, mitä siitä tulisi liitetietoon. Uudessa luonnoksessa näet
+   Lue ensin alun luettelo. Vastaa kysymyksiin omin sanoin numeron mukaan,
+   esimerkiksi ”2 Maija Malli yksin, 3 kyllä, 4 ei mikään näistä”. Harvinaiset
+   asiat ovat yhdessä kysymyksessä: jos jokin niistä koskee yhtiötä, seuraava
+   luonnos kysyy siitä tarkemmin. Muissa kohdissa *Puuttuu* tarkoittaa
+   puuttuvaa tietoa, *Tarkista* varmistettavaa asiaa ja *Tee* tehtävää.
+   Agentti kirjaa vastaukset yksi kerrallaan ja lukee takaisin, mitä niistä
+   tulisi liitetietoihin. Kokoluokan, ohjelman laskemien poistojen menetelmät
+   ja oman pääoman muutokset ohjelma ottaa kirjanpidosta. Uudessa luonnoksessa näet
    yhtiön tiedot, annetut liitetiedot ja hallituksen ehdotuksen. Jos korjaat
    vastauksen, aiempi jää talteen. Jos vastauksen perusteena ollut luku
    muuttuu, luonnos kysyy asian uudelleen. Puuttuvaa vertailua tai eräpäivää
@@ -287,6 +290,7 @@ aggountant close-year document show --output luonnos-2026-1.html \
   < tilinpaatos-2026.json
 aggountant close-year document show --run-id cy-… \
   --output luonnos-2026-2.html
+aggountant close-year document update < vastaus.json
 aggountant close-year start < tilinpaatos-2026.json
 aggountant close-year seal-correction --run-id cy-… --correction <id>
 aggountant close-year show --run-id cy-…

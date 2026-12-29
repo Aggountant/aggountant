@@ -534,7 +534,7 @@ pub fn build_year_document(
         blockers.push(DocumentBlocker {
             key: format!("maturity-split:{row_id}"),
             status: DocumentPointStatus::Puuttuu,
-            title: format!("{}: mikä osa erääntyy vuoden sisällä", row.label),
+            title: format!("Mikä osa rivistä {} erääntyy vuoden sisällä?", row.label),
             detail: format!(
                 "Rivillä {} on {}. Kerro, mikä osa erääntyy vuoden sisällä tilikauden päättymisestä ja mikä myöhemmin. Ohjelma ei tiedä sitä.",
                 row.label,
@@ -547,9 +547,9 @@ pub fn build_year_document(
         blockers.push(DocumentBlocker {
             key: "income-tax-check".to_string(),
             status: DocumentPointStatus::Tarkista,
-            title: "Tulovero".to_string(),
+            title: "Onko tilikauden tulovero kirjattu oikein?".to_string(),
             detail: format!(
-                "{} Tarkista, onko tilikauden tulovero kirjattu oikein.",
+                "{} Vertaa kirjattua veroa verottajan päätökseen tai omaan laskelmaasi.",
                 tax.text
             ),
         });
@@ -674,7 +674,7 @@ fn maturity_check(balance: &[DocumentRow]) -> Option<DocumentBlocker> {
     (!parts.is_empty()).then(|| DocumentBlocker {
         key: "maturity-check".to_string(),
         status: DocumentPointStatus::Tarkista,
-        title: "Saamisten ja velkojen eräpäivät".to_string(),
+        title: "Erääntyvätkö saamiset ja velat näin?".to_string(),
         detail: format!(
             "Ohjelma on päätellyt tämän siitä, mille tilille erä on kirjattu. {} Vertaa esimerkiksi lainasopimuksiin.",
             parts.join(" ")

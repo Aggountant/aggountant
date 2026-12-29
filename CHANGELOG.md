@@ -40,9 +40,13 @@ While the version is 0.x, a minor version bump may contain breaking changes.
 
 - **Year-end interview.** `close-year document update` records one dated
   answer, with evidence, in a private year file and shows the draft note
-  wording. The next draft shows the company details, notes and board's
-  proposal as they are answered, and uses the condensed layout when micro
-  rules apply. Corrections keep the earlier answer; changed figures reopen
+  wording. Each question asks one concrete thing, shows what the books already
+  say, and gives the reason and an example; everything that rarely happens is
+  one question, and a named case opens its own. The program derives the size
+  class, the depreciation methods and the table of changes in equity from the
+  books, and asks only for the reason of an equity movement. The next draft
+  shows the company details, notes and board's proposal as they are answered,
+  and uses the condensed layout when micro rules apply. Corrections keep the earlier answer; changed figures reopen
   questions that depended on them. The interview does not approve any gate
   or create a signing copy.
 

@@ -226,7 +226,9 @@ impl InterviewContext<'_> {
             {
                 continue;
             }
-            if !now.moved() && then.is_some_and(|c| !c.moved()) {
+            // Retained earnings also take in last year's result, so equal columns
+            // are what "no changes" means to the reader.
+            if closing == before && !now.moved() && then.is_some_and(|c| !c.moved()) {
                 add(
                     format!("{}, ei muutoksia", r.label),
                     false,

@@ -493,7 +493,11 @@ impl Projection {
         let proposal = notes
             .iter()
             .find(|n| n.id == "proposal")
-            .map(|n| n.text.clone());
+            // The summary needs the proposal itself, not the free equity before it.
+            .map(|n| match n.text.find("Hallitus ehdottaa") {
+                Some(start) => n.text[start..].to_owned(),
+                None => n.text.clone(),
+            });
         self.document.points.retain(|p| {
             // The interview asks for the officeholders, and one rare case asks
             // about due dates when everything is shown as current.

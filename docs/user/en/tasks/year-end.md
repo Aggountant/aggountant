@@ -186,11 +186,15 @@ yourself.
    sentence under each main row says what the row means. The figures are the
    same as in the year-end run.
 
-   Read the list at the start first. *Vastaa* is a question for you, *Puuttuu*
+   Read the list at the start first. Answer the questions in your own words by
+   number, for example “2 Maija Malli alone, 3 yes, 4 none of these”. What
+   rarely happens is in one question: if something in it concerns the company,
+   the next draft asks about it in more detail. In the other points *Puuttuu*
    is missing information, *Tarkista* is something to check, and *Tee* is an
-   action to take. Answer in your own words by number, for example “2 no staff
-   in either fiscal year”. The agent records one answer at a time and reads
-   back what would go into the notes. The new draft shows the company
+   action to take. The agent records the answers one at a time and reads back
+   what would go into the notes. The program takes the size class, the methods
+   of the depreciation it computed and the changes in equity from the books.
+   The new draft shows the company
    details, the notes you have answered and the board's proposal. If you
    correct an answer, the earlier one is kept. If a figure the answer relied
    on changes, the draft asks again. It never guesses a missing comparison
@@ -290,6 +294,7 @@ aggountant close-year document show --output luonnos-2026-1.html \
   < close-year-2026.json
 aggountant close-year document show --run-id cy-… \
   --output luonnos-2026-2.html
+aggountant close-year document update < answer.json
 aggountant close-year start < close-year-2026.json
 aggountant close-year seal-correction --run-id cy-… --correction <id>
 aggountant close-year show --run-id cy-…

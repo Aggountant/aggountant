@@ -239,15 +239,16 @@ wbr { display: none; }
 .ask { list-style: none; padding: 0; }
 .ask > li { display: grid; grid-template-columns: 2.4em 1fr; padding: 13px 0; border-bottom: 1px dotted var(--edge); }
 .ask > li > div > * + * { margin-top: 4px; }
-.ask .detail { font-size: 14px; }
+.ask .detail, .ask dl { font-size: 14px; }
 .ask > li { break-inside: avoid; overflow-wrap: anywhere; }
 .ask .cases { margin: 0; padding-left: 1.2em; }
 .ask .cases li { padding: 1px 0; }
-.ask dt { font-weight: 700; }
-.ask dd { color: var(--soft); }
+.ask dt, .ask .law { color: var(--soft); }
+.ask .law { white-space: nowrap; }
 .ask dl { display: grid; gap: 3px 8px; grid-template-columns: max-content 1fr; }
 .note { break-inside: avoid; overflow-wrap: anywhere; }
 .sheet .note + .note { margin-top: 12px; }
+.sheet .note .n { overflow-wrap: normal; }
 .no { display: inline-block; min-width: 1.75em; padding: 0 .4em; border: 1px solid var(--margin); border-radius: 1em; text-align: center; font: 600 12px/1.6 var(--sans); color: var(--margin); }
 .warnings { list-style: none; padding: 0; }
 .warnings li { padding: 6px 0; border-bottom: 1px dotted var(--edge); }
@@ -436,21 +437,26 @@ wbr { display: none; }
             let law = card
                 .law
                 .as_ref()
-                .map(|law| format!(" ({})", esc(law)))
+                .map(|law| format!(r##" <span class="law">({})</span>"##, esc(law)))
                 .unwrap_or_default();
             format!(
-                r##"<li id="kohta-{}"><span><span class="no">{}</span></span><div><h3>{}</h3>{detail}{items}<dl>{known}<dt>Miksi kysytään</dt><dd>{}{law}</dd><dt>Esimerkiksi</dt><dd>”{}”</dd></dl></div></li>"##,
+                r##"<li id="kohta-{}"><span><span class="no">{}</span></span><div><h3>{}</h3>{detail}{items}<dl>{known}<dt>Miksi kysytään</dt><dd>{}{law}</dd><dt>Esimerkiksi</dt><dd><i>”{}”</i></dd></dl></div></li>"##,
                 esc(&point.key),
                 point.number,
                 esc(&point.title),
                 esc(&card.why),
-                esc(card.example.trim_end_matches('.')),
+                esc(&card.example),
             )
         })
         .collect();
+    let how = if doc.points.iter().any(|p| p.interview.is_some()) {
+        " Agentti näyttää, mitä vastauksestasi tulee tilinpäätökseen. Jos vastaus on ”ei”, siihen ei yleensä tule mitään. Esimerkit ovat keksittyjä."
+    } else {
+        ""
+    };
     let _ = write!(
         out,
-        r##"<section id="luonnos"><h2>{count} ennen allekirjoitusta</h2><p class="intro">Vastaa agentillesi omin sanoin, kohdan numero riittää viitteeksi. Agentti näyttää, mitä vastauksestasi tulee tilinpäätökseen. Jos vastaus on ”ei”, siihen ei yleensä tule mitään. Esimerkit ovat keksittyjä.</p><ol class="ask">{items}</ol></section>"##,
+        r##"<section id="luonnos"><h2>{count} ennen allekirjoitusta</h2><p class="intro">Vastaa agentillesi omin sanoin, kohdan numero riittää viitteeksi.{how}</p><ol class="ask">{items}</ol></section>"##,
     );
 
     if !doc.warnings.is_empty() {
@@ -552,7 +558,7 @@ wbr { display: none; }
 "##,
         esc(&doc.notes_message),
         format_args!("{}{notes}", slips(&["notes"])),
-        format_args!("{}{proposal}", slips(&["board-proposal"])),
+        format_args!("{}{proposal}", slips(&["board-proposal", "proposal"])),
         slips(&["place-and-date"]),
     );
     out

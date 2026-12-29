@@ -1111,7 +1111,7 @@ fn document_show_writes_a_new_private_file_and_leaves_the_home_unchanged() {
     let returned: serde_json::Value = serde_json::from_slice(&saved.stdout).unwrap();
     assert_eq!(returned["revision"], 1);
     assert_eq!(
-        returned["notes"][0]["text"],
+        returned["notes"][1]["text"],
         "Henkilöstön keskimääräinen lukumäärä tilikauden aikana: 0."
     );
     assert!(!String::from_utf8_lossy(&saved.stderr).contains("Synthetic private confirmation"));
