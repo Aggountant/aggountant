@@ -11,6 +11,75 @@ use aggountant_model::{Date, Hash, VoucherBody};
 use crate::store::StoredVoucher;
 use crate::LedgerError;
 
+/// How a sealed voucher refers to an attachment blob.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SealedAttachmentReference {
+    /// The local content-addressed blob address recorded by the voucher.
+    Hash(Hash),
+    /// The reference form cannot be judged by this binary. The reason never
+    /// carries the reference identifier, so diagnostics cannot leak it.
+    Unjudged(&'static str),
+}
+
+/// One sealed voucher's attachment reference, when the voucher carries one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VoucherAttachmentReference {
+    pub voucher_number: u64,
+    pub reference: SealedAttachmentReference,
+}
+
+/// Read one voucher's attachment reference through the strict current body
+/// first, and fall back to the stored JSON only to distinguish a reference this
+/// binary cannot judge from a missing file. A body the current binary cannot
+/// decode is never reported as a missing attachment.
+pub(crate) fn attachment_reference(stored: &StoredVoucher) -> Option<VoucherAttachmentReference> {
+    let reference = match aggountant_wire::decode_voucher_body(&stored.canonical) {
+        Ok(body) => body.attachment_ref().map(SealedAttachmentReference::Hash)?,
+        Err(_) => raw_attachment_reference(&stored.canonical)?,
+    };
+    Some(VoucherAttachmentReference {
+        voucher_number: stored.number,
+        reference,
+    })
+}
+
+fn raw_attachment_reference(bytes: &[u8]) -> Option<SealedAttachmentReference> {
+    let Ok(value) = serde_json::from_slice::<serde_json::Value>(bytes) else {
+        return Some(SealedAttachmentReference::Unjudged(
+            "voucher body is unreadable",
+        ));
+    };
+    let Some(object) = value.as_object() else {
+        return Some(SealedAttachmentReference::Unjudged(
+            "voucher body is not an object",
+        ));
+    };
+    // `artifact_ref` is the older input alias; accept it if a stored body kept it.
+    let Some(field) = object
+        .get("attachment_ref")
+        .or_else(|| object.get("artifact_ref"))
+    else {
+        return Some(SealedAttachmentReference::Unjudged(
+            "voucher format is not recognized",
+        ));
+    };
+    match field {
+        serde_json::Value::Null => None,
+        serde_json::Value::String(text) => Some(match Hash::parse_hex(text) {
+            Ok(hash) => SealedAttachmentReference::Hash(hash),
+            Err(_) => SealedAttachmentReference::Unjudged(
+                "attachment reference is not a local content hash",
+            ),
+        }),
+        serde_json::Value::Object(map) if map.contains_key("external") => Some(
+            SealedAttachmentReference::Unjudged("external attachment reference"),
+        ),
+        _ => Some(SealedAttachmentReference::Unjudged(
+            "unrecognized attachment reference form",
+        )),
+    }
+}
+
 /// Filters for the bounded sealed-voucher list surface.
 #[derive(Debug, Clone)]
 pub struct VoucherListQuery {
@@ -142,5 +211,48 @@ pub(crate) fn validate_query(query: &VoucherListQuery) -> Result<(), LedgerError
             "voucher list requires attachment_ref or both posting date bounds".into(),
         )),
         _ => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn raw_reference_forms_are_distinguished() {
+        let hash = "ab".repeat(32);
+        let parsed =
+            raw_attachment_reference(format!(r#"{{"attachment_ref":"{hash}"}}"#).as_bytes())
+                .unwrap();
+        assert_eq!(
+            parsed,
+            SealedAttachmentReference::Hash(Hash::parse_hex(&hash).unwrap())
+        );
+        let alias =
+            raw_attachment_reference(format!(r#"{{"artifact_ref":"{hash}"}}"#).as_bytes()).unwrap();
+        assert_eq!(
+            alias,
+            SealedAttachmentReference::Hash(Hash::parse_hex(&hash).unwrap())
+        );
+        assert_eq!(
+            raw_attachment_reference(br#"{"attachment_ref":null}"#),
+            None
+        );
+        assert_eq!(
+            raw_attachment_reference(
+                br#"{"attachment_ref":{"external":"fictional paper archive"}}"#
+            )
+            .unwrap(),
+            SealedAttachmentReference::Unjudged("external attachment reference")
+        );
+        assert_eq!(
+            raw_attachment_reference(br#"{"attachment_ref":"fictional-archive-ref"}"#).unwrap(),
+            SealedAttachmentReference::Unjudged("attachment reference is not a local content hash")
+        );
+        assert_eq!(
+            raw_attachment_reference(br#"{"description":"older form without a reference field"}"#)
+                .unwrap(),
+            SealedAttachmentReference::Unjudged("voucher format is not recognized")
+        );
     }
 }

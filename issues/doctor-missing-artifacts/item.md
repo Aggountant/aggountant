@@ -2,7 +2,7 @@
 created: 2026-12-22
 updated: 2026-12-29
 type: improvement
-status: open
+status: in-progress
 priority: high
 provenance: ai-review
 source_ref: taskfleet:01mafd208hp7y8j01gnm9gr0xx/review-finding:pr38-6-artifacts
@@ -32,3 +32,13 @@ Initialized a synthetic Esimerkki Oy home, attached a fictional receipt and seal
 ## Expected
 
 Add a read-only check for missing artifacts referenced by sealed vouchers so an incomplete restore is visible. An empty artifact directory in a home with no such references is normal. Do not repair or delete anything or expose attachment identifiers in the summary.
+
+## Acceptance criteria
+
+- [ ] `aggountant doctor` checks that every attachment referenced by a sealed voucher is present, without writing to the home or repairing anything.
+- [ ] Vouchers with no attachment (including a stated missing-receipt reason), homes with an empty artifact store and no references, and older supported voucher forms do not raise false alarms; a reference that cannot be judged is named instead of reported missing.
+- [ ] The check reports counts (not attachment identifiers) in its summary and names the fix; `doctor --json` lists the affected voucher numbers and any unjudged references.
+- [ ] Existence is checked by default, with the decision for or against content-hash checking recorded in `result.md` with its cost reason.
+- [ ] Automated tests cover present, missing, shared and absent references, an unjudged reference, and the read-only guarantee.
+- [ ] `docs/user/fi` and `docs/user/en` (backup/restore and troubleshooting), `--help`, and `CHANGELOG.md` describe the behaviour.
+- [ ] Focused review and assessment are stored beside the issue, the gate is green, and `result.md` records the outcome and later-review decisions.

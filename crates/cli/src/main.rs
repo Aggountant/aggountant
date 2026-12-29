@@ -103,8 +103,10 @@ struct Cli {
 enum Command {
     /// Check the installation and company home offline, without changing either.
     ///
-    /// Shows each check and what to do about problems. Exits 1 for any failed
-    /// check and 0 if there are no failures. Run while no other command is using the home.
+    /// Shows each check and what to do about problems. Also checks that every
+    /// attachment file a sealed voucher refers to is present (listing affected
+    /// voucher numbers in --json). Exits 1 for any failed check and 0 if there
+    /// are no failures. Run while no other command is using the home.
     Doctor {
         /// Check skills in DIR instead of the default `skill install` target.
         #[arg(long, value_name = "DIR")]

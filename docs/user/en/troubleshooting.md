@@ -35,13 +35,25 @@ could not verify the data), and `skipped` (a prerequisite prevented the check
 from running). If a run journal shows an uncertain VAT filing and the books
 cannot be consulted, the warning still says not to resend.
 
+`doctor` also checks that every attachment file a sealed voucher refers to is
+still present. Vouchers without an attachment, older recognised voucher forms
+and references kept outside the home do not count as missing; a reference the
+program cannot judge is named by voucher number instead. The check tests file
+presence only, not the file's content against its recorded hash. When files are
+missing it reports how many attachment files and vouchers are affected, and
+`aggountant doctor --json` lists the affected voucher numbers under
+`artifact_references.affected_vouchers`. Restore the missing files from
+another complete copy of the home or from the original home; `doctor` does not
+repair anything.
+
 | Check IDs | What they check |
 |---|---|
 | `home.resolution`, `home.initialized` | Which home was selected and whether it is initialized |
 | `skill.sync` | Whether the installed skills match this binary |
 | `store.fiscal`, `store.pii`, `store.outbox` | Fiscal, personal-data and delivery databases |
-| `store.artifacts` | Whether the attachment directory can be opened (not whether attachments are complete) |
+| `store.artifacts` | Whether the attachment directory can be opened |
 | `ledger.voucher_chain`, `ledger.chart_vat_roles` | Voucher chain, active chart of accounts and VAT roles |
+| `ledger.artifact_references` | Whether attachment files referenced by sealed vouchers are present |
 | `process.open_runs`, `process.unknown_filings` | Unfinished runs, unreadable journals and uncertain filing outcomes |
 | `authority.vero_fi`, `authority.tulorekisteri` | Local readiness for direct filing to Vero and the Incomes Register |
 
