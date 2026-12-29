@@ -2,9 +2,14 @@
 created: 2026-12-28
 updated: 2026-12-29
 type: improvement
-status: in-progress
+status: done
 priority: high
 blocked_by: ['@year-end-document-interview']
+closed: 2026-12-29
+closed_by: agent
+commits:
+- hash: 33fbc23d
+  summary: 'fix(close-year): separate periods before the move and hold opening balances as opening'
 ---
 
 # Months before the move to the program disturb the year close
@@ -38,10 +43,16 @@ Seen on a copy of a home that moved in at mid-year and whose opening voucher was
 
 ## Acceptance criteria
 
-- [ ] The VAT warning tells the months before the company's first voucher in the program apart from months that are really unfiled, and says that they belong to the earlier system.
-- [ ] The close and the draft say of an empty month before the first voucher that it only has to be closed, with the command. Decide whether the close may treat such months as closed without one; record the reason.
-- [ ] The draft shows open months as one point, for example "Kaudet 1–6/2026 ja 12/2026".
-- [ ] A synthetic home that moved in at mid-year goes from the first draft to a sealed year in a test.
-- [ ] A voucher and its reversal cancel out in the interview's movements, and opening balances count as the opening position, not as events, in equity, loans to management and the leads. The figures of the statements do not change.
-- [ ] What happened before the move, inside the same fiscal year, is asked for where the law needs it (equity and loans to management), with words that say why the program does not know it.
-- [ ] A question that can be answered only after the year has ended says so.
+- [x] The VAT warning tells the months before the company's first voucher in the program apart from months that are really unfiled, and says that they belong to the earlier system.
+- [x] The close and the draft say of an empty month before the first voucher that it only has to be closed, with the command. Decide whether the close may treat such months as closed without one; record the reason.
+- [x] The draft shows open months as one point, for example "Kaudet 1–6/2026 ja 12/2026".
+- [x] A synthetic home that moved in at mid-year goes from the first draft to a sealed year in a test.
+- [x] A voucher and its reversal cancel out in the interview's movements, and opening balances count as the opening position, not as events, in equity, loans to management and the leads. The figures of the statements do not change.
+- [x] What happened before the move, inside the same fiscal year, is asked for where the law needs it (equity and loans to management), with words that say why the program does not know it.
+- [x] A question that can be answered only after the year has ended says so.
+
+## Resolution
+
+### 2026-12-29T10:13:29Z · @agent
+
+Done. The VAT warning separates periods before the confirmed opening move as belonging to the earlier system; empty such months only need closing with the command, all open months are one point, opening vouchers are marked or asked once, reversals of openings and pre-move changes are handled, and the after-period question names the ended year. Result, review and assessment are beside the issue.

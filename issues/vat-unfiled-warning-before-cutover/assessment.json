@@ -1,0 +1,182 @@
+{
+  "schema_version": 1,
+  "source_review": "issues/vat-unfiled-warning-before-cutover/review.md",
+  "head_sha": "4cad9a18",
+  "generated_at": "2026-12-29T10:13:20Z",
+  "findings": [
+    {
+      "id": "F1",
+      "cluster_key": "sha1:225a505e1033f8524b117e5903b487c381301820",
+      "title": "Ordinary opposite vouchers are cancelled as reversals",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/vat-unfiled-warning-before-cutover/review.md",
+          "line": null,
+          "section": "F1 — Ordinary opposite vouchers are cancelled as reversals",
+          "model": "gpt-6-astra"
+        }
+      ],
+      "target_file": "crates/process/src/close_year/document.rs",
+      "target_symbol": "reversal_canceled",
+      "claim": "reversal_canceled grouped any opposite postings, so a loan paid out and repaid disappeared from gross movements.",
+      "suggested_fix": "Cancel only exact reversals of opening candidates.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "OCCASIONAL",
+      "readability": "NEUTRAL",
+      "architecture": "NONE",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "clean",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "A loan paid out and repaid is now tested and remains gross in the management question."
+    },
+    {
+      "id": "F2",
+      "cluster_key": "sha1:ed806055292e425b412fdcc7c198d00d2fc0602c",
+      "title": "Equity subtotal rows enter carried equity",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/vat-unfiled-warning-before-cutover/review.md",
+          "line": null,
+          "section": "F2 — Equity subtotal rows enter carried equity",
+          "model": "gpt-6-astra"
+        }
+      ],
+      "target_file": "crates/process/src/close_year/document.rs",
+      "target_symbol": "previous_carried_equity",
+      "claim": "previous_carried_equity included BS-LAIV beside its child, producing a fictitious decrease on the subtotal.",
+      "suggested_fix": "Skip subtotal presentation rows in carried equity.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "OCCASIONAL",
+      "readability": "NEUTRAL",
+      "architecture": "NONE",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "clean",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "The filter now excludes presentation subtotals; existing long-example comparison still checks its components."
+    },
+    {
+      "id": "F3",
+      "cluster_key": "sha1:17f28b42b552f16ed033a51a403faddf23aca4c6",
+      "title": "Pre-move equity movements are only net",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/vat-unfiled-warning-before-cutover/review.md",
+          "line": null,
+          "section": "F3 — Pre-move equity movements are only net",
+          "model": "gpt-6-astra"
+        }
+      ],
+      "target_file": "crates/domain/src/year_document/equity.rs",
+      "target_symbol": "InterviewContext::check_equity_explanations",
+      "claim": "The net difference between carried equity and the opening voucher cannot show gross pre-move increases and decreases.",
+      "suggested_fix": "Accept and validate gross pre-move increases and decreases in before_move and render them.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "OCCASIONAL",
+      "readability": "NEUTRAL",
+      "architecture": "NONE",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "clean",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "The mid-year regression now explains the 500-euro dividend through before_move and renders it."
+    },
+    {
+      "id": "F4",
+      "cluster_key": "sha1:6424882291a8b630fd862b0cbf65ab5876a6787f",
+      "title": "A quiet ordinary year is classified as another system",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/vat-unfiled-warning-before-cutover/review.md",
+          "line": null,
+          "section": "F4 — A quiet ordinary year is classified as another system",
+          "model": "gpt-6-astra"
+        }
+      ],
+      "target_file": "crates/process/src/close_year.rs",
+      "target_symbol": "first_program_period",
+      "claim": "The first voucher date always established an earlier-system boundary, even without migration evidence.",
+      "suggested_fix": "Require a confirmed opening candidate before classifying earlier periods.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "OCCASIONAL",
+      "readability": "NEUTRAL",
+      "architecture": "NONE",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "clean",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "first_program_date_from returns None without opening candidates and vat_unfiled_warning keeps all unfiled periods ordinary."
+    },
+    {
+      "id": "F5",
+      "cluster_key": "sha1:9e14df519c52d37c6c857ee840e6b6a6e19c5c8d",
+      "title": "An overlapping quarter is wholly excluded from missing VAT",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/vat-unfiled-warning-before-cutover/review.md",
+          "line": null,
+          "section": "F5 — An overlapping quarter is wholly excluded from missing VAT",
+          "model": "gpt-6-astra"
+        }
+      ],
+      "target_file": "crates/process/src/close_year.rs",
+      "target_symbol": "close_year_warnings_for",
+      "claim": "Only the period's start was compared with the boundary, so a quarter starting before it but ending after it was classified earlier-system.",
+      "suggested_fix": "Compare the period's last day with the boundary.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "OCCASIONAL",
+      "readability": "NEUTRAL",
+      "architecture": "NONE",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "clean",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "Classification now uses period.last_date() < first."
+    },
+    {
+      "id": "F6",
+      "cluster_key": "sha1:2e8e1a461b4a3448cb2e8f48ea1583f5cb29241c",
+      "title": "Confirmed opening answers do not update the draft VAT warning",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/vat-unfiled-warning-before-cutover/review.md",
+          "line": null,
+          "section": "F6 — Confirmed opening answers do not update the draft VAT warning",
+          "model": "gpt-6-astra"
+        }
+      ],
+      "target_file": "crates/process/src/close_year/document.rs",
+      "target_symbol": "Projection::rebuild_analysis",
+      "claim": "The warning derived its boundary from markers only, ignoring an answer and including discarded opening attempts.",
+      "suggested_fix": "Feed the confirmed non-cancelled opening selection into first_program_date_from and rebuild the draft warning after active answers.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "OCCASIONAL",
+      "readability": "NEUTRAL",
+      "architecture": "NONE",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "clean",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "Projection stores period filing state and recalculates the VAT warning from the active opening selection."
+    }
+  ]
+}
