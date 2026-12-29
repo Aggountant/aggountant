@@ -2116,7 +2116,7 @@ impl ProcessEngine {
         }
         let first_date = first_voucher_date(ledger, fiscal_year.year())?;
         let first_month = match first_date {
-            Some(first) => Date::from_ymd(first.year(), first.month().into(), 1).ok(),
+            Some(first) => Date::from_ymd(first.year(), first.month(), 1).ok(),
             None => None,
         };
         for p in subperiods {
@@ -3918,7 +3918,7 @@ fn first_program_date_from(
     } else {
         (date.year(), date.month() + 1)
     };
-    Date::from_ymd(y, u32::from(month), 1).ok()
+    Date::from_ymd(y, month, 1).ok()
 }
 
 fn first_program_period(ledger: &Ledger, year: i32) -> Result<Option<Date>, ProcessError> {
