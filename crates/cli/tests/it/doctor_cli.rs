@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 use std::time::SystemTime;
 
 use aggountant_broker::Outbox;
@@ -507,4 +507,204 @@ fn authority_diagnostics_never_echo_profile_fields_or_credential_paths() {
     ] {
         assert!(!stdout.contains(forbidden));
     }
+}
+
+fn run_with_stdin(root: &Path, home: &Path, args: &[&str], stdin: &str) -> Output {
+    let mut child = command(root)
+        .arg("--home")
+        .arg(home)
+        .arg("--json")
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    super::common::feed_stdin(&mut child, stdin.as_bytes());
+    child.wait_with_output().unwrap()
+}
+
+fn attach_fictional_file(root: &Path, home: &Path, name: &str, bytes: &[u8]) -> String {
+    let path = root.join(name);
+    fs::write(&path, bytes).unwrap();
+    let out = run(
+        root,
+        home,
+        &[
+            "artifact",
+            "attach",
+            "--file",
+            path.to_str().unwrap(),
+            "--json",
+        ],
+    );
+    assert!(
+        out.status.success(),
+        "attach failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let value: Value = serde_json::from_slice(&out.stdout).unwrap();
+    value["attachment_ref"].as_str().unwrap().to_string()
+}
+
+fn seal_voucher(root: &Path, home: &Path, key: &str, attachment: Option<&str>) {
+    let mut draft = serde_json::json!({
+        "document_date": "2026-03-14",
+        "posting_date": "2026-03-14",
+        "description": "Fictional office service",
+        "postings": [
+            {"account":"7690","amount":{"amount":"19.00","currency":"EUR"},"side":"debit"},
+            {"account":"1910","amount":{"amount":"19.00","currency":"EUR"},"side":"credit"}
+        ]
+    });
+    if let Some(reference) = attachment {
+        draft["attachment_ref"] = serde_json::json!(reference);
+    }
+    if attachment.is_none() {
+        draft["description"] =
+            serde_json::json!("Fictional office service [liite puuttuu: lost receipt]");
+    }
+    let input = serde_json::json!({
+        "draft": draft,
+        "natural_key": key,
+        "actor": "fictional-cli-test"
+    });
+    let out = run_with_stdin(root, home, &["voucher", "seal"], &input.to_string());
+    assert!(
+        out.status.success(),
+        "seal failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+fn artifact_path(home: &Path, attachment: &str) -> PathBuf {
+    let (shard, rest) = attachment.split_at(2);
+    home.join("artifacts")
+        .join(shard)
+        .join(format!("{rest}.blob"))
+}
+
+#[test]
+fn missing_referenced_artifact_fails_and_json_lists_only_voucher_numbers() {
+    let (root, home) = setup();
+    let shared = attach_fictional_file(
+        root.path(),
+        &home,
+        "shared-receipt.txt",
+        b"fictional receipt one",
+    );
+    let other = attach_fictional_file(
+        root.path(),
+        &home,
+        "other-receipt.txt",
+        b"fictional receipt two",
+    );
+    seal_voucher(root.path(), &home, "fictional:one", Some(&shared));
+    seal_voucher(root.path(), &home, "fictional:two", Some(&other));
+    seal_voucher(root.path(), &home, "fictional:three", Some(&shared));
+    seal_voucher(root.path(), &home, "fictional:four", None);
+
+    fs::remove_file(artifact_path(&home, &shared)).unwrap();
+    let before = snapshot(root.path());
+    let out = run(root.path(), &home, &["doctor", "--json"]);
+    let output = report(&out, 1);
+    assert_eq!(snapshot(root.path()), before);
+    check(&output, "store.artifacts", "ok");
+    check(&output, "ledger.voucher_chain", "ok");
+    let artifact_check = check(&output, "ledger.artifact_references", "fail");
+    let message = artifact_check["message"].as_str().unwrap();
+    assert!(message.contains("1 of 2 attachment files"), "{message}");
+    assert!(message.contains("2 vouchers affected"), "{message}");
+    assert!(message.contains("doctor --json"), "{message}");
+    let stdout = std::str::from_utf8(&out.stdout).unwrap();
+    for forbidden in [&shared, &other] {
+        assert!(
+            !stdout.contains(forbidden),
+            "doctor printed an attachment identifier: {stdout}"
+        );
+    }
+    let details = &output["artifact_references"];
+    assert_eq!(details["referenced_files"], 2);
+    assert_eq!(details["present_files"], 1);
+    assert_eq!(details["missing_files"], 1);
+    assert_eq!(details["affected_vouchers"], serde_json::json!([1, 3]));
+    assert_eq!(details["unjudged"], serde_json::json!([]));
+
+    let human = run(root.path(), &home, &["doctor"]);
+    assert_eq!(human.status.code(), Some(1));
+    let human = std::str::from_utf8(&human.stdout).unwrap();
+    assert!(human.contains("FAIL ledger.artifact_references:"));
+    assert!(human.contains("1 of 2 attachment files"));
+    for forbidden in [&shared, &other] {
+        assert!(
+            !human.contains(forbidden),
+            "human doctor output printed an attachment identifier"
+        );
+    }
+}
+
+#[test]
+fn present_and_absent_attachments_and_empty_store_do_not_alarm() {
+    let (root, home) = setup();
+    let output = report(&run(root.path(), &home, &["doctor", "--json"]), 0);
+    check(&output, "ledger.artifact_references", "ok");
+    assert_eq!(output["artifact_references"]["referenced_files"], 0);
+
+    let attachment = attach_fictional_file(
+        root.path(),
+        &home,
+        "receipt.txt",
+        b"fictional present receipt",
+    );
+    seal_voucher(root.path(), &home, "fictional:present", Some(&attachment));
+    seal_voucher(root.path(), &home, "fictional:no-attachment", None);
+    let before = snapshot(root.path());
+    let out = run(root.path(), &home, &["doctor", "--json"]);
+    let output = report(&out, 0);
+    assert_eq!(snapshot(root.path()), before);
+    let artifact_check = check(&output, "ledger.artifact_references", "ok");
+    assert!(artifact_check["message"]
+        .as_str()
+        .unwrap()
+        .contains("All 1 attachment file referenced by sealed vouchers is present"));
+    let details = &output["artifact_references"];
+    assert_eq!(details["referenced_files"], 1);
+    assert_eq!(details["present_files"], 1);
+    assert_eq!(details["missing_files"], 0);
+    assert_eq!(details["affected_vouchers"], serde_json::json!([]));
+    assert_eq!(details["unjudged"], serde_json::json!([]));
+}
+
+#[test]
+fn unjudged_blob_is_named_not_reported_missing() {
+    let (root, home) = setup();
+    let attachment = attach_fictional_file(
+        root.path(),
+        &home,
+        "receipt.txt",
+        b"fictional receipt bytes",
+    );
+    seal_voucher(root.path(), &home, "fictional:one", Some(&attachment));
+    let path = artifact_path(&home, &attachment);
+    fs::remove_file(&path).unwrap();
+    fs::create_dir(&path).unwrap();
+
+    let out = run(root.path(), &home, &["doctor", "--json"]);
+    let output = report(&out, 1);
+    check(&output, "ledger.voucher_chain", "ok");
+    let artifact_check = check(&output, "ledger.artifact_references", "fail");
+    let message = artifact_check["message"].as_str().unwrap();
+    assert!(message.contains("could not be judged"), "{message}");
+    assert!(message.contains("voucher #1"), "{message}");
+    assert!(message.contains("not a regular file"), "{message}");
+    let stdout = std::str::from_utf8(&out.stdout).unwrap();
+    assert!(!stdout.contains(&attachment));
+    let details = &output["artifact_references"];
+    assert_eq!(details["missing_files"], 0);
+    assert_eq!(details["affected_vouchers"], serde_json::json!([]));
+    assert_eq!(details["unjudged"][0]["voucher_number"], 1);
+    assert_eq!(
+        details["unjudged"][0]["reason"],
+        "blob path is not a regular file"
+    );
 }

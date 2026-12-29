@@ -41,10 +41,15 @@ impl FsArtifactStore {
     }
 
     fn blob_path(&self, addr: &Hash) -> PathBuf {
-        let hex = addr.to_hex();
-        let (shard, rest) = hex.split_at(2);
-        self.root.join(shard).join(format!("{rest}.blob"))
+        blob_path_in(&self.root, addr)
     }
+}
+
+/// The content-addressed blob path below an artifact store root.
+pub(crate) fn blob_path_in(root: &Path, addr: &Hash) -> PathBuf {
+    let hex = addr.to_hex();
+    let (shard, rest) = hex.split_at(2);
+    root.join(shard).join(format!("{rest}.blob"))
 }
 
 impl ArtifactStore for FsArtifactStore {

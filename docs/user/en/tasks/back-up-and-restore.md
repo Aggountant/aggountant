@@ -68,9 +68,13 @@ and [before every upgrade](upgrade.md).
    agent that commands use the restored home. Also check the references to
    the separate credential files before resuming filing. On a new machine,
    [set up the Vero credential file again](set-up-vero-api.md).
-3. **Ask the agent to check the voucher chain and the periods.** Compare
-   the last voucher number and the period states with what you expect. If
-   needed, record missing transactions again from the
+3. **Ask the agent to check the voucher chain, the periods and the
+   attachments.** Compare the last voucher number and the period states with
+   what you expect. `aggountant doctor` checks that every attachment file
+   sealed vouchers refer to is present (`ledger.artifact_references`); when
+   some are missing, `doctor --json` lists the affected voucher numbers.
+   Restore the missing files from another complete backup or the original home
+   if you have one. If needed, record missing transactions again from the
    [receipts](record-receipts.md) and [bank statements](import-bank-statement.md).
 4. **Check filing outcomes before approving, resuming or starting any
    filing.** Ask the agent to list open runs. If the restored home records
@@ -107,6 +111,7 @@ and [before every upgrade](upgrade.md).
 ```sh
 aggountant config show
 aggountant voucher verify
+aggountant doctor --json
 aggountant period show --period 2026-03
 aggountant run list --open
 aggountant file-vat status --period 2026-03
@@ -121,15 +126,19 @@ aggountant file-vat status --period 2026-03
 chain ok — 42 vouchers, head #42
 ```
 
-A valid voucher chain does not tell you what reached an authority. Resume
-filing only after you have resolved earlier sends and the restored home
-reflects them.
+`aggountant doctor --json` reports `ledger.artifact_references` as `ok`, so
+every attachment file referenced by a sealed voucher is present. A valid
+voucher chain does not tell you what reached an authority. Resume filing only
+after you have resolved earlier sends and the restored home reflects them.
 
 ## If something goes wrong
 
 - If [the chain check fails](../troubleshooting.md#the-chain-check-fails)
   even after restoring, try an older copy. Check for filings from the time
   of that copy onward.
+- If `ledger.artifact_references` reports missing attachments, copy the
+  missing files from another complete backup or the original home, or restore
+  a newer complete copy. Do not edit sealed vouchers.
 
 ## See also
 

@@ -67,7 +67,8 @@ pub use reports::{
 };
 pub use store::git_masterdata::{MasterdataUpgrade, UpgradeItem, UpgradeResource, UpgradeState};
 pub use voucher_read::{
-    VoucherListQuery, VoucherListView, VoucherProvenanceView, VoucherSummary, VoucherView,
+    SealedAttachmentReference, VoucherAttachmentReference, VoucherListQuery, VoucherListView,
+    VoucherProvenanceView, VoucherSummary, VoucherView,
 };
 
 use store::fs_artifact::FsArtifactStore;
@@ -511,11 +512,27 @@ impl FiscalInspection {
     pub fn vat_filing_count(&self, period: &PeriodId) -> Result<usize, LedgerError> {
         Ok(self.0.period_filings(&period.to_string())?.len())
     }
+
+    /// The sealed vouchers' attachment references from one consistent
+    /// snapshot. Read-only: it decodes bodies and invents no repair.
+    pub fn attachment_references(&self) -> Result<Vec<VoucherAttachmentReference>, LedgerError> {
+        let snapshot = self.0.verification_snapshot()?;
+        Ok(snapshot
+            .vouchers
+            .iter()
+            .filter_map(voucher_read::attachment_reference)
+            .collect())
+    }
 }
 
 /// The path of the fiscal database within a company home (no I/O).
 pub fn fiscal_path(home: &Path) -> std::path::PathBuf {
     home.join("fiscal.sqlite")
+}
+
+/// The content-addressed path of an attachment blob within a company home (no I/O).
+pub fn artifact_blob_path(home: &Path, addr: &Hash) -> std::path::PathBuf {
+    store::fs_artifact::blob_path_in(&home.join("artifacts"), addr)
 }
 
 /// The path of the encrypted PII store within a company home (no I/O).

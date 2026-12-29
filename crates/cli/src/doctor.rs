@@ -1,5 +1,6 @@
 //! Offline self-diagnosis. SQLite may recover only a private copy, never a home store.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::fs;
 use std::io::{self, ErrorKind, Read, Seek, SeekFrom};
@@ -8,10 +9,10 @@ use std::path::{Path, PathBuf};
 use aggountant_broker::outbox::{Outbox, OUTBOX_SCHEMA_VERSION};
 use aggountant_broker::{tulorekisteri as ir, vero_filing as vero};
 use aggountant_ledger::{
-    fiscal_path, pii_path, FiscalInspection, Ledger, FISCAL_STORE_SCHEMA_VERSION,
-    PII_STORE_SCHEMA_VERSION,
+    artifact_blob_path, fiscal_path, pii_path, FiscalInspection, Ledger, SealedAttachmentReference,
+    FISCAL_STORE_SCHEMA_VERSION, PII_STORE_SCHEMA_VERSION,
 };
-use aggountant_model::Instant;
+use aggountant_model::{Hash, Instant};
 use aggountant_process::{ProcessEngine, RunDiagnostics};
 use rusqlite::{Connection, OpenFlags};
 use serde::Serialize;
@@ -121,6 +122,12 @@ pub(super) fn run(cli: &Cli, skill_target: Option<&Path>) -> Result<Value, CliEr
         runs_listing_failed: false,
     };
     checks.extend(HOME_CHECKS.iter().map(|check| check(&mut ctx)));
+    let (artifact_check, artifact_details) = referenced_artifacts(&ctx);
+    let insert_after = checks
+        .iter()
+        .position(|check| check.id == "ledger.voucher_chain")
+        .map_or(checks.len(), |index| index + 1);
+    checks.insert(insert_after, artifact_check);
     let count = |status| checks.iter().filter(|check| check.status == status).count();
     Ok(json!({
         "schema_version": 1,
@@ -129,6 +136,7 @@ pub(super) fn run(cli: &Cli, skill_target: Option<&Path>) -> Result<Value, CliEr
             "fail": count(Status::Fail), "skipped": count(Status::Skipped),
         },
         "checks": checks,
+        "artifact_references": artifact_details,
     }))
 }
 
@@ -296,14 +304,171 @@ fn voucher_chain(ctx: &mut Context<'_>) -> Check {
     let Some(fiscal) = ctx.fiscal.take() else {
         return Check::skipped(ID, "store.fiscal");
     };
-    match fiscal.value.verify() {
-        Ok(report) => {
-            ctx.fiscal = Some(fiscal);
-            Check::ok(ID, format!("Voucher chain verifies ({} vouchers).", report.voucher_count))
-        }
+    let result = match fiscal.value.verify() {
+        Ok(report) => Check::ok(ID, format!("Voucher chain verifies ({} vouchers).", report.voucher_count)),
         Err(error) => Check::problem(ID, Status::Fail, format!("Voucher verification failed ({}).", error.error_code()),
             "Stop bookkeeping in this home; preserve it and check a known-good backup. Never edit sealed vouchers."),
+    };
+    // Keep the snapshot for the independent attachment-reference check even when
+    // the chain itself fails: a missing blob and a broken chain are separate findings.
+    ctx.fiscal = Some(fiscal);
+    result
+}
+
+#[derive(Clone, Copy)]
+enum BlobState {
+    Present,
+    Missing,
+    Unjudged(&'static str),
+}
+
+fn blob_state(path: &Path) -> BlobState {
+    match fs::metadata(path) {
+        Ok(meta) if meta.is_file() => BlobState::Present,
+        Ok(_) => BlobState::Unjudged("blob path is not a regular file"),
+        Err(error) if error.kind() == ErrorKind::NotFound => BlobState::Missing,
+        Err(_) => BlobState::Unjudged("blob file could not be checked"),
     }
+}
+
+fn empty_artifact_references() -> Value {
+    json!({
+        "referenced_files": 0,
+        "present_files": 0,
+        "missing_files": 0,
+        "affected_vouchers": [],
+        "unjudged": [],
+    })
+}
+
+fn referenced_artifacts(ctx: &Context<'_>) -> (Check, Value) {
+    const ID: &str = "ledger.artifact_references";
+    let Some(home) = ctx.home else {
+        return (
+            Check::skipped(ID, "home.initialized"),
+            empty_artifact_references(),
+        );
+    };
+    let Some(fiscal) = ctx.fiscal.as_ref() else {
+        return (
+            Check::skipped(ID, "store.fiscal"),
+            empty_artifact_references(),
+        );
+    };
+    let references = match fiscal.value.attachment_references() {
+        Ok(references) => references,
+        Err(error) => {
+            return (
+                Check::problem(
+                    ID,
+                    Status::Fail,
+                    format!("Attachment references could not be read ({}).", error.error_code()),
+                    "Wait for commands using this home to finish, then rerun doctor; if it still fails, inspect a verified backup.",
+                ),
+                empty_artifact_references(),
+            )
+        }
+    };
+    let mut states: BTreeMap<Hash, BlobState> = BTreeMap::new();
+    let mut affected_vouchers: BTreeSet<u64> = BTreeSet::new();
+    let mut unjudged: Vec<(u64, &'static str)> = Vec::new();
+    for reference in references {
+        match reference.reference {
+            SealedAttachmentReference::Hash(hash) => {
+                let state = *states
+                    .entry(hash)
+                    .or_insert_with(|| blob_state(&artifact_blob_path(home, &hash)));
+                match state {
+                    BlobState::Present => {}
+                    BlobState::Missing => {
+                        affected_vouchers.insert(reference.voucher_number);
+                    }
+                    BlobState::Unjudged(reason) => {
+                        unjudged.push((reference.voucher_number, reason));
+                    }
+                }
+            }
+            SealedAttachmentReference::Unjudged(reason) => {
+                unjudged.push((reference.voucher_number, reason));
+            }
+        }
+    }
+    unjudged.sort();
+    let referenced_files = states.len();
+    let present_files = states
+        .values()
+        .filter(|state| matches!(state, BlobState::Present))
+        .count();
+    let missing_files = states
+        .values()
+        .filter(|state| matches!(state, BlobState::Missing))
+        .count();
+    let affected_vouchers: Vec<u64> = affected_vouchers.into_iter().collect();
+    let unjudged_json: Vec<Value> = unjudged
+        .iter()
+        .map(|(number, reason)| json!({"voucher_number": number, "reason": reason}))
+        .collect();
+    let fix = "Restore the missing files from a complete backup copy or the original home; keep sealed vouchers unchanged. For a reference that could not be judged, check the home with the binary that wrote it.";
+
+    let mut parts = Vec::new();
+    if missing_files > 0 {
+        parts.push(format!(
+            "{missing_files} of {referenced_files} attachment {} referenced by sealed vouchers {} missing ({} {} affected).",
+            if referenced_files == 1 { "file" } else { "files" },
+            if missing_files == 1 { "is" } else { "are" },
+            affected_vouchers.len(),
+            if affected_vouchers.len() == 1 { "voucher" } else { "vouchers" },
+        ));
+    }
+    if !unjudged.is_empty() {
+        let named = unjudged
+            .iter()
+            .take(5)
+            .map(|(number, reason)| format!("voucher #{number}: {reason}"))
+            .collect::<Vec<_>>()
+            .join("; ");
+        let more = if unjudged.len() > 5 {
+            format!("; and {} more", unjudged.len() - 5)
+        } else {
+            String::new()
+        };
+        parts.push(format!(
+            "{} attachment {} could not be judged ({named}{more}).",
+            unjudged.len(),
+            if unjudged.len() == 1 {
+                "reference"
+            } else {
+                "references"
+            },
+        ));
+    }
+    let check = if parts.is_empty() {
+        if referenced_files == 0 {
+            Check::ok(ID, "No sealed voucher references an attachment file.")
+        } else {
+            Check::ok(
+                ID,
+                format!(
+                    "All {referenced_files} attachment {} referenced by sealed vouchers {} present.",
+                    if referenced_files == 1 { "file" } else { "files" },
+                    if referenced_files == 1 { "is" } else { "are" },
+                ),
+            )
+        }
+    } else {
+        if !affected_vouchers.is_empty() {
+            parts.push("Affected voucher numbers are listed in `aggountant doctor --json`.".into());
+        }
+        Check::problem(ID, Status::Fail, parts.join(" "), fix)
+    };
+    let details = json!({
+        "referenced_files": referenced_files,
+        "present_files": present_files,
+        "missing_files": missing_files,
+        "affected_vouchers": affected_vouchers,
+        "unjudged": unjudged_json,
+    });
+    (check, details)
 }
 
 fn chart(ctx: &mut Context<'_>) -> Check {

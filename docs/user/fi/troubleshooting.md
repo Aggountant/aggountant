@@ -40,13 +40,25 @@ varmistaa) ja `skipped` (edellytys ei täyttynyt, joten tarkistusta ei tehty).
 Jos ajon loki kertoo epävarmasta ALV-ilmoituksesta eikä kirjanpitoa voi
 lukea, varoitus kehottaa silti olemaan lähettämättä ilmoitusta uudelleen.
 
+`doctor` tarkistaa myös, että jokainen sinetöidyn tositteen viittaama
+liitetiedosto on yhä tallessa. Tositteet ilman liitettä, vanhat tunnistetut
+tositeluokat ja kodin ulkopuolella säilytettävät viitteet eivät näy puuttuvina;
+viitteen, jota ohjelma ei pysty arvioimaan, se nimeää tosittenumeron mukaan.
+Tarkistus katsoo vain, että tiedosto on paikallaan, ei sitä, täsmääkö sen
+sisältö tallennettuun tiivisteeseen. Jos tiedostoja puuttuu, tarkistus kertoo
+montako liitetiedostoa ja tositetta on kyseessä, ja
+`aggountant doctor --json` luettelee kyseiset tosittenumerot kohdassa
+`artifact_references.affected_vouchers`. Palauta puuttuvat tiedostot toisesta
+ehjästä kodista tai alkuperäisestä kodista; `doctor` ei korjaa mitään.
+
 | Tarkistusten tunnisteet | Mitä ne tarkistavat |
 |---|---|
 | `home.resolution`, `home.initialized` | Mikä kirjanpitokoti valittiin ja onko se alustettu |
 | `skill.sync` | Vastaavatko asennetut skillit tätä ohjelmaversiota |
 | `store.fiscal`, `store.pii`, `store.outbox` | Kirjanpidon, henkilötietojen ja lähtevien ilmoitusten tietokannat |
-| `store.artifacts` | Saako liitehakemiston avattua (ei sitä, ovatko kaikki liitteet tallessa) |
+| `store.artifacts` | Saako liitehakemiston avattua |
 | `ledger.voucher_chain`, `ledger.chart_vat_roles` | Tositeketju, käytössä oleva tilikartta ja ALV-roolit |
+| `ledger.artifact_references` | Ovatko sinetöityjen tositteiden viittaamat liitetiedostot tallessa |
 | `process.open_runs`, `process.unknown_filings` | Keskeneräiset ajot, lukukelvottomat ajolokit ja ilmoitukset, joiden lopputulos on epävarma |
 | `authority.vero_fi`, `authority.tulorekisteri` | Paikalliset valmiudet lähettää ilmoituksia suoraan Verohallintoon ja Tulorekisteriin |
 

@@ -67,10 +67,14 @@ selvitetty ja [ennen jokaista päivitystä](upgrade.md).
    agentin kanssa, että komennot käyttävät palautettua kotia. Tarkista
    ennen ilmoittamisen jatkamista myös viittaukset erillisiin tunnustiedostoihin.
    Uudella koneella [Veron tunnustiedosto otetaan käyttöön uudelleen](set-up-vero-api.md).
-3. **Pyydä agenttia tarkistamaan tositeketju ja kaudet.** Vertaa viimeisen
-   tositteen numeroa ja kausien tilaa siihen, mitä odotit. Kirjaa puuttuvat
-   tapahtumat tarvittaessa uudelleen [kuiteista](record-receipts.md) ja
-   [tiliotteista](import-bank-statement.md).
+3. **Pyydä agenttia tarkistamaan tositeketju, kaudet ja liitteet.** Vertaa
+   viimeisen tositteen numeroa ja kausien tilaa siihen, mitä odotit.
+   `aggountant doctor` tarkistaa, että jokainen sinetöityjen tositteiden
+   viittaama liitetiedosto on tallessa (`ledger.artifact_references`); jos osa
+   puuttuu, `doctor --json` luettelee kyseiset tosittenumerot. Palauta
+   puuttuvat tiedostot toisesta ehjästä varmuuskopiosta tai alkuperäisestä
+   kodista, jos sellainen on. Kirjaa puuttuvat tapahtumat tarvittaessa uudelleen
+   [kuiteista](record-receipts.md) ja [tiliotteista](import-bank-statement.md).
 4. **Selvitä ilmoitusten tila ennen kuin hyväksyt, jatkat tai aloitat
    yhtäkään ilmoitusta.** Pyydä agenttia listaamaan avoimet ajot. Jos
    palautetussa kodissa näkyy keskeytynyt lähetys tai lähetys, jonka tulos
@@ -107,6 +111,7 @@ selvitetty ja [ennen jokaista päivitystä](upgrade.md).
 ```sh
 aggountant config show
 aggountant voucher verify
+aggountant doctor --json
 aggountant period show --period 2026-03
 aggountant run list --open
 aggountant file-vat status --period 2026-03
@@ -121,7 +126,9 @@ aggountant file-vat status --period 2026-03
 chain ok — 42 vouchers, head #42
 ```
 
-Tositeketjun tarkistus ei todista, mitä viranomaisille on lähetetty.
+`aggountant doctor --json` kertoo tarkistuksen `ledger.artifact_references`
+tilaksi `ok`, eli jokainen sinetöidyn tositteen viittaama liitetiedosto on
+tallessa. Tositeketjun tarkistus ei todista, mitä viranomaisille on lähetetty.
 Jatka ilmoittamista vasta, kun olet selvittänyt aiemmat lähetykset ja
 palautetun kodin tiedot vastaavat niitä.
 
@@ -130,6 +137,9 @@ palautetun kodin tiedot vastaavat niitä.
 - Jos [ketjun tarkistus epäonnistuu](../troubleshooting.md#ketjun-tarkistus-epäonnistuu)
   palautuksen jälkeenkin, kokeile vanhempaa kopiota. Tarkista silloin
   lähetykset sen kopion ajankohdasta alkaen.
+- Jos `ledger.artifact_references` kertoo puuttuvista liitteistä, kopioi
+  puuttuvat tiedostot toisesta ehjästä varmuuskopiosta tai alkuperäisestä
+  kodista tai palauta uudempi ehjä kopio. Älä muokkaa sinetöityjä tositteita.
 
 ## Katso myös
 
