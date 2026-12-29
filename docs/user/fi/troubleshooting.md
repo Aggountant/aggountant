@@ -41,15 +41,14 @@ Jos ajon loki kertoo epävarmasta ALV-ilmoituksesta eikä kirjanpitoa voi
 lukea, varoitus kehottaa silti olemaan lähettämättä ilmoitusta uudelleen.
 
 `doctor` tarkistaa myös, että jokainen sinetöidyn tositteen viittaama
-liitetiedosto on yhä tallessa. Tositteet ilman liitettä, vanhat tunnistetut
-tositeluokat ja kodin ulkopuolella säilytettävät viitteet eivät näy puuttuvina;
-viitteen, jota ohjelma ei pysty arvioimaan, se nimeää tosittenumeron mukaan.
+liitetiedosto on yhä tallessa. Tosite ilman liitettä ei ole puute. Jos ohjelma
+ei pysty lukemaan tositetta tai liitetiedostoa, se nimeää tositteen numeron.
 Tarkistus katsoo vain, että tiedosto on paikallaan, ei sitä, täsmääkö sen
 sisältö tallennettuun tiivisteeseen. Jos tiedostoja puuttuu, tarkistus kertoo
 montako liitetiedostoa ja tositetta on kyseessä, ja
 `aggountant doctor --json` luettelee kyseiset tosittenumerot kohdassa
 `artifact_references.affected_vouchers`. Palauta puuttuvat tiedostot toisesta
-ehjästä kodista tai alkuperäisestä kodista; `doctor` ei korjaa mitään.
+ehjästä varmuuskopiosta tai alkuperäisestä kodista; `doctor` ei korjaa mitään.
 
 | Tarkistusten tunnisteet | Mitä ne tarkistavat |
 |---|---|
