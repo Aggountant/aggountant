@@ -1,10 +1,12 @@
 ---
 created: 2026-12-28
-updated: 2026-12-28
+updated: 2026-12-29
 type: bug
 reporter: akonan
-status: open
+status: wontfix
 priority: normal
+closed: 2026-12-29
+closed_by: agent
 ---
 
 # employee show fails for a registered person when a stale draft file exists
@@ -43,3 +45,9 @@ For a registered id, show the record and report the unreadable draft as a field 
 - [ ] `employee show` of a registered id succeeds when its draft file is corrupt, invalid or stale, and says so in the output with the discard command.
 - [ ] `employee show` of an id that has only a draft still fails with the draft's own error.
 - [ ] A test covers both.
+
+## Resolution
+
+### 2026-12-29T06:14:15Z · @agent
+
+The form has not been released, so no draft of an earlier form exists; the register is intact and one command discards the draft. Reopen if the draft format changes or someone meets this.

@@ -1,10 +1,14 @@
 ---
 created: 2026-12-28
-updated: 2026-12-28
+updated: 2026-12-29
 type: bug
 reporter: akonan
 status: open
 priority: normal
+lane: vat-filing
+lane_seq: 10
+collision: [crates/process/src/file_vat.rs]
+preparation: ready
 ---
 
 # Pre-send VAT refusal: misleading next step, replacement-only hint, JSON quotes
