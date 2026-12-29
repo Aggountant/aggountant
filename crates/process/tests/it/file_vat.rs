@@ -1379,6 +1379,211 @@ fn a_legacy_not_filed_run_can_refresh_its_checks_and_authorize_one_retry() {
     assert_eq!(filing_attempts(home.path()), 2);
 }
 
+/// A home from before the outbox fence: the Run closed as not filed, the return
+/// was recorded by hand without remote-status evidence, and the outbox has no
+/// resolution table. Opening it with the fence must still keep a way out.
+fn legacy_manual_filing_after_closed_run(home: &std::path::Path, engine: &ProcessEngine) -> String {
+    let run1 = run_with_unknown_outcome(engine, home);
+    reconcile_at(engine, home, &run1, "2026-11-20 10:00", not_found()).unwrap();
+    let closed = reconcile_at(engine, home, &run1, "2026-11-23 10:00", not_found()).unwrap();
+    assert_eq!(closed.outcome, FileVatReconcileOutcome::ClosedNotFiled);
+    // On the pre-fence version the closed Run allowed recording the hand filing
+    // without remote-status evidence.
+    engine
+        .complete_manual_vat(&q1(), "omavero", "archive/vero/2026-q1.pdf", None)
+        .unwrap();
+    rusqlite::Connection::open(home.join("integration/outbox/outbox.db"))
+        .unwrap()
+        .execute_batch("DROP TABLE outbox_resolutions")
+        .unwrap();
+    run1
+}
+
+#[test]
+fn a_legacy_manual_filing_settles_with_its_slot_without_recording_another() {
+    let home = sealed_home();
+    let engine = ProcessEngine::open(home.path());
+    let _run1 = legacy_manual_filing_after_closed_run(home.path(), &engine);
+    let before = Ledger::open(home.path())
+        .unwrap()
+        .vat_filings(&q1())
+        .unwrap();
+    assert_eq!(before.len(), 1);
+    let settle = "aggountant file-vat complete-manual --period 2026-Q1 --channel omavero \
+                  --evidence-ref archive/vero/2026-q1.pdf --remote-status-evidence-ref";
+
+    let reported = status_with(&engine, home.path(), vec![]).unwrap();
+    assert_eq!(reported.status, FileVatFilingStatus::OutcomeUnknown);
+    let next = reported.next_command.as_deref().unwrap_or("");
+    assert!(next.contains(settle), "{next}");
+    assert!(reported.message.contains(settle), "{}", reported.message);
+    assert!(
+        !reported.message.contains("--replacement"),
+        "{}",
+        reported.message
+    );
+
+    // Repeating without the required authority evidence still refuses, but names
+    // the exact command instead of leaving the user to reconstruct its arguments.
+    let refused = engine
+        .complete_manual_vat(&q1(), "omavero", "archive/vero/2026-q1.pdf", None)
+        .unwrap_err();
+    assert!(refused.to_string().contains("OUTCOME_UNKNOWN"), "{refused}");
+    assert!(refused.to_string().contains(settle), "{refused}");
+    assert!(!refused.to_string().contains("--replacement"), "{refused}");
+
+    // `--replacement` would record a second filing that never happened: refused
+    // before anything is written, naming the settling command.
+    let refused = engine
+        .complete_manual_vat_replacement(
+            &q1(),
+            "omavero",
+            "archive/vero/2026-q1-replacement.pdf",
+            Some("archive/vero/2026-q1-status.pdf"),
+        )
+        .unwrap_err();
+    assert!(refused.to_string().contains(settle), "{refused}");
+    assert!(!refused.to_string().contains("--replacement"), "{refused}");
+    assert_eq!(
+        Ledger::open(home.path())
+            .unwrap()
+            .vat_filings(&q1())
+            .unwrap(),
+        before,
+        "refusal recorded nothing"
+    );
+
+    engine
+        .complete_manual_vat(
+            &q1(),
+            "omavero",
+            "archive/vero/2026-q1.pdf",
+            Some("archive/vero/2026-q1-status.pdf"),
+        )
+        .unwrap();
+    let after = Ledger::open(home.path())
+        .unwrap()
+        .vat_filings(&q1())
+        .unwrap();
+    assert_eq!(after.len(), 1);
+    assert_eq!(after, before, "the recorded filing was not rewritten");
+    let evidence: String =
+        rusqlite::Connection::open(home.path().join("integration/outbox/outbox.db"))
+            .unwrap()
+            .query_row(
+                "SELECT evidence_ref FROM outbox_resolutions
+             WHERE service = ?1 AND effect_key = ?2 AND through_attempt = 1",
+                rusqlite::params![SVC_VERO_FILE_VAT_RETURN, "submit-filing:2026-Q1"],
+                |row| row.get(0),
+            )
+            .unwrap();
+    assert_eq!(evidence, "archive/vero/2026-q1-status.pdf");
+    let settled = status_with(&engine, home.path(), vec![]).unwrap();
+    assert_eq!(settled.status, FileVatFilingStatus::FiledWithoutReceipt);
+    assert!(settled.next_command.is_none());
+    assert_eq!(filing_attempts(home.path()), 1, "nothing was sent");
+
+    // A genuine replacement works once the slot is settled.
+    engine
+        .complete_manual_vat_replacement(
+            &q1(),
+            "omavero",
+            "archive/vero/2026-q1-replacement.pdf",
+            Some("archive/vero/2026-q1-replacement-status.pdf"),
+        )
+        .unwrap();
+    assert_eq!(
+        Ledger::open(home.path())
+            .unwrap()
+            .vat_filings(&q1())
+            .unwrap()
+            .len(),
+        2
+    );
+}
+
+#[test]
+fn a_legacy_reconciled_filing_settles_on_a_second_reconcile_without_sending() {
+    let home = sealed_home();
+    let engine = ProcessEngine::open(home.path());
+    let run1 = run_with_unknown_outcome(&engine, home.path());
+    let adopted = reconcile_at(
+        &engine,
+        home.path(),
+        &run1,
+        "2026-11-20 10:00",
+        processed_return(home.path(), &run1),
+    )
+    .unwrap();
+    assert_eq!(adopted.outcome, FileVatReconcileOutcome::Adopted);
+    // The filing landed, but a home from before the fence has no outbox resolution.
+    rusqlite::Connection::open(home.path().join("integration/outbox/outbox.db"))
+        .unwrap()
+        .execute_batch("DROP TABLE outbox_resolutions")
+        .unwrap();
+
+    let reported = status_with(&engine, home.path(), vec![]).unwrap();
+    assert_eq!(reported.status, FileVatFilingStatus::OutcomeUnknown);
+    assert_eq!(
+        reported.next_command,
+        Some(format!("aggountant file-vat reconcile --run-id {run1}"))
+    );
+    let again = engine
+        .reconcile_file_vat(
+            &run1,
+            &broker_with_filed(home.path(), vec![], vec![], vec![], vec![]),
+        )
+        .unwrap();
+    assert_eq!(again.outcome, FileVatReconcileOutcome::Adopted);
+    assert_eq!(filing_attempts(home.path()), 1, "nothing was sent");
+    assert_eq!(
+        status_with(&engine, home.path(), vec![]).unwrap().status,
+        FileVatFilingStatus::FiledWithoutReceipt
+    );
+}
+
+#[test]
+fn stale_absence_evidence_does_not_release_a_third_send_after_a_retry_times_out() {
+    let home = sealed_home();
+    let engine = ProcessEngine::open(home.path());
+    let run1 = run_with_unknown_outcome(&engine, home.path());
+    reconcile_at(&engine, home.path(), &run1, "2026-11-20 10:00", not_found()).unwrap();
+    reconcile_at(&engine, home.path(), &run1, "2026-11-23 10:00", not_found()).unwrap();
+
+    // The confirmed absence allowed Run 2 to retry; the retry timed out too.
+    let retrying = broker_with(
+        home.path(),
+        verotili_ok(),
+        vec![Err(TransportError::Timeout)],
+        vec![],
+    );
+    let run2 = engine
+        .start_file_vat(&input(), &retrying, &PolicySet::default())
+        .unwrap()
+        .run
+        .run_id;
+    let parked = engine
+        .answer_file_vat(&run2, "ApproveFiling", "approve", &retrying)
+        .unwrap();
+    assert_eq!(parked.status, RunStatus::NeedsAttention);
+    assert_eq!(filing_attempts(home.path()), 2);
+
+    // One fresh "not found" answer must not use Run 1's old evidence to permit a
+    // third send while Run 2's retry is still uncertain.
+    let answer =
+        reconcile_at(&engine, home.path(), &run2, "2026-11-24 10:00", not_found()).unwrap();
+    assert_eq!(answer.outcome, FileVatReconcileOutcome::NotFound);
+    let refused = engine
+        .start_file_vat(
+            &input(),
+            &broker_that_would_file(home.path()),
+            &PolicySet::default(),
+        )
+        .unwrap_err();
+    assert_eq!(refused.error_code(), "VAT_FILING_UNRESOLVED");
+    assert_eq!(filing_attempts(home.path()), 2);
+}
+
 #[test]
 fn a_found_return_is_adopted_and_nothing_is_sent() {
     let home = sealed_home();

@@ -252,10 +252,27 @@ Verohallinnolta. Kun oikea ilmoitus on perillä, kirjaa se komennolla
 ja liitä näyttö Verohallinnon tilasta. Jos aiempi ilmoitus ei mennyt perille,
 hoida ilmoitus Verohallinnon kanssa ennen kirjaamista.
 
-Päivityksen jälkeen tilakysely voi pyytää selvittämään uudelleen vanhan ajon,
-joka suljettiin ilmoittamattomana. Käytä tilakyselyn näyttämää komentoa:
-vanhoja vastauksia ei sidottu lähetysyritykseen, joten ohjelma kysyy tilan
-uudelleen kahdesti ennen uutta lähetystä.
+Päivityksen jälkeen kauden tila voi näyttää `outcome_unknown`, vaikka ilmoitus
+on kirjattu `file-vat reconcile` -komennon hyväksymänä. Aja tilakyselyn nimeämä
+`file-vat reconcile --run-id …` vielä kerran: se selvittää vain lähetyslokin
+eikä lähetä mitään.
+
+Tilakysely voi myös pyytää selvittämään uudelleen vanhan ajon, joka suljettiin
+ilmoittamattomana. Käytä tilakyselyn näyttämää komentoa: vanhoja vastauksia ei
+sidottu lähetysyritykseen, joten ohjelma kysyy tilan uudelleen kahdesti ennen
+uutta lähetystä.
+
+Myös käsin annettu ilmoitus, joka kirjattiin ennen päivitystä ilman näyttöä
+Verohallinnon tilasta suljetun ajon jälkeen, voi näyttää tilan `outcome_unknown`,
+vaikka selvitettävää ajoa ei ole jäljellä. Toista `file-vat complete-manual`
+kirjanpidon näyttämällä kanavalla ja näyttötunnisteella ja lisää
+`--remote-status-evidence-ref` ja näyttö siitä, mitä Verohallinnolla on.
+`file-vat status` tulostaa tarkan komennon. Se selvittää lähetyslokin
+kirjaamatta uutta ilmoitusta tai muuttamatta kirjattua, sillä pelkkä kirjattu
+ilmoitus ei todista, ettei aiempi lähetys mennyt perille. Kun kirjaus on
+kesken, `file-vat complete-manual --replacement` kieltäytyy kirjaamasta mitään,
+koska se lisäisi ilmoituksen jota ei ole tehty. Oikea korvaava ilmoitus
+onnistuu, kun kirjaus on selvitetty.
 
 ## ALV-ilmoitus keskeytyi lähetettäessä
 

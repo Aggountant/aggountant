@@ -503,6 +503,15 @@ While the version is 0.x, a minor version bump may contain breaking changes.
   An older run closed as not filed can repeat its authority checks to tie them
   to its outbox attempt; old checks alone do not authorize a retry. Retrying a payment
   or payroll run no longer resends a payment or report that may have arrived.
+- A VAT period filed by hand before the outbox fence can still be settled after
+  an upgrade. Repeating `file-vat complete-manual` with the recorded channel
+  and evidence reference plus remote-status evidence settles a pending attempt
+  in a slot that already has a manual filing, storing the evidence with the
+  settlement and leaving the recorded filing unchanged. Recovery messages name
+  the exact command with the recorded arguments, and `--replacement` is refused
+  until the slot is settled. A period adopted through `file-vat reconcile`
+  before the upgrade may show `outcome_unknown` until `reconcile` is run once
+  more.
 - Direct VAT filing checks the Tax Administration again after approval, before
   sending. It refuses a visible duplicate or a replacement whose period status
   or return in force has changed since preview. This is not a double-send

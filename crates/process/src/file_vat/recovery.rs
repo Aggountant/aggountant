@@ -131,6 +131,32 @@ pub struct FileVatReconcile {
     pub message: String,
 }
 
+/// The exact command that records or settles a manual filing already in the books
+/// (or, with `None`, the command to run once the operator has the status reference).
+pub(super) fn manual_completion_command(
+    period: &PeriodId,
+    manual: &aggountant_ledger::ManualVatFilingEvidence,
+    replacement: bool,
+    remote_status_evidence_ref: Option<&str>,
+) -> String {
+    let mut command = format!(
+        "aggountant file-vat complete-manual --period {period} --channel {} --evidence-ref {}",
+        manual.channel, manual.evidence_ref
+    );
+    if replacement {
+        command.push_str(" --replacement");
+    }
+    match remote_status_evidence_ref {
+        Some(reference) => {
+            command.push_str(&format!(" --remote-status-evidence-ref {reference}"));
+        }
+        None => {
+            command.push_str(" --remote-status-evidence-ref <evidence-of-authority-status>");
+        }
+    }
+    command
+}
+
 pub(super) fn orphaned_filing_message(period: &PeriodId) -> String {
     format!(
         "The outbox records a VAT return for {period} that may have been accepted, but \
@@ -151,11 +177,14 @@ impl ProcessEngine {
         Broker::pending_vat_submissions(&self.home, &filing_natural_key(period)).map_err(map_broker)
     }
 
+    /// How to settle a pending outbox attempt, and what to tell the user.
+    /// Returns the Run that can reconcile it, when one does, the exact next
+    /// command, and the message.
     pub(super) fn pending_vat_recovery_message(
         &self,
         period: &PeriodId,
         pending: &[OutboxEntry],
-    ) -> Result<(Option<String>, String), ProcessError> {
+    ) -> Result<(Option<String>, Option<String>, String), ProcessError> {
         let filings = Ledger::open(&self.home)?.vat_filings(period)?;
         let runs = self.file_vat_filing_runs(period)?;
         for (slot, filing) in filings.iter().enumerate().rev() {
@@ -165,35 +194,54 @@ impl ProcessEngine {
             {
                 continue;
             }
-            if filing
-                .manual
-                .as_ref()
-                .is_some_and(|manual| manual.remote_status_evidence_ref.is_some())
-            {
-                return Ok((
-                    None,
-                    format!(
-                        "A manual VAT filing for {period} is recorded in the books but its outbox \
-                     attempt still needs to be settled. Repeat `file-vat complete-manual` with the \
-                     same arguments and evidence to finish recording it. Do not send it again."
-                    ),
-                ));
+            if let Some(manual) = &filing.manual {
+                let replacement = slot != 0;
+                let argument = manual_completion_command(
+                    period,
+                    manual,
+                    replacement,
+                    manual.remote_status_evidence_ref.as_deref(),
+                );
+                if manual.remote_status_evidence_ref.is_some() {
+                    let message = format!(
+                        "A manual VAT filing for {period} is recorded in the books but its                          outbox attempt still needs to be settled. Run `{argument}` with the                          recorded arguments and evidence to finish recording it. Do not send                          it again."
+                    );
+                    return Ok((None, Some(argument), message));
+                }
+                let command = manual_completion_command(period, manual, replacement, None);
+                let message = format!(
+                    "A manual VAT filing for {period} is recorded in the books without remote                      status evidence, and its outbox attempt still needs to be settled. The                      recorded filing alone does not prove whether the earlier send arrived.                      Run `{command}` with a reference to the Tax Administration's status in                      place of the placeholder; it settles the attempt without recording                      another filing and leaves the recorded filing unchanged. Do not send it                      again."
+                );
+                return Ok((None, Some(command), message));
             }
             let Some(run_id) = filing
                 .run_id
                 .as_ref()
                 .filter(|id| runs.iter().any(|run| run.run_id == **id))
             else {
-                continue;
+                return Ok((
+                    None,
+                    None,
+                    format!(
+                        "A VAT filing for {period} is recorded in the books but its outbox                          attempt still needs to be settled, and the Run that filed it is                          missing. Restore the original Run from backup if available; do not                          send the filing again and do not record another filing."
+                    ),
+                ));
             };
             let key = self.read_file_vat_state(run_id)?.filing_outbox_key();
             if pending.iter().any(|entry| entry.effect_key == key) {
-                return Ok((Some(run_id.clone()), format!(
-                    "A VAT filing for {period} is recorded in the books but its outbox attempt \
-                     still needs to be settled. Run `aggountant file-vat reconcile --run-id {run_id}` \
-                     to finish recording the outcome. Do not send it again."
-                )));
+                let command = format!("aggountant file-vat reconcile --run-id {run_id}");
+                let message = format!(
+                    "A VAT filing for {period} is recorded in the books but its outbox attempt                      still needs to be settled. Run `{command}` to finish recording the                      outcome. Do not send it again."
+                );
+                return Ok((Some(run_id.clone()), Some(command), message));
             }
+            return Ok((
+                None,
+                None,
+                format!(
+                    "A VAT filing for {period} is recorded in the books but its outbox                      attempt still needs to be settled, and it does not match the original                      Run's filing. Restore the original Run from backup if available; do not                      send the filing again and do not record another filing."
+                ),
+            ));
         }
         for run in runs
             .iter()
@@ -211,14 +259,13 @@ impl ProcessEngine {
                     .any(|entry| entry.effect_key == state.filing_outbox_key())
             {
                 let run_id = &run.run_id;
-                return Ok((Some(run_id.clone()), format!(
-                    "The earlier Run for {period} was closed as not filed without tying its \
-                     checks to an outbox attempt. Run `aggountant file-vat reconcile --run-id {run_id}` \
-                     to confirm the outcome again before filing."
+                let command = format!("aggountant file-vat reconcile --run-id {run_id}");
+                return Ok((Some(run_id.clone()), Some(command.clone()), format!(
+                    "The earlier Run for {period} was closed as not filed without tying its                      checks to an outbox attempt. Run `{command}` to confirm the outcome                      again before filing."
                 )));
             }
         }
-        Ok((None, orphaned_filing_message(period)))
+        Ok((None, None, orphaned_filing_message(period)))
     }
 
     /// Refuse to file `period` while an earlier filing for it may have been
@@ -235,7 +282,7 @@ impl ProcessEngine {
             return if pending.is_empty() {
                 Ok(())
             } else {
-                let (_, message) = self.pending_vat_recovery_message(period, &pending)?;
+                let (_, _, message) = self.pending_vat_recovery_message(period, &pending)?;
                 Err(ProcessError::VatFilingUnresolved(message))
             };
         };

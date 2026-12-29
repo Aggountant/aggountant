@@ -706,12 +706,17 @@ enum FileVatCmd {
         channel: CliManualVatChannel,
         #[arg(long)]
         evidence_ref: String,
-        /// Required when a Vero API attempt for this period is OutcomeUnknown.
+        /// Required when a Vero API attempt for this period is OutcomeUnknown;
+        /// also settles a recorded manual filing's pending outbox attempt without
+        /// recording another filing when repeated with the recorded channel and
+        /// evidence.
         #[arg(long)]
         remote_status_evidence_ref: Option<String>,
         /// The operator replaced an already filed return (OmaVero): record it as
         /// a further filing of the period. Without this flag a filed period is
         /// refused; with it, a period that is not filed is (VAT_PERIOD_NOT_FILED).
+        /// Refused before recording anything while a pending attempt belongs to a
+        /// slot that already has a filing.
         #[arg(long)]
         replacement: bool,
     },

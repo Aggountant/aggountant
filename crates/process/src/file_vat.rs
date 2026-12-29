@@ -538,37 +538,61 @@ impl ProcessEngine {
             validate_evidence_ref(reference)?;
         }
         let pending = self.pending_vat_submissions(period)?;
+        let ledger = Ledger::open(&self.home)?;
+        let filings = ledger.vat_filings(period)?;
+        let pending_slots: Vec<usize> = filings
+            .iter()
+            .enumerate()
+            .filter_map(|(index, _)| {
+                pending
+                    .iter()
+                    .any(|entry| is_filing_slot(&entry.effect_key, period, index))
+                    .then_some(index)
+            })
+            .collect();
         if remote_status_evidence_ref.is_none()
             && (!pending.is_empty() || self.unresolved_filing(period, None)?.is_some())
         {
-            return Err(ProcessError::InvalidAnswer(
-                "OUTCOME_UNKNOWN: manual filing is refused until remote status resolution evidence is supplied".into(),
-            ));
+            let detail = if pending_slots.is_empty() {
+                String::new()
+            } else {
+                let (_, _, message) = self.pending_vat_recovery_message(period, &pending)?;
+                format!(" {message}")
+            };
+            return Err(ProcessError::InvalidAnswer(format!(
+                "OUTCOME_UNKNOWN: manual filing is refused until remote status resolution                  evidence is supplied.{detail}"
+            )));
         }
-        let ledger = Ledger::open(&self.home)?;
-        let filings = ledger.vat_filings(period)?;
-        // If a prior call wrote the fiscal record but stopped before settling
-        // the outbox, the same evidence finishes it without recording another
-        // return. Require both the exact manual evidence and the matching slot.
-        let repair = filings
+        // Repeating manual completion with the recorded channel and evidence (plus
+        // authority-status evidence when it was not recorded before) finishes the
+        // pending slot without writing another filing.
+        let settlement = filings
             .iter()
             .enumerate()
             .rev()
             .find_map(|(index, filing)| {
                 let manual = filing.manual.as_ref()?;
+                let same_recorded_evidence = manual
+                    .remote_status_evidence_ref
+                    .as_deref()
+                    .is_none_or(|recorded| Some(recorded) == remote_status_evidence_ref);
                 (replacement == (index != 0)
                     && remote_status_evidence_ref.is_some()
                     && manual.channel == channel
                     && manual.evidence_ref == evidence_ref
-                    && manual.remote_status_evidence_ref.as_deref() == remote_status_evidence_ref
-                    && pending
-                        .iter()
-                        .any(|entry| is_filing_slot(&entry.effect_key, period, index)))
+                    && same_recorded_evidence
+                    && pending_slots.contains(&index))
                 .then_some(index)
             });
-        let replaces = repair.unwrap_or(if replacement { filings.len() } else { 0 });
+        if settlement.is_none() && !pending_slots.is_empty() {
+            let (_, _, message) = self.pending_vat_recovery_message(period, &pending)?;
+            return Err(ProcessError::InvalidAnswer(format!(
+                "OUTCOME_UNKNOWN: nothing was recorded; this command would record another                  VAT filing while an outbox attempt for {period} in a slot that already has                  a filing is still unsettled. {message}"
+            )));
+        }
+        let replaces = settlement.unwrap_or(if replacement { filings.len() } else { 0 });
         const MANUAL_ACTOR: &str = "process:file-vat-manual";
-        let period_view = if repair.is_some() {
+        let period_view = if settlement.is_some() {
             ledger.period_view(period)?
         } else if replacement {
             let authority =
@@ -601,17 +625,24 @@ impl ProcessEngine {
                 .filter(|entry| is_filing_slot(&entry.effect_key, period, replaces))
             {
                 if let Some(attempt) = entry.pending_attempt() {
+                    let resolution = match remote_status_evidence_ref {
+                        Some(reference) => {
+                            aggountant_broker::outbox::Resolution::RecordedFilingWithEvidence(
+                                attempt.attempt,
+                                reference.to_string(),
+                            )
+                        }
+                        None => {
+                            aggountant_broker::outbox::Resolution::RecordedFiling(attempt.attempt)
+                        }
+                    };
                     broker
-                        .record_resolution(
-                            SVC_VERO_FILE_VAT_RETURN,
-                            &entry.effect_key,
-                            aggountant_broker::outbox::Resolution::RecordedFiling(attempt.attempt),
-                        )
+                        .record_resolution(SVC_VERO_FILE_VAT_RETURN, &entry.effect_key, resolution)
                         .map_err(map_broker)?;
                 }
             }
         }
-        let manual_filing = match repair {
+        let manual_filing = match settlement {
             Some(index) => filings[index].manual.clone(),
             None => ledger.manual_vat_filing_evidence(period)?,
         }

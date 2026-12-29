@@ -382,10 +382,13 @@ impl Broker {
             )));
         }
         match (
-            existing.as_ref().and_then(|entry| entry.resolution),
+            existing.as_ref().and_then(|entry| entry.resolution.clone()),
             retry_after_absence,
         ) {
-            (Some(Resolution::RecordedFiling(_)), _) => {
+            (
+                Some(Resolution::RecordedFiling(_) | Resolution::RecordedFilingWithEvidence(..)),
+                _,
+            ) => {
                 return Err(BrokerError::DispatchBlocked(format!(
                     "filing for {effect_key} was already recorded; do not send it again"
                 )))

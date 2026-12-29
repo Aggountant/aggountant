@@ -209,11 +209,12 @@ impl ProcessEngine {
         }
         let pending = self.pending_vat_submissions(period)?;
         if !pending.is_empty() {
-            let (run_id, message) = self.pending_vat_recovery_message(period, &pending)?;
+            let (run_id, next_command, message) =
+                self.pending_vat_recovery_message(period, &pending)?;
             return Ok(answer(
                 FileVatFilingStatus::OutcomeUnknown,
-                run_id.clone(),
-                run_id.as_deref().map(reconcile_command),
+                run_id,
+                next_command,
                 message,
             ));
         }

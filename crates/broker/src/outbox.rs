@@ -114,17 +114,23 @@ pub struct OutboxEntry {
 
 /// The workflow's conclusion from authority evidence, covering only attempts
 /// already made at the time of the check.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "through_attempt", rename_all = "snake_case")]
 pub enum Resolution {
     ConfirmedAbsent(u32),
     RecordedFiling(u32),
+    /// A filing already recorded in the books was settled by authority-status
+    /// evidence supplied later. The reference is kept here because the recorded
+    /// filing itself is immutable.
+    RecordedFilingWithEvidence(u32, String),
 }
 
 impl Resolution {
-    fn through_attempt(self) -> u32 {
+    fn through_attempt(&self) -> u32 {
         match self {
-            Self::ConfirmedAbsent(attempt) | Self::RecordedFiling(attempt) => attempt,
+            Self::ConfirmedAbsent(attempt)
+            | Self::RecordedFiling(attempt)
+            | Self::RecordedFilingWithEvidence(attempt, _) => *attempt,
         }
     }
 }
@@ -138,6 +144,7 @@ impl OutboxEntry {
         }
         let settled = self
             .resolution
+            .as_ref()
             .map(Resolution::through_attempt)
             .unwrap_or(0);
         self.attempts.iter().rev().find(|attempt| {
@@ -269,12 +276,17 @@ impl Outbox {
                 effect_key  TEXT NOT NULL,
                 through_attempt INTEGER NOT NULL,
                 absent      INTEGER NOT NULL CHECK(absent IN (0, 1)),
+                evidence_ref TEXT,
                 PRIMARY KEY(service, effect_key),
                 FOREIGN KEY(service, effect_key, through_attempt)
                     REFERENCES outbox_attempts(service, effect_key, attempt)
              );",
         )
         .map_err(sql_err)?;
+        if !table_has_column(&conn, "outbox_resolutions", "evidence_ref")? {
+            conn.execute_batch("ALTER TABLE outbox_resolutions ADD COLUMN evidence_ref TEXT;")
+                .map_err(sql_err)?;
+        }
         Ok(Outbox {
             conn: Mutex::new(conn),
         })
@@ -345,19 +357,26 @@ impl Outbox {
         effect_key: &str,
         resolution: Resolution,
     ) -> Result<(), BrokerError> {
+        let evidence = match &resolution {
+            Resolution::RecordedFilingWithEvidence(_, evidence) => Some(evidence.as_str()),
+            _ => None,
+        };
         let conn = self.conn.lock().expect("outbox mutex");
         conn.execute(
-            "INSERT INTO outbox_resolutions(service, effect_key, through_attempt, absent)
-             VALUES(?1, ?2, ?3, ?4)
+            "INSERT INTO outbox_resolutions(service, effect_key, through_attempt, absent, evidence_ref)
+             VALUES(?1, ?2, ?3, ?4, ?5)
              ON CONFLICT(service, effect_key) DO UPDATE SET
-                 through_attempt = excluded.through_attempt, absent = excluded.absent
+                 through_attempt = excluded.through_attempt,
+                 absent = excluded.absent,
+                 evidence_ref = COALESCE(excluded.evidence_ref, outbox_resolutions.evidence_ref)
              WHERE excluded.through_attempt > through_attempt
                 OR (excluded.through_attempt = through_attempt AND excluded.absent = 0)",
             params![
                 service,
                 effect_key,
                 resolution.through_attempt(),
-                matches!(resolution, Resolution::ConfirmedAbsent(_))
+                matches!(resolution, Resolution::ConfirmedAbsent(_)),
+                evidence,
             ],
         )
         .map_err(sql_err)?;
@@ -453,19 +472,25 @@ impl Outbox {
             )
             .map_err(sql_err)?;
         let resolution = if has_resolutions {
-            conn.query_row(
-                "SELECT through_attempt, absent FROM outbox_resolutions
-                 WHERE service = ?1 AND effect_key = ?2",
-                params![service, effect_key],
-                |r| {
-                    let attempt = r.get(0)?;
-                    Ok(if r.get(1)? {
-                        Resolution::ConfirmedAbsent(attempt)
-                    } else {
-                        Resolution::RecordedFiling(attempt)
-                    })
-                },
-            )
+            let with_evidence = table_has_column(&conn, "outbox_resolutions", "evidence_ref")?;
+            let sql = if with_evidence {
+                "SELECT through_attempt, absent, evidence_ref FROM outbox_resolutions
+                 WHERE service = ?1 AND effect_key = ?2"
+            } else {
+                "SELECT through_attempt, absent, NULL FROM outbox_resolutions
+                 WHERE service = ?1 AND effect_key = ?2"
+            };
+            conn.query_row(sql, params![service, effect_key], |r| {
+                let attempt = r.get(0)?;
+                Ok(if r.get(1)? {
+                    Resolution::ConfirmedAbsent(attempt)
+                } else {
+                    match r.get::<_, Option<String>>(2)? {
+                        Some(evidence) => Resolution::RecordedFilingWithEvidence(attempt, evidence),
+                        None => Resolution::RecordedFiling(attempt),
+                    }
+                })
+            })
             .optional()
             .map_err(sql_err)?
         } else {
@@ -576,6 +601,21 @@ impl Outbox {
         tx.commit().map_err(sql_err)?;
         Ok(())
     }
+}
+
+fn table_has_column(conn: &Connection, table: &str, column: &str) -> Result<bool, BrokerError> {
+    let mut stmt = conn
+        .prepare(&format!("PRAGMA table_info({table})"))
+        .map_err(sql_err)?;
+    let rows = stmt
+        .query_map([], |r| r.get::<_, String>(1))
+        .map_err(sql_err)?;
+    for row in rows {
+        if row.map_err(sql_err)? == column {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 fn sql_err(e: rusqlite::Error) -> BrokerError {
