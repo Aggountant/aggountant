@@ -127,7 +127,7 @@ fn case_text(case: SpecialCase) -> &'static str {
             "yhtiö lainasi rahaa hallituksen jäsenelle, varajäsenelle tai toimitusjohtajalle, takasi hänen lainansa tai lupasi hänelle eläkkeen"
         }
         SpecialCase::InterestedParties => {
-            "kauppa tai laina omistajan tai johdon kanssa muilla kuin tavallisilla ehdoilla"
+            "kauppa tai laina omistajan, johdon, tytäryhtiön tai muun omistusyhteysyrityksen kanssa, jos ehdot eivät olleet tavalliset"
         }
         SpecialCase::OwnShares => "yhtiö osti, myi tai omisti omia osakkeitaan",
         SpecialCase::Group => {
@@ -411,16 +411,16 @@ impl InterviewContext<'_> {
                 }
             }
             Question::InterestedParties => {
-                let why = "Johdon tai omistajan kanssa tehdyt olennaiset sopimukset kerrotaan, jos niiden ehdot poikkeavat tavallisista.";
+                let why = "Johdon, omistajan ja lähiyritysten kanssa tehdyt olennaiset sopimukset kerrotaan, jos niiden ehdot poikkeavat tavallisista.";
                 let loan = self.current_balance("BS-LD-subordinated")?;
                 if loan.is_zero() {
                     Card::new(
-                        "Mistä omistajan tai johdon kanssa sovittiin tavallisesta poikkeavin ehdoin?",
+                        "Kenen kanssa sovittiin tavallisesta poikkeavin ehdoin, ja mistä?",
                         why,
                         "PMA 3:10",
                         "Omistaja Maija lainasi yhtiölle 5 000 € ilman korkoa.",
                     )
-                    .detail("Kerro kuka, mitä, kuinka paljon ja mikä ehdoissa oli poikkeavaa.")
+                    .detail("Kerro kuka, mitä, kuinka paljon ja mikä ehdoissa oli poikkeavaa. Mukaan kuuluvat omistaja, johto, konsernin yritykset ja yritys, josta yhtiö omistaa osan.")
                 } else {
                     let card = Card::new(
                         "Kuka antoi pääomalainan, ja millä ehdoilla?",
@@ -430,7 +430,7 @@ impl InterviewContext<'_> {
                     )
                     .known(format!("Pääomalainaa on {}.", eur(loan)));
                     if self.named(SpecialCase::InterestedParties, active) {
-                        card.detail("Kerro samalla muista omistajan tai johdon kanssa sovituista poikkeavista ehdoista.")
+                        card.detail("Kerro samalla muista omistajan, johdon tai lähiyritysten kanssa sovituista poikkeavista ehdoista.")
                     } else {
                         card
                     }
@@ -442,7 +442,7 @@ impl InterviewContext<'_> {
                 "PMA 3:12",
                 "Osti 10 osaketta 500 eurolla lopettaneelta osakkaalta, omistaa 10.",
             )
-            .detail("Kerro myös, miksi osakkeet hankittiin ja kuinka suuri osa ne ovat kaikista osakkeista."),
+            .detail("Kerro myös, miksi osakkeet hankittiin, kuinka suuri osa ne ovat kaikista osakkeista ja mikä niiden nimellisarvo on. Jos nimellisarvoa ei ole, agentti laskee osakkeiden osuuden osakepääomasta."),
             Question::Group => Card::new(
                 "Mihin konserniin yhtiö kuuluu, tai mistä yrityksestä se omistaa osan?",
                 "Emoyritys kerrotaan, ja omistus voi vaatia tilintarkastajan.",
@@ -576,7 +576,8 @@ impl InterviewContext<'_> {
                 "Olennaisista tapahtumista kerrotaan myös, kuinka paljon ne vaikuttavat.",
                 "PMA 3:3",
                 "Ei mitään olennaista.",
-            ),
+            )
+            .detail("Esimerkiksi suuri tilaus tai tappio, uusi laina tai oman pääoman painuminen miinukselle."),
             Question::OtherInformation => Card::new(
                 "Mitä muuta lukijan on tiedettävä, jotta luvut antavat oikean kuvan?",
                 "Pienyritys kertoo myös muut asiat, joita oikea kuva edellyttää.",

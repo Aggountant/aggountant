@@ -194,17 +194,34 @@ impl InterviewContext<'_> {
                 values,
             });
         };
-        for r in statements.balance.iter().filter(|r| {
-            r.row_id.starts_with("BS-LA")
-                && r.row_id != "BS-LA"
-                && r.row_id != RESULT
-                && !r.presentation.as_ref().is_some_and(|p| p.subtotal)
-        }) {
-            let now = Component::of(&books.current, &r.row_id, &opens);
-            let closing = parse_amount(&r.amount, &r.row_id).map_err(mismatch)?;
-            let before = self.previous_balance(&r.row_id).map_err(mismatch)?;
+        // A component that opened and closed at zero is not in the balance sheet,
+        // but what happened to it in between still belongs here.
+        let moved: BTreeSet<&str> = std::iter::once(&books.current)
+            .chain(&books.previous)
+            .flat_map(|p| {
+                let opened = p.opening.iter().flatten();
+                (p.movements.iter().map(|m| m.row_id.as_str())).chain(
+                    opened
+                        .filter(|(_, v)| !v.is_zero())
+                        .map(|(row, _)| row.as_str()),
+                )
+            })
+            .collect();
+        for (row_id, label) in crate::statements::pma_equity_rows() {
+            let shown = statements.balance.iter().find(|r| {
+                r.row_id == row_id && !r.presentation.as_ref().is_some_and(|p| p.subtotal)
+            });
+            if row_id == "BS-LA" || row_id == RESULT || (shown.is_none() && !moved.contains(row_id))
+            {
+                continue;
+            }
+            let now = Component::of(&books.current, row_id, &opens);
+            let closing = shown.map_or(Ok(Decimal::ZERO), |r| {
+                parse_amount(&r.amount, row_id).map_err(mismatch)
+            })?;
+            let before = self.previous_balance(row_id).map_err(mismatch)?;
             let carried = before
-                + if r.row_id == RETAINED {
+                + if row_id == RETAINED {
                     self.previous_balance(RESULT).map_err(mismatch)?
                 } else {
                     Decimal::ZERO
@@ -218,7 +235,7 @@ impl InterviewContext<'_> {
                 .previous
                 .as_ref()
                 .filter(|p| p.opening.is_some())
-                .map(|p| Component::of(p, &r.row_id, &nothing))
+                .map(|p| Component::of(p, row_id, &nothing))
                 .filter(|c| c.closing() == before);
             if [now.opening, closing, before].iter().all(Decimal::is_zero)
                 && !now.moved()
@@ -230,7 +247,7 @@ impl InterviewContext<'_> {
             // are what "no changes" means to the reader.
             if closing == before && !now.moved() && then.is_some_and(|c| !c.moved()) {
                 add(
-                    format!("{}, ei muutoksia", r.label),
+                    format!("{}, ei muutoksia", label),
                     false,
                     closing,
                     Some(before),
@@ -238,7 +255,7 @@ impl InterviewContext<'_> {
                 continue;
             }
             add(
-                format!("{}, tilikauden alussa", r.label),
+                format!("{}, tilikauden alussa", label),
                 false,
                 now.opening,
                 then.map(|c| c.opening),
@@ -253,7 +270,7 @@ impl InterviewContext<'_> {
                 }
             }
             add(
-                format!("{}, tilikauden lopussa", r.label),
+                format!("{}, tilikauden lopussa", label),
                 false,
                 closing,
                 Some(before),

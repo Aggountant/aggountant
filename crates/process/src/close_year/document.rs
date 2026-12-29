@@ -303,7 +303,14 @@ impl Projection {
                     (&a.debit_account, &a.credit_account, &a.amount),
                 ));
             }
-            let previous = match document.comparison.previous_year {
+            // An entered comparison may be from before the first fiscal year
+            // these books define; then they have no movements for it.
+            let calendar = ledger.fiscal_calendar()?;
+            let previous = match document
+                .comparison
+                .previous_year
+                .filter(|year| calendar.year(*year).is_ok())
+            {
                 Some(year)
                     if ledger.fiscal_year_view(year)?.state
                         == aggountant_ledger::FiscalYearState::Sealed =>

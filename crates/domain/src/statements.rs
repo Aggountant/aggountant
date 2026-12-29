@@ -31,7 +31,10 @@ use crate::DomainError;
 
 mod pma;
 pub(crate) use pma::verify_chart_extension;
-pub(crate) use pma::{account_in_row as pma_account_in_row, row_of_account as pma_row_of_account};
+pub(crate) use pma::{
+    account_in_row as pma_account_in_row, equity_rows as pma_equity_rows,
+    row_of_account as pma_row_of_account,
+};
 pub use pma::{statutory_policy_version, PmaCurrentBalance, PmaMaturityNotice, PmaRowPresentation};
 
 pub(crate) fn pma_row_depth(row_id: &str) -> u8 {

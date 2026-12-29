@@ -900,7 +900,17 @@ impl InterviewContext<'_> {
                     "BS-A-AI1", "BS-A-BIV", "BS-L", "BS-LA", "BS-LAIV1", "BS-LAIV5", "BS-LAV",
                     "BS-LAVI", "BS-LD",
                 ])?,
-                self.equity.map(|e| &e.current)
+                self.equity.map(|e| &e.current),
+                // Solvency after the dividend is judged with what is known when
+                // signing. "Nothing happened" and an expired check are the same
+                // here, so that the daily check does not reopen the proposal.
+                match active.get(&Question::AfterPeriod) {
+                    Some(Answer::AfterPeriod(AfterPeriod {
+                        events: Disclosure::Disclose { text },
+                        ..
+                    })) => Some(text),
+                    _ => None,
+                }
             )),
         };
         Ok(json!((self.start, self.end, facts)))

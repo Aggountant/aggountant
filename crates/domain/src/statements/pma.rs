@@ -604,6 +604,15 @@ pub(super) fn row_label(id: &str) -> Option<&'static str> {
         .map(|row| row.label.as_str())
 }
 
+/// The equity rows in the layout's order, as `(row_id, label)`.
+pub(crate) fn equity_rows() -> impl Iterator<Item = (&'static str, &'static str)> {
+    policy()
+        .rows
+        .iter()
+        .filter(|row| row.id.starts_with("BS-LA"))
+        .map(|row| (row.id.as_str(), row.label.as_str()))
+}
+
 /// Whether `row_id` sits under receivables (B II) or liabilities (D), the
 /// balance-sheet items whose maturity Annex V splits into long-term and current.
 pub(super) fn row_is_maturity_item(row_id: &str) -> bool {

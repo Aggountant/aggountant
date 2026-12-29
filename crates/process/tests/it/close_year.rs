@@ -9027,6 +9027,113 @@ fn document_equity_table_follows_the_postings_by_component() {
     assert!(note_text(&saved).contains("Arvonkorotusrahasto"));
 }
 
+/// 10,000.00 paid into the invested-equity fund and returned in the same year:
+/// the balance sheet never shows the fund, the table of changes does.
+#[test]
+fn document_equity_table_keeps_a_fund_that_opened_and_closed_at_zero() {
+    use serde_json::json;
+    let (home, mut input) = seed_short_example();
+    let engine = march_2027(home.path());
+    input.corrections = [
+        ("sijoitus", "Sijoitus", "1910", "2050"),
+        ("palautus", "Palautus", "2050", "1910"),
+    ]
+    .map(|(id, text, debit, credit)| CorrectionInput {
+        correction_id: id.into(),
+        description: text.into(),
+        debit_account: acct(debit),
+        credit_account: acct(credit),
+        amount: money("10000.00"),
+    })
+    .into();
+    let shown = draft_of(&engine, &input);
+    let items = shown
+        .points
+        .iter()
+        .find(|p| p.key == "equity_movements")
+        .and_then(|p| p.interview.as_ref())
+        .unwrap()
+        .items
+        .clone();
+    let reason = |item: &aggountant_domain::year_document::InterviewItem| {
+        let kind = if item.text.contains("Sijoitus") {
+            "investment"
+        } else {
+            "capital_return"
+        };
+        json!({"movement":item.key,"reason":{"kind":kind}})
+    };
+    let explanations: Vec<_> = items.iter().map(reason).collect();
+    let saved = try_answer(
+        &engine,
+        &input,
+        answer("equity_movements", json!({ "explanations": explanations })),
+    )
+    .unwrap();
+    let values: Vec<_> = saved.notes[0]
+        .table
+        .as_ref()
+        .unwrap()
+        .rows
+        .iter()
+        .skip_while(|r| !r.label.starts_with("Sijoitetun vapaan"))
+        .take(4)
+        .map(|r| r.values[0].clone().unwrap().replace('\u{a0}', " "))
+        .collect();
+    assert_eq!(values, ["0,00", "10 000,00", "−10 000,00", "0,00"]);
+}
+
+/// Solvency is judged with what is known at signing, so a disclosed event asks
+/// about the dividend again, and a daily "nothing happened" does not.
+#[test]
+fn document_interview_reopens_the_dividend_after_a_disclosed_event() {
+    let (home, input) = seed_short_example();
+    let engine = march_2027(home.path());
+    for value in interview_answers(false) {
+        try_answer(&engine, &input, value).unwrap();
+    }
+    let open = |engine: &ProcessEngine| {
+        draft_of(engine, &input)
+            .stable_keys
+            .contains(&"proposal".to_string())
+    };
+    assert!(!open(&engine));
+    let tomorrow = ProcessEngine::open_at(
+        home.path(),
+        FixedClock::on_date(Date::parse("2027-03-23").unwrap()),
+    );
+    assert!(!open(&tomorrow));
+    let event = serde_json::json!({"through":"2027-03-22","events":disclose("Yhtiö menetti suurimman asiakkaansa.")});
+    try_answer(&engine, &input, answer("after_period", event)).unwrap();
+    assert!(open(&engine));
+}
+
+/// The books begin with a July–June year and the previous one is entered from
+/// the adopted statements, so the ledger has no fiscal year for it.
+#[test]
+fn document_show_accepts_a_comparison_from_before_the_first_defined_year() {
+    let home = init_home();
+    setup_sealed_july_year(home.path());
+    let engine = open_engine(home.path());
+    let mut input = no_assets_input(2027);
+    let ComparisonInput::Entered { rows, .. } =
+        opening_comparison("2500.00", &[("BS-LAI", "2500.00")])
+    else {
+        unreachable!()
+    };
+    input.comparison = Some(ComparisonInput::Entered {
+        fiscal_year: 2026,
+        start: Some(Date::parse("2025-07-01").unwrap()),
+        end: Some(Date::parse("2026-06-30").unwrap()),
+        rows,
+    });
+    let shown = draft_of(&engine, &input);
+    assert_eq!(
+        shown.document.comparison.kind,
+        aggountant_domain::DocumentComparisonKind::Entered
+    );
+}
+
 /// A company's first year: no previous figures are asked for, the class comes
 /// from one year, and no auditor is needed below the limits.
 #[test]
