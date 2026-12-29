@@ -57,8 +57,9 @@ pub use close_period::{
 pub use close_year::{
     AdjustmentsContent, CloseYearDocument, CloseYearGateView, CloseYearInput, CloseYearNext,
     CloseYearNextFor, CloseYearPreview, CloseYearShow, CloseYearStart, CloseYearWarning,
-    ComparisonInput, ComparisonRowInput, CorrectionInput, CorrectionStatus, GateContent,
-    WARNING_ASSET_NOT_DEPRECIATED, WARNING_ASSET_OUTSIDE_REGISTER, WARNING_FIRST_YEAR_PRIOR_ACTIVITY,
+    ComparisonInput, ComparisonRowInput, CorrectionInput, CorrectionStatus, DocumentUpdate,
+    DocumentUpdated, GateContent, WARNING_ASSET_NOT_DEPRECIATED, WARNING_ASSET_OUTSIDE_REGISTER,
+    WARNING_FIRST_YEAR_PRIOR_ACTIVITY,
     WARNING_FIRST_YEAR_PRIOR_RESULT, WARNING_NEGATIVE_EQUITY, WARNING_VAT_UNFILED,
 };
 pub use company_knowledge::{

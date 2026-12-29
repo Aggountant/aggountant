@@ -20,7 +20,16 @@ blocked_by: ['@year-end-document-draft']
 
 ## Description
 
-The close currently knows depreciation methods, not the answers behind the notes. Implement [slice 2](../year-end-document/plan.md#2-answer-the-interview) of @year-end-document. Keep dated evidence, resolve maturity gaps and test the complete question catalogue against both examples.
+The close currently knows depreciation methods, not the answers behind the notes. Implement [slice 2](../year-end-document/plan.md#2-answer-the-interview) of @year-end-document, excluding maturity schedule input and approval, sealing and export.
+
+## Acceptance criteria
+
+- [ ] The draft shows numbered, conditional questions in plain Finnish, with book evidence, legal reasons and invented examples. The catalogue maps every rule to derivation, a question or a named refusal.
+- [ ] One update records one answer, reads back its note text and reduces the open questions. Corrections retain old evidence; changed dependencies reopen answers; stale, unsupported and contradictory inputs fail by name.
+- [ ] The private fiscal-interval evidence file is versioned, durable, concurrency-safe and documented for backup. No answers enter logs or change the ledger.
+- [ ] Independently verify the prototype figures and class tests, including the condensed micro layout. Walk both examples through the interview, correction, dependency change and impossible input using the built CLI and guide.
+- [ ] Inspect unanswered, partial and complete drafts at 390 px, 1440 px and on A4, retaining both examples' endpoints. Keep maturity gaps visible.
+- [ ] Update both guide languages, skill, help, errors and changelog; record final checks, focused review and assessment beside this issue.
 
 ## Comments
 

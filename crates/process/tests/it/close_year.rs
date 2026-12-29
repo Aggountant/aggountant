@@ -8117,15 +8117,20 @@ fn document_show_short_matches_prototype_and_changes_nothing_before_start() {
     assert_eq!(
         shown.stable_keys,
         [
+            "scope",
+            "staff",
+            "company",
+            "policies",
+            "period_events",
+            "after_period",
+            "commitments",
+            "equity_and_proposal",
             "maturity-check",
-            "company-details",
-            "notes",
-            "board-proposal",
             "place-and-date",
             "signers"
         ]
     );
-    assert!(shown.next_action.contains("--output"));
+    assert!(shown.next_action.contains("document update"));
 
     let doc = &shown.document;
     assert_eq!(
@@ -8195,10 +8200,235 @@ fn document_show_short_matches_prototype_and_changes_nothing_before_start() {
 
     assert!(shown.html.contains("Luonnos"));
     assert!(shown.html.contains("Ei vielä allekirjoitettavissa"));
-    assert!(shown.html.contains("Liitetiedot eivät ole vielä mukana"));
+    assert!(shown
+        .html
+        .contains("Avoimet kysymykset ovat luonnoksen alussa"));
     assert!(!shown.html.contains("<script"));
     assert!(!shown.html.contains("http://") && !shown.html.contains("https://"));
     assert!(doc.tax.is_some(), "tax status stays visible");
+}
+
+fn interview_answers(long: bool) -> Vec<serde_json::Value> {
+    use serde_json::json;
+    let none = json!({"kind":"none"});
+    let disclose = |text| json!({"kind":"disclose", "text":text});
+    let mut answers = vec![
+        json!({"key":"scope","value":{"private_oy":true,"finnish_pma":true,"consolidated_statements":false,
+            "mandatory_management_report":false,"rules":if long {"small"} else {"micro"},"first_year_eligibility_confirmed":false}}),
+        json!({"key":"staff","value":{"current":if long {"9"} else {"0"},"previous":if long {"10"} else {"0"}}}),
+        json!({"key":"company","value":{"name":"Esimerkki Oy","business_id":"1234567-1","domicile":"Helsinki",
+            "appointments":[{"name":"Maija Malli","role":"chair","since":"2025-01-01"}],"checked_through":"2027-03-22",
+            "no_managing_director":true,"no_acting_deputy":true,"auditors":if long {json!({"kind":"firm","name":"Esimerkin Tilintarkastus Oy"})} else {none.clone()},
+            "articles_require_audit":false,"significant_influence_holding_company":false,"other_audit_duty":false,"startup_exception":false}}),
+        json!({"key":"policies","value":{"choices": if long {disclose("Suunnitelman mukaiset poistot ovat tasapoistoja: rakennukset 25 vuotta, koneet ja kalusto 3–8 vuotta ja aineettomat oikeudet 5 vuotta.")} else {none.clone()},
+            "revaluation":none,"fair_value_basis":false,"derivatives":false}}),
+        json!({"key":"period_events","value":{"exceptional":if long {disclose("Liiketoiminnan muihin kuluihin sisältyy yhden asiakkaan konkurssista johtuva luottotappio 21 300,00 €.")} else {none.clone()},
+            "interested_parties":if long {disclose("Hallituksen jäsen antoi yhtiölle 20 000,00 euron korottoman ja vakuudettoman pääomalainan.")} else {none.clone()},
+            "own_shares":none,"parent":null}}),
+        json!({"key":"after_period","value":{"through":"2027-03-22","events":if long {disclose("Yhtiö sai helmikuussa tilauksen, jonka arvo on noin 180 000,00 €. Rahoittajan myöntämä lyhennysvapaa siirtää lyhennyksiä 18 000,00 €.")} else {none.clone()},
+            "going_concern":true,"uncertainty":if long {disclose("Oma pääoma on negatiivinen. Arvio toiminnan jatkumisesta perustuu uuteen tilaukseen, kulusäästöihin ja lyhennysvapaaseen.")} else {none.clone()},"small_supplement":none}}),
+        json!({"key":"commitments","value":{
+            "collateral":if long {json!([
+                {"kind":"property_mortgage","value":"100000.00","obligation":"100000.00","basis":"Mortgage certificate and allocated bank debt","for_party":"own"},
+                {"kind":"business_mortgage","value":"100000.00","obligation":"78000.00","basis":"Mortgage certificate and allocated bank debt","for_party":"own"}
+            ])} else {json!([])},"leasing":if long {"24000.00"} else {"0.00"},"other_commitments":none,
+            "off_balance_arrangements":none,"uninsured_pensions":none,"management_loans":if long {json!([{"body":"board","opening":"12000.00","increases":"0.00","repayments":"4000.00","closing":"8000.00","terms":"Lainan korko on 4 %, ja laina maksetaan takaisin vuosina 2027 ja 2028."}])} else {json!([])},
+            "other_opening_loan_receivables":"0.00","other_closing_loan_receivables":"0.00","management_other":none}}),
+    ];
+    if long {
+        answers.push(json!({"key":"loans","value":{"repayments":[{"due":"2031-12-31","amount":"102000.00"},{"due":"2032-01-01","amount":"60000.00"}]}}));
+    }
+    answers.push(json!({"key":"equity_and_proposal","value":{"movements":none,"earlier_capital_loss":false,"restrictions":"0.00",
+        "distribution":if long {json!({"kind":"retain"})} else {json!({"kind":"dividend","amount":"30000.00","shares":100,"per_share":"300.00","solvent_after":true})}}}));
+    if long {
+        answers.push(json!({"key":"capital_loss","value":{"earlier_observation":false,"qualifying_capital_loans":"20000.00",
+            "prudent_excess_value":"0.00","explanation":"Recorded terms meet chapter 12; not already in book equity.","notice_date":"2027-03-15",
+            "public_reason":"Material to understanding the going-concern assessment."}}));
+    }
+    answers
+}
+
+fn document_request(
+    shown: &aggountant_process::CloseYearDocument,
+    close: &CloseYearInput,
+    answer: serde_json::Value,
+) -> serde_json::Value {
+    serde_json::json!({"year":shown.year,"revision":shown.revision,"binding":shown.binding,
+        "context":{"kind":"input","close":close},"answer":answer,"respondent":"Board chair",
+        "source":"Synthetic signed source records","source_date":"2027-03-22","evidence":"Retained private source excerpt."})
+}
+
+#[test]
+fn document_interview_both_examples_and_private_correction() {
+    use std::os::unix::fs::PermissionsExt;
+    for (long, (home, input)) in [(false, seed_short_example()), (true, seed_long_example())] {
+        let engine = open_engine(home.path());
+        let show = |input: &CloseYearInput| {
+            engine
+                .document_show_from_input(input, &PolicySet::default())
+                .unwrap()
+        };
+        let mut shown = show(&input);
+        assert_eq!(
+            shown
+                .points
+                .iter()
+                .filter(|p| p.interview.is_some())
+                .count(),
+            if long { 10 } else { 8 }
+        );
+        let before = fs::read(home.path().join("fiscal.sqlite")).unwrap();
+        let year_file = home.path().join("archive/2026/document-input.json");
+        let answers = interview_answers(long);
+        for (index, answer) in answers.into_iter().enumerate() {
+            let request = document_request(&shown, &input, answer);
+            let decode = || serde_json::from_value(request.clone()).unwrap();
+            let preview = engine.document_update(decode(), true).unwrap();
+            assert_eq!(preview.revision, index as u64 + 1);
+            if index == 0 {
+                assert!(!year_file.exists());
+            }
+            let saved = engine.document_update(decode(), false).unwrap();
+            assert_eq!(saved.notes, preview.notes);
+            assert_eq!(
+                engine.document_update(decode(), false).unwrap().revision,
+                saved.revision
+            );
+            shown = show(&input);
+            assert_eq!(shown.revision, saved.revision);
+        }
+        assert!(shown.notes_available, "pending: {:?}", shown.stable_keys);
+        assert!(shown.points.iter().all(|p| p.interview.is_none()));
+        assert!(!shown.html.contains("Retained private source excerpt"));
+        assert_eq!(
+            fs::metadata(&year_file).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert_eq!(fs::read(home.path().join("fiscal.sqlite")).unwrap(), before);
+        let text = shown.html.replace('\u{a0}', " ");
+        if long {
+            for want in [
+                "60 000,00",
+                "178 000,00",
+                "24 000,00",
+                "8 000,00",
+                "−21 427,39",
+                "15.3.2027",
+            ] {
+                assert!(text.contains(want), "missing {want}");
+            }
+            assert!(shown
+                .stable_keys
+                .contains(&"maturity-split:BS-A-BII4".into()));
+        } else {
+            for want in ["72 288,00", "30 000,00", "42 288,00", "Mikroyritys"] {
+                assert!(text.contains(want), "missing {want}");
+            }
+        }
+        if !long {
+            let mut changed = input.clone();
+            // A 150-euro additional expense saves 30 euros of 20% corporate
+            // tax, so result falls 120 euros. Staff does not depend on either.
+            changed.accruals.push(AccrualInput {
+                accrual_id: "example-cost".into(),
+                description: "Synthetic year-end cost".into(),
+                debit_account: acct("7690"),
+                credit_account: acct("2760"),
+                amount: money("150.00"),
+            });
+            let refreshed = show(&changed);
+            let point = refreshed
+                .points
+                .iter()
+                .find(|p| p.key == "equity_and_proposal")
+                .unwrap();
+            assert!(point.detail.contains("Aiemman vastauksen peruste muuttui"));
+            assert!(!refreshed.stable_keys.contains(&"staff".into()));
+            assert_eq!(
+                document_row(&refreshed.document, "IS-15")
+                    .current
+                    .as_deref(),
+                Some("48\u{a0}168,00")
+            );
+            let stale = engine
+                .document_update(
+                    serde_json::from_value(document_request(
+                        &shown,
+                        &changed,
+                        interview_answers(false)[0].clone(),
+                    ))
+                    .unwrap(),
+                    false,
+                )
+                .unwrap_err();
+            assert_eq!(stale.error_code(), "DOCUMENT_STALE");
+        }
+        let mut impossible = document_request(
+            &shown,
+            &input,
+            serde_json::json!({"key":"staff","value":{"current":"-1","previous":"0"}}),
+        );
+        impossible["reason"] = serde_json::json!("Synthetic impossible answer");
+        let rejected = engine
+            .document_update(serde_json::from_value(impossible).unwrap(), false)
+            .unwrap_err();
+        assert_eq!(rejected.error_code(), "DOCUMENT_ANSWER");
+        let mut correction = document_request(
+            &shown,
+            &input,
+            serde_json::json!({"key":"staff","value":{"current":if long {"8"} else {"1"},"previous":if long {"10"} else {"0"}}}),
+        );
+        correction["reason"] =
+            serde_json::json!("Count corrected after checking the synthetic register");
+        let saved = engine
+            .document_update(serde_json::from_value(correction).unwrap(), false)
+            .unwrap();
+        assert_eq!(saved.revision, shown.revision + 1);
+        let history: serde_json::Value =
+            serde_json::from_slice(&fs::read(year_file).unwrap()).unwrap();
+        assert_eq!(
+            history["answers"][1]["answer"]["value"]["current"],
+            if long { "9" } else { "0" }
+        );
+        assert_eq!(
+            history["answers"][saved.revision as usize - 1]["supersedes"],
+            2
+        );
+    }
+}
+
+#[test]
+fn document_interview_concurrent_answers_do_not_overwrite() {
+    let (home, input) = seed_short_example();
+    let shown = open_engine(home.path())
+        .document_show_from_input(&input, &PolicySet::default())
+        .unwrap();
+    let answers = interview_answers(false);
+    let first = document_request(&shown, &input, answers[0].clone());
+    let mut second = first.clone();
+    second["respondent"] = serde_json::json!("Deputy board member");
+    let home_path = home.path();
+    let (left, right) = std::thread::scope(|scope| {
+        let a = scope.spawn(|| {
+            open_engine(home_path).document_update(serde_json::from_value(first).unwrap(), false)
+        });
+        let b = scope.spawn(|| {
+            open_engine(home_path).document_update(serde_json::from_value(second).unwrap(), false)
+        });
+        (a.join().unwrap(), b.join().unwrap())
+    });
+    let rejected = match (left, right) {
+        (Ok(applied), Err(refused)) | (Err(refused), Ok(applied)) => {
+            assert_eq!(applied.revision, 1);
+            refused
+        }
+        other => panic!("expected one winner and one stale request: {other:?}"),
+    };
+    assert_eq!(rejected.error_code(), "DOCUMENT_STALE");
+    let shown = open_engine(home_path)
+        .document_show_from_input(&input, &PolicySet::default())
+        .unwrap();
+    assert_eq!(shown.revision, 1);
 }
 
 #[test]

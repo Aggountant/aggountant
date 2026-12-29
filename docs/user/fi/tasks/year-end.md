@@ -184,14 +184,18 @@ tilitoimiston tai kirjanpitäjän kanssa tai itse.
    jälkeen, ja päärivien alla lukee, mitä rivi tarkoittaa. Luvut ovat samat
    kuin tilinpäätösajossa.
 
-   Lue ensin alun luettelo. Kohta on *Puuttuu* (tieto puuttuu), *Tarkista*
-   (ohjelma on päätellyt jotain, mikä sinun on varmistettava) tai *Tee*
-   (kirjanpidossa on jotain kesken). Vastaa agentille kohdan numerolla. Jos
-   edellisen tilikauden luvut puuttuvat tai ei tiedetä, milloin saaminen tai
-   velka erääntyy, luonnos kertoo sen eikä arvaa. Yhtiön tiedot, liitetiedot,
-   hallituksen ehdotus, päiväys ja allekirjoittajat ovat luettelossa aina,
-   koska ne lisätään toistaiseksi vasta valmiiseen tilinpäätökseen
-   aggountantin ulkopuolella.
+   Lue ensin alun luettelo. *Vastaa* on kysymys sinulle, *Puuttuu* tarkoittaa
+   puuttuvaa tietoa, *Tarkista* varmistettavaa asiaa ja *Tee* tehtävää. Vastaa
+   omin sanoin numeron mukaan, esimerkiksi ”2 ei ollut työntekijöitä
+   kummallakaan tilikaudella”. Agentti kirjaa yhden vastauksen kerrallaan ja
+   lukee takaisin, mitä siitä tulisi liitetietoon. Uudessa luonnoksessa näet
+   yhtiön tiedot, annetut liitetiedot ja hallituksen ehdotuksen. Jos korjaat
+   vastauksen, aiempi jää talteen. Jos vastauksen perusteena ollut luku
+   muuttuu, luonnos kysyy asian uudelleen. Puuttuvaa vertailua tai eräpäivää
+   ei arvata.
+
+   Päiväys ja allekirjoitukset viimeistellään erikseen. Luonnoksen vastaukset
+   eivät siirry nykyiseen tilinpäätösajoon tai muutu hyväksynnöiksi.
 
    Luonnosta ei voi allekirjoittaa: siinä ei ole allekirjoituspaikkoja, ja
    jokaisella tulostetulla sivulla lukee Luonnos. Luonnoksen tekeminen ei

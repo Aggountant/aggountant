@@ -283,10 +283,16 @@ tilikauden. Sinetöintiä ei voi perua. Vaiheet ovat sivulla
   seuraavan vuoden tuloksessa.
 - Tilinpäätöksestä saa luonnoksen (`close-year document show`) ennen ajoa tai
   sen aikana. Siinä ovat laskelmat edellisen vuoden lukuineen ja selityksineen
-  sekä luettelo kaikesta, mitä puuttuu ennen allekirjoitusta. Yhtiön tietoja,
-  liitetietoja, hallituksen ehdotusta, päiväystä ja allekirjoittajia ei voi
-  vielä lisätä siihen. Virallinen tilinpäätösasiakirja niineen, ilmoitus
-  kaupparekisteriin ja veroilmoitus tehdään aggountantin ulkopuolella.
+  sekä luettelo kaikesta, mitä puuttuu ennen allekirjoitusta.
+  `close-year document update` tallentaa haastatteluvastauksen luonnokseen:
+  se ei muuta hyväksyntöjä eikä tee allekirjoitettavaa tilinpäätöstä.
+  Haastattelu tukee pieniä ja mikroyrityksiä, jotka ovat yksityisiä
+  suomalaisia osakeyhtiöitä ja joiden tilikausi alkoi aikaisintaan 1.1.2025.
+  Konsernitilinpäätöstä, pakollista toimintakertomusta, käypään arvoon
+  arvostamista, johdannaisia ja pakollisia digitaalisen tilinpäätöksen
+  liitetietoja ei tueta. Epäselvä jako lyhyt- ja pitkäaikaisiin eriin näkyy
+  luonnoksessa, mutta sitä ei täydennetä haastattelussa. Virallinen tilinpäätös,
+  kaupparekisteri-ilmoitus ja veroilmoitus tehdään aggountantin ulkopuolella.
 
 ## Yrityskoti ja käyttöönotto
 

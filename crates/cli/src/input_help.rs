@@ -343,7 +343,7 @@ pub(crate) const CLOSE_YEAR_DOCUMENT_SHOW: &str = r#"INPUT (JSON on stdin when -
 OUTPUT
   With --output FILE the draft is a new HTML file that only you can read. The
   file must not exist (OUTPUT_EXISTS), so give each draft its own name. stdout
-  carries the summary: output, year, revision, stable_keys, numbered points,
+  carries the summary: output, year, revision, binding, stable_keys, numbered points,
   warnings, blockers and next_action. Without --output (or with --output -) the
   draft goes to stdout: the HTML itself in text mode, and in "content" with
   "output":"-" with --json.
@@ -365,6 +365,28 @@ Example JSON (input-shape demonstration only, not accounting advice):
       --output luonnos-2026-1.html < close-year-2026.json
     aggountant --home ./accounting --json close-year document show --run-id cy-… \
       --output luonnos-2026-2.html"#;
+
+pub(crate) const CLOSE_YEAR_DOCUMENT_UPDATE: &str = r#"INPUT (one JSON object on stdin)
+  Copy year, revision and binding from `document show`. Use the stable key
+  from the numbered point; a number is only a reference in that draft.
+  Context is {"kind":"input","close":{...same close JSON...}} or
+  {"kind":"run","run_id":"cy-…"}. Copy the date of the source, not a
+  guessed signature date. Provide the information itself as a retained excerpt
+  in evidence, not just a path. A correction also needs reason.
+
+  Example (invented; replace all show values and evidence):
+```json
+  {"year":2026,"revision":1,"binding":"…",
+   "context":{"kind":"run","run_id":"cy-…"},
+   "answer":{"key":"staff","value":{"current":"0","previous":"0"}},
+   "respondent":"Board chair","source":"Payroll records",
+   "source_date":"2026-12-31","evidence":"No employees in either period."}
+```
+
+OUTPUT
+  Returns revision, key, proposed note text and next_action. --dry-run returns
+  the proposed wording without writing. Show again to refresh the points.
+  This command does not approve any gate or change the books."#;
 
 pub(crate) const CLOSE_YEAR_START: &str = r#"INPUT (JSON on stdin)
   Unknown fields are refused.
@@ -1475,6 +1497,10 @@ mod tests {
             (
                 "close-year document show",
                 parses::<aggountant_process::CloseYearInput>,
+            ),
+            (
+                "close-year document update",
+                parses::<aggountant_process::DocumentUpdate>,
             ),
             ("employee add", parses::<aggountant_ledger::EmployeeState>),
             ("employee draft", parses::<crate::employee::Draft>),

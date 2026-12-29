@@ -186,14 +186,18 @@ yourself.
    sentence under each main row says what the row means. The figures are the
    same as in the year-end run.
 
-   Read the list at the start first. A point is *Puuttuu* (information is
-   missing), *Tarkista* (the program has worked something out that you need to
-   confirm) or *Tee* (something in the books is unfinished). Answer the agent
-   by the number of the point. If the previous year's figures are missing, or
-   it is not known when a receivable or a debt falls due, the draft says so
-   instead of guessing. The company details, notes, board's proposal, date and
-   signers are always on the list, because for now they are added only to the
-   finished financial statements, outside aggountant.
+   Read the list at the start first. *Vastaa* is a question for you, *Puuttuu*
+   is missing information, *Tarkista* is something to check, and *Tee* is an
+   action to take. Answer in your own words by number, for example “2 no staff
+   in either fiscal year”. The agent records one answer at a time and reads
+   back what would go into the notes. The new draft shows the company
+   details, the notes you have answered and the board's proposal. If you
+   correct an answer, the earlier one is kept. If a figure the answer relied
+   on changes, the draft asks again. It never guesses a missing comparison
+   or due date.
+
+   The date and signatures are completed separately. Draft answers do not
+   change the year-end run or count as approvals.
 
    The draft cannot be signed: it has no signature lines, and every printed
    page says Luonnos (draft). Making it changes nothing in the books or the

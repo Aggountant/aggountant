@@ -3,6 +3,7 @@
 //! an HTML rendering. The draft never fills a gap with zero or a guess.
 
 mod explain;
+pub mod interview;
 mod layout;
 mod render;
 #[cfg(test)]
@@ -39,6 +40,8 @@ pub struct DocumentBlocker {
 pub enum DocumentPointStatus {
     /// Something is missing.
     Puuttuu,
+    /// A person must answer.
+    Vastaa,
     /// The program has a value a person must check.
     Tarkista,
     /// Something must be done in the books first.
@@ -49,6 +52,7 @@ impl DocumentPointStatus {
     pub fn fi(self) -> &'static str {
         match self {
             Self::Puuttuu => "Puuttuu",
+            Self::Vastaa => "Vastaa",
             Self::Tarkista => "Tarkista",
             Self::Tee => "Tee",
         }
@@ -148,12 +152,21 @@ pub struct DocumentTaxStatus {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InterviewCard {
+    pub known: String,
+    pub why: String,
+    pub example: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DocumentPoint {
     pub number: u32,
     pub key: String,
     pub status: DocumentPointStatus,
     pub title: String,
     pub detail: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub interview: Option<InterviewCard>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -190,11 +203,53 @@ pub struct YearDocument {
     pub tax: Option<DocumentTaxStatus>,
     pub notes_available: bool,
     pub notes_message: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub company_identity: Option<[String; 3]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rules: Option<interview::Rules>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<interview::Note>,
 }
 
 impl YearDocument {
     pub fn render_html(&self) -> String {
         render_draft(self)
+    }
+
+    pub fn apply_micro(&mut self, statements: &Statements) -> Result<(), DomainError> {
+        let micro = statements.abridged_micro()?;
+        let compact = |rows: &mut Vec<DocumentRow>,
+                       visible: &[&StatementRow],
+                       prior: Option<&[StatementRow]>| {
+            rows.retain(|row| {
+                visible.iter().any(|r| r.row_id == row.row_id)
+                    || prior.is_some_and(|prior| {
+                        prior.iter().any(|r| {
+                            r.row_id == row.row_id
+                                && r.presentation.as_ref().is_some_and(|p| p.micro)
+                        })
+                    })
+            });
+        };
+        let previous = match statements.comparison.as_ref() {
+            Some(
+                StatementComparison::Entered(f)
+                | StatementComparison::Sealed(f)
+                | StatementComparison::Reclassified(f),
+            ) => Some(f),
+            _ => None,
+        };
+        compact(
+            &mut self.income,
+            &micro.income,
+            previous.map(|p| p.income.as_slice()),
+        );
+        compact(
+            &mut self.balance,
+            &micro.balance,
+            previous.map(|p| p.balance.as_slice()),
+        );
+        Ok(())
     }
 }
 
@@ -408,6 +463,9 @@ pub fn build_year_document(
             tax: None,
             notes_available: false,
             notes_message: NOTES_MESSAGE.to_string(),
+            company_identity: None,
+            rules: None,
+            notes: Vec::new(),
         });
     };
 
@@ -522,6 +580,9 @@ pub fn build_year_document(
         tax: Some(tax),
         notes_available: false,
         notes_message: NOTES_MESSAGE.to_string(),
+        company_identity: None,
+        rules: None,
+        notes: Vec::new(),
     })
 }
 
@@ -715,6 +776,7 @@ fn number_points(blockers: Vec<DocumentBlocker>) -> Vec<DocumentPoint> {
                 status: blocker.status,
                 title: blocker.title,
                 detail: blocker.detail,
+                interview: None,
             }
         })
         .collect()

@@ -557,8 +557,8 @@ enum CloseYearCmd {
     /// stdin or `--run-id`: before a run starts the draft uses the same projection
     /// as the dry run, and at a gate it follows the run. Missing comparisons,
     /// unresolved maturity splits and unavailable figures are named, and so are the
-    /// company details, notes, board proposal, date and signers the draft cannot
-    /// hold yet. It has no signature or audit lines and every printed page says
+    /// numbered interview questions still open. Record an answer with `update`.
+    /// It has no signature or audit lines and every printed page says
     /// Luonnos.
     Document {
         #[command(subcommand)]
@@ -582,6 +582,13 @@ enum DocumentCmd {
         /// never overwritten.
         #[arg(long)]
         output: Option<PathBuf>,
+    },
+    /// Record one dated interview answer from stdin JSON, not a gate answer.
+    #[command(after_help = input_help::CLOSE_YEAR_DOCUMENT_UPDATE)]
+    Update {
+        /// Validate and preview the note wording without saving the answer.
+        #[arg(long)]
+        dry_run: bool,
     },
 }
 
@@ -1352,6 +1359,8 @@ impl From<aggountant_process::ProcessError> for CliError {
             | CloseYearAlreadyOpen(_)
             | CloseYearAdjustmentChanged(_)
             | DocumentUnsupported(_)
+            | DocumentStale(_)
+            | DocumentAnswer(_)
             | IncomesRegister { .. }
             | TaxPayments { .. } => ErrorClass::CallerActionable,
         };
@@ -2577,6 +2586,23 @@ fn run(cli: &Cli) -> Result<Value, CliError> {
                 }
                 return Ok(value);
             }
+            if let CloseYearCmd::Document {
+                cmd: DocumentCmd::Update { dry_run },
+            } = cmd
+            {
+                // Typed date/string decoder errors can contain private values.
+                let update: aggountant_process::DocumentUpdate =
+                    read_stdin_json().map_err(|_| {
+                        aggountant_process::ProcessError::DocumentAnswer(
+                            "invalid interview JSON; see `close-year document update --help`"
+                                .into(),
+                        )
+                    })?;
+                let updated = engine.document_update(update, *dry_run)?;
+                let mut value = serde_json::to_value(updated).expect("interview update serializes");
+                value["schema_version"] = json!(1);
+                return Ok(value);
+            }
             if let CloseYearCmd::Start { dry_run: true } = cmd {
                 let input: CloseYearInput = read_stdin_json()?;
                 let preview = engine.preview_close_year(&input, &PolicySet::default())?;
@@ -3750,9 +3776,10 @@ fn human_line(command: &Command, value: &Value) -> String {
                 },
         } => {
             let mut out = format!(
-                "year-end draft {} — revision {}\n{}\n{}",
+                "year-end draft {} — revision {}\nbinding: {}\n{}\n{}",
                 value["year"],
                 value["revision"],
+                value["binding"].as_str().unwrap_or("?"),
                 value["output"].as_str().unwrap_or("?"),
                 value["next_action"].as_str().unwrap_or("")
             );
@@ -3764,6 +3791,32 @@ fn human_line(command: &Command, value: &Value) -> String {
                         point["status"].as_str().unwrap_or("?"),
                         point["title"].as_str().unwrap_or("?"),
                         point["detail"].as_str().unwrap_or("")
+                    ));
+                    if let Some(card) = point.get("interview") {
+                        out.push_str(&format!("\n   Kirjanpidosta: {}\n   Miksi kysytään: {}\n   Esimerkiksi: {} (kuvitteellinen vastaus)", card["known"].as_str().unwrap_or(""), card["why"].as_str().unwrap_or(""), card["example"].as_str().unwrap_or("")));
+                    }
+                }
+            }
+            out
+        }
+        Command::CloseYear {
+            cmd:
+                CloseYearCmd::Document {
+                    cmd: DocumentCmd::Update { .. },
+                },
+        } => {
+            let mut out = format!(
+                "year-end interview {} — revision {}\n{}",
+                value["year"],
+                value["revision"],
+                value["next_action"].as_str().unwrap_or("")
+            );
+            if let Some(notes) = value["notes"].as_array() {
+                for note in notes {
+                    out.push_str(&format!(
+                        "\n{}: {}",
+                        note["title"].as_str().unwrap_or(""),
+                        note["text"].as_str().unwrap_or("")
                     ));
                 }
             }

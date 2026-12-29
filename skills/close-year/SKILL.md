@@ -45,10 +45,39 @@ tunnisteineen ja tilinumeroineen ovat sinua varten kentissä `blockers` ja
 `warnings[].message`: kun kohta sanoo, että agentti kertoo tai selvittää, katso syy
 niistä. `stable_keys` pysyy samana luonnoksesta toiseen, numero ei.
 
-Yhtiön tiedot, liitetiedot, hallituksen ehdotus, paikka ja päiväys sekä allekirjoittajat
-ovat kohdissa aina, koska ohjelma ei vielä tallenna niitä. Kerää vastaukset valmista
-tilinpäätöstä varten, mutta älä lupaa, että ne näkyvät seuraavassa luonnoksessa. Luonnos
-ei ole hyväksyntä eikä muuta kirjanpitoa, ajoa tai arkistoa. Kun syöte muuttuu, tee uusi.
+Kysy luonnoksen `interview`-kohdat omistajalta: näytä kysymys, mitä kirjanpidosta
+jo tiedetään, miksi kysytään ja kuvitteellinen esimerkki. Käytä omistajan sanoja
+ja päivättyä lähdettä; esimerkki, hiljaisuus ja tilin nollasaldo eivät ole vastaus.
+Suullinen vahvistus voi olla lähde: säilytä siitä tarvittava ote `evidence`-kentässä.
+Älä lisää vastauksen tietoja lokeihin, julkisiin tiedostoihin, komentoriville tai gitiin.
+
+Tallenna yksi vastaus kerrallaan komennolla `aggountant --json close-year document
+update < vastaus.json`. Katso syöte `--help`-tekstistä. Kopioi `year`, `revision`
+ja `binding` samasta luonnoksesta, jonka numeron omistaja näki, ja muutettava
+`key` sen `points`-kohdasta. Anna täsmälleen sama `close`-syöte (tai `run_id`).
+`answer.value` on alla kuvattu olio. Vahvistamattomalle kohdalle ei tehdä päivitystä.
+Kun ei ole liitetietoa, käytä soveltuvaa selkeää kielteistä arvoa; liitetiedon
+puuttuminen ei tarkoita kielteistä vastausta. Käytä `--dry-run` ennen kirjausta,
+jos omistaja haluaa tarkistaa sanamuodon ennen tallennusta. Lue `notes[].text`
+takaisin omistajalle, ja tee uusi luonnos. Korjaukselle annetaan `reason`, ja
+`DOCUMENT_STALE` tarkoittaa, että on näytettävä uusi luonnos ennen päivitystä.
+
+- `scope`: `private_oy`, `finnish_pma`, `consolidated_statements`, `mandatory_management_report`, `first_year_eligibility_confirmed` ovat totuusarvoja; `rules` on `micro` tai `small`.
+- `staff`: `current` ja `previous` ovat desimaalimerkkijonoja; `previous` on `null` ensimmäisenä tilikautena.
+- `company`: `name`, `business_id`, `domicile`, `checked_through` ja `appointments` (`name`, `role`: `chair`, `member`, `acting_deputy` tai `managing_director`, `since`, mahdollinen `until`). Anna `no_managing_director`, `no_acting_deputy`, `articles_require_audit`, `significant_influence_holding_company`, `other_audit_duty` ja `startup_exception`. `auditors` on `{"kind":"none"}`, `{"kind":"firm","name":"…"}` tai `{"kind":"individual","name":"…","deputy":"…"}`.
+- Sanallinen liitetietokenttä on `{"kind":"disclose","text":"…"}` tai `{"kind":"none"}`. Tämä muoto käy `policies`-vastauksen kenttiin `choices` ja `revaluation`; lisäksi `fair_value_basis` ja `derivatives` ovat totuusarvoja.
+- `period_events`: sanalliset `exceptional`, `interested_parties` ja `own_shares`; `parent` on `null` tai sisältää `name` ja `domicile`.
+- `after_period`: `through` on tarkistuspäivä, `going_concern` totuusarvo, `events`, `uncertainty` ja `small_supplement` ovat sanallisia liitetietokenttiä.
+- `commitments`: `collateral` on luettelo (`kind`: `pledge`, `property_mortgage`, `business_mortgage`, `vehicle_mortgage` tai `other`, `value`, `obligation`, `basis`, `for_party`: `own`, `group`, `associate` tai `other`). Anna `leasing`, `other_opening_loan_receivables` ja `other_closing_loan_receivables` rahamäärinä. `management_loans` luettelee `body` (`board`, `managing_director` tai `equivalent`), `opening`, `increases`, `repayments`, `closing` ja `terms`. `other_commitments`, `off_balance_arrangements`, `uninsured_pensions` ja `management_other` ovat sanallisia liitetietokenttiä.
+- `loans`: `repayments` luettelee pitkäaikaisten velkojen maksuerät (`due`, `amount`).
+- `equity_and_proposal`: `movements` on sanallinen liitetietokenttä, `earlier_capital_loss` totuusarvo, `restrictions` rahamäärä ja `distribution` `{"kind":"retain"}` tai `{"kind":"dividend","amount":"…","shares":100,"per_share":"…","solvent_after":true}`.
+- `capital_loss`: `earlier_observation`, `qualifying_capital_loans`, `prudent_excess_value`, `explanation`, `notice_date` (tai `null`) ja mahdollinen `public_reason`. Älä ilmoita mitään kaupparekisteriin tällä komennolla.
+
+Päivämäärän muoto on `YYYY-MM-DD` ja rahamäärät annetaan merkkijonoina,
+esimerkiksi `"480.00"`. Säilytä haastattelutiedosto osana yrityskodin
+varmuuskopiota. Keskeneräisiä eräpäiväjakoja ei täytetä haastattelussa.
+Luonnos ei ole hyväksyntä eikä muuta kirjanpitoa tai ajoa. Päiväys ja
+allekirjoitukset viimeistellään erikseen.
 
 ## Milloin vuosi sinetöidään
 

@@ -208,6 +208,12 @@ wbr { display: none; }
 .ask > li { display: grid; grid-template-columns: 2.4em 1fr; padding: 13px 0; border-bottom: 1px dotted var(--edge); }
 .ask > li > div > * + * { margin-top: 4px; }
 .ask .detail { font-size: 14px; }
+.ask > li { break-inside: avoid; overflow-wrap: anywhere; }
+.ask dt { font-weight: 700; }
+.ask dd { color: var(--soft); }
+.ask dl { display: grid; gap: 3px 8px; grid-template-columns: max-content 1fr; }
+.note { break-inside: avoid; overflow-wrap: anywhere; }
+.sheet .note + .note { margin-top: 12px; }
 .no { display: inline-block; min-width: 1.75em; padding: 0 .4em; border: 1px solid var(--margin); border-radius: 1em; text-align: center; font: 600 12px/1.6 var(--sans); color: var(--margin); }
 .warnings { list-style: none; padding: 0; }
 .warnings li { padding: 6px 0; border-bottom: 1px dotted var(--edge); }
@@ -228,6 +234,8 @@ wbr { display: none; }
   .sheet tr.l4 > th { padding-left: 2.4em; }
   .big { font-size: 46px; }
   .ask > li { grid-template-columns: 2.2em 1fr; }
+  .ask dl { grid-template-columns: 1fr; }
+  .ask dd + dt { margin-top: 4px; }
   .top { flex-wrap: wrap; gap: 0 16px; }
 }
 @media print {
@@ -321,6 +329,22 @@ wbr { display: none; }
     }
 
     let missing = r##"<span class="missing">Puuttuu</span>"##;
+    let [name, id, domicile] = doc
+        .company_identity
+        .as_ref()
+        .map(|facts| facts.each_ref().map(|s| esc(s)))
+        .unwrap_or_else(|| {
+            [
+                missing.to_string(),
+                missing.to_string(),
+                missing.to_string(),
+            ]
+        });
+    let rules = match doc.rules {
+        Some(super::interview::Rules::Micro) => "<div><dt>Säännöt</dt><dd>Mikroyritys</dd></div>",
+        Some(super::interview::Rules::Small) => "<div><dt>Säännöt</dt><dd>Pienyritys</dd></div>",
+        None => "",
+    };
     let tax = doc
         .tax
         .as_ref()
@@ -328,7 +352,7 @@ wbr { display: none; }
         .unwrap_or_default();
     let _ = write!(
         out,
-        r##"<section><h2>Yhtiö ja tilikausi</h2><dl class="facts"><div><dt>Nimi</dt><dd>{missing}</dd></div><div><dt>Y-tunnus</dt><dd>{missing}</dd></div><div><dt>Kotipaikka</dt><dd>{missing}</dd></div><div><dt>Tilikausi</dt><dd>{}</dd></div><div><dt>Edellinen tilikausi</dt><dd>{}</dd></div>{tax}</dl></section>"##,
+        r##"<section><h2>Yhtiö ja tilikausi</h2><dl class="facts"><div><dt>Nimi</dt><dd>{name}</dd></div><div><dt>Y-tunnus</dt><dd>{id}</dd></div><div><dt>Kotipaikka</dt><dd>{domicile}</dd></div><div><dt>Tilikausi</dt><dd>{}</dd></div><div><dt>Edellinen tilikausi</dt><dd>{}</dd></div>{rules}{tax}</dl></section>"##,
         esc(&doc.comparison.current_income_label),
         esc(&comparison_text(doc))
     );
@@ -337,8 +361,12 @@ wbr { display: none; }
         .points
         .iter()
         .map(|point| {
+            let context = point.interview.as_ref().map(|card| format!(
+                "<dl><dt>Kirjanpidosta</dt><dd>{}</dd><dt>Miksi kysytään</dt><dd>{}</dd><dt>Esimerkiksi</dt><dd>{} (Kuvitteellinen vastaus.)</dd></dl>",
+                esc(&card.known), esc(&card.why), esc(&card.example),
+            )).unwrap_or_default();
             format!(
-                r##"<li id="kohta-{}"><span><span class="no">{}</span></span><div><h3>{}</h3><p class="detail"><b class="st missing">{}</b> {}</p></div></li>"##,
+                r##"<li id="kohta-{}"><span><span class="no">{}</span></span><div><h3>{}</h3><p class="detail"><b class="st missing">{}</b> {}</p>{context}</div></li>"##,
                 esc(&point.key),
                 point.number,
                 esc(&point.title),
@@ -349,7 +377,7 @@ wbr { display: none; }
         .collect();
     let _ = write!(
         out,
-        r##"<section id="luonnos"><h2>{count} ennen allekirjoitusta</h2><p class="intro">Vastaa agentillesi omin sanoin, kohdan numero riittää viitteeksi. Yhtiön tiedot, liitetiedot, hallituksen ehdotus ja allekirjoitukset lisätään toistaiseksi valmiiseen tilinpäätökseen erikseen, ei tähän luonnokseen.</p><ol class="ask">{items}</ol></section>"##,
+        r##"<section id="luonnos"><h2>{count} ennen allekirjoitusta</h2><p class="intro">Vastaa agentillesi omin sanoin, kohdan numero riittää viitteeksi. Lue agentin kanssa, mitä vastauksestasi tulee liitetietoon. Allekirjoitukset tehdään erikseen, ei tähän luonnokseen.</p><ol class="ask">{items}</ol></section>"##,
     );
 
     if !doc.warnings.is_empty() {
@@ -410,9 +438,29 @@ wbr { display: none; }
             .map(point_slip)
             .collect()
     };
+    let note_markup = |note: &super::interview::Note| {
+        format!(
+            r##"<div class="note" id="liite-{}"><h3>{}</h3><p>{}</p></div>"##,
+            esc(&note.id),
+            esc(&note.title),
+            esc(&note.text)
+        )
+    };
+    let notes: String = doc
+        .notes
+        .iter()
+        .filter(|n| n.id != "proposal")
+        .map(note_markup)
+        .collect();
+    let proposal: String = doc
+        .notes
+        .iter()
+        .filter(|n| n.id == "proposal")
+        .map(note_markup)
+        .collect();
     let _ = write!(
         out,
-        r##"<section id="liitteet" class="keep"><h2>Liitetiedot</h2><p class="intro">{}</p>{}</section>
+        r##"<section id="liitteet"><h2>Liitetiedot</h2><p class="intro">{}</p>{}</section>
 <section id="ehdotus" class="keep"><h2>Hallituksen ehdotus voitonkäytöstä</h2><p class="intro">Osakkeenomistajat päättävät ehdotuksesta, kun he vahvistavat tilinpäätöksen.</p>{}</section>
 <section id="allekirjoitus" class="keep"><h2>Päiväys ja allekirjoitukset</h2><p class="intro">Allekirjoittajat vastaavat siitä, että tilinpäätös antaa oikean ja riittävän kuvan yhtiöstä. Luonnoksessa ei ole allekirjoituspaikkoja, jotta sitä ei allekirjoiteta vahingossa.</p>{}</section>
 </article>
@@ -420,8 +468,8 @@ wbr { display: none; }
 </html>
 "##,
         esc(&doc.notes_message),
-        slips(&["notes"]),
-        slips(&["board-proposal"]),
+        format_args!("{}{notes}", slips(&["notes"])),
+        format_args!("{}{proposal}", slips(&["board-proposal"])),
         slips(&["place-and-date", "signers"]),
     );
     out

@@ -991,7 +991,9 @@ fn document_show_writes_a_new_private_file_and_leaves_the_home_unchanged() {
     assert!(html.contains("Luonnos"));
     assert!(html.contains("1.1.–31.12.2025"));
     assert!(html.contains("5\u{a0}000,00"));
-    assert!(html.contains("Liitetiedot eivät ole vielä mukana"));
+    assert!(html.contains("Avoimet kysymykset ovat luonnoksen alussa"));
+    assert!(html.contains("Miksi kysytään"));
+    assert!(html.contains("Kuvitteellinen vastaus"));
     assert!(!html.contains("<script"));
     assert_eq!(
         snapshot(home_dir.path()),
@@ -1045,7 +1047,7 @@ fn document_show_writes_a_new_private_file_and_leaves_the_home_unchanged() {
     let human = String::from_utf8_lossy(&human.stdout);
     assert!(human.contains("year-end draft 2025"), "{human}");
     assert!(human.contains(second.to_str().unwrap()), "{human}");
-    assert!(human.contains("[Puuttuu] Liitetiedot"), "{human}");
+    assert!(human.contains("[Vastaa] Henkilöstön määrä"), "{human}");
 
     // The same command follows a run by --run-id.
     let started = invoke_with_stdin(&["--home", home, "--json", "close-year", "start"], input);
@@ -1081,9 +1083,55 @@ fn document_show_writes_a_new_private_file_and_leaves_the_home_unchanged() {
     assert_eq!(value["year"], 2025);
     assert_eq!(snapshot(home_dir.path()), before);
 
+    let request = serde_json::json!({"year":2025,"revision":value["revision"],"binding":value["binding"],
+        "context":{"kind":"run","run_id":run_id},"answer":{"key":"staff","value":{"current":"0","previous":null}},
+        "respondent":"Board chair","source":"Made-up payroll register","source_date":"2025-12-31",
+        "evidence":"Synthetic private confirmation."});
+    let update = ["--home", home, "--json", "close-year", "document", "update"];
+    let mut dry_run = update.to_vec();
+    dry_run.push("--dry-run");
+    let checked = invoke_with_stdin(&dry_run, &request.to_string());
+    assert_eq!(
+        checked.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&checked.stderr)
+    );
+    assert_eq!(snapshot(home_dir.path()), before);
+    let saved = invoke_with_stdin(&update, &request.to_string());
+    assert_eq!(
+        saved.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&saved.stderr)
+    );
+    let returned: serde_json::Value = serde_json::from_slice(&saved.stdout).unwrap();
+    assert_eq!(returned["revision"], 1);
+    assert_eq!(
+        returned["notes"][0]["text"],
+        "Henkilöstön keskimääräinen lukumäärä tilikauden aikana: 0."
+    );
+    assert!(!String::from_utf8_lossy(&saved.stderr).contains("Synthetic private confirmation"));
+    assert!(!String::from_utf8_lossy(&saved.stdout).contains("Synthetic private confirmation"));
+    let malformed = invoke_with_stdin(
+        &update,
+        &request
+            .to_string()
+            .replace("2025-12-31", "Private invalid date"),
+    );
+    assert_eq!(malformed.status.code(), Some(1));
+    assert!(!String::from_utf8_lossy(&malformed.stderr).contains("Private invalid date"));
+
     let help =
         String::from_utf8_lossy(&invoke(&["close-year", "document", "--help"]).stdout).to_string();
-    for needle in ["show", "stdin", "--run-id", "Luonnos", "notes"] {
+    for needle in [
+        "show",
+        "update",
+        "stdin",
+        "--run-id",
+        "Luonnos",
+        "interview",
+    ] {
         assert!(
             help.contains(needle),
             "document help lacks {needle}:\n{help}"

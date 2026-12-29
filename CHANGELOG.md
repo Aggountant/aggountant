@@ -30,14 +30,21 @@ While the version is 0.x, a minor version bump may contain breaking changes.
   `--run-id`, before anything is sealed or at any gate. `--output FILE` writes a
   new private HTML file (an existing file is refused with `OUTPUT_EXISTS`);
   without it the draft goes to stdout. The page starts with a numbered list of
-  everything between the draft and signing, including the company details,
-  notes, board's proposal, date and signers it cannot hold yet. The income
+  everything between the draft and signing. The income
   statement and balance sheet show each group's heading, its parts and then its
   total, with the previous year beside them and one sentence under each main row
   that says what it means. A missing comparison or an unknown due date is named,
   never zero-filled or guessed, and warnings are in the owner's words; `--json`
   keeps the codes. The draft has no signature lines and every printed page says
   Luonnos. New error code `DOCUMENT_UNSUPPORTED`.
+
+- **Year-end interview.** `close-year document update` records one dated
+  answer, with evidence, in a private year file and shows the draft note
+  wording. The next draft shows the company details, notes and board's
+  proposal as they are answered, and uses the condensed layout when micro
+  rules apply. Corrections keep the earlier answer; changed figures reopen
+  questions that depended on them. The interview does not approve any gate
+  or create a signing copy.
 
 - **The year close computes the corporate income tax and proposes its entry.**
   On the second chart edition `close-year` computes taxable income from the

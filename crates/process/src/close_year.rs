@@ -22,6 +22,9 @@
 //! refuses to compute or bind statements while one of its vouchers is unattributed:
 //! sealing the year with them missing would leave a sealed year with a wrong result.
 
+mod document;
+pub use document::{DocumentUpdate, DocumentUpdated};
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::Write;
@@ -362,8 +365,9 @@ pub struct CloseYearPreview {
 #[derive(Debug, Clone, Serialize)]
 pub struct CloseYearDocument {
     pub year: i32,
-    /// Revision of the interview input; 0 until the interview slice exists.
-    pub revision: u32,
+    /// Current interview input revision, starting at zero.
+    pub revision: u64,
+    pub binding: String,
     pub comparison_missing: bool,
     pub statements_available: bool,
     /// The current blockers in the preview's stable ids (without the preview's own
@@ -1764,6 +1768,16 @@ impl ProcessEngine {
         policy_set: &PolicySet,
         clock: &dyn Clock,
     ) -> Result<CloseYearDocument, ProcessError> {
+        self.document_input_projection(input, policy_set, clock)?
+            .show(&self.home)
+    }
+
+    fn document_input_projection(
+        &self,
+        input: &CloseYearInput,
+        policy_set: &PolicySet,
+        clock: &dyn Clock,
+    ) -> Result<document::Projection, ProcessError> {
         let preview = self.preview_close_year_at(input, policy_set, clock)?;
         let ledger = Ledger::open(&self.home)?;
         let fiscal_year = ledger.fiscal_year(input.year)?;
@@ -1775,13 +1789,16 @@ impl ProcessEngine {
             blockers,
             &preview.warnings,
         )?;
-        Ok(document_view(
+        document::Projection::new(
             document,
+            preview.statements,
             preview.blockers,
             warnings,
-            preview.comparison_missing,
             None,
-        ))
+            &ledger,
+            input,
+            clock,
+        )
     }
 
     /// Read-only year-end draft for a Run, before or at a gate. Before the
@@ -1789,6 +1806,10 @@ impl ProcessEngine {
     /// projection with pending adjustments; afterwards it uses the saved snapshot
     /// and checks it against the books instead of previewing over approved amounts.
     pub fn document_show_from_run(&self, run_id: &str) -> Result<CloseYearDocument, ProcessError> {
+        self.document_run_projection(run_id)?.show(&self.home)
+    }
+
+    fn document_run_projection(&self, run_id: &str) -> Result<document::Projection, ProcessError> {
         let state = self.read_close_year_state(run_id)?;
         let ledger = Ledger::open(&self.home)?;
         let fiscal_year = ledger.fiscal_year(state.year)?;
@@ -1861,13 +1882,16 @@ impl ProcessEngine {
             blockers,
             &warnings,
         )?;
-        Ok(document_view(
+        document::Projection::new(
             document,
+            statements,
             raw_blockers,
             warnings,
-            comparison_missing,
             Some(run_id.to_string()),
-        ))
+            &ledger,
+            &state.input,
+            self.clock.as_ref(),
+        )
     }
 
     /// `close-year start --dry-run`: compute what a start with `input` would, and
@@ -4009,18 +4033,21 @@ fn finish_document(
     Ok((document, warnings.to_vec()))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn document_view(
     document: YearDocument,
     raw_blockers: Vec<String>,
     warnings: Vec<CloseYearWarning>,
     comparison_missing: bool,
     run_id: Option<String>,
+    revision: u64,
+    binding: String,
 ) -> CloseYearDocument {
     let points = document.points.clone();
     let stable_keys = points.iter().map(|point| point.key.clone()).collect();
     let statements_available = document.statements_available;
     let next_action = if statements_available {
-        "Give the file to the owner and go through the numbered points; after a change, run `aggountant close-year document show` again with a new --output file. The company details, notes, board proposal, place, date and signers are completed outside aggountant for now."
+        "Show the owner the numbered questions. Record one answer with `aggountant close-year document update`, using this revision and binding, then show a fresh draft. Approval, place, date and signatures remain separate."
     } else {
         "No figures can be computed yet: settle what `blockers` names, then run `aggountant close-year document show` again with a new --output file."
     }
@@ -4028,7 +4055,8 @@ fn document_view(
     let html = document.render_html();
     CloseYearDocument {
         year: document.year,
-        revision: 0,
+        revision,
+        binding,
         comparison_missing,
         statements_available,
         blockers: raw_blockers

@@ -147,6 +147,10 @@ pub enum ProcessError {
     /// layout or presentation without improvising.
     #[error("DOCUMENT_UNSUPPORTED: {0}")]
     DocumentUnsupported(String),
+    #[error("DOCUMENT_STALE: {0}")]
+    DocumentStale(String),
+    #[error("DOCUMENT_ANSWER: {0}")]
+    DocumentAnswer(String),
     /// Another close-year Run for the same fiscal year is still open.
     #[error("CLOSE_YEAR_ALREADY_OPEN: {0}")]
     CloseYearAlreadyOpen(String),
@@ -215,6 +219,8 @@ impl ProcessError {
             ProcessError::CloseYearBlocked(_) => "CLOSE_YEAR_BLOCKED",
             ProcessError::PeriodNotEnded(_) => "PERIOD_NOT_ENDED",
             ProcessError::DocumentUnsupported(_) => "DOCUMENT_UNSUPPORTED",
+            ProcessError::DocumentStale(_) => "DOCUMENT_STALE",
+            ProcessError::DocumentAnswer(_) => "DOCUMENT_ANSWER",
             ProcessError::CloseYearAlreadyOpen(_) => "CLOSE_YEAR_ALREADY_OPEN",
             ProcessError::CloseYearAdjustmentChanged(_) => "CLOSE_YEAR_ADJUSTMENT_CHANGED",
             ProcessError::IncomesRegister { code, .. } => code,

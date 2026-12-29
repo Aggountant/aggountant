@@ -285,10 +285,15 @@ steps are in [Prepare the financial statements](../tasks/year-end.md).
 - A draft of the financial statements is available (`close-year document
   show`) before the run or during it. It has the statements with the previous
   year's figures and explanations, and a list of everything missing before
-  signing. The company details, notes, board's proposal, date and signers
-  cannot be added to it yet. The official financial statements document with
-  them, the filing with the trade register and the tax return are done outside
-  aggountant.
+  signing. `close-year document update` records interview evidence for the
+  draft only: it does not change approvals or produce the signed document.
+  The interview supports private Finnish limited companies using small- or
+  micro-company rules for fiscal years starting on or after January 1, 2025.
+  It does not cover consolidated statements, mandatory management reports,
+  fair valuation, derivatives or mandatory digital disclosures. Unresolved
+  due-date splits are listed in the draft; the interview cannot supply them.
+  The official financial statements, filing with the trade register and tax
+  return are done outside aggountant.
 
 ## Company home and setup
 
