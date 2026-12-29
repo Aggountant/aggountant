@@ -84,7 +84,8 @@ Näissä kohdissa vastauksen tulkinta on sinun työtäsi:
   jolla kirjanpito siirrettiin tähän ohjelmaan. Selvitä kirjanpidosta, mitä omistaja ei muista.
   Jos muutos on tapahtunut ennen kirjanpidon siirtoa, syy on kerrottava tavallisena
   muutoksena (esimerkiksi osinko tai sijoitus): ohjelma ei tiedä siirtoa edeltäneestä kaudesta
-  muuta kuin muutoksen määrän.
+  muuta kuin nettomuutoksen. Jos samassa erässä oli sekä lisäyksiä että vähennyksiä, anna ne
+  kohdassa `before_move`; niiden eron pitää täsmätä luettelossa näkyvään muutokseen.
 - `opening_balances`: luettele sen tilikauden tositenumerot, jotka ovat avaavia saldoja
   toisesta järjestelmästä, myös uudelleen kirjattu avaus; tyhjä lista tarkoittaa, ettei
   avaavia saldoja ole. Kysymys tulee vain, jos kirjanpito ei itse kerro avausta

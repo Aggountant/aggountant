@@ -9814,7 +9814,7 @@ fn midyear_move_draft_to_sealed_year_and_interview_uses_opening() {
         "{}",
         warning.message
     );
-    assert!(warning.owner_text.contains("aiemmassa järjestelmässä"));
+    assert!(warning.owner_text.contains("aiempaan järjestelmään"));
     assert!(
         warning.owner_text.contains("1–6/2026"),
         "{}",
@@ -9887,7 +9887,8 @@ fn midyear_move_draft_to_sealed_year_and_interview_uses_opening() {
         &input,
         answer(
             "equity_movements",
-            json!({"explanations":[{"movement":item.key,"reason":{"kind":"dividend"}}]}),
+            json!({"explanations":[],"before_move":[{"movement":item.key,
+                "increases":"0.00","decreases":"500.00","reason":{"kind":"dividend"}}]}),
         ),
     )
     .unwrap();
@@ -10044,4 +10045,59 @@ fn opening_question_is_asked_once_and_description_words_are_not_evidence() {
     assert!(refused
         .to_string()
         .contains("tilikausi on päättynyt 31.12.2026"));
+}
+
+/// A loan paid out and an equal repayment are two ordinary events, not a voucher
+/// and its reversal: the gross movements stay in the management question.
+#[test]
+fn equal_loan_advance_and_repayment_are_not_cancelled_as_a_reversal() {
+    use serde_json::json;
+    let home = init_home();
+    {
+        let ledger = Ledger::open(home.path()).unwrap();
+        for (date, key, entries) in [
+            (
+                "2026-01-10",
+                "pääoma",
+                vec![("1910", "10000.00"), ("2000", "-10000.00")],
+            ),
+            (
+                "2026-02-01",
+                "lainasaaminen",
+                vec![("1710", "1000.00"), ("1910", "-1000.00")],
+            ),
+            (
+                "2026-03-01",
+                "takaisinmaksu",
+                vec![("1910", "1000.00"), ("1710", "-1000.00")],
+            ),
+        ] {
+            seal_signed_table(&ledger, date, key, &entries);
+        }
+    }
+    let mut input = no_assets_input(2026);
+    input.comparison = Some(ComparisonInput::FirstFiscalYear);
+    let engine = march_2027(home.path());
+    let shown = draft_of(&engine, &input);
+    let management = shown.points.iter().find(|p| p.key == "management").unwrap();
+    let known = management
+        .interview
+        .as_ref()
+        .and_then(|c| c.known.as_deref())
+        .unwrap_or("")
+        .replace('\u{a0}', " ");
+    assert!(known.contains("lainaa annettiin 1 000,00 €"), "{known}");
+    assert!(known.contains("maksettiin takaisin 1 000,00 €"), "{known}");
+    let saved = try_answer(
+        &engine,
+        &input,
+        answer(
+            "management",
+            json!({"loans":[{"body":"board","opening":"0.00","increases":"1000.00",
+                "repayments":"1000.00","closing":"0.00","terms":"Korkoton laina."}],
+                "other_borrowers":false,"guarantees_and_pensions":{"kind":"none"}}),
+        ),
+    )
+    .unwrap();
+    assert!(note_text(&saved).contains("lisäykset 1 000,00 €"));
 }

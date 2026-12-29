@@ -1130,9 +1130,7 @@ impl ProcessEngine {
         let first_part = first_program_period(ledger, plan.fiscal_year.year())?;
         for period in subperiods {
             if !ledger.period_view(period)?.vat_filed {
-                if first_part
-                    .is_some_and(|first| period_start_date(period).is_ok_and(|start| start < first))
-                {
+                if first_part.is_some_and(|first| period.last_date() < first) {
                     earlier.push(period.clone());
                 } else {
                     unfiled.push(period.clone());
@@ -1140,56 +1138,7 @@ impl ProcessEngine {
             }
         }
         if !earlier.is_empty() || !unfiled.is_empty() {
-            let earlier_names = vec![periods_fi(&earlier)];
-            let unfiled_names = vec![periods_fi(&unfiled)];
-            let mut message = String::new();
-            if !earlier.is_empty() {
-                message.push_str(&format!(
-                    "VAT returns for period(s) [{}] belong to the earlier system before the company's \
-                     first voucher in this program, so no filing in aggountant is expected for them",
-                    earlier
-                        .iter()
-                        .map(ToString::to_string)
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                ));
-            }
-            if !unfiled.is_empty() {
-                if !message.is_empty() {
-                    message.push_str("; ");
-                }
-                message.push_str(&format!(
-                    "VAT return has not been filed for period(s) [{}]; the close can still \
-                     proceed, but file these returns or settle why they are unfiled",
-                    unfiled
-                        .iter()
-                        .map(ToString::to_string)
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                ));
-            }
-            let owner_text = match (earlier.is_empty(), unfiled.is_empty()) {
-                (true, _) => format!(
-                    "ALV-ilmoitus puuttuu {} {}. Jos ilmoitus on jo annettu muualla, kerro siitä agentille. Jos ei ole, selvitä agentin kanssa, pitääkö se vielä antaa.",
-                    if unfiled.len() == 1 { "kaudelta" } else { "kausilta" },
-                    join_fi(&unfiled_names)
-                ),
-                (false, true) => format!(
-                    "ALV-ilmoitukset {} on hoidettu aiemmassa järjestelmässä. Niille ei tarvitse tehdä mitään tässä ohjelmassa.",
-                    join_fi(&earlier_names)
-                ),
-                (false, false) => format!(
-                    "ALV-ilmoitukset {} on hoidettu aiemmassa järjestelmässä, eivätkä ne kuulu tähän kirjanpitoon. Tästä kirjanpidosta puuttuu ALV-ilmoitus {} {}. Jos ilmoitus on jo annettu muualla, kerro siitä agentille. Jos ei ole, selvitä agentin kanssa, pitääkö se vielä antaa.",
-                    join_fi(&earlier_names),
-                    if unfiled.len() == 1 { "kaudelta" } else { "kausilta" },
-                    join_fi(&unfiled_names)
-                ),
-            };
-            warnings.push(CloseYearWarning {
-                code: WARNING_VAT_UNFILED.to_string(),
-                message,
-                owner_text,
-            });
+            warnings.push(vat_unfiled_warning(&earlier, &unfiled));
         }
         Ok(warnings)
     }
@@ -3933,44 +3882,107 @@ fn period_has_voucher(ledger: &Ledger, year: i32, period: &PeriodId) -> Result<b
         .any(|v| period.contains(v.posting_date())))
 }
 
-/// First day of the first fiscal-year month that belongs to this program. Months
-/// before it belong to the system the books were moved from: an opening voucher
-/// dated on the old system's last day closes the old system's month, while one
-/// dated the first day opens this program's month.
+/// First day of the first fiscal-year month that belongs to this program. Only a
+/// confirmed opening voucher from another system establishes the boundary: an
+/// opening dated on the old system's last day closes that month, while one dated
+/// the first day opens this program's month. Discarded opening attempts (exact
+/// reversals of an opening candidate) do not anchor it.
+fn first_program_date_from(
+    data: &aggountant_ledger::FiscalYearData,
+    opening_candidates: Option<&BTreeSet<u64>>,
+) -> Option<Date> {
+    let mut openings: BTreeSet<u64> = opening_candidates.cloned().unwrap_or_default();
+    if opening_candidates.is_none() {
+        openings = data
+            .vouchers
+            .iter()
+            .filter(|v| v.is_opening_balance())
+            .map(|v| v.number())
+            .collect();
+    }
+    if openings.is_empty() {
+        return None;
+    }
+    let canceled = document::reversal_canceled(&data.vouchers, &openings);
+    let surviving: BTreeSet<u64> = openings.difference(&canceled).copied().collect();
+    let first = data
+        .vouchers
+        .iter()
+        .filter(|v| surviving.contains(&v.number()))
+        .min_by_key(|v| (v.posting_date(), v.number()))?;
+    let date = first.posting_date();
+    let (y, month) = if date.day() == 1 {
+        (date.year(), date.month())
+    } else if date.month() == 12 {
+        (date.year() + 1, 1)
+    } else {
+        (date.year(), date.month() + 1)
+    };
+    Date::from_ymd(y, u32::from(month), 1).ok()
+}
+
 fn first_program_period(ledger: &Ledger, year: i32) -> Result<Option<Date>, ProcessError> {
     let data = match ledger.fiscal_year_data(year) {
         Ok(data) => data,
         Err(aggountant_ledger::LedgerError::PeriodNotSealed(_)) => return Ok(None),
         Err(error) => return Err(error.into()),
     };
-    let Some(first) = data
-        .vouchers
-        .iter()
-        .min_by_key(|v| (v.posting_date(), v.number()))
-    else {
-        return Ok(None);
-    };
-    let canceled = document::reversal_canceled(&data.vouchers);
-    let opening_like = first.is_opening_balance()
-        || (canceled.contains(&first.number())
-            && data
-                .vouchers
+    Ok(first_program_date_from(&data, None))
+}
+
+/// Build the one non-blocking warning that separates periods belonging to the
+/// earlier system from returns of this program that are really unfiled.
+fn vat_unfiled_warning(earlier: &[PeriodId], unfiled: &[PeriodId]) -> CloseYearWarning {
+    let earlier_names = vec![periods_fi(earlier)];
+    let unfiled_names = vec![periods_fi(unfiled)];
+    let mut message = String::new();
+    if !earlier.is_empty() {
+        message.push_str(&format!(
+            "VAT returns for period(s) [{}] belong to the earlier system before the company's \
+             first voucher in this program, so no filing in aggountant is expected for them",
+            earlier
                 .iter()
-                .any(|v| canceled.contains(&v.number()) && v.is_opening_balance()));
-    let date = first.posting_date();
-    let (y, month) = if opening_like && date.day() != 1 {
-        let (next_year, next_month) = if date.month() == 12 {
-            (date.year() + 1, 1)
-        } else {
-            (date.year(), date.month() + 1)
-        };
-        (next_year, next_month)
-    } else {
-        (date.year(), date.month())
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
+    }
+    if !unfiled.is_empty() {
+        if !message.is_empty() {
+            message.push_str("; ");
+        }
+        message.push_str(&format!(
+            "VAT return has not been filed for period(s) [{}]; the close can still \
+             proceed, but file these returns or settle why they are unfiled",
+            unfiled
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
+    }
+    let owner_text = match (earlier.is_empty(), unfiled.is_empty()) {
+        (true, _) => format!(
+            "ALV-ilmoitus puuttuu {} {}. Jos ilmoitus on jo annettu muualla, kerro siitä agentille. Jos ei ole, selvitä agentin kanssa, pitääkö se vielä antaa.",
+            if unfiled.len() == 1 { "kaudelta" } else { "kausilta" },
+            join_fi(&unfiled_names)
+        ),
+        (false, true) => format!(
+            "ALV-ilmoitukset {} kuuluvat aiempaan järjestelmään, eivätkä ne ole tämän kirjanpidon ilmoituksia. Niitä ei tarvitse antaa tässä ohjelmassa.",
+            join_fi(&earlier_names)
+        ),
+        (false, false) => format!(
+            "ALV-ilmoitukset {} kuuluvat aiempaan järjestelmään, eivätkä ne ole tämän kirjanpidon ilmoituksia. Tästä kirjanpidosta puuttuu ALV-ilmoitus {} {}. Jos ilmoitus on jo annettu muualla, kerro siitä agentille. Jos ei ole, selvitä agentin kanssa, pitääkö se vielä antaa.",
+            join_fi(&earlier_names),
+            if unfiled.len() == 1 { "kaudelta" } else { "kausilta" },
+            join_fi(&unfiled_names)
+        ),
     };
-    Date::from_ymd(y, u32::from(month), 1)
-        .map(Some)
-        .map_err(|e| ProcessError::from(aggountant_ledger::LedgerError::from(e)))
+    CloseYearWarning {
+        code: WARNING_VAT_UNFILED.to_string(),
+        message,
+        owner_text,
+    }
 }
 
 /// `1–6/2026 ja 12/2026`. Contiguous months of the same year are one range.

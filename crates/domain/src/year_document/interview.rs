@@ -356,6 +356,21 @@ pub struct Repayment {
 #[serde(deny_unknown_fields)]
 pub struct EquityMovements {
     pub explanations: Vec<EquityExplanation>,
+    /// Gross pre-move movements when the owner knows both increases and
+    /// decreases happened before the books were moved here. Each entry's net
+    /// must equal the movement it explains.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub before_move: Vec<BeforeMoveEquity>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BeforeMoveEquity {
+    /// The movement id as the question lists it.
+    pub movement: String,
+    pub increases: String,
+    pub decreases: String,
+    pub reason: EquityReason,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

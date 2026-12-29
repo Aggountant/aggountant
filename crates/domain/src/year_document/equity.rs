@@ -9,8 +9,8 @@ use rust_decimal::Decimal;
 use serde::Serialize;
 
 use super::interview::{
-    Answer, Answers, EquityExplanation, EquityMovements, EquityReason, InterviewContext,
-    InterviewIssue, Note, NoteTable, NoteTableRow, Question,
+    Answer, Answers, BeforeMoveEquity, EquityExplanation, EquityMovements, EquityReason,
+    InterviewContext, InterviewIssue, Note, NoteTable, NoteTableRow, Question,
 };
 use super::{date_fi, format_eur, format_eur_unit, parse_amount};
 
@@ -80,7 +80,12 @@ struct Component {
 }
 
 impl Component {
-    fn of(period: &EquityPeriod, row: &str, opens: &BTreeSet<&str>) -> Self {
+    fn of(
+        period: &EquityPeriod,
+        row: &str,
+        opens: &BTreeSet<&str>,
+        before_moves: &[BeforeMoveEquity],
+    ) -> Self {
         let mut out = Self {
             opening: period
                 .opening
@@ -90,7 +95,12 @@ impl Component {
             ..Self::default()
         };
         for m in period.movements.iter().filter(|m| m.row_id == row) {
-            if opens.contains(m.id.as_str()) {
+            if let Some(gross) = before_moves.iter().find(|b| b.movement == m.id) {
+                let increases = gross.increases.parse::<Decimal>().unwrap_or_default();
+                let decreases = gross.decreases.parse::<Decimal>().unwrap_or_default();
+                out.increases += increases;
+                out.decreases -= decreases;
+            } else if opens.contains(m.id.as_str()) {
                 out.opening += m.amount;
             } else if m.amount.is_sign_negative() {
                 out.decreases += m.amount;
@@ -118,6 +128,13 @@ impl InterviewContext<'_> {
         }
     }
 
+    pub(super) fn before_moves<'b>(&self, active: &'b Answers) -> &'b [BeforeMoveEquity] {
+        match active.get(&Question::EquityMovements) {
+            Some(Answer::EquityMovements(e)) => &e.before_move,
+            _ => &[],
+        }
+    }
+
     pub(super) fn check_equity_explanations(
         &self,
         answer: &EquityMovements,
@@ -125,10 +142,68 @@ impl InterviewContext<'_> {
         let invalid = |message| InterviewIssue::invalid(Question::EquityMovements, message);
         let movements = self.equity.map_or(&[][..], |e| &e.current.movements);
         let mut seen = BTreeSet::new();
+        let mut gross_seen = BTreeSet::new();
+        for e in &answer.before_move {
+            let m = movements
+                .iter()
+                .find(|m| m.id == e.movement && m.before_move && gross_seen.insert(m.id.clone()))
+                .ok_or_else(|| invalid("Nimeä jokainen ennen siirtoa ollut muutos kerran."))?;
+            let increases = parse_amount(&e.increases, "before_move.increases").map_err(|_| {
+                invalid(
+                    "Anna ennen siirtoa tehdyt lisäykset ja vähennykset positiivisina euromäärinä.",
+                )
+            })?;
+            let decreases = parse_amount(&e.decreases, "before_move.decreases").map_err(|_| {
+                invalid(
+                    "Anna ennen siirtoa tehdyt lisäykset ja vähennykset positiivisina euromäärinä.",
+                )
+            })?;
+            if increases.is_sign_negative()
+                || decreases.is_sign_negative()
+                || increases - decreases != m.amount
+            {
+                return Err(invalid(
+                    "Ennen siirtoa tehtyjen lisäysten ja vähennysten eron on vastattava luettelossa näkyvää muutosta.",
+                ));
+            }
+            if e.reason == EquityReason::OpeningBalance {
+                return Err(invalid(
+                    "Muutos tapahtui ennen kirjanpidon siirtoa. Kerro, mikä se oli; se ei ole avaus vaan tilikauden tapahtuma.",
+                ));
+            }
+            let fits = match &e.reason {
+                EquityReason::Dividend => {
+                    !decreases.is_zero() && increases.is_zero() && m.row_id == RETAINED
+                }
+                EquityReason::CapitalReturn => {
+                    !decreases.is_zero()
+                        && increases.is_zero()
+                        && matches!(m.row_id.as_str(), "BS-LAI" | "BS-LAIV1")
+                }
+                EquityReason::Investment => {
+                    !increases.is_zero()
+                        && decreases.is_zero()
+                        && matches!(m.row_id.as_str(), "BS-LAI" | "BS-LAII" | "BS-LAIV1")
+                }
+                EquityReason::OpeningBalance => false,
+                EquityReason::ErrorCorrection { text } | EquityReason::Other { text } => {
+                    if text.trim().is_empty() || text.trim() != text {
+                        return Err(invalid("Kuvaa, mistä oman pääoman muutos johtui."));
+                    }
+                    true
+                }
+            };
+            if !fits {
+                return Err(invalid(
+                    "Selitys ei sovi kirjaukseen. Tarkista, kasvoiko vai pienenikö erä ja mikä oman pääoman erä muuttui.",
+                ));
+            }
+            seen.insert(m.id.clone());
+        }
         for e in &answer.explanations {
             let m = movements
                 .iter()
-                .find(|m| m.id == e.movement && seen.insert(&m.id))
+                .find(|m| m.id == e.movement && seen.insert(m.id.clone()))
                 .ok_or_else(|| invalid("Selitä jokainen lueteltu oman pääoman muutos kerran."))?;
             let grew = m.amount.is_sign_positive();
             if m.before_move && e.reason == EquityReason::OpeningBalance {
@@ -173,7 +248,10 @@ impl InterviewContext<'_> {
             return Ok(None);
         };
         let explanations = self.explanations(active).unwrap_or_default();
-        if (!books.current.movements.is_empty() && explanations.is_empty())
+        let before_moves = self.before_moves(active);
+        if (!books.current.movements.is_empty()
+            && explanations.is_empty()
+            && before_moves.is_empty())
             || (self.previous().is_none() && !self.first())
         {
             return Ok(None);
@@ -224,7 +302,7 @@ impl InterviewContext<'_> {
             {
                 continue;
             }
-            let now = Component::of(&books.current, row_id, &opens);
+            let now = Component::of(&books.current, row_id, &opens, before_moves);
             let closing = shown.map_or(Ok(Decimal::ZERO), |r| {
                 parse_amount(&r.amount, row_id).map_err(mismatch)
             })?;
@@ -244,7 +322,7 @@ impl InterviewContext<'_> {
                 .previous
                 .as_ref()
                 .filter(|p| p.opening.is_some())
-                .map(|p| Component::of(p, row_id, &nothing))
+                .map(|p| Component::of(p, row_id, &nothing, &[]))
                 .filter(|c| c.closing() == before);
             if [now.opening, closing, before].iter().all(Decimal::is_zero)
                 && !now.moved()
@@ -299,7 +377,7 @@ impl InterviewContext<'_> {
             self.current_balance("BS-LA").map_err(mismatch)?,
             Some(self.previous_balance("BS-LA").map_err(mismatch)?),
         );
-        let sentences: Vec<String> = explanations
+        let mut sentences: Vec<String> = explanations
             .iter()
             .filter_map(|e| {
                 let m = books
@@ -328,6 +406,54 @@ impl InterviewContext<'_> {
                 })
             })
             .collect();
+        for b in before_moves {
+            let Some(m) = books.current.movements.iter().find(|m| m.id == b.movement) else {
+                continue;
+            };
+            let label = statements
+                .balance
+                .iter()
+                .find(|r| r.row_id == m.row_id)
+                .map_or("Oma pääoma", |r| r.label.as_str());
+            let increases = format_eur_unit(
+                parse_amount(&b.increases, "before_move.increases").unwrap_or_default(),
+            );
+            let decreases = format_eur_unit(
+                parse_amount(&b.decreases, "before_move.decreases").unwrap_or_default(),
+            );
+            let inc = parse_amount(&b.increases, "before_move.increases").unwrap_or_default();
+            let dec = parse_amount(&b.decreases, "before_move.decreases").unwrap_or_default();
+            let reason = match &b.reason {
+                EquityReason::Dividend if inc.is_zero() => {
+                    format!("Osinkoa on jaettu {decreases} ennen kirjanpidon siirtoa.")
+                }
+                EquityReason::CapitalReturn if inc.is_zero() => {
+                    format!("Pääomaa on palautettu {decreases} ennen kirjanpidon siirtoa.")
+                }
+                EquityReason::Investment if dec.is_zero() => {
+                    format!(
+                        "Yhtiöön on sijoitettu omaa pääomaa {increases} ennen kirjanpidon siirtoa."
+                    )
+                }
+                EquityReason::ErrorCorrection { text } => {
+                    format!("Ennen kirjanpidon siirtoa {label}: aikaisempien tilikausien virheen oikaisu, lisäykset {increases}, vähennykset {decreases}: {text}")
+                }
+                EquityReason::Other { text } => {
+                    format!("Ennen kirjanpidon siirtoa {label}: lisäykset {increases}, vähennykset {decreases}: {text}")
+                }
+                EquityReason::Dividend => {
+                    format!("Ennen kirjanpidon siirtoa {label}: osinkoa on jaettu {decreases} ja lisäyksiä {increases}.")
+                }
+                EquityReason::CapitalReturn => {
+                    format!("Ennen kirjanpidon siirtoa {label}: pääomaa on palautettu {decreases} ja lisäyksiä {increases}.")
+                }
+                EquityReason::Investment => {
+                    format!("Ennen kirjanpidon siirtoa {label}: omaa pääomaa on sijoitettu {increases} ja vähennyksiä {decreases}.")
+                }
+                EquityReason::OpeningBalance => continue,
+            };
+            sentences.push(reason);
+        }
         let mut columns = vec![self.doc.comparison.current_income_label.clone()];
         if has_previous {
             columns.extend(self.doc.comparison.previous_income_label.clone());
@@ -337,7 +463,8 @@ impl InterviewContext<'_> {
             title: "Oman pääoman muutokset".into(),
             text: sentences.join(" "),
             table: Some(NoteTable { columns, rows }),
-            question: (!explanations.is_empty()).then_some(Question::EquityMovements),
+            question: (!explanations.is_empty() || !before_moves.is_empty())
+                .then_some(Question::EquityMovements),
         }))
     }
 

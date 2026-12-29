@@ -548,7 +548,7 @@ impl InterviewContext<'_> {
                     "Osinko edellisen vuoden voitosta.",
                 );
                 if before_move {
-                    card.detail = "Kirjanpito aloitettiin kesken tilikauden. Ohjelma tietää muutoksen määrän mutta ei sitä, mitä ennen kirjanpidon siirtoa tapahtui; kerro syy myös niille muutoksille.";
+                    card.detail = "Kirjanpito aloitettiin kesken tilikauden. Ohjelma tietää muutoksen nettomäärän mutta ei sitä, mitä ennen kirjanpidon siirtoa tapahtui; kerro syy myös niille muutoksille. Jos samassa erässä oli ennen siirtoa sekä lisäyksiä että vähennyksiä, anna ne kohdassa before_move.";
                     card.ask = "Mitä omalle pääomalle tapahtui ennen kirjanpidon siirtoa ja sen jälkeen?".into();
                 }
                 let lines = self.equity_movement_lines();

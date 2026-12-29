@@ -260,6 +260,7 @@ pub(super) struct Projection {
     voucher_numbers: Vec<u64>,
     books_mark_opening: bool,
     books_fingerprint: String,
+    vat_filed: Vec<(PeriodId, bool)>,
 }
 
 impl Projection {
@@ -280,10 +281,15 @@ impl Projection {
         let mut previous_equity = None;
         let mut covered = BTreeSet::new();
         let mut explicit_openings = BTreeSet::new();
-        let mut canceled = BTreeSet::new();
+        let canceled = BTreeSet::new();
         let mut voucher_numbers = Vec::new();
         let mut books_mark_opening = false;
         let mut books_fingerprint = digest(&("no-statements", &input))?;
+        let vat_filed: Vec<(PeriodId, bool)> = ledger
+            .year_close_periods(document.year)?
+            .into_iter()
+            .map(|period| Ok((period.clone(), ledger.period_view(&period)?.vat_filed)))
+            .collect::<Result<_, ProcessError>>()?;
         if statements.is_some() {
             let year_data = ledger.fiscal_year_data(document.year)?;
             for attribution in ledger.adjustment_attributions_for_year(document.year)? {
@@ -301,7 +307,6 @@ impl Projection {
                 .filter(|v| v.is_opening_balance())
                 .map(|v| v.number())
                 .collect();
-            canceled = reversal_canceled(&year_data.vouchers);
             books_mark_opening =
                 !explicit_openings.is_empty() || year_data.opening_balance.is_some();
             books_fingerprint = digest(&(
@@ -351,6 +356,7 @@ impl Projection {
             voucher_numbers,
             books_mark_opening,
             books_fingerprint,
+            vat_filed,
         };
         projection.rebuild_analysis(&explicit_openings)?;
         Ok(projection)
@@ -363,17 +369,20 @@ impl Projection {
                 selected.extend(chosen.vouchers.iter().copied());
             }
         }
-        selected.retain(|number| !self.canceled.contains(number));
         selected
     }
 
-    fn rebuild_analysis(&mut self, selected_openings: &BTreeSet<u64>) -> Result<(), ProcessError> {
+    fn rebuild_analysis(&mut self, opening_candidates: &BTreeSet<u64>) -> Result<(), ProcessError> {
         let Some(data) = &self.data else {
             self.equity = None;
             self.loan_activity = None;
             self.largest_expense = None;
             return Ok(());
         };
+        let canceled = reversal_canceled(&data.vouchers, opening_candidates);
+        let selected_openings: BTreeSet<u64> =
+            opening_candidates.difference(&canceled).copied().collect();
+        self.canceled = canceled;
         let statements_ref = self.statements.as_ref();
         let loan = |id: &AccountId| is_loan_receivable_account(id.as_str());
         let pending = |c: &&CorrectionInput| {
@@ -600,6 +609,26 @@ impl Projection {
         self.equity = Some(equity);
         self.loan_activity = Some(loan_activity);
         self.largest_expense = largest_expense;
+        if !self.vat_filed.is_empty() {
+            let first = super::first_program_date_from(data, Some(opening_candidates));
+            let mut earlier = Vec::new();
+            let mut unfiled = Vec::new();
+            for (period, filed) in &self.vat_filed {
+                if !*filed {
+                    if first.is_some_and(|first| period.last_date() < first) {
+                        earlier.push(period.clone());
+                    } else {
+                        unfiled.push(period.clone());
+                    }
+                }
+            }
+            self.warnings
+                .retain(|warning| warning.code != super::WARNING_VAT_UNFILED);
+            if !earlier.is_empty() || !unfiled.is_empty() {
+                self.warnings
+                    .push(super::vat_unfiled_warning(&earlier, &unfiled));
+            }
+        }
         Ok(())
     }
 
@@ -813,7 +842,14 @@ fn previous_carried_equity(statements: &Statements) -> Option<BTreeMap<String, D
     let figures = statements.comparison.as_ref()?.figures()?;
     let mut rows = BTreeMap::new();
     for row in &figures.balance {
-        if row.row_id.starts_with("BS-LA") && row.row_id != "BS-LA" && row.row_id != "BS-LAVI" {
+        if row.row_id.starts_with("BS-LA")
+            && row.row_id != "BS-LA"
+            && row.row_id != "BS-LAVI"
+            && row
+                .presentation
+                .as_ref()
+                .is_none_or(|presentation| !presentation.subtotal)
+        {
             if let Ok(amount) = row.amount.parse::<Decimal>() {
                 rows.insert(row.row_id.clone(), amount);
             }
@@ -832,7 +868,10 @@ fn previous_carried_equity(statements: &Statements) -> Option<BTreeMap<String, D
 
 /// Voucher numbers that are exact reversals of one another: both cancel out and
 /// are neither events nor opening balances in the interview.
-pub(super) fn reversal_canceled(vouchers: &[aggountant_model::VoucherBody]) -> BTreeSet<u64> {
+pub(super) fn reversal_canceled(
+    vouchers: &[aggountant_model::VoucherBody],
+    opening_candidates: &BTreeSet<u64>,
+) -> BTreeSet<u64> {
     type Leg = (String, u8, String, Option<String>);
     fn legs(voucher: &aggountant_model::VoucherBody, opposite: bool) -> Vec<Leg> {
         let mut out: Vec<Leg> = voucher
@@ -856,16 +895,25 @@ pub(super) fn reversal_canceled(vouchers: &[aggountant_model::VoucherBody]) -> B
     for voucher in vouchers {
         let key = legs(voucher, false);
         if let Some(list) = waiting.get_mut(&key) {
-            if let Some(prior) = list.pop() {
+            // Only a voucher that is itself an opening candidate, or the exact
+            // reversal of one, is cancelled here. Two ordinary opposite
+            // movements (a loan paid out and repaid) remain events.
+            let pair = list.iter().position(|prior| {
+                opening_candidates.contains(prior) || opening_candidates.contains(&voucher.number())
+            });
+            if let Some(index) = pair {
+                let prior = list.remove(index);
                 canceled.insert(prior);
                 canceled.insert(voucher.number());
                 continue;
             }
         }
-        waiting
-            .entry(legs(voucher, true))
-            .or_default()
-            .push(voucher.number());
+        if opening_candidates.contains(&voucher.number()) {
+            waiting
+                .entry(legs(voucher, true))
+                .or_default()
+                .push(voucher.number());
+        }
     }
     canceled
 }

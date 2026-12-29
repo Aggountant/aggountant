@@ -428,10 +428,14 @@ ANSWER VALUES BY KEY
                      vehicle_mortgage, other; for_party: own, group, associate,
                      other
   loans              {repayments:[{due, amount}]}: long-term instalments only
-  equity_movements   {explanations:[{movement, reason}]}: movement is a key in
-                     interview.items; reason {"kind"}: dividend,
-                     capital_return, investment, opening_balance,
-                     error_correction (with text), other (with text)
+  equity_movements   {explanations:[{movement, reason}], before_move?:[...]}:
+                     movement is a key in interview.items; reason {"kind"}:
+                     dividend, capital_return, investment, opening_balance,
+                     error_correction (with text), other (with text).
+                     before_move is for a pre-move movement when both increases
+                     and decreases happened: {movement, increases, decreases,
+                     reason}, each non-negative and their difference equal to
+                     the listed movement.
   going_concern      {continues, grounds}
   after_period       {through: today's date, events: WORDS}
   capital_loss       {qualifying_capital_loans, prudent_excess_value,
