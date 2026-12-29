@@ -298,8 +298,21 @@ pub struct OfflineVatPreview {
     pub payment_reference: Option<VatPaymentReference>,
 }
 
+/// What `complete-manual` did. Repeating the command never records a filing twice.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ManualVatOutcome {
+    /// The filing is new in the books.
+    Recorded,
+    /// The filing was in the books; an uncertain send was tied to it.
+    Settled,
+    /// The filing was in the books and nothing was left to settle.
+    AlreadyRecorded,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct ManualVatCompletion {
+    pub outcome: ManualVatOutcome,
     #[serde(flatten)]
     pub period: PeriodView,
     pub manual_filing: ManualVatFilingEvidence,
@@ -536,6 +549,14 @@ impl ProcessEngine {
         validate_evidence_ref(evidence_ref)?;
         if let Some(reference) = remote_status_evidence_ref {
             validate_evidence_ref(reference)?;
+            // The recovery command prints a placeholder here; run as printed, it
+            // would settle an uncertain send without any evidence.
+            if reference.starts_with('<') && reference.ends_with('>') {
+                return Err(ProcessError::InvalidAnswer(format!(
+                    "INVALID_EVIDENCE_REF: {reference} is a placeholder; give a reference to \
+                     what the Tax Administration shows for {period}"
+                )));
+            }
         }
         let pending = self.pending_vat_submissions(period)?;
         let ledger = Ledger::open(&self.home)?;
@@ -619,6 +640,7 @@ impl ProcessEngine {
                 .clone()
                 .ok_or_else(|| ProcessError::Store("manual VAT filing evidence missing".into()))?;
             return Ok(ManualVatCompletion {
+                outcome: ManualVatOutcome::AlreadyRecorded,
                 period: ledger.period_view(period)?,
                 manual_filing,
             });
@@ -683,6 +705,11 @@ impl ProcessEngine {
             ProcessError::Store("manual VAT filing evidence missing after commit".into())
         })?;
         Ok(ManualVatCompletion {
+            outcome: if settlement.is_some() {
+                ManualVatOutcome::Settled
+            } else {
+                ManualVatOutcome::Recorded
+            },
             period: period_view,
             manual_filing,
         })

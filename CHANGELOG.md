@@ -442,6 +442,9 @@ While the version is 0.x, a minor version bump may contain breaking changes.
   until the slot is settled. A period adopted through `file-vat reconcile`
   before the upgrade may show `outcome_unknown` until `reconcile` is run once
   more.
+  The answer of `complete-manual` says in `outcome` whether the filing was
+  recorded, an uncertain send was settled, or nothing changed, and a
+  placeholder left in the printed command is refused as evidence.
 - Direct VAT filing checks the Tax Administration again after approval, before
   sending. It refuses a visible duplicate or a replacement whose period status
   or return in force has changed since preview. This is not a double-send

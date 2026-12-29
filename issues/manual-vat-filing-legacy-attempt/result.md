@@ -17,6 +17,13 @@ Process-level tests cover the pre-fence history with `outbox_resolutions` droppe
 
 `scripts/ci-local.sh` passed after the final fixes (stable and MSRV 1.89 builds and tests, fmt, clippy, cargo-deny, bilingual guide check and practice month). All requests in tests used scripted transports or loopback mocks; no authority service or real company home was contacted.
 
+Trying the built program by hand in a practice home, following only its own
+messages, found two more defects, both fixed with a test. The printed command run
+as it stands was accepted: `<evidence-of-authority-status>` became the evidence and
+settled the uncertain send. And settling answered "VAT filing recorded" although
+nothing new was recorded; `outcome` now tells `recorded`, `settled` and
+`already_recorded` apart.
+
 ## Decisions for later review
 
 - Store the later remote-status evidence reference on the outbox resolution (`RecordedFilingWithEvidence`, with an additive nullable `evidence_ref` column on `outbox_resolutions`). Alternative: add a ledger evidence table or rewrite the filing's remote-status field. Rejected because the recorded filing is immutable and the evidence is what settles the outbox attempt; existing outboxes without the column read it as absent.

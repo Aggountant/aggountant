@@ -282,6 +282,7 @@ fn manual_completion_accepts_only_supported_channels_and_records_evidence() {
     let completed: Value = serde_json::from_str(&stdout).unwrap();
     assert_eq!(completed["vat_filed"], true);
     assert_eq!(completed["manual_filing"]["channel"], "omavero");
+    assert_eq!(completed["outcome"], "recorded");
     assert_eq!(
         completed["manual_filing"]["evidence_ref"],
         "archive/vero/receipt.pdf"
