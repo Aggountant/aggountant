@@ -2,7 +2,7 @@
 created: 2026-12-29
 updated: 2026-12-29
 type: feature
-status: untriaged
+status: open
 priority: normal
 provenance: other
 provenance_detail: Maintainer-requested year-end document implementation slice
@@ -11,6 +11,9 @@ originating_run: 01mb067akqapgf36csrwbvaw2k
 originating_run_kind: spinoff
 preparation: pending
 related: ['@year-end-document']
+lane: year-end
+lane_seq: 60
+blocked_by: ['@year-end-document-interview']
 ---
 
 # Approve and export the exact year-end signing copy

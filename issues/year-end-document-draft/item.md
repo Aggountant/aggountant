@@ -2,15 +2,17 @@
 created: 2026-12-29
 updated: 2026-12-29
 type: feature
-status: untriaged
+status: open
 priority: normal
 provenance: other
 provenance_detail: Maintainer-requested year-end document implementation slice
 source_ref: taskfleet:01mb067akqapgf36csrwbvaw2k/slice:draft
 originating_run: 01mb067akqapgf36csrwbvaw2k
 originating_run_kind: spinoff
-preparation: pending
+preparation: ready
 related: ['@year-end-document']
+lane: year-end
+lane_seq: 40
 ---
 
 # Show the year-end draft from the close without changing the books
