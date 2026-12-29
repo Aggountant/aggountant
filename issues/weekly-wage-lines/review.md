@@ -32,6 +32,13 @@ that the cap is the maximum across possible week start days and that the
 remaining-slot subtraction cannot underflow. The actual workweek assignment
 and boundary-week schedule remain facts from the caller.
 
+Superseded after this review: the cap is now the number of calendar weeks,
+Monday to Sunday, that the earnings period touches, so it does assume a Monday
+start. This model review does not cover that rule. It was added after the pull
+request review, has its own tests, and was then checked on the built binary in
+the pull request. A two-day period of Sunday and Monday still accepts two weeks,
+because a boundary week may count as whole.
+
 ## F2 — Later review: the voucher description still says hourly wage
 
 Location: `crates/domain/src/hourly_pay.rs:1125` and `:1139` at the reviewed
