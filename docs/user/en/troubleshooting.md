@@ -230,9 +230,27 @@ Administration. Once the correct return is on file, record it with
 remote status evidence. If the earlier return did not get through, settle the
 filing with the Tax Administration before recording it.
 
-After an upgrade, status may ask you to reconcile an older run already closed
-as not filed. Follow the command it names: the old checks were not tied to an
-outbox attempt, so the two checks must be made again before a new send.
+After an upgrade, a period whose return was adopted through
+`file-vat reconcile` can show `outcome_unknown` until the
+`file-vat reconcile --run-id …` command it names is run once more. The filing
+is already recorded; the extra run only settles the outbox record and sends
+nothing.
+
+Status may also ask you to reconcile an older run already closed as not filed.
+Follow the command it names: the old checks were not tied to an outbox
+attempt, so the two checks must be made again before a new send.
+
+A return filed by hand after a run closed as not filed, and recorded without
+remote status evidence before the upgrade, can also show `outcome_unknown`
+with no run left to reconcile. Repeat `file-vat complete-manual` with the
+channel and evidence reference the books show and add
+`--remote-status-evidence-ref` with evidence of what the Tax Administration
+holds. `file-vat status` prints the exact command. It settles the outbox
+attempt without recording another filing or rewriting the recorded one; the
+recorded filing alone does not prove that the earlier send did not arrive.
+While the attempt is unsettled, `file-vat complete-manual --replacement` is
+refused before recording anything, because it would add a filing that was
+never made. A genuine replacement works once the attempt is settled.
 
 ## A VAT filing was interrupted while sending
 

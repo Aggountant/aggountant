@@ -481,14 +481,27 @@ fn repeated_manual_completion_settles_the_outbox_without_recording_another_retur
             "test",
         )
         .unwrap();
+    drop(ledger);
     let engine = ProcessEngine::open(home.path());
+    let reported = status(home.path(), &server).unwrap();
+    assert_eq!(reported.status, FileVatFilingStatus::OutcomeUnknown);
+    let expected = "aggountant file-vat complete-manual --period 2026-07 --channel omavero \
+                    --evidence-ref return.pdf --remote-status-evidence-ref status.pdf";
+    assert!(reported.message.contains(expected), "{}", reported.message);
     assert!(engine
         .complete_manual_vat(&july(), "omavero", "other.pdf", Some("status.pdf"))
         .is_err());
     engine
         .complete_manual_vat(&july(), "omavero", "return.pdf", Some("status.pdf"))
         .unwrap();
-    assert_eq!(ledger.vat_filings(&july()).unwrap().len(), 1);
+    assert_eq!(
+        Ledger::open(home.path())
+            .unwrap()
+            .vat_filings(&july())
+            .unwrap()
+            .len(),
+        1
+    );
     assert_eq!(
         status(home.path(), &server).unwrap().status,
         FileVatFilingStatus::FiledWithoutReceipt

@@ -1344,6 +1344,79 @@ fn a_manual_replacement_with_resolution_evidence_settles_an_unknown_replacement(
     assert_eq!(attempts(home, &key), 0);
 }
 
+#[test]
+fn a_legacy_hand_recorded_replacement_settles_its_slot_without_recording_another() {
+    let (home, engine, _first, _correction) = corrected_home();
+    let home = home.path();
+    let run_id = replacement_with_unknown_outcome(&engine, home);
+    reconcile_at(&engine, home, &run_id, "2026-12-04 10:00", first_return());
+    let closed = reconcile_at(&engine, home, &run_id, "2026-12-07 10:00", first_return());
+    assert_eq!(closed.outcome, FileVatReconcileOutcome::ClosedNotFiled);
+    // On the pre-fence version the closed Run allowed recording the hand-made
+    // replacement without remote-status evidence.
+    engine
+        .complete_manual_vat_replacement(&october(), "omavero", "archive/vero/2026-10-r.pdf", None)
+        .unwrap();
+    rusqlite::Connection::open(home.join("integration/outbox/outbox.db"))
+        .unwrap()
+        .execute_batch("DROP TABLE outbox_resolutions")
+        .unwrap();
+    let before = Ledger::open(home).unwrap().vat_filings(&october()).unwrap();
+    assert_eq!(before.len(), 2);
+    let settle = "aggountant file-vat complete-manual --period 2026-10 --channel omavero \
+                  --evidence-ref archive/vero/2026-10-r.pdf --replacement \
+                  --remote-status-evidence-ref";
+
+    let shown = status(&engine, home, vec![]);
+    assert_eq!(shown.status, FileVatFilingStatus::OutcomeUnknown);
+    let next = shown.next_command.as_deref().unwrap_or("");
+    assert!(next.contains(settle), "{next}");
+    assert!(shown.message.contains(settle), "{}", shown.message);
+
+    // A new replacement would record a third filing that never happened: refused
+    // before anything is written, naming the settling command.
+    let refused = engine
+        .complete_manual_vat_replacement(
+            &october(),
+            "omavero",
+            "archive/vero/2026-10-other.pdf",
+            Some("archive/vero/2026-10-status.pdf"),
+        )
+        .unwrap_err();
+    assert!(refused.to_string().contains(settle), "{refused}");
+    assert_eq!(
+        Ledger::open(home).unwrap().vat_filings(&october()).unwrap(),
+        before,
+        "refusal recorded nothing"
+    );
+
+    engine
+        .complete_manual_vat_replacement(
+            &october(),
+            "omavero",
+            "archive/vero/2026-10-r.pdf",
+            Some("archive/vero/2026-10-status.pdf"),
+        )
+        .unwrap();
+    let after = Ledger::open(home).unwrap().vat_filings(&october()).unwrap();
+    assert_eq!(after.len(), 2);
+    assert_eq!(after, before, "the recorded replacement was not rewritten");
+    let shown = status(&engine, home, vec![]);
+    assert_eq!(shown.status, FileVatFilingStatus::FiledWithoutReceipt);
+    assert_eq!(replacement_attempts(home), 1);
+
+    // A genuine further replacement works once the slot is settled.
+    engine
+        .complete_manual_vat_replacement(
+            &october(),
+            "omavero",
+            "archive/vero/2026-10-second.pdf",
+            Some("archive/vero/2026-10-second-status.pdf"),
+        )
+        .unwrap();
+    assert_eq!(filings(home), 3);
+}
+
 /// Store the company's VAT payment reference (fictional), which a first
 /// return's payment proposal requires.
 fn store_vat_reference(home: &std::path::Path) {

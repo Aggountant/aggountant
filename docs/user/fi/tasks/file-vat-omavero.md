@@ -93,7 +93,10 @@ ohjelma ei pidä vientiä maksuna vaan tarkistaa sen.
 `file-vat complete-manual` ei lähetä eikä maksa mitään. Kanava on `omavero`
 tai `ilmoitin`. Jos samalle kuukaudelle on jäänyt epävarma suora lähetys,
 komento vaatii lisäksi valitsimen `--remote-status-evidence-ref` ja sille
-näytön Verohallinnon tilasta.
+näytön Verohallinnon tilasta. Jos ilmoitus kirjattiin käsin jo ennen päivitystä
+ja tila näyttää nyt `outcome_unknown`, toista komento kirjanpidon kanavalla ja
+näyttötunnisteella sekä tällä valitsimella; se selvittää lähetyslokin
+kirjaamatta uutta ilmoitusta.
 </details>
 
 ## Valmis, kun

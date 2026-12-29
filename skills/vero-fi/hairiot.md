@@ -40,6 +40,14 @@ selvitettiin (`--remote-status-evidence-ref`). Ohjelma ei arvioi näytön sisäl
 arvio on sinun ja käyttäjän: näyttö on Verohallinnon nimenomainen vastaus siitä, ettei
 aiempaa ilmoitusta ole. Tyhjä OmaVeron näkymä tai yksi "ei löydy" ei ole sellainen.
 
+Jos käsin kirjattu ilmoitus on jo kirjattu ennen päivitystä ilman tätä näyttöä ja
+`file-vat status` näyttää `outcome_unknown`, toista `file-vat complete-manual`
+kirjanpidon näyttämällä kanavalla ja näyttötunnisteella sekä
+`--remote-status-evidence-ref`-valitsimella; se selvittää lähetyksen kirjaamatta uutta
+ilmoitusta. `--replacement` kieltäytyy, kunnes lähetys on selvitetty. Myös päivityksen
+jälkeen jo kirjatun ilmoituksen `outcome_unknown` voi selvitä `next_command`in komennolla
+ilman uutta lähetystä.
+
 ## Ajo keskeytyi kesken lähetyksen
 
 Jos ohjelma tai kone pysähtyi lähetyksen ja sen kirjaamisen välissä, ajoa ei jatketa

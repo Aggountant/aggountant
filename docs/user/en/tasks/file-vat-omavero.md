@@ -97,7 +97,10 @@ posting as a payment and checks it.
 `file-vat complete-manual` sends and pays nothing. The channel is `omavero` or
 `ilmoitin`. If an uncertain direct submission was left for the same month, the
 command also requires `--remote-status-evidence-ref` with evidence of the Tax
-Administration's status.
+Administration's status. If the return was already recorded by hand before an
+upgrade and status now reports `outcome_unknown`, repeat the command with the
+recorded channel and evidence reference and that flag; it settles the outbox
+attempt without recording another filing.
 </details>
 
 ## Done when
