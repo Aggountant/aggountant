@@ -82,18 +82,10 @@ struct Context<'a> {
 }
 
 // Order only matters where one check hands a read-only result to a later check.
-const HOME_CHECKS: &[fn(&mut Context<'_>) -> Check] = &[
-    fiscal_store,
-    pii_store,
-    outbox_store,
-    artifacts,
-    voucher_chain,
-    chart,
-    runs,
-    filings,
-    vero_profile,
-    incomes_profile,
-];
+const CHECKS_BEFORE_VOUCHER_CHAIN: &[fn(&mut Context<'_>) -> Check] =
+    &[fiscal_store, pii_store, outbox_store, artifacts];
+const CHECKS_AFTER_VOUCHER_CHAIN: &[fn(&mut Context<'_>) -> Check] =
+    &[chart, runs, filings, vero_profile, incomes_profile];
 
 pub(super) fn run(cli: &Cli, skill_target: Option<&Path>) -> Result<Value, CliError> {
     if let Some(target) = skill_target {
@@ -121,13 +113,20 @@ pub(super) fn run(cli: &Cli, skill_target: Option<&Path>) -> Result<Value, CliEr
         runs: None,
         runs_listing_failed: false,
     };
-    checks.extend(HOME_CHECKS.iter().map(|check| check(&mut ctx)));
+    for check in CHECKS_BEFORE_VOUCHER_CHAIN {
+        checks.push(check(&mut ctx));
+    }
+    // Read the attachment references from the fiscal snapshot before the chain
+    // check consumes it on failure; runs must keep seeing no books when the
+    // chain does not verify.
     let (artifact_check, artifact_details) = referenced_artifacts(&ctx);
-    let insert_after = checks
-        .iter()
-        .position(|check| check.id == "ledger.voucher_chain")
-        .map_or(checks.len(), |index| index + 1);
-    checks.insert(insert_after, artifact_check);
+    checks.push(voucher_chain(&mut ctx));
+    checks.push(artifact_check);
+    checks.extend(
+        CHECKS_AFTER_VOUCHER_CHAIN
+            .iter()
+            .map(|check| check(&mut ctx)),
+    );
     let count = |status| checks.iter().filter(|check| check.status == status).count();
     Ok(json!({
         "schema_version": 1,
@@ -304,15 +303,14 @@ fn voucher_chain(ctx: &mut Context<'_>) -> Check {
     let Some(fiscal) = ctx.fiscal.take() else {
         return Check::skipped(ID, "store.fiscal");
     };
-    let result = match fiscal.value.verify() {
-        Ok(report) => Check::ok(ID, format!("Voucher chain verifies ({} vouchers).", report.voucher_count)),
+    match fiscal.value.verify() {
+        Ok(report) => {
+            ctx.fiscal = Some(fiscal);
+            Check::ok(ID, format!("Voucher chain verifies ({} vouchers).", report.voucher_count))
+        }
         Err(error) => Check::problem(ID, Status::Fail, format!("Voucher verification failed ({}).", error.error_code()),
             "Stop bookkeeping in this home; preserve it and check a known-good backup. Never edit sealed vouchers."),
-    };
-    // Keep the snapshot for the independent attachment-reference check even when
-    // the chain itself fails: a missing blob and a broken chain are separate findings.
-    ctx.fiscal = Some(fiscal);
-    result
+    }
 }
 
 #[derive(Clone, Copy)]
