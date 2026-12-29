@@ -2,7 +2,7 @@
 created: 2026-12-29
 updated: 2026-12-29
 type: feature
-status: in-progress
+status: done
 priority: normal
 provenance: other
 provenance_detail: Maintainer-requested year-end document implementation slice
@@ -14,6 +14,8 @@ related: ['@year-end-document', '@year-end-maturity-input']
 lane: year-end
 lane_seq: 50
 blocked_by: ['@year-end-document-draft']
+closed: 2026-12-29
+closed_by: agent
 ---
 
 # Keep the year-end interview and derive the disclosures
@@ -24,8 +26,8 @@ The close currently knows depreciation methods, not the answers behind the notes
 
 ## Acceptance criteria
 
-- [ ] The draft shows numbered, conditional questions in plain Finnish, with book evidence, legal reasons and invented examples. The catalogue maps every rule to derivation, a question or a named refusal.
-- [ ] One update records one answer, reads back its note text and reduces the open questions. Corrections retain old evidence; changed dependencies reopen answers; stale, unsupported and contradictory inputs fail by name.
+- [x] The draft shows numbered, conditional questions in plain Finnish, with book evidence, legal reasons and invented examples. The catalogue maps every rule to derivation, a question or a named refusal.
+- [x] One update records one answer, reads back its note text and reduces the open questions. Corrections retain old evidence; changed dependencies reopen answers; stale, unsupported and contradictory inputs fail by name.
 - [x] The private fiscal-interval evidence file is versioned, durable, concurrency-safe and documented for backup. No answers enter logs or change the ledger.
 - [x] Independently verify the prototype figures and class tests, including the condensed micro layout. Walk both examples through the interview, correction, dependency change and impossible input using the built CLI and guide.
 - [x] Inspect unanswered, partial and complete drafts at 390 px, 1440 px and on A4, retaining both examples' endpoints. Keep maturity gaps visible.

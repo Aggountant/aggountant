@@ -1,52 +1,69 @@
-# Result: working interview, catalogue verification not complete
+# Result: the interview in the owner's words, equity and depreciation from the books
 
-`close-year document show` lists numbered interview questions and displays answered notes. `document update` records one dated answer with retained evidence. It takes the source used by `show`, the stable question key, the fiscal interval's revision and the draft binding. It validates the answer on dry run, reads back the proposed note, rejects a stale write, replays an identical request without appending and keeps earlier answers when they are corrected. The year file is private, atomically replaced and synced; a stable lock serializes writers. The interview does not approve any existing gate or change the books. An unresolved maturity split remains an open point, not an interview answer.
+`close-year document show` asks the owner numbered questions and shows the notes that follow from the books and the answers. `document update` records one dated answer with its evidence. The second round replaced the question catalogue, derived the changes in equity and the registered depreciation from the books, and added the missing tests. Storage, the binding of an answer to the figures it rests on, the size limits and the refusals are those of the first round.
 
-## What I tried
+## What changed for the owner
 
-I used the built CLI on both synthetic prototype homes: show, dry-run update, update, read the returned note, and show again using a new HTML path. The fixture clock was March 22, 2027 so these 2026 year-end examples could truthfully include the invented post-year events. This was isolated to the CLI processes in the exercise; no system clock or real home was changed.
+- The short example has seven questions and one closing point (when and where to sign). It had eight questions and three other points. The long example has fourteen questions, one more when the exceptional item is named, and four other points.
+- The heading is the question, and a question asks one thing or things answered in one breath. "Kirjanpidosta" appears only when it says something about this company. The reason is one sentence followed by the section of law. The introduction says once that the examples are invented.
+- What rarely happens is one question with a plain list, answerable "ei mikään näistä". A named case opens its own question or is refused by name. A case whose question the books already raise is left off the list.
+- Accounting policies are not asked about in the abstract. The program states the methods it used and asks whether something was done differently, and only when there is depreciation, stock or a named unusual method.
+- The program works out the size class and the need for an auditor from the figures and headcounts, so the question about scope is gone.
 
-- Short: eight interview questions. The complete draft went from eleven open points to three: the existing classification check, date and signers. With both staff counts confirmed at zero the micro layout took effect. Turnover 80,000.00, income tax 12,072.00, result 48,288.00, assets 78,460.00 and equity 74,788.00 are from the prototype. The proposal displays 72,288.00 available, 30,000.00 proposed and 42,288.00 retained.
-- Long: ten interview questions. The complete draft went from fifteen open points to five: one unresolved loan-receivable split, uncomputed income tax, the existing classification check, date and signers. The notes show staff 9, long-term debt due beyond five years 60,000.00, collateral 178,000.00, leasing 24,000.00 and a management loan closing at 8,000.00. Book equity of −41,427.39 plus the 20,000.00 qualifying capital loan gives −21,427.39. The notice date is the invented March 15, 2027. The draft does not claim that the interview settled the 4,000.00 long-term portion of the management receivable.
-- Correcting staff to one (short) and eight (long) produced new wording and left the earlier answers intact. A negative headcount was refused with `DOCUMENT_ANSWER`. Adding a 150.00 expense reopened the proposal while headcount stayed settled. Short: the 20% corporate tax fell by 30.00, so the result fell by 120.00 to 48,168.00. Long: tax was not computed, so the draft loss increased by the whole 150.00 to −88,019.29. The process tests also check stale bindings, two concurrent writers, unchanged fiscal SQLite bytes, mode 0600, private evidence absent from the draft, and retry after success.
-- The first trial uncovered a duplicate scope point pending headcount, so the count did not fall after the first answer. It now falls after each answer in both examples, and the headcount update reads back the newly settled framework paragraph as well as the staff note. The phone banner now links the count to the questions instead of repeating every question title before the result. Comparing the printed micro balance sheet with direction 3 also exposed a short-term liability subtotal hidden by the condensed row filter. The renderer now prints the existing maturity subtotal even when there are no individual children.
-- Both examples were rendered before any answer, halfway through and after the last answer at 390 and 1440 px, and on A4. Chromium showed no horizontal overflow. A4 copies had the draft mark on every page; the statement sections were kept together. The endpoint HTML copies are under `attachments/`, including the remaining non-interview points.
+## Derived from the books
 
-## Catalogue coverage and remaining work
+- **Changes in equity** (PMA 1:1): opening balance, increases, decreases and closing balance for each component, with the previous year beside them when that year is sealed in these books. Pending corrections and accruals are included. Each movement other than the year's result is a line with its date and amount in one question, and the table appears when every movement has a reason. If the postings do not lead from the previous balance sheet to this one, the draft says so instead of showing a table.
+- **Depreciation** (PMA 3:1): methods and rates of the classes the close computed. Depreciation the user booked is the income statement row less the computed lines; its amount is shown and its method asked.
 
-Sources: PMA 1753/2015; KPL 1336/1997 and amendments 605/2024 and 1111/2026; OYL 624/2006; Auditing Act 1141/2015. The prototype supplies the synthetic figures; it is not evidence of the law.
+## Catalogue coverage in the settled scope
 
-| Plan rule | What the branch does | Not yet verified or implemented |
-|---|---|---|
-| Scope and size | Asks `scope` and `staff`; compares turnover and assets from each period with that period's headcount. Refuses the named legal form, framework, consolidated statements, mandatory management report, above-small, early-year and digital-disclosure cases rather than choosing an alternative. | First-year and changed-period end-to-end refusals do not have the requested test matrix. |
-| Identity | Asks `company` for a dated snapshot and validates the Business ID, roles, dates and explicit absences. No automatic import from an old profile. | No candidate from a preceding verified document; current facts must be supplied again. |
-| PMA 1:1.5 | Asks `equity_and_proposal`; displays equity components for both periods, uses activity to flag that more than the result needs explaining, derives free equity for the supported components, checks restrictions, distribution, per-share multiplication and solvency affirmation. Names development costs and ambiguous reserves rather than guessing their distribution treatment. | Does not derive a reconciled opening/movement/closing schedule for each component. Positive movement descriptions are preparer text, not reconciled postings. |
-| PMA 3:1 | Asks `policies`; accepts preparer wording and carries relevant rows as dependencies. | Registered depreciation methods and tax evidence are not derived and checked in the interview. |
-| PMA 3:2 | Asks `period_events.exceptional`. A positive disclosure has preparer wording; an explicit no produces no note. | No linked-posting and amount/split verification. A positive amount in that prose is not proof of reconciliation. |
-| PMA 3:3 | Asks `after_period.events` through the current date. Expired coverage reopens the question. | Readiness reconfirmation on the approval path is slice 3. |
-| PMA 3:4 | Asks `policies.revaluation`; a nonzero reserve rules out a negative answer. | No automatic reserve movement, tax-effect or pre-increase carrying-amount check. |
-| PMA 3:5 | Asks `policies`; refuses fair values and derivatives by name, also when the fair-value reserve contradicts a negative answer. | None of the refused types has a rendering path. |
-| PMA 3:6 | Asks `loans` only when a long-term liability amount is present. Checks the payment schedule against that amount and sums amounts falling strictly after five years. | The excluded maturity supplement is not implemented. |
-| PMA 3:7 | Asks `commitments`; uses the lower of each collateral value and secured obligation, sums by type and party, and accepts off-balance, leasing and pension evidence. | Joint security allocations across particular obligations and positive non-leasing commitment details lack the requested cross-checks. |
-| PMA 3:8 | Asks `period_events.parent`; name and domicile are separate fields or an explicit absence. | No positive and conflicting case tests yet. |
-| PMA 3:9 | Asks `commitments`; management loans reconcile opening, closing and gross period movements with other loans. The period activity can reopen the answer even if it netted to zero. | Guarantees and role pensions are preparer text; positive cases are not exercised. |
-| PMA 3:10 | Asks `period_events.interested_parties`; the long example supplies the capital-loan wording. | Does not reconcile value and terms with structured management and loan answers. |
-| PMA 3:11 | Asks `staff`; derives the current note, including zero, and reuses both period counts for class and audit. | No historical note columns without a verified final package. |
-| PMA 3:12 | Asks `period_events.own_shares`. | Does not validate the required positive share-equivalent, capital proportions, consideration and movement/holding quantities. |
-| PMA 3:13 and 1:3 | Asks `after_period`; accepts a small-company supplement, highlights negative equity and refuses a change of going-concern basis. No general supplement on micro rules. | Does not exercise every positive case in the small-company disclosures. |
-| OYL 20:23 | Flags negative book equity and asks `capital_loss` for the separate bridge, earlier observation, grounds, notice evidence and grounds for publishing the separate figure. The rendered bridge now includes all the amounts actually used in it. | It does not file the notice. Public grounds and links to the notice are not approved or frozen. |
-| KPL 3:6–7 | Derives the four-month deadline from the fiscal end, warns when late and leaves date and signers open. | Approval, signature copy, and dissent recording are not implemented in this slice. |
-| Auditing Act 2:2–4, 3:4,6 | Asks `company` about actual appointment, articles, significant influence and special duties; uses a separate two-period threshold and checks for a deputy for an individual auditor. | The reminder tied to the adoption meeting and the report reference are not implemented here. Special/startup paths still need focused tests. |
+"Checked" means compared with a figure in the books or with another answer. "Wording" means that the preparer's text is recorded with its source, as the scope decision says.
+
+| Rule | How it is covered |
+|---|---|
+| Size class (PMA 1:2, KPL 1:4 a–b) | Derived from two periods' assets, turnover and headcounts. Refused: above small, periods starting before 2025, and a period of another length when the class depends on scaling the turnover. |
+| Company | `company`: Business ID checked; only a private limited company is supported. |
+| PMA 1:1 equity | Derived table; `equity_movements` asks the reason of each movement. The kind of reason is checked against the component and direction. |
+| PMA 1:1 proposal, OYL 13:2 and 13:5 | `proposal`: the limit is derived from free equity; restrictions, even division by shares and solvency are checked. Development costs and other reserves are refused. |
+| PMA 3:1 | Derived methods; `accounting` for the user's own depreciation and for deviations. Checked: an answer that denies depreciation the books show. |
+| PMA 3:2 | `special_cases` → `exceptional`: wording. The largest single other expense is shown as a lead. |
+| PMA 3:3 | `after_period`: wording; must cover today, and asks again on a later day. |
+| PMA 3:4 | `revaluation`, asked when the reserve has a balance or a movement: wording. |
+| PMA 3:5 | Refused by name, also when the books hold a fair-value reserve. |
+| PMA 3:6 | `loans`: the instalments must add up to the long-term liabilities; the part due after five years is computed. |
+| PMA 3:7 | `commitments` and `collateral`: payments summed, collateral limited to the obligation it covers; arrangements and pensions wording. |
+| PMA 3:8 | `special_cases` → `group`: wording; consolidated statements refused. |
+| PMA 3:9 | `management`: loans checked against the receivables' opening balance, gross changes and closing balance; guarantees and pensions wording. |
+| PMA 3:10 | `interested_parties`, asked when named or when there is a capital loan: wording. |
+| PMA 3:11 | `staff`. |
+| PMA 3:12 | `special_cases` → `own_shares`: wording. |
+| PMA 3:13 and 1:3 | `going_concern` when equity is negative or doubt is named; `other_information` for a small company. Another basis than going concern is refused. |
+| OYL 20:23 | `capital_loss` when book equity is negative: the calculation is derived, and a notice date is required when it stays negative. The program files nothing. |
+| Auditing Act 2:2 | `people`: refused without an auditor when two periods, the articles or a holding company require one. A first year uses its own figures. |
+| KPL 3:6–7 | The four-month deadline; date and signatures stay open for a later slice. |
+
+## How it was verified
+
+- Process tests cover a first fiscal year, an 18-month period whose class the program will not decide, the audit exemption of a new company, and one accepted and one contradicting answer for each question. Expected figures come from the prototype or are calculated by hand beside the assertion.
+- The built CLI took both examples from the first draft to the last question, with a refused negative headcount and a corrected headcount. The clock was fixed to 22 March 2027 for those processes only, so that the invented events after the year end could be recorded.
+- Rendered before and after the answers at 390 and 1440 px and on A4 and compared with prototype direction 3. Fixed after looking: heavy labels, headings that were not questions, dates broken in the equity table on a phone, a summary that repeated the whole proposal, an introduction about examples when no question was left, and "no changes" beside two different amounts of retained earnings. The final pages are in `attachments/`.
+
+- `scripts/ci-local.sh` passed on the final code: fmt, clippy, cargo-deny, the user guide with the practice month, and build plus test on stable and 1.89. It ran once before the review and once after the fixes.
+- One review with GPT-6.3 Astra gave six findings. All held and were fixed; one with a smaller change than proposed. See `review.md` and `assessment.md`. Review receipt `2026-12-29-llm-review-year-end-interview-second-round`.
+- The text of the decree and the Auditing Act was read from Finlex's open data. The Accounting Act and the Companies Act could not be fetched there; their section numbers come from the plan and the prototype and were not checked again.
+- Not tried: real company books, a screen reader, and a phone other than a 390 px browser window. Questions that neither example raises, such as own shares, a revaluation or group facts, are covered by tests but were not looked at on a rendered page.
+
+## Not included
+
+- Dividing a receivable or liability by due date (@year-end-maturity-input). Such points stay in the draft by name.
+- Approval, signing copy and filing.
 
 ## Decisions for later review
 
-- Keep ten grouped typed keys rather than one answer per statutory clause. Only the long-term payment schedule and capital loss add questions to the eight general groups. Ask again from independent records where there is no verified prior note package; never carry a negative answer.
-- Bind the draft before a write and keep only pertinent evidence on each answer. A strict revision check rejects an intervening different write instead of silently rebasing the owner's response. No shadow register or gate state is written.
-- Retain an inline source excerpt instead of importing arbitrary filesystem attachments. Any external original kept outside the home must still be backed up with the financial statements. The HTML never prints source excerpts or respondent metadata.
-- The draft cannot be used as evidence that the final statutory notes are complete. Several positive disclosures still rely on prose where the plan calls for a quantitative or cross-answer check. This branch is preserved, not released or merged as a completed slice.
-
-## Checks and review
-
-- Local CI passed on stable and MSRV, including fmt, clippy, cargo-deny, workspace builds/tests, the guide site and the practice month. Earlier compile and test attempts caught new-type imports, the help contract and stale draft-banner assertions; they were corrected and rerun. The scratch fixture exporter initially received no environment value, then succeeded with the configured environment prefix.
-- GPT-6.3 Astra's three confirmed findings were fixed. See `review.md` and `assessment.{md,json}`; native call `5566abf02e694910b13406c7c1a837d0`, verified receipt `2026-12-29-llm-review-year-end-document-interview`. The unsupported selector spelling failed before any review call; the configured alias succeeded.
-- The remaining gate is substantive: full catalogue implementation and the requested positive/negative/unknown/conflicting coverage for every applicable row. The issue stays in progress. Nothing was sent to an authority or written to a real company home.
+- **The size class is not asked.** Alternative: keep the question. The figures decide it, and an owner cannot check the answer. A micro company that wants the small-company rules says so in `company` (`prefer_small_rules`).
+- **The micro layout is used as soon as the figures establish it.** Alternative: wait for an answer. The draft then shows from the start what would be signed.
+- **The auditor's new-company exemption is not claimed by the user.** Auditing Act 2:2 exempts a company without two periods unless its conditions are obviously not met, so the first year's own figures decide.
+- **"Everything is due within a year" is a rare case, not a separate check,** when no account shows a long-term item. Naming it is refused until the maturity input exists. When there are long-term items the check stays.
+- **An event after the year end is asked again each day.** Alternative: accept an older date. The law reaches to the signing, and the question is one line to confirm.
+- **Equity movements are explained one by one.** Alternative: one free text. A list with dates lets the program check the direction and notice a movement nobody explained.
+- **Simplicity.** Dropped from the plan: importing company facts from an old profile, historical note columns, a separate register of earlier capital losses, and reconciliations for rare disclosures. The table reads the ledger's existing fiscal-year data, the note renderer gained one optional table, and the rule for which assets a class depreciates is now stated once for the notes and the draft.
