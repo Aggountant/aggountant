@@ -2,7 +2,7 @@
 created: 2026-12-29
 updated: 2026-12-29
 type: feature
-status: in-progress
+status: done
 priority: normal
 provenance: other
 provenance_detail: Maintainer-requested year-end document implementation slice
@@ -13,6 +13,8 @@ preparation: ready
 related: ['@year-end-document']
 lane: year-end
 lane_seq: 40
+closed: 2026-12-29
+closed_by: agent
 ---
 
 # Show the year-end draft from the close without changing the books
@@ -30,3 +32,9 @@ The close returns figures but the owner cannot read them as a draft before appro
 - [x] Domain tests use both prototype examples transcribed independently (including prior-only rows, expense signs, maturity splits and non-calendar dates) and cover the plain-language rules for a loss, negative equity, no revenue, a first year and zero tax.
 - [x] Both example drafts are checked at 390 and 1440 px and printed to A4; the rendered HTML files and AVIF A4 images are under `attachments/` and seen defects are fixed.
 - [x] The user guide in Finnish and English, the close-year skill, `--help` and the error catalogue describe the draft.
+
+## Resolution
+
+### 2026-12-29T06:53:30Z · @agent
+
+Slice 1 implemented and verified: close-year document show renders the read-only Selitys draft from input or run, names missing figures and incomplete notes, leaves home unchanged, and ships both examples and A4 AVIF attachments. Local CI green; focused Astra review findings fixed.
