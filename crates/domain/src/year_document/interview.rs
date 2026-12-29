@@ -637,6 +637,15 @@ pub struct LargestExpense {
     pub description: String,
 }
 
+/// A voucher that changes equity and may therefore bring in opening balances.
+/// The program cannot tell; the question lists these for the owner.
+#[derive(Debug, Clone)]
+pub struct OpeningCandidate {
+    pub number: u64,
+    pub date: Date,
+    pub description: String,
+}
+
 pub struct InterviewContext<'a> {
     pub doc: &'a YearDocument,
     pub statements: Option<&'a Statements>,
@@ -651,6 +660,9 @@ pub struct InterviewContext<'a> {
     pub largest_expense: Option<&'a LargestExpense>,
     /// Voucher numbers in the closing year, for validating an opening-voucher answer.
     pub voucher_numbers: &'a [u64],
+    /// Vouchers of the year that change equity: an opening does, so without any
+    /// there is nothing to ask.
+    pub opening_candidates: &'a [OpeningCandidate],
     /// True when the books themselves already mark the opening vouchers (or the
     /// fiscal year opens from an `OpeningBalance`), so the question is not needed.
     pub books_mark_opening: bool,
@@ -990,16 +1002,38 @@ impl InterviewContext<'_> {
         Ok(json!((self.start, self.end, facts)))
     }
 
+    /// Whether it is still open which vouchers are opening balances. Gross
+    /// movements would then present an opening as an event of the year.
+    pub(super) fn opening_open(&self, active: &Answers) -> Result<bool, DomainError> {
+        Ok(self.applies(Question::OpeningBalances, active)?
+            && !active.contains_key(&Question::OpeningBalances))
+    }
+
+    /// Whether the year's movements cannot be told yet: which vouchers are openings
+    /// is open, or an opening came in during the year and the previous year's
+    /// figures it is compared with are missing. Counting from zero would then
+    /// present the whole opening as a change.
+    pub(super) fn movements_open(&self, active: &Answers) -> Result<bool, DomainError> {
+        let before_move = self.loan_activity.is_some_and(|a| a.before_move)
+            || self
+                .equity
+                .is_some_and(|e| e.current.movements.iter().any(|m| m.before_move));
+        Ok(self.opening_open(active)?
+            || (before_move && self.doc.comparison.kind == super::DocumentComparisonKind::Missing))
+    }
+
     pub fn applies(&self, q: Question, active: &Answers) -> Result<bool, DomainError> {
         let named = |case| self.named(case, active);
         Ok(match q {
             Question::OpeningBalances => {
                 !self.books_mark_opening
-                    && !self.voucher_numbers.is_empty()
-                    && matches!(
+                    && !self.opening_candidates.is_empty()
+                    // Asked from the first draft on, before the previous year's
+                    // figures are given: until then the year's events are not known.
+                    && !matches!(
                         self.doc.comparison.kind,
-                        super::DocumentComparisonKind::Entered
-                            | super::DocumentComparisonKind::FirstFiscalYear
+                        super::DocumentComparisonKind::Sealed
+                            | super::DocumentComparisonKind::Reclassified
                     )
             }
             Question::Company
@@ -1041,7 +1075,8 @@ impl InterviewContext<'_> {
                     && !self.everything_is_current()
             }
             Question::EquityMovements => {
-                self.equity.is_some_and(|e| !e.current.movements.is_empty())
+                !self.movements_open(active)?
+                    && self.equity.is_some_and(|e| !e.current.movements.is_empty())
             }
             Question::GoingConcern => named(SpecialCase::Continuity) || self.negative_equity()?,
             Question::OtherInformation => named(SpecialCase::OtherInformation),
@@ -1482,6 +1517,12 @@ impl InterviewContext<'_> {
                 }
             }
             Answer::Management(m) => {
+                if self.movements_open(active).map_err(|_| {
+                    invalid("Kirjanpidon tietoa ei voitu tarkistaa. Tee luonnos uudelleen.")
+                })? && self.has_loan_receivables().unwrap_or(true)
+                {
+                    return Err(invalid("Vastaa ensin alkusaldoja koskevaan kysymykseen ja anna edellisen tilikauden luvut. Lainojen alkusaldo ja muutokset tarkistetaan niistä."));
+                }
                 let text = self.management_loans(m)?;
                 let mut parts: Vec<&str> = text.iter().map(String::as_str).collect();
                 if let Disclosure::Disclose { text } = &m.guarantees_and_pensions {

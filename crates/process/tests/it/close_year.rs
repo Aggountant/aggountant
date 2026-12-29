@@ -9234,6 +9234,12 @@ fn document_interview_first_fiscal_year() {
     let mut input = no_assets_input(2026);
     input.comparison = Some(ComparisonInput::FirstFiscalYear);
     let engine = march_2027(home.path());
+    try_answer(
+        &engine,
+        &input,
+        answer("opening_balances", json!({"vouchers":[]})),
+    )
+    .unwrap();
     let shown = draft_of(&engine, &input);
     assert!(shown.stable_keys.contains(&"equity_movements".to_string()));
     let refused = try_answer(
@@ -9977,6 +9983,90 @@ fn midyear_move_draft_to_sealed_year_and_interview_uses_opening() {
     );
 }
 
+/// The first draft of a company that moved in at mid-year, before the previous
+/// year's figures are given: an opening recorded, reversed and recorded again
+/// must not be told as loans and equity changes of the year.
+#[test]
+fn unmarked_openings_are_asked_about_in_the_first_draft() {
+    use serde_json::json;
+    let home = init_home();
+    {
+        let ledger = Ledger::open(home.path()).unwrap();
+        let entries = [
+            ("1910", "8450.00"),
+            ("1710", "1550.00"),
+            ("7690", "900.00"),
+            ("2000", "-2500.00"),
+            ("2250", "-8400.00"),
+        ];
+        let reversed = entries.map(|(account, amount)| {
+            let amount = amount
+                .strip_prefix('-')
+                .map_or_else(|| format!("-{amount}"), str::to_string);
+            (account, amount)
+        });
+        let reversed: Vec<(&str, &str)> = reversed.iter().map(|(a, b)| (*a, b.as_str())).collect();
+        seal_signed_table(&ledger, "2026-07-01", "avaus-1", &entries);
+        seal_signed_table(&ledger, "2026-07-01", "avaus-1-peruutus", &reversed);
+        seal_signed_table(&ledger, "2026-06-30", "avaus-2", &entries);
+        seal_signed_table(
+            &ledger,
+            "2026-08-10",
+            "vuokra",
+            &[("7690", "300.00"), ("1910", "-300.00")],
+        );
+    }
+    let input = no_assets_input(2026);
+    assert!(input.comparison.is_none());
+    let engine = march_2027(home.path());
+    let known = |doc: &aggountant_process::CloseYearDocument, key: &str| {
+        doc.points
+            .iter()
+            .find(|p| p.key == key)
+            .and_then(|p| p.interview.as_ref())
+            .and_then(|i| i.known.clone())
+            .unwrap_or_default()
+    };
+    let first = draft_of(&engine, &input);
+    assert!(first.stable_keys.contains(&"opening_balances".into()));
+    assert!(!first.stable_keys.contains(&"equity_movements".into()));
+    assert_eq!(
+        known(&first, "management"),
+        "Lainasaamisia on 1\u{a0}550,00\u{a0}€."
+    );
+    assert!(!known(&first, "special_cases").contains("Suurin"));
+    try_answer(
+        &engine,
+        &input,
+        answer("opening_balances", json!({"vouchers":[1, 3]})),
+    )
+    .unwrap();
+    let then = draft_of(&engine, &input);
+    assert!(!then.stable_keys.contains(&"opening_balances".into()));
+    // Without the previous year's figures an opening is not told as a change.
+    assert_eq!(
+        known(&then, "management"),
+        "Lainasaamisia on 1\u{a0}550,00\u{a0}€."
+    );
+    assert!(!then.stable_keys.contains(&"equity_movements".into()));
+    let too_early = try_answer(
+        &engine,
+        &input,
+        answer(
+            "management",
+            json!({"loans":[{"body":"board","opening":"1550.00","increases":"0.00",
+                "repayments":"0.00","closing":"1550.00","terms":"Korko 4 %."}],
+                "other_borrowers":false,"guarantees_and_pensions":{"kind":"none"}}),
+        ),
+    )
+    .unwrap_err();
+    assert!(
+        too_early.to_string().contains("edellisen tilikauden luvut"),
+        "{too_early}"
+    );
+    assert!(known(&then, "special_cases").contains("300,00\u{a0}€"));
+}
+
 /// Words in a description never make a voucher an opening balance: the books do
 /// not say it, so the draft asks once and stores the answer.
 #[test]
@@ -10013,19 +10103,23 @@ fn opening_question_is_asked_once_and_description_words_are_not_evidence() {
     let engine = march_2027(home.path());
     let shown = draft_of(&engine, &input);
     assert!(shown.stable_keys.contains(&"opening_balances".into()));
-    let equity = shown
+    // Until it is known, no question presents the voucher as an event.
+    assert!(!shown.stable_keys.contains(&"equity_movements".into()));
+    let opening = shown
         .points
         .iter()
-        .find(|p| p.key == "equity_movements")
+        .find(|p| p.key == "opening_balances")
         .unwrap();
-    let item = equity.interview.as_ref().unwrap().items[0].clone();
-    assert!(item.text.contains("Tositteella lukee"), "{}", item.text);
-    assert!(!item.text.contains("Ennen kirjanpidon siirtoa"));
+    assert_eq!(
+        opening.interview.as_ref().unwrap().items[0].text,
+        "tosite 1, 15.1.2026: ”Avaavat saldot”"
+    );
+    let unknown_opening = shown;
     // A voucher number not in the year is refused.
     let unknown = engine
         .document_update(
             serde_json::from_value(document_request(
-                &shown,
+                &unknown_opening,
                 &input,
                 answer("opening_balances", json!({"vouchers":[99]})),
             ))
@@ -10042,6 +10136,14 @@ fn opening_question_is_asked_once_and_description_words_are_not_evidence() {
     .unwrap();
     let after = draft_of(&engine, &input);
     assert!(!after.stable_keys.contains(&"opening_balances".into()));
+    let equity = after
+        .points
+        .iter()
+        .find(|p| p.key == "equity_movements")
+        .unwrap();
+    let item = equity.interview.as_ref().unwrap().items[0].clone();
+    assert!(item.text.contains("Tositteella lukee"), "{}", item.text);
+    assert!(!item.text.contains("Ennen kirjanpidon siirtoa"));
 
     // Before the year has ended the after-period question says so and refuses an
     // answer with that reason, not with a wrong date.
@@ -10110,6 +10212,12 @@ fn equal_loan_advance_and_repayment_are_not_cancelled_as_a_reversal() {
     let mut input = no_assets_input(2026);
     input.comparison = Some(ComparisonInput::FirstFiscalYear);
     let engine = march_2027(home.path());
+    try_answer(
+        &engine,
+        &input,
+        answer("opening_balances", json!({"vouchers":[]})),
+    )
+    .unwrap();
     let shown = draft_of(&engine, &input);
     let management = shown.points.iter().find(|p| p.key == "management").unwrap();
     let known = management

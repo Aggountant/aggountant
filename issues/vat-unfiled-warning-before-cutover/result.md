@@ -23,6 +23,14 @@ Using the built binary on a synthetic home for 2025 (the machine clock was 29.12
 3. Correction: the management loan was recorded with terms “Korko 4 %.”, then corrected with reason “Tarkennettu lainaehto.” to “Korko 4 %, laina erääntyy 2027.”; revision advanced and the prior answer remained in the private file.
 4. After closing the remaining months, `close-year start` succeeded, the four approvals completed, and `archive/2025/tilinpaatos.json` held result `3800.00`, assets `13300.00`, equity+liabilities `13300.00`.
 
+## After trying it on a home with unmarked openings
+
+The first version asked about openings only once the previous year's figures were given, so the first draft still told an opening, its reversal and its repetition as loans and equity changes of the year. The question also asked an owner for voucher numbers without naming any. Now:
+
+- The question comes in the first draft and lists the vouchers that change equity, with date and description. Without such a voucher it is not asked.
+- Until it is answered, and until the previous year's figures are given when an opening came in during the year, no question tells gross movements. An answer about loans to management that comes too early says what to give first.
+- `unmarked_openings_are_asked_about_in_the_first_draft` covers it.
+
 ## Decisions for later review
 
 - **Empty pre-first-voucher months are not auto-closed.** Chosen: require the ordinary close for them, with the command in the blocker and draft. Alternative: let close-year treat them as sealed because they are empty. A period's state is the ledger's authoritative state and the basis of VAT reporting and reopen rules; an implicit seal would make the state claim a close that never happened. The reason is recorded here and in the close-year skill.

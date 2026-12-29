@@ -207,14 +207,32 @@ impl InterviewContext<'_> {
     fn card(&self, q: Question, active: &Answers) -> Result<Card, DomainError> {
         let eur = format_eur_unit;
         let during = self.during();
+        let opening_open = self.opening_open(active)?;
         Ok(match q {
-            Question::OpeningBalances => Card::new(
-                "Mitkä tositteet ovat avaavat saldot?",
-                "Kirjanpito on voitu siirtää toisesta järjestelmästä kesken tilikauden. Avaavat saldot eivät silloin ole tämän vuoden tapahtumia, ja ohjelma tarvitsee niiden tositenumerot.",
-                "",
-                "Ei avaavia saldoja.",
-            )
-            .detail("Kerro avaavien saldojen tositenumerot. Jos kirjanpito aloitettiin uutena eikä avaavia saldoja ole, vastaa ettei niitä ole."),
+            Question::OpeningBalances => {
+                let mut card = Card::new(
+                    "Toiko jokin näistä tositteista alkusaldot toisesta ohjelmasta?",
+                    "Alkusaldot eivät ole tämän vuoden tapahtumia, joten niitä ei kerrota tilinpäätöksessä muutoksina.",
+                    "",
+                    "Kyllä, tosite 1.",
+                )
+                .detail("Kerro myös alkusaldot, jotka on peruttu ja kirjattu uudelleen. Jos kirjanpito aloitettiin tässä ohjelmassa, vastaa ei.");
+                card.law = None;
+                card.items = self
+                    .opening_candidates
+                    .iter()
+                    .map(|c| InterviewItem {
+                        key: c.number.to_string(),
+                        text: format!(
+                            "tosite {}, {}: ”{}”",
+                            c.number,
+                            date_fi(c.date),
+                            c.description
+                        ),
+                    })
+                    .collect();
+                card
+            }
             Question::Company => {
                 let mut card = Card::new(
                     "Mikä on yhtiön virallinen nimi, Y-tunnus ja kotipaikka?",
@@ -319,7 +337,10 @@ impl InterviewContext<'_> {
                         text: case_text(case).into(),
                     })
                     .collect();
-                if let Some(e) = self.largest_expense {
+                if let Some(e) = self
+                    .largest_expense
+                    .filter(|_| !opening_open)
+                {
                     card = card.known(format!(
                         "Suurin yksittäinen muu kulu on {} ({}, {}).",
                         eur(e.amount),
@@ -410,7 +431,14 @@ impl InterviewContext<'_> {
                     } else {
                         "Kerro myös, jos yhtiö on taannut johdon lainan tai luvannut johdolle eläkkeen."
                     })
-                    .known(self.loan_facts()?)
+                    .known(if self.movements_open(active)? {
+                        format!(
+                            "Lainasaamisia on {}.",
+                            eur(self.current_balance("BS-A-BII4")?)
+                        )
+                    } else {
+                        self.loan_facts()?
+                    })
                 } else {
                     Card::new(
                         "Mitä yhtiö lainasi, takasi tai lupasi johdolle, ja millä ehdoilla?",
@@ -569,7 +597,7 @@ impl InterviewContext<'_> {
                     "Osinko edellisen vuoden voitosta.",
                 );
                 if before_move {
-                    card.detail = "Kirjanpito aloitettiin kesken tilikauden. Ohjelma tietää muutoksen nettomäärän mutta ei sitä, mitä ennen kirjanpidon siirtoa tapahtui; kerro syy myös niille muutoksille. Jos samassa erässä oli ennen siirtoa sekä lisäyksiä että vähennyksiä, anna ne kohdassa before_move.";
+                    card.detail = "Kirjanpito aloitettiin kesken tilikauden. Ohjelma tietää muutoksen nettomäärän mutta ei sitä, mitä ennen kirjanpidon siirtoa tapahtui; kerro syy myös niille muutoksille. Jos samassa erässä oli ennen siirtoa sekä lisäyksiä että vähennyksiä, kerro molempien määrät.";
                     card.ask = "Mitä omalle pääomalle tapahtui ennen kirjanpidon siirtoa ja sen jälkeen?".into();
                 }
                 let lines = self.equity_movement_lines();
@@ -692,11 +720,16 @@ impl InterviewContext<'_> {
     }
 
     fn loan_facts(&self) -> Result<String, DomainError> {
-        let mut text = format!(
-            "Lainasaamisia on {}, edellisen tilikauden lopussa {}.",
-            format_eur_unit(self.current_balance("BS-A-BII4")?),
-            format_eur_unit(self.previous_balance("BS-A-BII4")?)
-        );
+        let now = format_eur_unit(self.current_balance("BS-A-BII4")?);
+        // Without the previous year's figures nothing is said about them.
+        let mut text = if self.doc.comparison.kind == super::DocumentComparisonKind::Missing {
+            format!("Lainasaamisia on {now}.")
+        } else {
+            format!(
+                "Lainasaamisia on {now}, edellisen tilikauden lopussa {}.",
+                format_eur_unit(self.previous_balance("BS-A-BII4")?)
+            )
+        };
         if let Some(a) = self.loan_activity {
             let debit = super::parse_amount(&a.debit, "loan debits")?;
             let credit = super::parse_amount(&a.credit, "loan credits")?;

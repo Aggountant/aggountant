@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use aggountant_domain::year_document::interview::{
     equity_row, is_loan_receivable_account, is_other_expense_account, sort_notes, Answer, Answers,
     Auditor, EquityBooks, EquityMovement, EquityPeriod, InterviewContext, InterviewIssue,
-    LargestExpense, LoanActivity, Note, People, Question, Rules,
+    LargestExpense, LoanActivity, Note, OpeningCandidate, People, Question, Rules,
 };
 use aggountant_domain::{DocumentPoint, DocumentPointStatus};
 use aggountant_model::Instant;
@@ -258,6 +258,7 @@ pub(super) struct Projection {
     explicit_openings: BTreeSet<u64>,
     canceled: BTreeSet<u64>,
     voucher_numbers: Vec<u64>,
+    opening_candidates: Vec<OpeningCandidate>,
     books_mark_opening: bool,
     books_fingerprint: String,
     vat_filed: Vec<(PeriodId, bool)>,
@@ -283,6 +284,7 @@ impl Projection {
         let mut explicit_openings = BTreeSet::new();
         let canceled = BTreeSet::new();
         let mut voucher_numbers = Vec::new();
+        let mut opening_candidates = Vec::new();
         let mut books_mark_opening = false;
         let mut books_fingerprint = digest(&("no-statements", &input))?;
         let vat_filed: Vec<(PeriodId, bool)> = ledger
@@ -301,6 +303,20 @@ impl Projection {
                 );
             }
             voucher_numbers = year_data.vouchers.iter().map(|v| v.number()).collect();
+            opening_candidates = year_data
+                .vouchers
+                .iter()
+                .filter(|v| {
+                    v.postings()
+                        .iter()
+                        .any(|p| equity_row(p.account.as_str()).is_some())
+                })
+                .map(|v| OpeningCandidate {
+                    number: v.number(),
+                    date: v.posting_date(),
+                    description: v.description().to_string(),
+                })
+                .collect();
             explicit_openings = year_data
                 .vouchers
                 .iter()
@@ -354,6 +370,7 @@ impl Projection {
             explicit_openings: explicit_openings.clone(),
             canceled,
             voucher_numbers,
+            opening_candidates,
             books_mark_opening,
             books_fingerprint,
             vat_filed,
@@ -644,6 +661,7 @@ impl Projection {
             depreciation: &self.depreciation,
             largest_expense: self.largest_expense.as_ref(),
             voucher_numbers: &self.voucher_numbers,
+            opening_candidates: &self.opening_candidates,
             books_mark_opening: self.books_mark_opening,
         }
     }
