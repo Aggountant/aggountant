@@ -1417,6 +1417,52 @@ fn a_legacy_hand_recorded_replacement_settles_its_slot_without_recording_another
     assert_eq!(filings(home), 3);
 }
 
+#[test]
+fn repeating_an_older_replacement_settlement_records_no_second_filing() {
+    let (home, engine, _first, _correction) = corrected_home();
+    let home = home.path();
+    let run_id = replacement_with_unknown_outcome(&engine, home);
+    reconcile_at(&engine, home, &run_id, "2026-12-04 10:00", first_return());
+    let closed = reconcile_at(&engine, home, &run_id, "2026-12-07 10:00", first_return());
+    assert_eq!(closed.outcome, FileVatReconcileOutcome::ClosedNotFiled);
+    engine
+        .complete_manual_vat_replacement(&october(), "omavero", "archive/vero/2026-10-a.pdf", None)
+        .unwrap();
+    // A later manual replacement is already in force when the older slot's
+    // outbox attempt resurfaces from a home without the resolution table.
+    engine
+        .complete_manual_vat_replacement(&october(), "omavero", "archive/vero/2026-10-b.pdf", None)
+        .unwrap();
+    assert_eq!(filings(home), 3);
+    rusqlite::Connection::open(home.join("integration/outbox/outbox.db"))
+        .unwrap()
+        .execute_batch("DROP TABLE outbox_resolutions")
+        .unwrap();
+    let before = Ledger::open(home).unwrap().vat_filings(&october()).unwrap();
+
+    let settle = |remote| {
+        engine.complete_manual_vat_replacement(
+            &october(),
+            "omavero",
+            "archive/vero/2026-10-a.pdf",
+            remote,
+        )
+    };
+    settle(Some("archive/vero/2026-10-a-status.pdf")).unwrap();
+    assert_eq!(
+        Ledger::open(home).unwrap().vat_filings(&october()).unwrap(),
+        before,
+        "settling the older slot recorded nothing"
+    );
+    // A lost answer followed by the same command must not append the older
+    // replacement again after the filing now in force.
+    settle(Some("archive/vero/2026-10-a-status.pdf")).unwrap();
+    assert_eq!(
+        Ledger::open(home).unwrap().vat_filings(&october()).unwrap(),
+        before
+    );
+}
+
 /// Store the company's VAT payment reference (fictional), which a first
 /// return's payment proposal requires.
 fn store_vat_reference(home: &std::path::Path) {
