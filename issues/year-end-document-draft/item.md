@@ -2,7 +2,7 @@
 created: 2026-12-29
 updated: 2026-12-29
 type: feature
-status: done
+status: in-progress
 priority: normal
 provenance: other
 provenance_detail: Maintainer-requested year-end document implementation slice
@@ -13,8 +13,6 @@ preparation: ready
 related: ['@year-end-document']
 lane: year-end
 lane_seq: 40
-closed: 2026-12-29
-closed_by: agent
 ---
 
 # Show the year-end draft from the close without changing the books
@@ -38,3 +36,13 @@ The close returns figures but the owner cannot read them as a draft before appro
 ### 2026-12-29T06:53:30Z · @agent
 
 Slice 1 implemented and verified: close-year document show renders the read-only Selitys draft from input or run, names missing figures and incomplete notes, leaves home unchanged, and ships both examples and A4 AVIF attachments. Local CI green; focused Astra review findings fixed.
+
+## Reopen Notes — 2026-12-29
+
+_Add rationale for reopening here._
+
+## Comments
+
+### 2026-12-29T06:54:28Z · @agent
+
+Reopened after comparing the rendered drafts with the chosen direction: rows have no hierarchy and no plain-language explanation, the count of missing points misleads, account and row codes reach the owner, and the draft is written where the owner may not be able to open it.
