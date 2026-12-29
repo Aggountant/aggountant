@@ -60,6 +60,7 @@ fn comparison_text(doc: &YearDocument) -> String {
 }
 
 fn statement_table(
+    section_id: &str,
     title: &str,
     first_col: &str,
     current_head: &str,
@@ -69,7 +70,8 @@ fn statement_table(
     let mut out = String::new();
     let _ = write!(
         out,
-        r##"<section class="stmt-section"><h2>{}</h2><table class="stmt"><thead><tr><th scope="col">{}</th><th scope="col" class="n">{}</th>"##,
+        r##"<section class="stmt-section" id="{}"><h2>{}</h2><table class="stmt"><thead><tr><th scope="col">{}</th><th scope="col" class="n">{}</th>"##,
+        esc(section_id),
         esc(title),
         esc(first_col),
         esc(current_head)
@@ -389,6 +391,7 @@ a:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 
     if doc.statements_available {
         out.push_str(&statement_table(
+            "tulos",
             "Tuloslaskelma",
             "Euroa",
             &doc.comparison.current_income_label,
@@ -408,6 +411,7 @@ a:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
             .cloned()
             .collect();
         out.push_str(&statement_table(
+            "tase",
             "Tase: vastaavaa",
             "Vastaavaa",
             &doc.comparison.current_balance_label,
@@ -415,6 +419,7 @@ a:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
             &assets,
         ));
         out.push_str(&statement_table(
+            "tase-vastattavaa",
             "Tase: vastattavaa",
             "Vastattavaa",
             &doc.comparison.current_balance_label,

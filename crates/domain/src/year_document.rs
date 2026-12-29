@@ -903,6 +903,8 @@ fn build_summary(
         .get("IS-13")
         .map(|value| -*value)
         .unwrap_or(Decimal::ZERO);
+    let tax_computed = matches!(statements.income_tax, Some(StatementIncomeTax::Computed(_)));
+    let tax_known_zero = tax.is_zero() && tax_computed;
     let expenses_before_tax = expenses - tax;
 
     let lead_word = match result.cmp(&Decimal::ZERO) {
@@ -959,16 +961,26 @@ fn build_summary(
             } else {
                 "tuotoista"
             };
-            let tax_text = if tax.is_zero() {
-                "eikä tuloveroa ollut".to_string()
+            if tax > Decimal::ZERO {
+                lead_sentences.push(format!(
+                    "Voittoa jäi, kun {} {source} vähennettiin {} kuluja ja {} veroa.",
+                    format_eur_unit(revenue),
+                    format_eur_unit(expenses_before_tax),
+                    format_eur_unit(tax),
+                ));
+            } else if tax_known_zero {
+                lead_sentences.push(format!(
+                    "Voittoa jäi, kun {} {source} vähennettiin {} kuluja, eikä tuloveroa ollut.",
+                    format_eur_unit(revenue),
+                    format_eur_unit(expenses_before_tax),
+                ));
             } else {
-                format!("ja {} veroa", format_eur_unit(tax))
-            };
-            lead_sentences.push(format!(
-                "Voittoa jäi, kun {} {source} vähennettiin {} kuluja {tax_text}.",
-                format_eur_unit(revenue),
-                format_eur_unit(expenses_before_tax),
-            ));
+                lead_sentences.push(format!(
+                    "Voittoa jäi, kun {} {source} vähennettiin {} kuluja. Tuloveroa ei ole vielä laskettu.",
+                    format_eur_unit(revenue),
+                    format_eur_unit(expenses_before_tax),
+                ));
+            }
         } else {
             lead_sentences.push(format!(
                 "Tilikauden voitto oli {}. Tuotot olivat {} ja kulut {}.",
@@ -1042,17 +1054,31 @@ fn build_summary(
         anchor: Some("tulos".to_string()),
     });
 
-    // Asema
+    // Asema: debt is BS-LD only; appropriations and provisions are separate
+    // funding categories and are not called debt.
     let assets = parse_amount(&statements.assets_total, "assets_total")?;
-    let equity = display_map(&statements.balance)?
-        .get("BS-LA")
-        .copied()
-        .unwrap_or(Decimal::ZERO);
-    let liabilities = parse_amount(
+    let funding_total = parse_amount(
         &statements.equity_liabilities_total,
         "equity_liabilities_total",
-    )? - equity;
-    let position_text = if equity < Decimal::ZERO {
+    )?;
+    let balance_map = display_map(&statements.balance)?;
+    let equity = balance_map.get("BS-LA").copied().unwrap_or(Decimal::ZERO);
+    let liabilities = balance_map.get("BS-LD").copied().unwrap_or(Decimal::ZERO);
+    let other_funding = funding_total - equity - liabilities;
+    let position_text = if !other_funding.is_zero() {
+        let equity_note = if equity < Decimal::ZERO {
+            " Oma pääoma on negatiivinen."
+        } else {
+            ""
+        };
+        format!(
+            "Vuoden lopussa yhtiön varat olivat {}. Oma pääoma oli {}, vieras pääoma {} ja muu rahoitus (varaukset ja tilinpäätössiirtojen kertymä) {}.{equity_note}",
+            format_eur_unit(assets),
+            format_eur_unit(equity),
+            format_eur_unit(liabilities),
+            format_eur_unit(other_funding),
+        )
+    } else if equity < Decimal::ZERO {
         let shortfall = -equity;
         if liabilities > Decimal::ZERO || assets > Decimal::ZERO {
             format!(

@@ -8480,3 +8480,38 @@ fn document_show_prior_only_row_has_explicit_zero_current_value() {
     assert_eq!(sale.current.as_deref(), Some("1\u{a0}500,00"));
     assert_eq!(sale.previous.as_deref(), Some("1\u{a0}000,00"));
 }
+
+#[test]
+fn document_show_from_run_names_a_pending_intake_that_arises_after_start() {
+    let (home, input) = seed_short_example();
+    let engine = open_engine(home.path());
+    let started = engine
+        .start_close_year(&input, &PolicySet::default())
+        .unwrap();
+    let candidate = aggountant_process::Intake::open(home.path())
+        .upsert(
+            "hunt-doc",
+            "1910",
+            "txn-doc",
+            "Fictional supplier",
+            "100.00",
+            "2026-06-15",
+            "email",
+            "fictional-artifact",
+        )
+        .unwrap();
+    let before = snapshot_tree(home.path());
+    let shown = engine.document_show_from_run(&started.run.run_id).unwrap();
+    assert_eq!(snapshot_tree(home.path()), before);
+    let expected_key = format!("unresolved-intake:{}", candidate.id);
+    assert!(
+        shown.points.iter().any(|point| point.key == expected_key),
+        "{:?}",
+        shown.points
+    );
+    assert!(shown
+        .blockers
+        .iter()
+        .any(|b| b.starts_with("unresolved-intake:")));
+}
+

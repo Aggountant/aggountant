@@ -1,4 +1,5 @@
 use super::*;
+use crate::income_tax::{IncomeTaxComputation, RoundingAssumption, RuleStatus};
 use crate::statements::StatementProvenance;
 use aggountant_model::Date;
 
@@ -37,6 +38,33 @@ fn provenance() -> StatementProvenance {
         policy_set: "default".into(),
         kpa_policy_version: statutory_policy_version().to_string(),
     }
+}
+
+fn computed_zero_tax() -> StatementIncomeTax {
+    StatementIncomeTax::Computed(Box::new(IncomeTaxComputation {
+        tax_year: 2026,
+        rate_percent: "20".into(),
+        rate_reference: "synthetic".into(),
+        rate_source: "synthetic".into(),
+        rounding: RoundingAssumption {
+            rule: "round-half-up-to-cent".into(),
+            status: RuleStatus::Assumption,
+            description: "synthetic".into(),
+            source: "synthetic".into(),
+            verified_on: Date::parse("2026-12-28").unwrap(),
+        },
+        profit_for_year: "800.00".into(),
+        lines: vec![],
+        taxable_income_before_losses: "800.00".into(),
+        losses_used: "0.00".into(),
+        taxable_income: "800.00".into(),
+        tax: "0.00".into(),
+        new_loss_carryforward: "0.00".into(),
+        loss_carryforward_expires_after_year: None,
+        prepayments: "0.00".into(),
+        proposed_entry: None,
+        hand_booked: None,
+    }))
 }
 
 fn statements(
@@ -1384,6 +1412,8 @@ fn short_example_matches_prototype_figures_and_sentences() {
     assert!(html.contains("1.1.–31.12.2026"));
     assert!(html.contains("1.1.–31.12.2025"));
     assert!(html.contains("Liitetiedot eivät sisälly"));
+    assert!(html.contains(r#"id="tulos""#));
+    assert!(html.contains(r#"id="tase""#));
 }
 
 #[test]
@@ -1552,15 +1582,16 @@ fn sentences_hold_for_no_revenue_zero_tax_and_first_year() {
             None,
         ),
     ];
-    let first = statements(
+    let mut first = statements(
         2026,
         None,
-        income,
-        balance,
+        income.clone(),
+        balance.clone(),
         Some(StatementComparison::FirstFiscalYear {
             message: "first".into(),
         }),
     );
+    first.income_tax = Some(computed_zero_tax());
     let doc =
         build_year_document(&fiscal_year, Some(&first), false, Vec::new(), Vec::new()).unwrap();
     assert_eq!(doc.comparison.kind, DocumentComparisonKind::FirstFiscalYear);
@@ -1576,6 +1607,31 @@ fn sentences_hold_for_no_revenue_zero_tax_and_first_year() {
         !html.contains("31.12.2025"),
         "no previous column for a first year"
     );
+
+    // An uncomputed tax is not reported as zero tax.
+    let mut not_computed = statements(
+        2026,
+        None,
+        income,
+        balance,
+        Some(StatementComparison::FirstFiscalYear {
+            message: "first".into(),
+        }),
+    );
+    not_computed.income_tax = Some(StatementIncomeTax::NotComputed {
+        message: "not computed".into(),
+    });
+    let doc = build_year_document(
+        &fiscal_year,
+        Some(&not_computed),
+        false,
+        Vec::new(),
+        Vec::new(),
+    )
+    .unwrap();
+    let lead = normalize(&doc.summary.as_ref().unwrap().lead_text);
+    assert!(lead.contains("Tuloveroa ei ole vielä laskettu."), "{lead}");
+    assert!(!lead.contains("eikä tuloveroa ollut"), "{lead}");
 
     // No revenue, loss.
     let income = vec![
@@ -1792,6 +1848,94 @@ fn entered_comparison_and_unavailable_statements_name_their_gaps() {
     let html = doc.render_html();
     assert!(html.contains("Lukuja ei voida vielä laskea"));
     assert!(html.contains("previous-year-not-sealed:2025"));
+}
+
+#[test]
+fn position_summary_keeps_appropriations_and_provisions_out_of_debt() {
+    let fiscal_year = FiscalYear::calendar(2026).unwrap();
+    let income = vec![
+        statement_row(
+            "IS-1",
+            label("IS-1"),
+            RowNature::Revenue,
+            "100.00",
+            None,
+            false,
+            None,
+            None,
+        ),
+        statement_row(
+            "IS-15",
+            label("IS-15"),
+            RowNature::Revenue,
+            "60.00",
+            None,
+            true,
+            None,
+            None,
+        ),
+    ];
+    let balance = vec![
+        statement_row(
+            "BS-A",
+            label("BS-A"),
+            RowNature::Assets,
+            "13460.00",
+            None,
+            true,
+            None,
+            None,
+        ),
+        statement_row(
+            "BS-L",
+            label("BS-L"),
+            RowNature::EquityLiabilities,
+            "13460.00",
+            None,
+            true,
+            None,
+            None,
+        ),
+        statement_row(
+            "BS-LA",
+            label("BS-LA"),
+            RowNature::EquityLiabilities,
+            "8060.00",
+            Some("BS-L"),
+            true,
+            None,
+            None,
+        ),
+        statement_row(
+            "BS-LB",
+            label("BS-LB"),
+            RowNature::EquityLiabilities,
+            "400.00",
+            Some("BS-L"),
+            true,
+            None,
+            None,
+        ),
+        statement_row(
+            "BS-LD",
+            label("BS-LD"),
+            RowNature::EquityLiabilities,
+            "5000.00",
+            Some("BS-L"),
+            true,
+            None,
+            None,
+        ),
+    ];
+    let s = statements(2026, None, income, balance, None);
+    let doc = build_year_document(&fiscal_year, Some(&s), true, Vec::new(), Vec::new()).unwrap();
+    let asema = normalize(&doc.summary.as_ref().unwrap().three[1].text);
+    assert!(asema.contains("vieras pääoma 5 000,00"), "{asema}");
+    assert!(
+        asema.contains("muu rahoitus") && asema.contains("400,00"),
+        "{asema}"
+    );
+    assert!(!asema.contains("velkaa 5 400,00"), "{asema}");
 }
 
 #[test]

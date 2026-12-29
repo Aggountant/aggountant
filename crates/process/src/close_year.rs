@@ -1742,10 +1742,13 @@ impl ProcessEngine {
         let state = self.read_close_year_state(run_id)?;
         let ledger = Ledger::open(&self.home)?;
         let fiscal_year = ledger.fiscal_year(state.year)?;
+        let subperiods = ledger.year_close_periods(state.year)?;
+        let today = clock_today(self.clock.as_ref())?;
+        let mut raw_blockers =
+            self.close_year_blockers(&ledger, &fiscal_year, &subperiods, today)?;
         let comparison_blocker =
             missing_comparison_blocker(&ledger, &fiscal_year, &state.input, &state.policy_set)?;
         let comparison_missing = comparison_blocker.is_some();
-        let mut raw_blockers = Vec::new();
         if let Some(blocker) = comparison_blocker {
             raw_blockers.push(blocker);
         }
@@ -1784,7 +1787,6 @@ impl ProcessEngine {
             }
         };
         let depreciation = self.depreciation_lines(&state)?;
-        let subperiods = ledger.year_close_periods(state.year)?;
         let doc_date = parse_date(&state.doc_date)?;
         let posting_date = parse_date(&state.posting_date)?;
         let plan = YearPlanInput {
