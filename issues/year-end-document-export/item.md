@@ -13,7 +13,7 @@ preparation: pending
 related: ['@year-end-document']
 lane: year-end
 lane_seq: 60
-blocked_by: ['@year-end-document-interview']
+blocked_by: ['@year-end-document-interview', '@year-end-maturity-input']
 ---
 
 # Approve and export the exact year-end signing copy

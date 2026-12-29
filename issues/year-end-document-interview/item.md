@@ -2,7 +2,7 @@
 created: 2026-12-29
 updated: 2026-12-29
 type: feature
-status: open
+status: in-progress
 priority: normal
 provenance: other
 provenance_detail: Maintainer-requested year-end document implementation slice
@@ -27,3 +27,7 @@ The close currently knows depreciation methods, not the answers behind the notes
 ### 2026-12-29T06:19:57Z · @agent
 
 The maturity schedule in this slice also answers @year-end-maturity-input; close that issue with this one if its criteria are met.
+
+### 2026-12-29T07:24:24Z · @agent
+
+Split: the maturity schedule goes to @year-end-maturity-input, done after this slice on the same branch, so that the interview stays reviewable. Unresolved splits stay named in the draft until then.

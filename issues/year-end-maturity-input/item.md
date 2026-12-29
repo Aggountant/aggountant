@@ -17,6 +17,7 @@ review_confidence: High on computation; medium-high on intended account semantic
 review_severity: P1 / must-fix
 review_target: 48dabc3..b87bcc0
 lane: year-end
+blocked_by: ['@year-end-document-interview']
 preparation: ready
 ---
 
