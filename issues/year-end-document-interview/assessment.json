@@ -1,0 +1,95 @@
+{
+  "schema_version": 1,
+  "source_review": "issues/year-end-document-interview/review.md",
+  "head_sha": "bd65a920f01b0eed9e1b23a605a1dce8f097b5df",
+  "generated_at": "2026-12-29T08:43:59Z",
+  "findings": [
+    {
+      "id": "F1",
+      "cluster_key": "sha1:d39f01d16afc0f63b462536e6ca60104fc6eed64",
+      "title": "Fully repaid management loans could leave an earlier negative answer active",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/year-end-document-interview/review.md",
+          "line": null,
+          "section": "F1 — Fully repaid management loans could leave an earlier negative answer active",
+          "model": "gpt-6-astra"
+        }
+      ],
+      "target_file": "crates/process/src/close_year/document.rs",
+      "target_symbol": "Projection",
+      "claim": "Same-balance loan movements did not invalidate a negative commitments answer.",
+      "suggested_fix": "Include gross loan activity in the dependencies and reconcile both sides.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "OCCASIONAL",
+      "readability": "IMPROVES",
+      "architecture": "MINOR",
+      "confidence": "HIGH",
+      "recommendation": "FIX_WITH_CARE",
+      "drop_rule": null,
+      "applicability": null,
+      "write_up": null,
+      "user_override": false,
+      "evidence": "A pair of opposite 5,000-euro corrections reopens commitments; an incorrect negative answer fails."
+    },
+    {
+      "id": "F2",
+      "cluster_key": "sha1:9dd7679c9f435be04d377362e762cb782ce3cabe",
+      "title": "A subsequent-event answer could outlive its coverage date",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/year-end-document-interview/review.md",
+          "line": null,
+          "section": "F2 — A subsequent-event answer could outlive its coverage date",
+          "model": "gpt-6-astra"
+        }
+      ],
+      "target_file": "crates/domain/src/year_document/interview.rs",
+      "target_symbol": "InterviewContext::notes",
+      "claim": "An answer through yesterday remained active today without covering today.",
+      "suggested_fix": "Bind the coverage date and require a fresh subsequent-event check.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "REGULAR",
+      "readability": "IMPROVES",
+      "architecture": "NONE",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "clean",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "Advancing the injected clock reopens after_period. A stale coverage date is refused."
+    },
+    {
+      "id": "F3",
+      "cluster_key": "sha1:026cb84a6f670fd718bc3a875dd687487ce46765",
+      "title": "A published capital-loss bridge could omit additions included in the total",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/year-end-document-interview/review.md",
+          "line": null,
+          "section": "F3 — A published capital-loss bridge could omit additions included in the total",
+          "model": "gpt-6-astra"
+        }
+      ],
+      "target_file": "crates/domain/src/year_document/interview.rs",
+      "target_symbol": "Answer::CapitalLoss",
+      "claim": "The published bridge omitted some components included in the computed total.",
+      "suggested_fix": "Use one labelled list of additions for summation and published wording.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "OCCASIONAL",
+      "readability": "IMPROVES",
+      "architecture": "NONE",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "clean",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "The preview renders both the 1,000-euro addition and the independently expected −20,427.39 total."
+    }
+  ]
+}
