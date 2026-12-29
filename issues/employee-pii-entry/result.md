@@ -42,6 +42,16 @@ and before a new voucher if a required detail was removed while approval waited.
   The [PR follow-up review](review-pr39-follow-up.md) independently checked the
   privacy and compatibility changes; its receipt was also verified.
 
+## After `run-payroll` was retired
+
+This result was written while `run-payroll` could still complete. `run-payroll`
+now refuses with `PAYROLL_RATES`, so a user cannot currently reach the refusal
+for a missing IBAN or tax card that the issue describes. The payroll preview, the missing-account guard after voucher
+recording and the scripted run to completion mentioned above were checked at the
+time and are gone or now expect that refusal. The missing-detail checks remain
+in the code before computing and before sealing, and a unit test covers them
+directly, so they apply if the command is taken into use again.
+
 ## Decisions for later review
 
 - Drafts are private, locally gitignored files under `intake/employee-drafts`,
