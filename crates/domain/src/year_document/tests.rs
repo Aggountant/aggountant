@@ -2341,7 +2341,7 @@ fn points_name_each_year_and_the_page_shows_no_codes() {
 
     let html = doc.render_html();
     assert!(html.contains(&format!(
-        "Ennen allekirjoitusta on hoidettava {} asiaa:",
+        "Ennen allekirjoitusta: <a href=\"#luonnos\">{} asiaa</a>.",
         doc.points.len()
     )));
     for point in &doc.points {

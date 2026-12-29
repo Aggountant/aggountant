@@ -227,6 +227,8 @@ pub struct Commitments {
     pub uninsured_pensions: Disclosure,
     pub management_loans: Vec<ManagementLoan>,
     pub other_opening_loan_receivables: String,
+    pub other_loan_increases: String,
+    pub other_loan_repayments: String,
     pub other_closing_loan_receivables: String,
     pub management_other: Disclosure,
 }
@@ -414,6 +416,20 @@ pub struct InterviewContext<'a> {
     /// Whether all projected equity movements (apart from the result transfer)
     /// are known and the source must be reconciled or described.
     pub equity_activity: Option<&'a str>,
+    pub loan_activity: Option<&'a LoanActivity>,
+}
+
+/// Separate gross changes so a loan repaid during the period cannot disappear
+/// from the interview when both its opening and closing balances are zero.
+#[derive(Debug, Serialize)]
+pub struct LoanActivity {
+    pub debit: String,
+    pub credit: String,
+    pub fingerprint: String,
+}
+
+pub fn is_loan_receivable_account(account: &str) -> bool {
+    crate::statements::pma_account_in_row(account, "BS-A-BII4")
 }
 
 fn find<'a>(rows: &'a [StatementRow], key: &str) -> Option<&'a StatementRow> {
@@ -558,10 +574,15 @@ impl InterviewContext<'_> {
                 active.get(&Question::Company)
             )),
             Question::AfterPeriod => {
-                json!((self.balance_facts(&["BS-LA"]), active.get(&Question::Scope)))
+                json!((
+                    self.balance_facts(&["BS-LA"]),
+                    self.today,
+                    active.get(&Question::Scope)
+                ))
             }
             Question::Commitments => json!((
                 self.balance_facts(&["BS-A-BII4", "BS-LD"]),
+                self.loan_activity,
                 active.get(&Question::Company)
             )),
             Question::Loans => self.balance_facts(&["BS-LD"]),
@@ -704,9 +725,12 @@ impl InterviewContext<'_> {
                 over(&current, count, limits) || over(p, count_prior, limits),
             ));
         }
-        Ok(self
-            .first()
-            .then(|| over(&current, count, limits) && !c.startup_exception))
+        if self.first() {
+            // A startup assertion must not silence two strict excesses
+            // already evident in the completed period.
+            return Ok(Some(over(&current, count, limits) || !c.startup_exception));
+        }
+        Ok(None)
     }
 
     /// Validate one active answer and produce only the public wording. Error
@@ -929,9 +953,9 @@ impl InterviewContext<'_> {
                 }
             }
             Answer::AfterPeriod(p) => {
-                if p.through < self.end || p.through > self.today {
+                if p.through < self.end || p.through != self.today {
                     return Err(invalid(
-                        "Anna tarkistuspäivä tilikauden päättymisen ja tämän päivän väliltä.",
+                        "Tarkista tilikauden jälkeen tapahtuneet asiat tähän päivään asti. Vahvista tämän päivän päivämäärä.",
                     ));
                 }
                 if !p.going_concern {
@@ -1053,6 +1077,13 @@ impl InterviewContext<'_> {
                 )?;
                 let mut current = money(&c.other_closing_loan_receivables)?;
                 let mut opening = money(&c.other_opening_loan_receivables)?;
+                let mut increases = money(&c.other_loan_increases)?;
+                let mut repayments = money(&c.other_loan_repayments)?;
+                if opening + increases - repayments != current {
+                    return Err(invalid(
+                        "Muiden lainasaamisten alkusaldo ja muutokset eivät täsmää loppusaldoon.",
+                    ));
+                }
                 let mut items = Vec::new();
                 for loan in &c.management_loans {
                     let (open, add, paid, end) = (
@@ -1069,6 +1100,8 @@ impl InterviewContext<'_> {
                     }
                     current += end;
                     opening += open;
+                    increases += add;
+                    repayments += paid;
                     let role = match loan.body {
                         ManagementBody::Board => "hallituksen jäsenille ja varajäsenille",
                         ManagementBody::ManagingDirector => "toimitusjohtajalle",
@@ -1082,6 +1115,15 @@ impl InterviewContext<'_> {
                         && opening != self.previous_balance("BS-A-BII4").map_err(figures)?)
                 {
                     return Err(invalid("Erittele johdon ja muiden lainasaamiset niin, että ne täsmäävät taseeseen."));
+                }
+                let activity = self.loan_activity.ok_or_else(|| {
+                    invalid("Lainasaamisten tilikauden kirjauksia ei voitu tarkistaa.")
+                })?;
+                if parse_amount(&activity.debit, "loan debits").map_err(figures)? != increases
+                    || parse_amount(&activity.credit, "loan credits").map_err(figures)?
+                        != repayments
+                {
+                    return Err(invalid("Johdon ja muiden lainasaamisten lisäykset ja vähennykset eivät täsmää tilikauden kirjauksiin. Selvitä myös ennen vuoden loppua takaisin maksetut lainat."));
                 }
                 if !items.is_empty() {
                     note(
@@ -1244,11 +1286,29 @@ impl InterviewContext<'_> {
                 {
                     return Err(invalid("Tarkista pääomalainan määrä, lisäysten perusteet ja ilmoituksen päivämäärä."));
                 }
-                let adjusted = equity
-                    + loan
-                    + excess
-                    + self.current_balance("BS-LB1").map_err(figures)?
-                    + self.current_balance("BS-LB2").map_err(figures)?;
+                let additions = [
+                    ("Pääomalainat", loan),
+                    (
+                        "Poistoero",
+                        self.current_balance("BS-LB1").map_err(figures)?,
+                    ),
+                    (
+                        "Vapaaehtoiset varaukset",
+                        self.current_balance("BS-LB2").map_err(figures)?,
+                    ),
+                    (
+                        "Kirjanpitoarvon ylittävä todennäköinen luovutushinta",
+                        excess,
+                    ),
+                ];
+                if additions
+                    .iter()
+                    .any(|(_, amount)| amount.is_sign_negative())
+                {
+                    return Err(unsupported("Negatiivista lisäystä osakeyhtiölain mukaiseen oman pääoman laskelmaan ei tueta."));
+                }
+                let adjusted =
+                    equity + additions.iter().map(|(_, amount)| *amount).sum::<Decimal>();
                 if (adjusted < Decimal::ZERO || loss.earlier_observation)
                     && loss.notice_date.is_none()
                 {
@@ -1261,7 +1321,12 @@ impl InterviewContext<'_> {
                         ));
                     }
                     let notice = loss.notice_date.map(|d| format!(" Hallitus teki osakepääoman menettämisestä ilmoituksen kaupparekisteriin {}.", super::date_fi(d))).unwrap_or_default();
-                    note("capital-loss", "Oma pääoma osakeyhtiölain 20 luvun 23 §:n mukaan", format!("Taseen oma pääoma oli {}. Pääomalainoja lisättiin {}. Laskelman mukainen oma pääoma oli {}.{notice}", format_eur_unit(equity), format_eur_unit(loan), format_eur_unit(adjusted)));
+                    let bridge: String = additions
+                        .iter()
+                        .filter(|(_, amount)| !amount.is_zero())
+                        .map(|(label, amount)| format!(" {label}: {}.", format_eur_unit(*amount)))
+                        .collect();
+                    note("capital-loss", "Oma pääoma osakeyhtiölain 20 luvun 23 §:n mukaan", format!("Taseen oma pääoma oli {}.{bridge} Laskelman mukainen oma pääoma oli {}.{notice}", format_eur_unit(equity), format_eur_unit(adjusted)));
                 }
             }
         }

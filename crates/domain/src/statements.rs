@@ -30,6 +30,7 @@ use aggountant_model::{
 use crate::DomainError;
 
 mod pma;
+pub(crate) use pma::account_in_row as pma_account_in_row;
 pub(crate) use pma::verify_chart_extension;
 pub use pma::{statutory_policy_version, PmaCurrentBalance, PmaMaturityNotice, PmaRowPresentation};
 

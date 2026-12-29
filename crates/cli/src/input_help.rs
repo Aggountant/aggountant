@@ -366,7 +366,7 @@ Example JSON (input-shape demonstration only, not accounting advice):
     aggountant --home ./accounting --json close-year document show --run-id cy-… \
       --output luonnos-2026-2.html"#;
 
-pub(crate) const CLOSE_YEAR_DOCUMENT_UPDATE: &str = r#"INPUT (one JSON object on stdin)
+pub(crate) const CLOSE_YEAR_DOCUMENT_UPDATE: &str = r#"INPUT (JSON on stdin)
   Copy year, revision and binding from `document show`. Use the stable key
   from the numbered point; a number is only a reference in that draft.
   Context is {"kind":"input","close":{...same close JSON...}} or
@@ -386,7 +386,9 @@ pub(crate) const CLOSE_YEAR_DOCUMENT_UPDATE: &str = r#"INPUT (one JSON object on
 OUTPUT
   Returns revision, key, proposed note text and next_action. --dry-run returns
   the proposed wording without writing. Show again to refresh the points.
-  This command does not approve any gate or change the books."#;
+  This command does not approve any gate or change the books.
+
+    aggountant --home ./accounting --json close-year document update < answer.json"#;
 
 pub(crate) const CLOSE_YEAR_START: &str = r#"INPUT (JSON on stdin)
   Unknown fields are refused.

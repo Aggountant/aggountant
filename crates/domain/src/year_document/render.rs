@@ -223,6 +223,7 @@ wbr { display: none; }
 @media screen and (max-width: 640px) {
   .sheet { width: 100%; padding: 20px 14px 26px 22px; border-width: 1px 0; font-size: 15px; }
   .sheet::before { left: 10px; }
+  .draft-banner .left { display: none; }
   .facts { grid-template-columns: 1fr; }
   .sheet .n { padding-left: 9px; font-size: 13.5px; }
   .sheet tr.t > .n { font-size: 14px; }
@@ -242,7 +243,7 @@ wbr { display: none; }
   :root { color-scheme: light; --paper: #fff; --card: #fff; --ink: #000; --soft: #333; --edge: #888; --margin: #000; --tint: #fff; --rule: transparent; }
   html, body { background: #fff !important; }
   a { text-decoration: none; }
-  .three a { display: none; }
+  .three a, .draft-banner .left { display: none; }
   .why, .ask .detail { font-size: 8.8pt; line-height: 1.28; }
   .sheet tr.h { break-after: avoid; }
   .sheet tr.h > :is(th, td) { padding-top: 6px; }
@@ -302,7 +303,7 @@ wbr { display: none; }
     };
     let _ = write!(
         out,
-        r##"<div class="open draft-banner"><p><b class="st">Luonnos</b> Ei vielä allekirjoitettavissa. Ennen allekirjoitusta on hoidettava {count}:</p><ol class="left">{titles}</ol>{warnings_note}</div>"##,
+        r##"<div class="open draft-banner"><p><b class="st">Luonnos</b> Ei vielä allekirjoitettavissa. Ennen allekirjoitusta: <a href="#luonnos">{count}</a>.</p><ol class="left">{titles}</ol>{warnings_note}</div>"##,
     );
 
     if let Some(summary) = &doc.summary {

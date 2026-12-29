@@ -7,7 +7,8 @@ use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use aggountant_domain::year_document::interview::{
-    Answer, InterviewContext, InterviewIssue, Note, Question, Rules,
+    is_loan_receivable_account, Answer, InterviewContext, InterviewIssue, LoanActivity, Note,
+    Question, Rules,
 };
 use aggountant_model::Instant;
 use serde_json::Value;
@@ -243,6 +244,7 @@ pub(super) struct Projection {
     warnings: Vec<CloseYearWarning>,
     run: Option<String>,
     equity_activity: Option<String>,
+    loan_activity: Option<LoanActivity>,
     start: Date,
     end: Date,
     today: Date,
@@ -261,7 +263,7 @@ impl Projection {
         clock: &dyn Clock,
     ) -> Result<Self, ProcessError> {
         let fiscal = ledger.fiscal_year(document.year)?;
-        let equity_activity = if statements.is_some() {
+        let (equity_activity, loan_activity) = if statements.is_some() {
             let data = ledger.fiscal_year_data(document.year)?;
             let equity = |id: &AccountId| {
                 data.chart
@@ -273,12 +275,26 @@ impl Projection {
                 .iter()
                 .filter(|v| v.postings().iter().any(|p| equity(&p.account)))
                 .collect();
+            let loan = |id: &AccountId| is_loan_receivable_account(id.as_str());
+            let mut covered = BTreeSet::new();
+            for attribution in ledger.adjustment_attributions_for_year(document.year)? {
+                covered.insert(
+                    ledger
+                        .voucher(attribution.voucher_number)?
+                        .provenance
+                        .natural_key,
+                );
+            }
+            let pending = |c: &&CorrectionInput| {
+                !covered.contains(&correction_natural_key(document.year, &c.correction_id))
+            };
             let corrections: Vec<_> = input
                 .corrections
                 .iter()
+                .filter(pending)
                 .filter(|c| equity(&c.debit_account) || equity(&c.credit_account))
                 .collect();
-            Some(if vouchers.is_empty() && corrections.is_empty() {
+            let equity_activity = if vouchers.is_empty() && corrections.is_empty() {
                 String::new()
             } else {
                 let movements: Vec<_> = vouchers
@@ -286,9 +302,56 @@ impl Projection {
                     .map(|v| (v.number(), v.postings()))
                     .collect();
                 digest(&(movements, corrections))?
-            })
+            };
+            let mut movements = Vec::new();
+            let (mut debit, mut credit) = (Decimal::ZERO, Decimal::ZERO);
+            for voucher in &data.vouchers {
+                for posting in voucher.postings().iter().filter(|p| loan(&p.account)) {
+                    movements.push((voucher.number(), posting));
+                    match posting.side {
+                        Side::Debit => debit += posting.amount.amount(),
+                        Side::Credit => credit += posting.amount.amount(),
+                    }
+                }
+            }
+            // Corrections not yet attributed are projected in preview. An
+            // accrual can also target a loan account, so include it the same way.
+            let corrections: Vec<_> = input
+                .corrections
+                .iter()
+                .filter(pending)
+                .filter(|c| loan(&c.debit_account) || loan(&c.credit_account))
+                .collect();
+            let accruals: Vec<_> = input
+                .accruals
+                .iter()
+                .filter(|a| !covered.contains(&accrual_natural_key(document.year, &a.accrual_id)))
+                .filter(|a| loan(&a.debit_account) || loan(&a.credit_account))
+                .collect();
+            for (dr, cr, amount) in corrections
+                .iter()
+                .map(|c| (&c.debit_account, &c.credit_account, &c.amount))
+                .chain(
+                    accruals
+                        .iter()
+                        .map(|a| (&a.debit_account, &a.credit_account, &a.amount)),
+                )
+            {
+                if loan(dr) {
+                    debit += amount.amount();
+                }
+                if loan(cr) {
+                    credit += amount.amount();
+                }
+            }
+            let loan_activity = LoanActivity {
+                debit: debit.to_string(),
+                credit: credit.to_string(),
+                fingerprint: digest(&(movements, corrections, accruals))?,
+            };
+            (Some(equity_activity), Some(loan_activity))
         } else {
-            None
+            (None, None)
         };
         Ok(Self {
             document,
@@ -297,6 +360,7 @@ impl Projection {
             warnings,
             run,
             equity_activity,
+            loan_activity,
             start: fiscal.start(),
             end: fiscal.end(),
             today: clock_today(clock)?,
@@ -311,6 +375,7 @@ impl Projection {
             end: self.end,
             today: self.today,
             equity_activity: self.equity_activity.as_deref(),
+            loan_activity: self.loan_activity.as_ref(),
         }
     }
 
@@ -322,6 +387,8 @@ impl Projection {
             &self.run,
             self.statements.as_ref().map(Statements::statements_hash),
             &self.equity_activity,
+            &self.loan_activity,
+            self.today,
         ))
     }
 
@@ -386,6 +453,22 @@ impl Projection {
             )
         });
         points.append(&mut self.document.points);
+        if let Some(date) = points.iter_mut().find(|p| p.key == "place-and-date") {
+            if let Ok(deadline) = self.end.inner().checked_add(jiff::Span::new().months(4)) {
+                let deadline_fi = format!(
+                    "{}.{}.{}",
+                    deadline.day(),
+                    deadline.month(),
+                    deadline.year()
+                );
+                let status = if self.today.inner() > deadline {
+                    " Määräaika on jo kulunut. Merkitse silti oikea päivä, älä päivää taaksepäin."
+                } else {
+                    ""
+                };
+                date.detail = format!("Tilinpäätös on laadittava viimeistään {deadline_fi} (KPL 3:6). Päiväys on todellinen allekirjoituspäivä.{status}");
+            }
+        }
         for (i, p) in points.iter_mut().enumerate() {
             p.number = (i + 1) as u32;
         }
@@ -496,7 +579,7 @@ impl ProcessEngine {
         let ctx = projection.context();
         let mut active = file.active(&ctx)?;
         let next_action = "Read the note text back to the owner, then show a fresh draft using the same input or run.";
-        if let Some(last) = file.answers.last() {
+        if let Some(last) = file.latest(key) {
             if last.same_request(&input)
                 && input.binding == projection.binding(input.revision)?
                 && active.get(&key) == Some(&last.answer)

@@ -8233,7 +8233,7 @@ fn interview_answers(long: bool) -> Vec<serde_json::Value> {
                 {"kind":"business_mortgage","value":"100000.00","obligation":"78000.00","basis":"Mortgage certificate and allocated bank debt","for_party":"own"}
             ])} else {json!([])},"leasing":if long {"24000.00"} else {"0.00"},"other_commitments":none,
             "off_balance_arrangements":none,"uninsured_pensions":none,"management_loans":if long {json!([{"body":"board","opening":"12000.00","increases":"0.00","repayments":"4000.00","closing":"8000.00","terms":"Lainan korko on 4 %, ja laina maksetaan takaisin vuosina 2027 ja 2028."}])} else {json!([])},
-            "other_opening_loan_receivables":"0.00","other_closing_loan_receivables":"0.00","management_other":none}}),
+            "other_opening_loan_receivables":"0.00","other_loan_increases":"0.00","other_loan_repayments":"0.00","other_closing_loan_receivables":"0.00","management_other":none}}),
     ];
     if long {
         answers.push(json!({"key":"loans","value":{"repayments":[{"due":"2031-12-31","amount":"102000.00"},{"due":"2032-01-01","amount":"60000.00"}]}}));
@@ -8262,7 +8262,10 @@ fn document_request(
 fn document_interview_both_examples_and_private_correction() {
     use std::os::unix::fs::PermissionsExt;
     for (long, (home, input)) in [(false, seed_short_example()), (true, seed_long_example())] {
-        let engine = open_engine(home.path());
+        let engine = ProcessEngine::open_at(
+            home.path(),
+            FixedClock::on_date(Date::parse("2027-03-22").unwrap()),
+        );
         let show = |input: &CloseYearInput| {
             engine
                 .document_show_from_input(input, &PolicySet::default())
@@ -8305,8 +8308,42 @@ fn document_interview_both_examples_and_private_correction() {
             0o600
         );
         assert_eq!(fs::read(home.path().join("fiscal.sqlite")).unwrap(), before);
+        let tomorrow = ProcessEngine::open_at(
+            home.path(),
+            FixedClock::on_date(Date::parse("2027-03-23").unwrap()),
+        );
+        let fresh = tomorrow
+            .document_show_from_input(&input, &PolicySet::default())
+            .unwrap();
+        assert!(!fresh.notes_available);
+        assert!(fresh
+            .points
+            .iter()
+            .any(|p| p.key == "after_period" && p.detail.contains("peruste muuttui")));
+        let mut old = document_request(&fresh, &input, interview_answers(long)[5].clone());
+        old["reason"] = serde_json::json!("Confirmation from yesterday");
+        assert_eq!(
+            tomorrow
+                .document_update(serde_json::from_value(old).unwrap(), true)
+                .unwrap_err()
+                .error_code(),
+            "DOCUMENT_ANSWER"
+        );
         let text = shown.html.replace('\u{a0}', " ");
         if long {
+            let mut answer = interview_answers(true).pop().unwrap();
+            answer["value"]["prudent_excess_value"] = serde_json::json!("1000.00");
+            let mut extra = document_request(&shown, &input, answer);
+            extra["reason"] =
+                serde_json::json!("Synthetic valuation report supports a 1,000-euro addition");
+            let bridge = engine
+                .document_update(serde_json::from_value(extra).unwrap(), true)
+                .unwrap()
+                .notes[0]
+                .text
+                .replace('\u{a0}', " ");
+            assert!(bridge.contains("todennäköinen luovutushinta: 1 000,00"));
+            assert!(bridge.contains("−20 427,39"));
             for want in [
                 "60 000,00",
                 "178 000,00",
@@ -8321,11 +8358,47 @@ fn document_interview_both_examples_and_private_correction() {
                 .stable_keys
                 .contains(&"maturity-split:BS-A-BII4".into()));
         } else {
-            for want in ["72 288,00", "30 000,00", "42 288,00", "Mikroyritys"] {
+            for want in [
+                "72 288,00",
+                "30 000,00",
+                "42 288,00",
+                "Mikroyritys",
+                "Lyhytaikainen vieras pääoma",
+            ] {
                 assert!(text.contains(want), "missing {want}");
             }
         }
         if !long {
+            let mut repaid = input.clone();
+            repaid.corrections = [
+                ("loan-paid", "1710", "1910"),
+                ("loan-repaid", "1910", "1710"),
+            ]
+            .map(|(key, debit, credit)| CorrectionInput {
+                correction_id: key.into(),
+                description: "Synthetic management loan movement".into(),
+                debit_account: acct(debit),
+                credit_account: acct(credit),
+                amount: money("5000.00"),
+            })
+            .into();
+            let refreshed = show(&repaid);
+            assert!(refreshed
+                .points
+                .iter()
+                .any(|p| p.key == "commitments" && p.detail.contains("peruste muuttui")));
+            assert_ne!(shown.binding, refreshed.binding);
+            let mut none =
+                document_request(&refreshed, &repaid, interview_answers(false)[6].clone());
+            none["reason"] = serde_json::json!("No lending claimed despite gross movements");
+            assert_eq!(
+                engine
+                    .document_update(serde_json::from_value(none).unwrap(), true)
+                    .unwrap_err()
+                    .error_code(),
+                "DOCUMENT_ANSWER"
+            );
+
             let mut changed = input.clone();
             // A 150-euro additional expense saves 30 euros of 20% corporate
             // tax, so result falls 120 euros. Staff does not depend on either.

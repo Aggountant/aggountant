@@ -59,6 +59,19 @@ fn place<'a>(rows: &'a [DocumentRow], row: &'a DocumentRow, level: u8, out: &mut
     let is_final = FINAL.contains(&row.row_id.as_str());
 
     if parts.is_empty() {
+        // A micro layout hides the individual liability rows, not their
+        // known due-date split. Keep the projected subtotals with figures.
+        if row.row_id == LIABILITIES && row.maturity.is_none() {
+            for total in of_row().filter(|child| is_maturity_total(child)) {
+                if [total.current.as_deref(), total.previous.as_deref()]
+                    .into_iter()
+                    .flatten()
+                    .any(|value| value != "0,00")
+                {
+                    out.push(line(total, LineKind::Row, level + 1, total.label.clone()));
+                }
+            }
+        }
         // A running result has no parts of its own: it sums everything above it.
         let kind = match (is_final, row.subtotal && !row.memo) {
             (true, _) => LineKind::Final,
