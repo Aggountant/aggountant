@@ -29,7 +29,7 @@ From [round 1](prototypes/round-1/README.md), chosen on 2026-12-29:
 ## Acceptance criteria
 
 - [x] A prototype round is made and one direction is chosen.
-- [ ] A plan beside this issue says where company facts and answers are kept, which commands produce the draft and the document, and how the work is divided into slices.
+- [x] A plan beside this issue says where company facts and answers are kept, which commands produce the draft and the document, and how the work is divided into slices.
 - [ ] One command gives the draft at any time during the year close, before anything is sealed. It changes nothing in the books.
 - [ ] The draft lists every open point by number with one of the four words *Puuttuu*, *Vastaa*, *Tarkista* and *Tee*. An answer is given through the agent, is kept with who gave it and when, and appears in the next draft. "No" is an answer and adds nothing to the document.
 - [ ] A note that can be derived from the books is derived. A fact the program does not have is asked for, never assumed.
