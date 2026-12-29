@@ -35,17 +35,18 @@ use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 
 use aggountant_domain::{
-    accrual_voucher, build_year_document, chart_account_rules,
+    accrual_voucher, build_maturity_supplement, build_year_document, chart_account_rules,
     check_entered_comparison_against_opening, compute_depreciation, compute_income_tax,
     compute_statements, compute_statements_with_comparison, depreciation_policy_version,
     depreciation_rate_table, depreciation_voucher, entered_statement_comparison, join_fi,
     kpa_policy_for_chart, kpa_policy_version, kpa_policy_version_for_chart,
     legacy_depreciation_lines, not_computed_message, plan_asset_year, retain_approved_zero_rows,
-    statutory_policy_version, tase_erittelyt, validate_income_tax_input_shape, AccrualInput,
-    AssetInput, AssetRegister, AssetSource, ChartIncomeTaxRules, ComparisonFigures,
-    DepreciationLine, DocumentBlocker, DocumentPoint, DocumentWarning, IncomeTaxEntry,
-    IncomeTaxInput, IncomeTaxMode, Liitetiedot, PolicySet, StatementComparison, StatementIncomeTax,
-    StatementPeriod, StatementProvenance, Statements, TaseErittelyt, YearDocument,
+    statutory_policy_version, tase_erittelyt, validate_income_tax_input_shape,
+    verify_maturity_supplement, AccrualInput, AssetInput, AssetRegister, AssetSource,
+    ChartIncomeTaxRules, ComparisonFigures, DepreciationLine, DocumentBlocker, DocumentPoint,
+    DocumentWarning, IncomeTaxEntry, IncomeTaxInput, IncomeTaxMode, Liitetiedot, MaturitySchedule,
+    MaturitySupplementRow, PolicySet, StatementComparison, StatementIncomeTax, StatementPeriod,
+    StatementProvenance, Statements, TaseErittelyt, YearDocument,
 };
 use aggountant_ledger::{FiscalYearState, Ledger, PeriodState, VoucherView};
 use aggountant_model::{
@@ -240,6 +241,11 @@ pub struct CloseYearInput {
     /// computed. Give `{"mode":"not_computed"}` to choose a correction instead.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub income_tax: Option<IncomeTaxInput>,
+    /// The evidenced long-term portions of balances whose accounts cannot
+    /// establish the split. It is supplemental display data, bound by the
+    /// statements hash, not a change to any statement figure.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub maturity: Option<MaturitySchedule>,
 }
 
 /// Run-scoped state persisted so answer/resume re-derive the exact drafts + the
@@ -1648,6 +1654,14 @@ impl ProcessEngine {
             )));
         }
         let state = checked_state.expect("a startable close has an adjustment period");
+        if let Err(error) = self.project_year_statements(&state, true, false) {
+            // A malformed maturity schedule is refused before a Run exists; other
+            // statement refusals keep surfacing after the adjustments gate opens,
+            // as before.
+            if error.to_string().contains("maturity") {
+                return Err(error);
+            }
+        }
         let posting_date = parse_date(&state.posting_date)?;
         let warning_plan = YearPlanInput {
             fiscal_year: &fiscal_year,
@@ -3231,6 +3245,22 @@ impl ProcessEngine {
         )
         .map_err(|error| ProcessError::from(aggountant_ledger::LedgerError::from(error)))?;
         statements.income_tax = state.income_tax.clone();
+        let prior_rows = if let Some(prior_year) =
+            statements
+                .comparison
+                .as_ref()
+                .and_then(|comparison| match comparison {
+                    StatementComparison::Sealed(figures)
+                    | StatementComparison::Reclassified(figures) => Some(figures.fiscal_year),
+                    _ => None,
+                }) {
+            prior_maturity_rows(&self.home, &ledger, prior_year)?
+        } else {
+            Vec::new()
+        };
+        statements.maturity =
+            build_maturity_supplement(&statements, state.input.maturity.as_ref(), &prior_rows)
+                .map_err(|error| ProcessError::from(aggountant_ledger::LedgerError::from(error)))?;
         Ok(statements)
     }
 
@@ -4891,6 +4921,55 @@ fn prior_run_provenance(home: &std::path::Path, run_id: &str) -> Option<(String,
     let bytes = fs::read(path).ok()?;
     let value: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
     provenance_tuple(value.get("statements")?)
+}
+
+/// The verified maturity supplement rows of a sealed previous year, converted to
+/// the current close's entered-period rows. An archive that disagrees with the
+/// sealed statements hash is refused rather than trusted.
+fn prior_maturity_rows(
+    home: &std::path::Path,
+    ledger: &Ledger,
+    prior_year: i32,
+) -> Result<Vec<MaturitySupplementRow>, ProcessError> {
+    let view = ledger.fiscal_year_view(prior_year)?;
+    if view.state != FiscalYearState::Sealed {
+        return Ok(Vec::new());
+    }
+    let Some(sealed_hash) = view.statements_hash else {
+        return Ok(Vec::new());
+    };
+    let path = home
+        .join("archive")
+        .join(prior_year.to_string())
+        .join("tilinpaatos.json");
+    let Ok(bytes) = fs::read(&path) else {
+        return Ok(Vec::new());
+    };
+    let bundle: serde_json::Value = serde_json::from_slice(&bytes).map_err(|e| {
+        ProcessError::JournalCorrupt(format!(
+            "cannot read prior year archive {}: {e}",
+            path.display()
+        ))
+    })?;
+    let Some(statements_value) = bundle.get("statements") else {
+        return Ok(Vec::new());
+    };
+    let archive_statements: Statements =
+        serde_json::from_value(statements_value.clone()).map_err(|e| {
+            ProcessError::JournalCorrupt(format!(
+                "prior year archive statements are unreadable: {e}"
+            ))
+        })?;
+    if archive_statements.statements_hash() != sealed_hash {
+        return Err(ProcessError::JournalCorrupt(format!(
+            "prior year archive statements do not match sealed fiscal year {prior_year}"
+        )));
+    }
+    let Some(supplement) = archive_statements.maturity.as_ref() else {
+        return Ok(Vec::new());
+    };
+    verify_maturity_supplement(&archive_statements, supplement)
+        .map_err(|error| ProcessError::from(aggountant_ledger::LedgerError::from(error)))
 }
 
 /// The previous year's approved statements, when the archive or run state still

@@ -525,6 +525,27 @@ impl InterviewContext<'_> {
                 .detail("Maksuaikataulu riittää vastaukseksi.")
                 .known(format!("Yli vuoden kuluttua maksettavia velkoja on {}.", eur(long)))
             }
+            Question::Maturity => {
+                let detail = self
+                    .doc
+                    .points
+                    .iter()
+                    .find(|p| p.key == "maturity-check")
+                    .map(|p| p.detail.clone())
+                    .unwrap_or_default();
+                let mut card = Card::new(
+                    "Erääntyvätkö saamiset ja velat näin?",
+                    "Ohjelma on päätellyt erääntymiset tileistä ja annetuista eräpäivistä. Vertaa niitä sopimuksiin.",
+                    "",
+                    "Kyllä, näin on.",
+                )
+                .known(detail)
+                .check();
+                if card.law == Some("") {
+                    card.law = None;
+                }
+                card
+            }
             Question::EquityMovements => {
                 let movements = self.equity.map_or(&[][..], |e| &e.current.movements);
                 let ask = match movements {

@@ -38,6 +38,19 @@ While the version is 0.x, a minor version bump may contain breaking changes.
   keeps the codes. The draft has no signature lines and every printed page says
   Luonnos. New error code `DOCUMENT_UNSUPPORTED`.
 
+- **Evidenced maturity splits for the year-end statements.** `close-year
+  start` and `document show` accept an optional versioned `maturity` schedule
+  in the close input for a balance whose accounts cannot establish how much is
+  long-term (or an entered comparison row). It records the dated source and a
+  long-term portion bounded by the row balance; explicit `0.00` confirms all
+  current. It never overrides a split the chart classifies and never changes a
+  statement figure; the supplemental rows live in the statements hash and
+  archive, the next sealed comparison reads its verified prior supplement, and
+  a changed balance or schedule refuses or invalidates the approval. The draft
+  shows the split parts on their own rows, stops asking the unresolved split,
+  and lets the owner confirm the program's classification with one `maturity`
+  answer. Statements without a schedule keep byte-identical bytes.
+
 - **Year-end interview.** `close-year document update` records one dated
   answer, with evidence, in a private year file and shows the draft note
   wording. Each question asks one concrete thing, shows what the books already

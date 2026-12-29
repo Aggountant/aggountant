@@ -102,6 +102,7 @@ fn statements(
         opening_balance_source: None,
         provenance: provenance(),
         maturity_notice: None,
+        maturity: None,
         comparison,
         income_tax: None,
     }

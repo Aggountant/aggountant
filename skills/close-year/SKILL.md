@@ -90,6 +90,7 @@ Näissä kohdissa vastauksen tulkinta on sinun työtäsi:
   toisesta järjestelmästä, myös uudelleen kirjattu avaus; tyhjä lista tarkoittaa, ettei
   avaavia saldoja ole. Kysymys tulee vain, jos kirjanpito ei itse kerro avausta
   (`opening_balance: true` tositteessa). Älä päättele avausta tositteen selitteestä.
+- `maturity`: vahvista yhdellä vastauksella, että luonnoksen erääntymisluettelo on oikein; jos se ei ole, korjaa tilit tai anna puuttuva eräpäiväjako `maturity`-syötteessä ennen vahvistusta.
 - `after_period`: vasta kun tilikausi on päättynyt; luonnos sanoo sen ennen vuoden loppua.
 - `proposal`: varmista maksukyky ja jaon rajoitukset, ennen kuin merkitset osingon.
 - `capital_loss`: ohjelma ei ilmoita mitään kaupparekisteriin. Hallitus tekee ilmoituksen itse.
@@ -105,7 +106,7 @@ kirjanpidon tila ja ALV-ilmoitusten perusta. Samat kaudet erottuvat ALV-varoituk
 aiempaan järjestelmään kuuluvina, eikä niitä sanota ilmoittamatta jääneiksi.
 
 Säilytä haastattelutiedosto osana yrityskodin
-varmuuskopiota. Keskeneräisiä eräpäiväjakoja ei täytetä haastattelussa.
+varmuuskopiota. Keskeneräisiä eräpäiväjakoja ei täytetä haastattelussa; ne annetaan ajon `maturity`-syötteessä.
 Luonnos ei ole hyväksyntä eikä muuta kirjanpitoa tai ajoa. Päiväys ja
 allekirjoitukset viimeistellään erikseen.
 
@@ -312,8 +313,12 @@ hyväksyntä sen sitoo; näytä se käyttäjälle, älä omaa yhteenvetoasi muis
    lyhennys lyhytaikaiselle tilille. Pitkäaikaisille myyntisaamisille on oma
    tili `1701`, lainasaamisille `1711`, saaduille ennakoille `2522` ja
    ostoveloille `2523`, ja pitkäaikaisille saamisille omistusyhteys- ja
-   konserniyhtiöiltä `1721`, `1723` ja `1240`; jollei sopivaa tiliä ole, sovi erittelystä tekijän
-   kanssa, älä siirrä saldoa eri luonteiselle tilille. Jos ajo antaa
+   konserniyhtiöiltä `1721`, `1723` ja `1240`. Kun tili ei pysty ilmaisemaan jakoa, anna päivätty
+   peruste `maturity`-syötteessä (versio 1, `period` `current` tai `entered`,
+   `row_id`, `long_term` ja `source`); nolla `0.00` vahvistaa koko saldon
+   lyhytaikaiseksi. Älä anna aikataulua jaolle, jonka tilit jo ilmaisevat. Anna
+   tekijän vahvistaa luonnoksen erääntymisluettelo `maturity`-vastauksella
+   (`confirmed: true`). Jos ajo antaa
    `STATEMENTS`-virheen eikä tilille löydy perusteltua riviä, selvitä kirjauksen
    luonne tekijän kanssa. Yleiset tilit `4100` (varaston muutos), `8010`
    (osinkotuotot) ja `6100` (arvonalentumiset) evätään edelleen, ja evätessään

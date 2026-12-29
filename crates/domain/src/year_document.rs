@@ -21,9 +21,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::income_tax::StatementIncomeTax;
 use crate::statements::{
-    pma_row_depth, pma_row_has_long_term_account, pma_row_is_maturity_item, pma_row_is_memo,
-    pma_row_maturity_needs_schedule, statutory_policy_version, ComparisonFigures, RowNature,
-    StatementComparison, StatementRow, Statements,
+    pma_row_depth, pma_row_has_long_term_account_for_version, pma_row_is_maturity_item,
+    pma_row_is_memo, pma_row_maturity_needs_schedule, statutory_policy_version, ComparisonFigures,
+    MaturityPeriod, MaturitySupplement, RowNature, StatementComparison, StatementRow, Statements,
 };
 use crate::{DomainError, StatementPeriod};
 
@@ -493,11 +493,15 @@ pub fn build_year_document(
     let previous_figures = figures;
 
     let mut unresolved: Vec<UnknownDueDates> = Vec::new();
+    let maturity = statements.maturity.as_ref();
     let mut income = build_rows(
         &statements.income,
         previous_figures.map(|f| f.income.as_slice()),
         kind,
         false,
+        false,
+        maturity,
+        statements.provenance.chart_version.as_str(),
         &mut unresolved,
     )?;
     let mut balance = build_rows(
@@ -505,6 +509,9 @@ pub fn build_year_document(
         previous_figures.map(|f| f.balance.as_slice()),
         kind,
         true,
+        false,
+        maturity,
+        statements.provenance.chart_version.as_str(),
         &mut unresolved,
     )?;
 
@@ -803,13 +810,32 @@ fn number_points(blockers: Vec<DocumentBlocker>) -> Vec<DocumentPoint> {
         .collect()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn build_rows(
     current_rows: &[StatementRow],
     previous_rows: Option<&[StatementRow]>,
     comparison_kind: DocumentComparisonKind,
     balance: bool,
+    previous: bool,
+    maturity: Option<&MaturitySupplement>,
+    chart_version: &str,
     unresolved: &mut Vec<UnknownDueDates>,
 ) -> Result<Vec<DocumentRow>, DomainError> {
+    let scheduled_for = |period: MaturityPeriod| -> BTreeMap<&str, &str> {
+        maturity
+            .map(|supplement| {
+                supplement
+                    .rows
+                    .iter()
+                    .filter(|row| row.period == period)
+                    .map(|row| (row.row_id.as_str(), row.long_term.as_str()))
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let current_scheduled = scheduled_for(MaturityPeriod::Current);
+    let previous_scheduled = scheduled_for(MaturityPeriod::Entered);
+    let _ = previous;
     let previous_map: BTreeMap<&str, &StatementRow> = previous_rows
         .into_iter()
         .flatten()
@@ -846,7 +872,17 @@ fn build_rows(
         let level = pma_row_depth(&row_id);
         let subtotal = presentation.subtotal;
         let maturity_scope = balance && !subtotal && pma_row_is_maturity_item(&row_id);
-        let can_express_long = pma_row_has_long_term_account(&row_id);
+        let can_express_long = pma_row_has_long_term_account_for_version(&row_id, chart_version);
+        let current_long = if !subtotal {
+            current_scheduled.get(row_id.as_str()).copied()
+        } else {
+            None
+        };
+        let previous_long = if !subtotal {
+            previous_scheduled.get(row_id.as_str()).copied()
+        } else {
+            None
+        };
 
         let current_cell = current_row.map(|row| {
             classify_cell(
@@ -856,6 +892,7 @@ fn build_rows(
                 can_express_long,
                 comparison_kind,
                 false,
+                current_long,
             )
         });
         let current_cell = match current_cell {
@@ -870,6 +907,7 @@ fn build_rows(
                 can_express_long,
                 comparison_kind,
                 true,
+                previous_long,
             )
         });
         let previous_cell = match previous_cell {
@@ -1008,6 +1046,7 @@ fn build_rows(
                 presentation_row,
                 current_row,
                 previous_row,
+                maturity,
             )?);
         }
     }
@@ -1025,6 +1064,7 @@ fn classify_cell(
     can_express_long: bool,
     comparison_kind: DocumentComparisonKind,
     is_previous: bool,
+    scheduled_long: Option<&str>,
 ) -> Result<YearCell, DomainError> {
     let total = display_amount(row)?;
     let presentation = row.presentation.as_ref().ok_or_else(|| {
@@ -1034,6 +1074,26 @@ fn classify_cell(
         value: RowValues::Single(total),
     };
     if !maturity_scope || presentation.subtotal {
+        return Ok(cell);
+    }
+    if let Some(long_str) = scheduled_long {
+        if presentation.long_term.is_some() {
+            return Err(DomainError::Statements(format!(
+                "maturity supplement row {row_id} would override a classified long-term portion"
+            )));
+        }
+        let long = parse_amount(long_str, &format!("{row_id}.maturity.long_term"))?;
+        if long < Decimal::ZERO || (total >= Decimal::ZERO && long > total) || total < Decimal::ZERO
+        {
+            return Err(DomainError::Statements(format!(
+                "maturity supplement long-term portion {long_str} is outside the total {}",
+                row.amount
+            )));
+        }
+        cell.value = RowValues::Split {
+            long,
+            current: total - long,
+        };
         return Ok(cell);
     }
     let entered_comparison = is_previous && comparison_kind == DocumentComparisonKind::Entered;
@@ -1083,9 +1143,29 @@ fn maturity_totals(
     row: &StatementRow,
     current: Option<&StatementRow>,
     previous: Option<&StatementRow>,
+    maturity: Option<&MaturitySupplement>,
 ) -> Result<Vec<DocumentRow>, DomainError> {
-    let stated = |row: Option<&StatementRow>| -> Result<Option<(Decimal, Decimal)>, DomainError> {
+    let scheduled = |period: MaturityPeriod| -> Option<Decimal> {
+        maturity?
+            .rows
+            .iter()
+            .find(|r| r.period == period && r.row_id == row.row_id)
+            .and_then(|r| r.long_term.parse::<Decimal>().ok())
+    };
+    let stated = |row: Option<&StatementRow>,
+                  period: MaturityPeriod|
+     -> Result<Option<(Decimal, Decimal)>, DomainError> {
         let Some(row) = row else { return Ok(None) };
+        if let Some(long) = scheduled(period) {
+            let total = display_amount(row)?;
+            if long < Decimal::ZERO || long > total {
+                return Err(DomainError::Statements(format!(
+                    "maturity supplement long-term portion for {} is outside the total",
+                    row.row_id
+                )));
+            }
+            return Ok(Some((long, total - long)));
+        }
         let Some(short) = row
             .presentation
             .as_ref()
@@ -1103,16 +1183,22 @@ fn maturity_totals(
         };
         Ok(Some((long, short)))
     };
-    if row
-        .presentation
-        .as_ref()
-        .is_none_or(|p| p.short_term.is_none())
-        || (current.is_some() && stated(current)?.is_none())
-        || (previous.is_some() && stated(previous)?.is_none())
+    let has_supplement = scheduled(MaturityPeriod::Current).is_some()
+        || scheduled(MaturityPeriod::Entered).is_some();
+    if (!has_supplement
+        && row
+            .presentation
+            .as_ref()
+            .is_none_or(|p| p.short_term.is_none()))
+        || (current.is_some() && stated(current, MaturityPeriod::Current)?.is_none())
+        || (previous.is_some() && stated(previous, MaturityPeriod::Entered)?.is_none())
     {
         return Ok(Vec::new());
     }
-    let (current, previous) = (stated(current)?, stated(previous)?);
+    let (current, previous) = (
+        stated(current, MaturityPeriod::Current)?,
+        stated(previous, MaturityPeriod::Entered)?,
+    );
     let total =
         |suffix: &str, part, label: &str, pick: fn((Decimal, Decimal)) -> Decimal| DocumentRow {
             key: format!("{}:{suffix}", row.row_id),

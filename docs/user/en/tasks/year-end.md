@@ -277,8 +277,17 @@ yourself.
    Long-term trade receivables have their own account `1701`, loan receivables
    `1711`, advances received `2522` and trade payables `2523`, and long-term
    receivables from associated and group companies have `1721`, `1723` and
-   `1240`; if there is no suitable account, arrange the separate disclosure
-   with the preparer; do not move the balance to an unrelated account. The new layout does not change
+   `1240`. When no account can express the split, the draft asks which part of
+   the balance falls due within a year; record the dated evidence in the
+   `maturity` schedule of the close input (`version` 1, `period` `current` or
+   `entered`, `row_id`, `long_term` and `source`). The draft then shows the two
+   parts on their own rows and stops asking. An explicit `0.00` confirms the
+   whole balance is current. The schedule never overrides a split the accounts
+   already establish, never changes a statement amount, and is bound with the
+   approval and archive; a changed balance that makes the split invalid refuses
+   the input, and a sealed year's verified supplement is read for the next
+   comparison. Confirm the derived due-date list with one `maturity` answer
+   (`confirmed: true`) once it matches the contracts. The new layout does not change
    previously sealed statements or the company's chart. Check the previous year's comparison on every row and subtotal. The
    comparison is part of the content you approve and is written to the archive
    with the statements. If the comparison was reclassified, check that its

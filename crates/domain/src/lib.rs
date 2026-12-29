@@ -63,14 +63,16 @@ pub use payroll::{
     EmployeeIntent, PayrollIntent, Payslip, ResolvedRates, TaxCard, TulorekisteriReport,
 };
 pub use statements::{
-    check_entered_comparison_against_opening, check_entered_comparison_result, compute_statements,
-    compute_statements_with_comparison, entered_statement_comparison, kpa_policy,
-    kpa_policy_for_chart, kpa_policy_version, kpa_policy_version_for_chart,
-    retain_approved_zero_rows, statement_amount_str, statutory_policy_version, tase_erittelyt,
-    ComparisonFigures, KpaPolicy, KpaRow, Liitetiedot, MicroStatementRows, PmaCurrentBalance,
+    build_maturity_supplement, check_entered_comparison_against_opening,
+    check_entered_comparison_result, compute_statements, compute_statements_with_comparison,
+    entered_statement_comparison, kpa_policy, kpa_policy_for_chart, kpa_policy_version,
+    kpa_policy_version_for_chart, retain_approved_zero_rows, statement_amount_str,
+    statutory_policy_version, tase_erittelyt, verify_maturity_supplement, ComparisonFigures,
+    KpaPolicy, KpaRow, Liitetiedot, MaturityPeriod, MaturitySchedule, MaturityScheduleEntry,
+    MaturitySupplement, MaturitySupplementRow, MicroStatementRows, PmaCurrentBalance,
     PmaMaturityNotice, PmaRowPresentation, RowNature, StatementComparison, StatementKind,
     StatementPeriod, StatementProvenance, StatementRow, StatementSourceRef, Statements,
-    TaseErittelyLine, TaseErittelyt,
+    TaseErittelyLine, TaseErittelyt, MATURITY_SCHEDULE_VERSION,
 };
 pub use year_document::{
     build_year_document, display_amount, format_eur, format_eur_unit, join_fi, render_draft,

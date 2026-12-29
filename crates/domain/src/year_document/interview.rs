@@ -33,6 +33,7 @@ pub enum Question {
     Commitments,
     Collateral,
     Loans,
+    Maturity,
     EquityMovements,
     GoingConcern,
     AfterPeriod,
@@ -44,7 +45,7 @@ pub enum Question {
 impl Question {
     /// The order they are asked in. A question that depends on another answer
     /// comes after it, because the answers in force are collected in this order.
-    pub const ORDER: [Self; 21] = [
+    pub const ORDER: [Self; 22] = [
         Self::OpeningBalances,
         Self::Company,
         Self::People,
@@ -60,6 +61,7 @@ impl Question {
         Self::Commitments,
         Self::Collateral,
         Self::Loans,
+        Self::Maturity,
         Self::EquityMovements,
         Self::GoingConcern,
         Self::AfterPeriod,
@@ -85,6 +87,7 @@ impl Question {
             Self::Commitments => "commitments",
             Self::Collateral => "collateral",
             Self::Loans => "loans",
+            Self::Maturity => "maturity",
             Self::EquityMovements => "equity_movements",
             Self::GoingConcern => "going_concern",
             Self::AfterPeriod => "after_period",
@@ -352,6 +355,14 @@ pub struct Repayment {
     pub amount: String,
 }
 
+/// The owner has checked the due-date classification the program derived from
+/// the accounts and the evidenced maturity rows.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MaturityCheck {
+    pub confirmed: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct EquityMovements {
@@ -445,6 +456,7 @@ pub enum Answer {
     Commitments(Commitments),
     Collateral(CollateralGiven),
     Loans(Loans),
+    Maturity(MaturityCheck),
     EquityMovements(EquityMovements),
     GoingConcern(GoingConcern),
     AfterPeriod(AfterPeriod),
@@ -471,6 +483,7 @@ impl Answer {
             Self::Commitments(_) => Question::Commitments,
             Self::Collateral(_) => Question::Collateral,
             Self::Loans(_) => Question::Loans,
+            Self::Maturity(_) => Question::Maturity,
             Self::EquityMovements(_) => Question::EquityMovements,
             Self::GoingConcern(_) => Question::GoingConcern,
             Self::AfterPeriod(_) => Question::AfterPeriod,
@@ -932,6 +945,12 @@ impl InterviewContext<'_> {
                 rows(&["BS-LD"])?,
                 self.liabilities().map(|(long, _)| long.to_string())
             )),
+            Question::Maturity => json!(self
+                .doc
+                .points
+                .iter()
+                .find(|p| p.key == "maturity-check")
+                .map(|p| p.detail.clone())),
             Question::EquityMovements => json!(self.equity.map(|e| &e.current)),
             Question::GoingConcern => json!(rows(&["BS-LA"])?),
             Question::AfterPeriod => json!(self.today),
@@ -1005,6 +1024,10 @@ impl InterviewContext<'_> {
                     || matches!(active.get(&Question::Commitments), Some(Answer::Commitments(c)) if c.collateral_given)
             }
             Question::Loans => self.liabilities().is_some_and(|(long, _)| !long.is_zero()),
+            Question::Maturity => {
+                self.doc.points.iter().any(|p| p.key == "maturity-check")
+                    && !self.everything_is_current()
+            }
             Question::EquityMovements => {
                 self.equity.is_some_and(|e| !e.current.movements.is_empty())
             }
@@ -1503,6 +1526,13 @@ impl InterviewContext<'_> {
                             format_eur_unit(beyond)
                         ),
                     );
+                }
+            }
+            Answer::Maturity(check) => {
+                if !check.confirmed {
+                    return Err(invalid(
+                        "Vahvista, että luettelo erääntymisistä on oikein. Jos se ei ole, korjaa erääntyminen kirjanpidossa tai anna puuttuva eräpäiväjako ennen vahvistusta.",
+                    ));
                 }
             }
             Answer::EquityMovements(e) => {

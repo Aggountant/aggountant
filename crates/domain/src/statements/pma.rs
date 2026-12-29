@@ -644,6 +644,34 @@ pub(super) fn row_maturity_needs_schedule(row_id: &str) -> bool {
     row_id == "BS-A-BII4" && !row_has_long_term_account(row_id)
 }
 
+/// Whether the chart edition's own accounts can express a long-term portion on
+/// this row. The merged policy lists edition B accounts; edition A has no
+/// long-term account for trade receivables, payables and some other rows.
+pub(super) fn row_has_long_term_account_for_version(row_id: &str, chart_version: &str) -> bool {
+    let policy = if legacy_policy()
+        .charts
+        .iter()
+        .any(|chart| chart == chart_version)
+    {
+        legacy_policy()
+    } else {
+        policy()
+    };
+    policy
+        .rows
+        .iter()
+        .find(|row| row.id == row_id)
+        .is_some_and(|row| {
+            row.accounts
+                .iter()
+                .any(|account| policy.long_term.contains(account))
+        })
+}
+
+pub(super) fn row_is_liability_maturity(row_id: &str) -> bool {
+    row_is_maturity_item(row_id) && is_under(policy(), row_id, LIABILITIES)
+}
+
 pub(super) fn row_depth(row_id: &str) -> u8 {
     let policy = policy();
     let mut depth = 0u8;
@@ -1042,6 +1070,7 @@ pub(super) fn project(
         provenance,
         comparison: None,
         income_tax: None,
+        maturity: None,
         maturity_notice: (!current.is_empty() || !long_accounts.is_empty()).then(|| {
             // Edition A's statement bytes are frozen: its notice stays verbatim.
             // Charts that carry the long-term accounts added by edition B get

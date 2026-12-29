@@ -29,7 +29,12 @@ use aggountant_model::{
 
 use crate::DomainError;
 
+mod maturity;
 mod pma;
+pub use maturity::{
+    build_maturity_supplement, verify_maturity_supplement, MaturityPeriod, MaturitySchedule,
+    MaturityScheduleEntry, MaturitySupplement, MaturitySupplementRow, MATURITY_SCHEDULE_VERSION,
+};
 pub(crate) use pma::verify_chart_extension;
 pub(crate) use pma::{
     account_in_row as pma_account_in_row, equity_rows as pma_equity_rows,
@@ -50,8 +55,8 @@ pub(crate) fn pma_row_is_maturity_item(row_id: &str) -> bool {
     pma::row_is_maturity_item(row_id)
 }
 
-pub(crate) fn pma_row_has_long_term_account(row_id: &str) -> bool {
-    pma::row_has_long_term_account(row_id)
+pub(crate) fn pma_row_has_long_term_account_for_version(row_id: &str, chart_version: &str) -> bool {
+    pma::row_has_long_term_account_for_version(row_id, chart_version)
 }
 
 /// The ids of every row of the current layout, in the decree's order.
@@ -400,6 +405,10 @@ pub struct Statements {
     /// A named disclosure of maturity inferred from how balances were booked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub maturity_notice: Option<PmaMaturityNotice>,
+    /// Supplemental display splits from the evidenced maturity schedule. Absent
+    /// on statements without a schedule, preserving their exact bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub maturity: Option<MaturitySupplement>,
     /// The previous fiscal year's figures beside every row and subtotal, or the
     /// explicit statement that this is the company's first fiscal year. Absent on
     /// statements sealed before comparisons existed, preserving their exact bytes.
@@ -952,6 +961,7 @@ pub fn compute_statements(
         opening_balance_source: opening_balance.map(|o| o.source().clone()),
         provenance,
         maturity_notice: None,
+        maturity: None,
         comparison: None,
         income_tax: None,
     })

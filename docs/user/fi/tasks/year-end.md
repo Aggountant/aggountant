@@ -272,8 +272,17 @@ tilitoimiston tai kirjanpitäjän kanssa tai itse.
    `1800` ja `1810` eivät ole saamisia. Pitkäaikaisille myyntisaamisille on oma
    tili `1701`, lainasaamisille `1711`, saaduille ennakoille `2522` ja
    ostoveloille `2523`, ja pitkäaikaisille saamisille omistusyhteys- ja
-   konserniyhtiöiltä `1721`, `1723` ja `1240`; jos sopivaa tiliä ei ole, sovi erittelystä
-   tilinpäätöksen tekijän kanssa. Älä siirrä saldoa eri luonteiselle tilille. Uusi kaava ei muuta
+   konserniyhtiöiltä `1721`, `1723` ja `1240`. Kun tilit eivät pysty ilmaisemaan jakoa, luonnos
+   kysyy, mikä osa saldosta erääntyy vuoden sisällä; kirjaa päivätty peruste
+   tilinpäätösajon syötteen `maturity`-aikatauluun (`version` 1, `period`
+   `current` tai `entered`, `row_id`, `long_term` ja `source`). Silloin luonnos
+   näyttää kaksi osaa omilla riveillään eikä enää kysy jakoa. Nolla `0.00`
+   vahvistaa, että koko saldo erääntyy vuoden sisällä. Aikataulu ei muuta
+   koskaan jakoa, jonka tilit jo ilmaisevat, eikä muuta laskelmien summaa, ja se
+   sidotaan hyväksyntään ja arkistoon; muuttunut saldo, jonka vuoksi jako ei
+   enää sovi, evää syötteen, ja sinetöidyn vuoden tarkistettu täydennys luetaan
+   seuraavaan vertailuun. Vahvista luonnoksen erääntymisluettelo yhdellä
+   `maturity`-vastauksella (`confirmed: true`), kun se vastaa sopimuksia. Uusi kaava ei muuta
    aiemmin sinetöityjä laskelmia eikä yrityksen käytössä olevaa tilikarttaa. Tarkista myös
    edellisen vuoden vertailu jokaiselta riviltä ja välisummalta. Vertailu
    kuuluu hyväksymääsi sisältöön, ja se tallentuu arkistoon laskelmien

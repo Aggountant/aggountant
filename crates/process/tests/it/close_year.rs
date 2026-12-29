@@ -210,6 +210,7 @@ fn base_input(year: i32) -> CloseYearInput {
         corrections: vec![],
 
         income_tax: Some(aggountant_domain::IncomeTaxInput::not_computed()),
+        maturity: None,
     }
 }
 
@@ -356,6 +357,7 @@ fn a_dry_run_leaves_books_run_state_and_archive_unchanged() {
         corrections: vec![],
 
         income_tax: Some(aggountant_domain::IncomeTaxInput::not_computed()),
+        maturity: None,
     };
     let preview = engine
         .preview_close_year(&input, &PolicySet::default())
@@ -382,6 +384,7 @@ fn a_dry_run_leaves_books_run_state_and_archive_unchanged() {
         corrections: vec![],
 
         income_tax: Some(aggountant_domain::IncomeTaxInput::not_computed()),
+        maturity: None,
     };
     let preview = engine
         .preview_close_year(&open_year, &PolicySet::default())
@@ -503,6 +506,7 @@ fn a_statement_refusal_leaves_the_adjustments_gate_open_and_seals_nothing() {
         corrections: vec![],
 
         income_tax: Some(aggountant_domain::IncomeTaxInput::not_computed()),
+        maturity: None,
     };
     let run = engine
         .start_close_year(&input, &PolicySet::default())
@@ -1150,6 +1154,7 @@ fn depreciation_in_a_short_fiscal_year_is_refused() {
         }],
 
         income_tax: Some(aggountant_domain::IncomeTaxInput::not_computed()),
+        maturity: None,
     };
     let started = engine
         .start_close_year(&input, &PolicySet::default())
@@ -1239,6 +1244,7 @@ fn the_sealed_result_includes_depreciation_and_the_next_year_does_not_count_it_a
         corrections: vec![],
 
         income_tax: Some(aggountant_domain::IncomeTaxInput::not_computed()),
+        maturity: None,
     };
     let started = engine
         .start_close_year(&input, &PolicySet::default())
@@ -1903,6 +1909,7 @@ fn only_asset_input(year: i32) -> CloseYearInput {
         corrections: vec![],
 
         income_tax: Some(aggountant_domain::IncomeTaxInput::not_computed()),
+        maturity: None,
     }
 }
 
@@ -2472,6 +2479,7 @@ fn no_assets_input(year: i32) -> CloseYearInput {
         corrections: vec![],
 
         income_tax: Some(aggountant_domain::IncomeTaxInput::not_computed()),
+        maturity: None,
     }
 }
 
@@ -2836,6 +2844,7 @@ fn a_disposal_not_named_as_removed_is_refused_before_anything_is_sealed() {
         corrections: vec![],
 
         income_tax: Some(aggountant_domain::IncomeTaxInput::not_computed()),
+        maturity: None,
     };
     let started_2025 = engine_2025
         .start_close_year(&input_2025, &PolicySet::default())
@@ -2860,6 +2869,7 @@ fn a_disposal_not_named_as_removed_is_refused_before_anything_is_sealed() {
         corrections: vec![],
 
         income_tax: Some(aggountant_domain::IncomeTaxInput::not_computed()),
+        maturity: None,
     };
     let runs_path = home.path().join("process/runs");
     let runs_before = fs::read_dir(&runs_path).unwrap().count();
@@ -2934,6 +2944,7 @@ fn fixed_asset_balances_without_a_register_are_refused_with_guidance() {
         corrections: vec![],
 
         income_tax: Some(aggountant_domain::IncomeTaxInput::not_computed()),
+        maturity: None,
     };
     let preview = engine
         .preview_close_year(&input, &PolicySet::default())
@@ -2971,6 +2982,7 @@ fn negative_equity_and_unfiled_vat_periods_are_warnings_not_blockers() {
         corrections: vec![],
 
         income_tax: Some(aggountant_domain::IncomeTaxInput::not_computed()),
+        maturity: None,
     };
     let preview = engine
         .preview_close_year(&input, &PolicySet::default())
@@ -3349,6 +3361,7 @@ fn non_depreciable_fixed_assets_do_not_block_the_year_close() {
         corrections: vec![],
 
         income_tax: Some(aggountant_domain::IncomeTaxInput::not_computed()),
+        maturity: None,
     };
     let preview = engine
         .preview_close_year(&input, &PolicySet::default())
@@ -3455,6 +3468,7 @@ fn an_already_sealed_straight_line_last_year_without_remainder_is_replayed() {
         corrections: vec![],
 
         income_tax: Some(aggountant_domain::IncomeTaxInput::not_computed()),
+        maturity: None,
     };
     let preview = engine
         .preview_close_year(&input, &PolicySet::default())
@@ -3525,6 +3539,7 @@ fn a_legacy_zero_depreciation_can_be_replayed_with_a_stated_closing_value() {
             corrections: vec![],
 
             income_tax: Some(aggountant_domain::IncomeTaxInput::not_computed()),
+            maturity: None,
         };
         if reverse {
             input.corrections = vec![correction("peru", "1160", "6000", "0.01")];
@@ -3590,6 +3605,7 @@ fn an_already_sealed_old_rounding_depreciation_is_replayed_unchanged() {
         corrections: vec![],
 
         income_tax: Some(aggountant_domain::IncomeTaxInput::not_computed()),
+        maturity: None,
     };
     let started = engine
         .start_close_year(&input, &PolicySet::default())
@@ -3645,6 +3661,7 @@ fn an_old_rounding_depreciation_that_now_truncates_to_zero_is_replayed() {
         corrections: vec![],
 
         income_tax: Some(aggountant_domain::IncomeTaxInput::not_computed()),
+        maturity: None,
     };
     let started = engine
         .start_close_year(&input, &PolicySet::default())
@@ -4641,6 +4658,7 @@ fn entered_input(rows: Vec<ComparisonRowInput>) -> CloseYearInput {
         corrections: vec![],
 
         income_tax: Some(aggountant_domain::IncomeTaxInput::not_computed()),
+        maturity: None,
     }
 }
 
@@ -5012,6 +5030,7 @@ fn entered_comparison_accepts_a_memo_disclosure_row() {
         corrections: vec![],
 
         income_tax: Some(aggountant_domain::IncomeTaxInput::not_computed()),
+        maturity: None,
     };
     let preview = engine
         .preview_close_year(&input, &PolicySet::default())
@@ -5273,6 +5292,7 @@ fn entered_comparison_refuses_by_row_when_it_disagrees() {
         corrections: vec![],
 
         income_tax: Some(aggountant_domain::IncomeTaxInput::not_computed()),
+        maturity: None,
     };
     for err in [
         engine
@@ -5301,6 +5321,7 @@ fn entered_comparison_refuses_by_row_when_it_disagrees() {
         corrections: vec![],
 
         income_tax: Some(aggountant_domain::IncomeTaxInput::not_computed()),
+        maturity: None,
     };
     assert!(
         engine
@@ -5332,6 +5353,7 @@ fn missing_comparison_is_not_taken_as_a_first_fiscal_year() {
         corrections: vec![],
 
         income_tax: Some(aggountant_domain::IncomeTaxInput::not_computed()),
+        maturity: None,
     };
     // The dry run shows every blocker, the warnings and the current year's draft
     // statements without the comparison column, marked as missing it.
@@ -5447,6 +5469,7 @@ fn a_previous_year_sealed_with_the_earlier_layout_is_reclassified_and_still_veri
         corrections: vec![],
 
         income_tax: Some(aggountant_domain::IncomeTaxInput::not_computed()),
+        maturity: None,
     };
     let preview = engine
         .preview_close_year(&input, &PolicySet::default())
@@ -5511,6 +5534,7 @@ fn a_previous_year_of_another_length_keeps_its_dates_in_the_comparison() {
         corrections: vec![],
 
         income_tax: Some(aggountant_domain::IncomeTaxInput::not_computed()),
+        maturity: None,
     };
     let first = engine
         .start_close_year(&first_input, &PolicySet::default())
@@ -5535,6 +5559,7 @@ fn a_previous_year_of_another_length_keeps_its_dates_in_the_comparison() {
         corrections: vec![],
 
         income_tax: Some(aggountant_domain::IncomeTaxInput::not_computed()),
+        maturity: None,
     };
     let preview = engine
         .preview_close_year(&second_input, &PolicySet::default())
@@ -5599,6 +5624,7 @@ fn entered_comparison_dates_must_match_the_defined_previous_year() {
         corrections: vec![],
 
         income_tax: Some(aggountant_domain::IncomeTaxInput::not_computed()),
+        maturity: None,
     };
     let err = engine
         .preview_close_year(&wrong, &PolicySet::default())
@@ -5621,6 +5647,7 @@ fn entered_comparison_dates_must_match_the_defined_previous_year() {
         corrections: vec![],
 
         income_tax: Some(aggountant_domain::IncomeTaxInput::not_computed()),
+        maturity: None,
     };
     let preview = engine
         .preview_close_year(&right, &PolicySet::default())
@@ -5731,6 +5758,7 @@ fn simple_close_input(year: i32, comparison: Option<ComparisonInput>) -> CloseYe
         corrections: vec![],
 
         income_tax: Some(aggountant_domain::IncomeTaxInput::not_computed()),
+        maturity: None,
     }
 }
 
@@ -8140,6 +8168,7 @@ fn seed_short_example() -> (tempfile::TempDir, CloseYearInput) {
         accruals: vec![],
         corrections: vec![],
         income_tax: None,
+        maturity: None,
     };
     (home, input)
 }
@@ -8199,6 +8228,7 @@ fn seed_long_example() -> (tempfile::TempDir, CloseYearInput) {
         accruals: vec![],
         corrections: vec![],
         income_tax: Some(aggountant_domain::IncomeTaxInput::not_computed()),
+        maturity: None,
     };
     (home, input)
 }
@@ -8407,6 +8437,7 @@ fn interview_answers(long: bool) -> Vec<serde_json::Value> {
             "loans",
             json!({"repayments":[{"due":"2031-12-31","amount":"102000.00"},{"due":"2032-01-01","amount":"60000.00"}]}),
         ),
+        answer("maturity", json!({"confirmed":true})),
         answer(
             "going_concern",
             json!({"continues":true,"grounds":"Oma pääoma on negatiivinen. Arvio toiminnan jatkumisesta perustuu uuteen tilaukseen, kulusäästöihin ja lyhennysvapaaseen."}),
@@ -8488,7 +8519,7 @@ fn document_interview_both_examples_and_private_correction() {
                 .iter()
                 .filter(|p| p.interview.is_some())
                 .count(),
-            if long { 14 } else { 7 }
+            if long { 15 } else { 7 }
         );
         let before = fs::read(home.path().join("fiscal.sqlite")).unwrap();
         let year_file = home.path().join("archive/2026/document-input.json");
@@ -9553,6 +9584,7 @@ fn generated_close_input(year: i32) -> CloseYearInput {
         accruals: vec![],
         corrections: vec![],
         income_tax: Some(aggountant_domain::IncomeTaxInput::not_computed()),
+        maturity: None,
     }
 }
 
@@ -10100,4 +10132,289 @@ fn equal_loan_advance_and_repayment_are_not_cancelled_as_a_reversal() {
     )
     .unwrap();
     assert!(note_text(&saved).contains("lisäykset 1 000,00 €"));
+}
+
+fn share_schedule(
+    row_id: &str,
+    long_term: &str,
+    source: &str,
+) -> aggountant_domain::MaturitySchedule {
+    aggountant_domain::MaturitySchedule {
+        version: aggountant_domain::MATURITY_SCHEDULE_VERSION,
+        entries: vec![aggountant_domain::MaturityScheduleEntry {
+            period: aggountant_domain::MaturityPeriod::Current,
+            row_id: row_id.to_string(),
+            long_term: money(long_term),
+            source: source.to_string(),
+        }],
+    }
+}
+
+/// A closing balance whose accounts cannot establish maturity is split only by
+/// the evidenced schedule; a changed balance invalidates a split that no longer
+/// fits, confirming the derived classification closes the point with one answer,
+/// and the next sealed year reads the verified supplement.
+#[test]
+fn maturity_schedule_splits_an_unresolved_balance_and_binds_the_year() {
+    use serde_json::json;
+    let home = init_home();
+    {
+        let ledger = Ledger::open(home.path()).unwrap();
+        seal_signed_table(
+            &ledger,
+            "2026-01-10",
+            "pääoma",
+            &[("1910", "10000.00"), ("2000", "-10000.00")],
+        );
+        seal_signed_table(
+            &ledger,
+            "2026-02-01",
+            "lainasaaminen",
+            &[("1710", "8000.00"), ("1910", "-8000.00")],
+        );
+        seal_signed_table(
+            &ledger,
+            "2026-03-01",
+            "myynti",
+            &[("1910", "1000000.00"), ("3020", "-1000000.00")],
+        );
+        seal_quarters(&ledger, 2026);
+    }
+    let engine = march_2027(home.path());
+    let mut input = no_assets_input(2026);
+    input.comparison = Some(ComparisonInput::FirstFiscalYear);
+    let shown = draft_of(&engine, &input);
+    assert!(shown
+        .stable_keys
+        .contains(&"maturity-split:BS-A-BII4".into()));
+    assert!(!shown
+        .document
+        .balance
+        .iter()
+        .any(|row| row.key.contains(":long_term")));
+
+    // The schedule splits the display rows without changing the statement figure.
+    let mut scheduled = input.clone();
+    scheduled.maturity = Some(share_schedule(
+        "BS-A-BII4",
+        "4000.00",
+        "Lainasopimus 2026, erääntyy 2028",
+    ));
+    let shown = draft_of(&engine, &scheduled);
+    assert!(!shown
+        .stable_keys
+        .contains(&"maturity-split:BS-A-BII4".into()));
+    assert_eq!(
+        document_row(&shown.document, "BS-A-BII4:long_term")
+            .current
+            .as_deref(),
+        Some("4\u{a0}000,00")
+    );
+    assert_eq!(
+        document_row(&shown.document, "BS-A-BII4:short_term")
+            .current
+            .as_deref(),
+        Some("4\u{a0}000,00")
+    );
+    let preview = engine
+        .preview_close_year(&scheduled, &PolicySet::default())
+        .unwrap();
+    let statements = preview
+        .statements
+        .as_ref()
+        .unwrap()
+        .balance
+        .iter()
+        .find(|row| row.row_id == "BS-A-BII4")
+        .unwrap();
+    assert_eq!(statements.amount, "8000.00");
+    let base_hash = preview.statements.as_ref().unwrap().statements_hash();
+    let mut other_split = scheduled.clone();
+    other_split.maturity = Some(share_schedule(
+        "BS-A-BII4",
+        "3000.00",
+        "Lainasopimus 2026, erääntyy 2028",
+    ));
+    let other_preview = engine
+        .preview_close_year(&other_split, &PolicySet::default())
+        .unwrap();
+    assert_ne!(
+        base_hash,
+        other_preview.statements.as_ref().unwrap().statements_hash(),
+        "a changed schedule alone must change the bound statements hash"
+    );
+    // A projected adjustment that reduces the balance below the split refuses it.
+    let mut reduced = scheduled.clone();
+    reduced.corrections = vec![CorrectionInput {
+        correction_id: "loan-writeoff".into(),
+        description: "Synthetic loan write-off".into(),
+        debit_account: acct("7690"),
+        credit_account: acct("1710"),
+        amount: money("5000.00"),
+    }];
+    let reduced_preview = engine
+        .preview_close_year(&reduced, &PolicySet::default())
+        .unwrap();
+    assert!(!reduced_preview.would_start);
+    assert!(
+        reduced_preview
+            .blockers
+            .iter()
+            .any(|b| b.starts_with("statements-refused:") && b.contains("outside the balance")),
+        "{:?}",
+        reduced_preview.blockers
+    );
+
+    // Confirming the derived classification closes the check with one answer.
+    let check = shown
+        .points
+        .iter()
+        .find(|p| p.key == "maturity")
+        .unwrap_or_else(|| panic!("no maturity question: {:?}", shown.stable_keys));
+    assert_eq!(
+        check.status,
+        aggountant_domain::DocumentPointStatus::Tarkista
+    );
+    let confirmed = try_answer(
+        &engine,
+        &scheduled,
+        answer("maturity", json!({"confirmed":true})),
+    )
+    .unwrap();
+    assert!(confirmed.notes.is_empty());
+    let after_confirm = draft_of(&engine, &scheduled);
+    assert!(!after_confirm.stable_keys.contains(&"maturity".into()));
+    assert!(!after_confirm.stable_keys.contains(&"maturity-check".into()));
+    // Confirming without a schedule leaves the unresolved split open.
+    let refused_false = engine
+        .document_update(
+            serde_json::from_value(document_request(
+                &after_confirm,
+                &scheduled,
+                answer("maturity", json!({"confirmed":false})),
+            ))
+            .unwrap(),
+            true,
+        )
+        .unwrap_err();
+    assert_eq!(refused_false.error_code(), "DOCUMENT_ANSWER");
+
+    // Explicit zero confirms all current and also removes the split question.
+    let mut all_current = input.clone();
+    all_current.maturity = Some(share_schedule(
+        "BS-A-BII4",
+        "0.00",
+        "Lainasopimus 2026, koko laina erääntyy 2027",
+    ));
+    let zero = draft_of(&engine, &all_current);
+    assert!(!zero
+        .stable_keys
+        .contains(&"maturity-split:BS-A-BII4".into()));
+    assert!(!zero
+        .document
+        .balance
+        .iter()
+        .any(|row| row.key == "BS-A-BII4:long_term"));
+    assert_eq!(
+        document_row(&zero.document, "BS-A-BII4").current.as_deref(),
+        Some("8\u{a0}000,00")
+    );
+
+    // A split larger than the balance, an unknown row and a duplicate are refused.
+    let mut excessive = scheduled.clone();
+    excessive.maturity = Some(share_schedule("BS-A-BII4", "9000.00", "Virheellinen"));
+    let preview = engine
+        .preview_close_year(&excessive, &PolicySet::default())
+        .unwrap();
+    assert!(!preview.would_start);
+    assert!(
+        preview
+            .blockers
+            .iter()
+            .any(|b| b.starts_with("statements-refused:") && b.contains("outside the balance")),
+        "{:?}",
+        preview.blockers
+    );
+    assert_eq!(
+        engine
+            .start_close_year(&excessive, &PolicySet::default())
+            .unwrap_err()
+            .error_code(),
+        "STATEMENTS"
+    );
+    let mut blank_source = scheduled.clone();
+    blank_source.maturity = Some(share_schedule("BS-A-BII4", "4000.00", " "));
+    assert!(engine
+        .preview_close_year(&blank_source, &PolicySet::default())
+        .unwrap()
+        .blockers
+        .iter()
+        .any(|b| b.starts_with("statements-refused:") && b.contains("evidence reference")));
+    let mut duplicate = scheduled.clone();
+    if let Some(schedule) = &mut duplicate.maturity {
+        schedule.entries.push(schedule.entries[0].clone());
+    }
+    assert!(engine
+        .preview_close_year(&duplicate, &PolicySet::default())
+        .unwrap()
+        .blockers
+        .iter()
+        .any(|b| b.starts_with("statements-refused:") && b.contains("twice")));
+
+    // The approved run binds the schedule; changed schedule changes the statement hash.
+    let started = engine
+        .start_close_year(&scheduled, &PolicySet::default())
+        .unwrap();
+    let run_id = started.run.run_id.clone();
+    assert_eq!(approve_all(&engine, &run_id).status, RunStatus::Completed);
+    let archive: serde_json::Value = serde_json::from_slice(
+        &fs::read(home.path().join("archive/2026/tilinpaatos.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        archive["statements"]["maturity"]["rows"][0]["row_id"],
+        "BS-A-BII4"
+    );
+    assert_eq!(
+        archive["statements"]["maturity"]["rows"][0]["long_term"],
+        "4000.00"
+    );
+    assert_eq!(
+        archive["statements"]["balance"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["row_id"] == "BS-A-BII4")
+            .unwrap()["amount"],
+        "8000.00"
+    );
+
+    // Next year reads the verified prior supplement for its sealed comparison.
+    {
+        let ledger = Ledger::open(home.path()).unwrap();
+        seal_quarters(&ledger, 2027);
+    }
+    let mut next = no_assets_input(2027);
+    next.comparison = None;
+    next.maturity = Some(share_schedule(
+        "BS-A-BII4",
+        "4000.00",
+        "Lainasopimus 2026, erääntyy 2028",
+    ));
+    let draft = draft_of(&engine, &next);
+    assert!(!draft
+        .stable_keys
+        .contains(&"maturity-split:BS-A-BII4".into()));
+    assert_eq!(
+        document_row(&draft.document, "BS-A-BII4:long_term")
+            .previous
+            .as_deref(),
+        Some("4\u{a0}000,00")
+    );
+    assert_eq!(
+        document_row(&draft.document, "BS-A-BII4:short_term")
+            .previous
+            .as_deref(),
+        Some("4\u{a0}000,00")
+    );
 }

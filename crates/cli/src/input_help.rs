@@ -348,7 +348,8 @@ Run it:
 
 pub(crate) const CLOSE_YEAR_DOCUMENT_SHOW: &str = r#"INPUT (JSON on stdin when --run-id is not given)
   The same ordinary close-year input as `close-year start` reads: year,
-  comparison, assets, removed_assets, accruals, corrections and income_tax.
+  comparison, assets, removed_assets, accruals, corrections, income_tax and
+  maturity.
   Unknown fields are refused. With --run-id the command reads no stdin and
   follows that run's saved input and statements instead.
 
@@ -428,6 +429,8 @@ ANSWER VALUES BY KEY
                      vehicle_mortgage, other; for_party: own, group, associate,
                      other
   loans              {repayments:[{due, amount}]}: long-term instalments only
+  maturity           {confirmed: true}: the owner confirmed the due-date
+                     classification shown in the draft
   equity_movements   {explanations:[{movement, reason}], before_move?:[...]}:
                      movement is a key in interview.items; reason {"kind"}:
                      dividend, capital_return, investment, opening_balance,
@@ -586,6 +589,22 @@ pub(crate) const CLOSE_YEAR_START: &str = r#"INPUT (JSON on stdin)
                    blocker. The comparison is part of the statements approval
                    and the year seal: a changed comparison needs a new
                    approval.
+  maturity       optional evidenced maturity schedule, version 1:
+                 {"version": 1, "entries": [{"period": "current"|"entered",
+                  "row_id": "BS-A-BII4", "long_term": {"amount": "4000.00",
+                  "currency": "EUR"}, "source": "Dated loan agreement"}]}
+                 It fills only a maturity split the statements' accounts cannot
+                 establish for that row (or an entered comparison row); it
+                 refuses to override a classified long/current split or a row
+                 the chart can express with a long-term account. The amount
+                 must be 0..row balance in EUR; explicit 0.00 confirms the
+                 whole balance is current. `current` is the year being closed,
+                 `entered` the previous year when `comparison` is entered; a
+                 sealed previous year's split is read from its verified
+                 archived supplement. The schedule is supplemental display data
+                 bound into the statements hash; it changes no statement figure.
+                 A changed balance that makes the split invalid, or a changed
+                 schedule, refuses or invalidates the approval.
 
 Example JSON (input-shape demonstration only, not accounting advice):
 ```json
@@ -720,10 +739,12 @@ DRY RUN
   when the previous year is still open.
   A figure the statement layout cannot classify is listed in `blockers` as
   `statements-refused`, naming the account, as the first approval would refuse
-  it. `maturity_notice` (also inside `statements`) lists receivables and debt
-  presented as current (`accounts`) and long-term (`long_term_accounts`) from
-  their accounts, and reminds that a long-term balance's instalment due within
-  one year must be reclassified. `{"year": N}` alone shows what the register
+  it. `statements.maturity` holds the supplemental display splits from the
+  maturity schedule when one was given (or read from the sealed previous year),
+  without changing any statement amount. `maturity_notice` (also inside
+  `statements`) lists receivables and debt presented as current (`accounts`)
+  and long-term (`long_term_accounts`) from their accounts, and reminds that a
+  long-term balance's instalment due within one year must be reclassified. `{"year": N}` alone shows what the register
   carries into year N. Depreciation is rounded down to the cent each year; a
   straight-line plan's last year takes the cent remainder so the asset is fully
   depreciated on plan.

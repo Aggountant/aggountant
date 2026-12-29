@@ -755,7 +755,6 @@ impl Projection {
             }
         }
         sort_notes(&mut notes);
-        let everything_is_current = context.everything_is_current();
         let proposal = notes
             .iter()
             .find(|n| n.id == "proposal")
@@ -765,12 +764,12 @@ impl Projection {
                 None => n.text.clone(),
             });
         self.document.points.retain(|p| {
-            // The interview asks for the officeholders, and one rare case asks
-            // about due dates when everything is shown as current.
-            !(matches!(
+            // The interview asks for officeholders, the due-date check and one
+            // rare case; the raw points are replaced by their questions.
+            !matches!(
                 p.key.as_str(),
-                "company-details" | "notes" | "board-proposal" | "signers"
-            ) || (p.key == "maturity-check" && everything_is_current))
+                "company-details" | "notes" | "board-proposal" | "signers" | "maturity-check"
+            )
         });
         let answered = points.is_empty() && rules.is_some();
         points.append(&mut self.document.points);
