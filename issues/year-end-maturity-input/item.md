@@ -2,7 +2,7 @@
 created: 2026-12-28
 updated: 2026-12-29
 type: feature
-status: in-progress
+status: done
 priority: normal
 provenance: ai-review
 source_ref: taskfleet:01may1dj0pehf4x93kw79p62dw/review-finding:F2
@@ -19,6 +19,8 @@ review_target: 48dabc3..b87bcc0
 lane: year-end
 blocked_by: ['@year-end-document-interview']
 preparation: ready
+closed: 2026-12-29
+closed_by: agent
 ---
 
 # Record the long-term portion of receivables and debt in year-end statements
@@ -32,3 +34,9 @@ Annex V of Government Decree 1753/2015 (PMA, Finlex) requires the long-term port
 ## Expected
 
 Allow the user to record the long-term portion of an otherwise ambiguous closing balance by account (explicit zero means they confirmed it is all current). Validate the amount against the projected post-adjustment balance and the account's actual side. Bind the input and result to the approval; a changed balance must invalidate the prior classification when it changes the demonstrated figures or makes the split invalid. Cover trade receivables, payables and mixed current/long-term balances. Preserve previously sealed statement bytes. Keep the distinction between maturity and economic classification: a long-term trade receivable is still a trade receivable, not a financial investment.
+
+## Resolution
+
+### 2026-12-29T10:35:33Z · @agent
+
+Done. The optional versioned maturity schedule records the evidenced long-term portion (including explicit zero) in the close input, validates it against the projected statements and chart, shows the split rows in the draft, binds supplemental rows in the statements hash/gate/archive, reuses the verified prior supplement, feeds scheduled debt into the loans question, and lets the owner confirm the derived due-date list with one answer. Result, review and assessment are beside the issue.
