@@ -3,6 +3,7 @@ use crate::income_tax::{IncomeTaxComputation, RoundingAssumption, RuleStatus};
 use crate::statements::StatementProvenance;
 use aggountant_model::Date;
 
+#[allow(clippy::too_many_arguments)]
 fn statement_row(
     id: &str,
     label: &str,
