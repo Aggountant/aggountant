@@ -184,6 +184,20 @@ tilitoimiston tai kirjanpitäjän kanssa tai itse.
    jälkeen, ja päärivien alla lukee, mitä rivi tarkoittaa. Luvut ovat samat
    kuin tilinpäätösajossa.
 
+   Kaikki avoimet kaudet ovat yksi kohta, esimerkiksi ”Kaudet 1–6/2026 ja
+   12/2026”. Ennen ensimmäistä tositetta tässä ohjelmassa olevat kuukaudet
+   kuuluvat aiempaan järjestelmään: niiden ALV-ilmoituksia ei sanota
+   puuttuviksi, ja tyhjä sellainen kuukausi vain suljetaan komennolla
+   `aggountant run start close-period --period <kausi>` ja hyväksytään.
+   Ohjelma ei merkitse tyhjää kuukautta suljetuksi itsestään, koska kauden tila
+   on kirjanpidon tila ja ALV-ilmoituksen perusta. Jos kirjanpito siirrettiin
+   kesken tilikauden toisesta järjestelmästä eikä avaavia tositteita ole
+   merkitty, luonnos kysyy kerran, mitkä tositteet ovat avaavia saldoja.
+   Avaavat saldot ovat avaus eivätkä tilikauden tapahtumia, ja oman pääoman ja
+   johdon lainojen kysymykset kysyvät silti, mitä ennen siirtoa tapahtui,
+   koska ohjelma ei tiedä sitä. Tilikauden jälkeisiä tapahtumia koskeva
+   kysymys sanoo, että siihen voi vastata vasta tilikauden päätyttyä.
+
    Lue ensin alun luettelo. Vastaa kysymyksiin omin sanoin numeron mukaan,
    esimerkiksi ”2 Maija Malli yksin, 3 kyllä, 4 ei mikään näistä”. Harvinaiset
    asiat ovat yhdessä kysymyksessä: jos jokin niistä koskee yhtiötä, seuraava
@@ -361,10 +375,13 @@ Tarkemmin: [Mitä on valmista ja mitä ei](../reference/status.md#tilinpäätös
   `CLOSE_YEAR_FIRST_YEAR_PRIOR_RESULT` ja
   `CLOSE_YEAR_FIRST_YEAR_PRIOR_ACTIVITY` ovat varoituksia: ne näkyvät kuivassa
   ajossa ja hyväksynnöissä eivätkä estä sinetöintiä, jos luvut ovat oikein.
-  Negatiivinen oma pääoma, ilmoittamattomat ALV-kaudet, poistamatta jäänyt
-  siirtynyt hyödyke, rekisterin ulkopuolisten hyödyketilien saldot, ensimmäisen
-  tilikauden ilmoitus, jonka avaavissa saldoissa on aiempien tilikausien tulos
-  tai voitto, ja aiemmalla tilikaudella päivätty avaustosite kannattaa silti
+  `CLOSE_YEAR_VAT_UNFILED` erottaa ennen yhtiön ensimmäistä tositetta olevat
+  kaudet aiempaan järjestelmään kuuluviksi; ne eivät ole tämän ohjelman
+  ilmoittamatta jääneitä ilmoituksia. Negatiivinen oma pääoma, ilmoittamattomat
+  ALV-kaudet, poistamatta jäänyt siirtynyt hyödyke, rekisterin ulkopuolisten
+  hyödyketilien saldot, ensimmäisen tilikauden ilmoitus, jonka avaavissa
+  saldoissa on aiempien tilikausien tulos tai voitto, ja aiemmalla tilikaudella
+  päivätty avaustosite kannattaa silti
   tarkistaa ennen viimeistä hyväksyntää.
 - Samalle tilikaudelle saa olla vain yksi avoin tilinpäätösajo. Uuden
   aloittaminen evätään koodilla `CLOSE_YEAR_ALREADY_OPEN`, ja viesti nimeää

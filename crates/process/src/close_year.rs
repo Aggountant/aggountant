@@ -1125,29 +1125,70 @@ impl ProcessEngine {
                 });
             }
         }
+        let mut earlier = Vec::new();
         let mut unfiled = Vec::new();
+        let first_part = first_program_period(ledger, plan.fiscal_year.year())?;
         for period in subperiods {
             if !ledger.period_view(period)?.vat_filed {
-                unfiled.push(period);
+                if first_part
+                    .is_some_and(|first| period_start_date(period).is_ok_and(|start| start < first))
+                {
+                    earlier.push(period.clone());
+                } else {
+                    unfiled.push(period.clone());
+                }
             }
         }
-        if !unfiled.is_empty() {
-            warnings.push(CloseYearWarning {
-                code: WARNING_VAT_UNFILED.to_string(),
-                message: format!(
+        if !earlier.is_empty() || !unfiled.is_empty() {
+            let earlier_names = vec![periods_fi(&earlier)];
+            let unfiled_names = vec![periods_fi(&unfiled)];
+            let mut message = String::new();
+            if !earlier.is_empty() {
+                message.push_str(&format!(
+                    "VAT returns for period(s) [{}] belong to the earlier system before the company's \
+                     first voucher in this program, so no filing in aggountant is expected for them",
+                    earlier
+                        .iter()
+                        .map(ToString::to_string)
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ));
+            }
+            if !unfiled.is_empty() {
+                if !message.is_empty() {
+                    message.push_str("; ");
+                }
+                message.push_str(&format!(
                     "VAT return has not been filed for period(s) [{}]; the close can still \
                      proceed, but file these returns or settle why they are unfiled",
                     unfiled
                         .iter()
-                        .map(|period| period.to_string())
+                        .map(ToString::to_string)
                         .collect::<Vec<_>>()
                         .join(", ")
-                ),
-                owner_text: format!(
+                ));
+            }
+            let owner_text = match (earlier.is_empty(), unfiled.is_empty()) {
+                (true, _) => format!(
                     "ALV-ilmoitus puuttuu {} {}. Jos ilmoitus on jo annettu muualla, kerro siitä agentille. Jos ei ole, selvitä agentin kanssa, pitääkö se vielä antaa.",
                     if unfiled.len() == 1 { "kaudelta" } else { "kausilta" },
-                    join_fi(&unfiled.iter().map(|p| period_fi(p)).collect::<Vec<_>>())
+                    join_fi(&unfiled_names)
                 ),
+                (false, true) => format!(
+                    "ALV-ilmoitukset {} on hoidettu aiemmassa järjestelmässä. Niille ei tarvitse tehdä mitään tässä ohjelmassa.",
+                    join_fi(&earlier_names)
+                ),
+                (false, false) => format!(
+                    "ALV-ilmoitukset {} on hoidettu aiemmassa järjestelmässä, eivätkä ne kuulu tähän kirjanpitoon. Tästä kirjanpidosta puuttuu ALV-ilmoitus {} {}. Jos ilmoitus on jo annettu muualla, kerro siitä agentille. Jos ei ole, selvitä agentin kanssa, pitääkö se vielä antaa.",
+                    join_fi(&earlier_names),
+                    if unfiled.len() == 1 { "kaudelta" } else { "kausilta" },
+                    join_fi(&unfiled_names)
+                ),
+            };
+            warnings.push(CloseYearWarning {
+                code: WARNING_VAT_UNFILED.to_string(),
+                message,
+                owner_text,
             });
         }
         Ok(warnings)
@@ -2124,9 +2165,27 @@ impl ProcessEngine {
                 fiscal_year.year()
             ));
         }
+        let first_date = first_voucher_date(ledger, fiscal_year.year())?;
+        let first_month = match first_date {
+            Some(first) => Date::from_ymd(first.year(), first.month().into(), 1).ok(),
+            None => None,
+        };
         for p in subperiods {
             if ledger.period_view(p)?.state != PeriodState::Sealed {
-                blockers.push(format!("subperiod-not-sealed:{p}"));
+                let empty_before = match first_month {
+                    Some(first_month) => {
+                        period_start_date(p).is_ok_and(|start| start < first_month)
+                            && !period_has_voucher(ledger, fiscal_year.year(), p)?
+                    }
+                    None => false,
+                };
+                if empty_before {
+                    blockers.push(format!(
+                        "empty-subperiod-not-sealed:{p}: the empty month before the first voucher only has to be closed with `aggountant run start close-period --period {p}`"
+                    ));
+                } else {
+                    blockers.push(format!("subperiod-not-sealed:{p}"));
+                }
             }
         }
         // The previous fiscal year must be sealed (or be a boundary cut-over) before
@@ -3843,6 +3902,113 @@ fn date_fi(date: Date) -> String {
     format!("{}.{}.{}", date.day(), date.month(), date.year())
 }
 
+/// First day of a period's first month.
+fn period_start_date(period: &PeriodId) -> Result<Date, ProcessError> {
+    let (first, _) = period.month_bounds();
+    Date::from_ymd(period.year(), u32::from(first), 1)
+        .map_err(|e| ProcessError::from(aggountant_ledger::LedgerError::from(e)))
+}
+
+/// The earliest voucher posting date in the fiscal year.
+fn first_voucher_date(ledger: &Ledger, year: i32) -> Result<Option<Date>, ProcessError> {
+    let data = match ledger.fiscal_year_data(year) {
+        Ok(data) => data,
+        Err(aggountant_ledger::LedgerError::PeriodNotSealed(_)) => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    Ok(data.vouchers.iter().map(|v| v.posting_date()).min())
+}
+
+/// Whether any voucher in the fiscal year posts inside `period`.
+fn period_has_voucher(ledger: &Ledger, year: i32, period: &PeriodId) -> Result<bool, ProcessError> {
+    let data = match ledger.fiscal_year_data(year) {
+        Ok(data) => data,
+        Err(aggountant_ledger::LedgerError::PeriodNotSealed(_)) => return Ok(false),
+        Err(error) => return Err(error.into()),
+    };
+    let _ = ledger;
+    Ok(data
+        .vouchers
+        .iter()
+        .any(|v| period.contains(v.posting_date())))
+}
+
+/// First day of the first fiscal-year month that belongs to this program. Months
+/// before it belong to the system the books were moved from: an opening voucher
+/// dated on the old system's last day closes the old system's month, while one
+/// dated the first day opens this program's month.
+fn first_program_period(ledger: &Ledger, year: i32) -> Result<Option<Date>, ProcessError> {
+    let data = match ledger.fiscal_year_data(year) {
+        Ok(data) => data,
+        Err(aggountant_ledger::LedgerError::PeriodNotSealed(_)) => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    let Some(first) = data
+        .vouchers
+        .iter()
+        .min_by_key(|v| (v.posting_date(), v.number()))
+    else {
+        return Ok(None);
+    };
+    let canceled = document::reversal_canceled(&data.vouchers);
+    let opening_like = first.is_opening_balance()
+        || (canceled.contains(&first.number())
+            && data
+                .vouchers
+                .iter()
+                .any(|v| canceled.contains(&v.number()) && v.is_opening_balance()));
+    let date = first.posting_date();
+    let (y, month) = if opening_like && date.day() != 1 {
+        let (next_year, next_month) = if date.month() == 12 {
+            (date.year() + 1, 1)
+        } else {
+            (date.year(), date.month() + 1)
+        };
+        (next_year, next_month)
+    } else {
+        (date.year(), date.month())
+    };
+    Date::from_ymd(y, u32::from(month), 1)
+        .map(Some)
+        .map_err(|e| ProcessError::from(aggountant_ledger::LedgerError::from(e)))
+}
+
+/// `1–6/2026 ja 12/2026`. Contiguous months of the same year are one range.
+fn periods_fi(periods: &[PeriodId]) -> String {
+    let mut periods = periods.to_vec();
+    periods.sort_by_key(|p| (p.year(), p.month_bounds().0));
+    let mut parts: Vec<String> = Vec::new();
+    let mut index = 0;
+    while index < periods.len() {
+        let period = &periods[index];
+        if !period.is_month() {
+            parts.push(period_fi(period));
+            index += 1;
+            continue;
+        }
+        let (start, _) = period.month_bounds();
+        let mut end = start;
+        let year = period.year();
+        let mut next = index + 1;
+        while next < periods.len() && periods[next].is_month() && periods[next].year() == year {
+            let (month, _) = periods[next].month_bounds();
+            if month == end + 1 {
+                end = month;
+                next += 1;
+            } else {
+                break;
+            }
+        }
+        if start == end {
+            parts.push(format!("{start}/{year}"));
+        } else {
+            parts.push(format!("{start}\u{2013}{end}/{year}"));
+        }
+        index = next;
+    }
+    join_fi(&parts)
+}
+
 /// A VAT or bookkeeping period as its dates, which need no explaining.
 fn period_fi(period: &PeriodId) -> String {
     let (first, last) = period.month_bounds();
@@ -3856,7 +4022,8 @@ fn period_fi(period: &PeriodId) -> String {
 
 impl ProcessEngine {
     /// The blockers as points the owner can read. What the program knows only in
-    /// English or by an identifier stays in `blockers` for the agent.
+    /// English or by an identifier stays in `blockers` for the agent. All open
+    /// periods are one point.
     fn document_blockers(
         &self,
         fiscal_year: &aggountant_model::FiscalYear,
@@ -3864,11 +4031,66 @@ impl ProcessEngine {
     ) -> Result<Vec<DocumentBlocker>, ProcessError> {
         let candidates = crate::intake::Intake::open(&self.home).list()?;
         let obligations = self.obligations().list()?;
-        Ok(raw
-            .iter()
-            .filter(|blocker| !blocker.starts_with("open-run:"))
-            .map(|blocker| blocker_for_owner(blocker, fiscal_year, &candidates, &obligations))
-            .collect())
+        let mut open_periods: Vec<(PeriodId, bool)> = Vec::new();
+        let mut out = Vec::new();
+        for blocker in raw.iter().filter(|b| !b.starts_with("open-run:")) {
+            let (prefix, rest) = blocker.split_once(':').unwrap_or((blocker, ""));
+            if prefix == "subperiod-not-sealed" || prefix == "empty-subperiod-not-sealed" {
+                let token = rest.split([':', ' ']).next().unwrap_or(rest);
+                if let Ok(period) = PeriodId::parse(token) {
+                    open_periods.push((period, prefix == "empty-subperiod-not-sealed"));
+                    continue;
+                }
+            }
+            out.push(blocker_for_owner(
+                blocker,
+                fiscal_year,
+                &candidates,
+                &obligations,
+            ));
+        }
+        if !open_periods.is_empty() {
+            open_periods.sort_by_key(|(p, _)| (p.year(), p.month_bounds().0));
+            let all: Vec<PeriodId> = open_periods.iter().map(|(p, _)| p.clone()).collect();
+            let empty: Vec<PeriodId> = open_periods
+                .iter()
+                .filter(|(_, empty)| *empty)
+                .map(|(p, _)| p.clone())
+                .collect();
+            let normal: Vec<PeriodId> = open_periods
+                .iter()
+                .filter(|(_, empty)| !*empty)
+                .map(|(p, _)| p.clone())
+                .collect();
+            let detail = if empty.is_empty() {
+                format!(
+                    "Sulje kaudet {} komennolla `aggountant run start close-period --period <kausi>` ja hyväksy sulku. Kausi on suljettava, ennen kuin vuoden luvut ovat lopulliset.",
+                    periods_fi(&normal)
+                )
+            } else if normal.is_empty() {
+                format!(
+                    "Kaudet {} ovat tyhjiä, koska kirjanpito alkaa vasta ensimmäisestä tositteesta. Ne vain suljetaan komennolla `aggountant run start close-period --period <kausi>` ja hyväksytään.",
+                    periods_fi(&empty)
+                )
+            } else {
+                format!(
+                    "Sulje kaudet {} ja hyväksy sulku. Kausien {} kirjanpito on vielä kesken. Tyhjät kaudet {} vain suljetaan komennolla `aggountant run start close-period --period <kausi>`; kirjanpito alkaa vasta ensimmäisestä tositteesta.",
+                    periods_fi(&all),
+                    periods_fi(&normal),
+                    periods_fi(&empty)
+                )
+            };
+            out.insert(
+                0,
+                DocumentBlocker {
+                    key: "subperiod-not-sealed".to_string(),
+                    status: aggountant_domain::DocumentPointStatus::Tee,
+                    title: format!("Kaudet {}", periods_fi(&all)),
+                    detail,
+                },
+            );
+        }
+        Ok(out)
     }
 }
 

@@ -287,6 +287,30 @@ mod tests {
     }
 
     #[test]
+    fn opening_balance_mark_is_optional_and_roundtrips() {
+        let d = Date::parse("2026-06-30").unwrap();
+        let postings = vec![
+            posting("1910", "100.00", Side::Debit),
+            posting("2000", "100.00", Side::Credit),
+        ];
+        let ordinary = VoucherDraft::new(d, d, "Ordinary".into(), postings.clone(), None).unwrap();
+        let plain = serde_json::to_value(&ordinary).unwrap();
+        assert!(plain.get("opening_balance").is_none());
+        let opening = ordinary.clone().with_opening_balance(true);
+        assert!(opening.is_opening_balance());
+        let bytes = serde_json::to_vec(&opening).unwrap();
+        let decoded: VoucherDraft = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(decoded, opening);
+        let body = VoucherBody::from_draft(&opening, 1, "chart".into()).unwrap();
+        assert!(body.is_opening_balance());
+        let body_bytes = serde_json::to_vec(&body).unwrap();
+        assert_eq!(
+            serde_json::from_slice::<VoucherBody>(&body_bytes).unwrap(),
+            body
+        );
+    }
+
+    #[test]
     fn external_cutover_opening_balance_binds_mapping_and_live_period() {
         let opening = OpeningBalance::new(
             2026,

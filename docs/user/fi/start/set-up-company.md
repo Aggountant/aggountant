@@ -63,8 +63,12 @@ uudelleen.
 5. **Tarkista ja hyväksy avaavat saldot.** Uudella yrityksellä ei ole avaavia
    saldoja, ja sen ensimmäinen tapahtuma on yleensä osakepääoman maksu, kuten
    harjoituskuukaudessa. Toisesta järjestelmästä tulevan yrityksen saldot
-   agentti kirjaa yhtenä tavallisena tositteena ja liittää saldoluettelon
-   siihen. Kirjanpito käyttää aggountantin oletustilikarttaa, joten agentti
+   agentti kirjaa yhtenä tavallisena tositteena, huolehtii että peruutuksen tai
+   uudelleen kirjaamisen jälkeen lopullisessa avaavassa tositteessa on
+   `opening_balance: true`, ja liittää saldoluettelon siihen. Silloin
+   tilinpäätöksen luonnos käsittelee sitä avauksena eikä tilikauden
+   tapahtumana; vanhalta avaavalta tositteelta ilman merkintää luonnos kysyy
+   asian kerran. Kirjanpito käyttää aggountantin oletustilikarttaa, joten agentti
    muuntaa vanhan järjestelmän tilit sille ja tallentaa muunnoksen kotiin.
    Usea vanha tili voi yhdistyä yhdeksi. Agentti kertoo, mitkä erottelut näin
    katoavat, ja muunnostiedostosta näet, mistä kukin saldo tuli. Tarkista

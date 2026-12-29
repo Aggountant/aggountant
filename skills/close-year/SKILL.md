@@ -82,11 +82,26 @@ Näissä kohdissa vastauksen tulkinta on sinun työtäsi:
   erittely kysytään sitten omana kohtanaan. Kun kaikki on "ei", `payments` on tyhjä.
 - `equity_movements`: selitä jokainen luettelon muutos. `opening_balance` tarkoittaa saldoa,
   jolla kirjanpito siirrettiin tähän ohjelmaan. Selvitä kirjanpidosta, mitä omistaja ei muista.
+  Jos muutos on tapahtunut ennen kirjanpidon siirtoa, syy on kerrottava tavallisena
+  muutoksena (esimerkiksi osinko tai sijoitus): ohjelma ei tiedä siirtoa edeltäneestä kaudesta
+  muuta kuin muutoksen määrän.
+- `opening_balances`: luettele sen tilikauden tositenumerot, jotka ovat avaavia saldoja
+  toisesta järjestelmästä, myös uudelleen kirjattu avaus; tyhjä lista tarkoittaa, ettei
+  avaavia saldoja ole. Kysymys tulee vain, jos kirjanpito ei itse kerro avausta
+  (`opening_balance: true` tositteessa). Älä päättele avausta tositteen selitteestä.
+- `after_period`: vasta kun tilikausi on päättynyt; luonnos sanoo sen ennen vuoden loppua.
 - `proposal`: varmista maksukyky ja jaon rajoitukset, ennen kuin merkitset osingon.
 - `capital_loss`: ohjelma ei ilmoita mitään kaupparekisteriin. Hallitus tekee ilmoituksen itse.
 
 Liitetiedon teksti (`text`) painetaan tilinpäätökseen sellaisenaan. Kirjoita omistajan
 vastauksesta täysi virke, ja mainitse määrä ja aika, kun ne tiedetään.
+
+Luonnos näyttää kaikki avoimet kaudet yhtenä kohtana (esimerkiksi `Kaudet 1–6/2026 ja
+12/2026`). Ennen ensimmäistä tositetta olevat tyhjät kaudet kuuluvat aiempaan järjestelmään,
+ja ne vain suljetaan komennolla `aggountant run start close-period --period <kausi>` ja
+hyväksytään: ohjelma ei merkitse niitä suljetuiksi ilman sulkua, koska kauden tila on
+kirjanpidon tila ja ALV-ilmoitusten perusta. Samat kaudet erottuvat ALV-varoituksessa
+aiempaan järjestelmään kuuluvina, eikä niitä sanota ilmoittamatta jääneiksi.
 
 Säilytä haastattelutiedosto osana yrityskodin
 varmuuskopiota. Keskeneräisiä eräpäiväjakoja ei täytetä haastattelussa.

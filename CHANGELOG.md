@@ -501,6 +501,19 @@ While the version is 0.x, a minor version bump may contain breaking changes.
 
 ### Changed
 
+- **A mid-year move from another system no longer looks like events and missing
+  VAT of the year.** Vouchers carry an optional `opening_balance: true` mark;
+  where an older home has no mark, the year-end draft asks once which vouchers
+  are opening balances. A voucher and its exact reversal cancel in the
+  interview, and opening balances are the opening position in equity, loans to
+  management and the largest-expense lead; what happened before the move inside
+  the fiscal year is still asked where the law needs it. The VAT warning and
+  the close separate periods before the company's first voucher as belonging to
+  the earlier system, an empty such month only has to be closed with the
+  printed command, and all open months appear as one point in the draft. The
+  after-period question says it can be answered only after the year has ended.
+  The guide, skills, help and error catalogue follow.
+
 - **`run-payroll` no longer computes wages.** Its contribution rates were
   placeholders. Starting, approving and driving more effects are refused with
   `PAYROLL_RATES`. Use `run show` to inspect existing runs. A run still awaiting

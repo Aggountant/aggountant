@@ -1,7 +1,7 @@
 //! The year-end interview catalogue. The filesystem and revision clock belong
 //! to process; this module decides what the current evidence can establish.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use aggountant_model::{BusinessId, Date};
 use rust_decimal::Decimal;
@@ -18,6 +18,7 @@ use crate::{DepreciationLine, DomainError};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Question {
+    OpeningBalances,
     Company,
     People,
     Staff,
@@ -43,7 +44,8 @@ pub enum Question {
 impl Question {
     /// The order they are asked in. A question that depends on another answer
     /// comes after it, because the answers in force are collected in this order.
-    pub const ORDER: [Self; 20] = [
+    pub const ORDER: [Self; 21] = [
+        Self::OpeningBalances,
         Self::Company,
         Self::People,
         Self::Staff,
@@ -68,6 +70,7 @@ impl Question {
 
     pub fn key(self) -> &'static str {
         match self {
+            Self::OpeningBalances => "opening_balances",
             Self::Company => "company",
             Self::People => "people",
             Self::Staff => "staff",
@@ -97,6 +100,14 @@ impl Question {
 pub enum Rules {
     Micro,
     Small,
+}
+
+/// The vouchers that bring in opening balances from another system during the
+/// fiscal year. Empty says the books contain none.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OpeningBalances {
+    pub vouchers: Vec<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -404,6 +415,7 @@ pub struct CapitalLoss {
     deny_unknown_fields
 )]
 pub enum Answer {
+    OpeningBalances(OpeningBalances),
     Company(Company),
     People(People),
     Staff(Staff),
@@ -429,6 +441,7 @@ pub enum Answer {
 impl Answer {
     pub fn key(&self) -> Question {
         match self {
+            Self::OpeningBalances(_) => Question::OpeningBalances,
             Self::Company(_) => Question::Company,
             Self::People(_) => Question::People,
             Self::Staff(_) => Question::Staff,
@@ -520,22 +533,22 @@ pub fn sort_notes(notes: &mut [Note]) {
 pub struct InterviewIssue {
     pub key: Question,
     pub unsupported: bool,
-    pub message: &'static str,
+    pub message: String,
 }
 
 impl InterviewIssue {
-    pub(super) fn invalid(key: Question, message: &'static str) -> Self {
+    pub(super) fn invalid(key: Question, message: impl Into<String>) -> Self {
         Self {
             key,
             unsupported: false,
-            message,
+            message: message.into(),
         }
     }
-    fn unsupported(key: Question, message: &'static str) -> Self {
+    fn unsupported(key: Question, message: impl Into<String>) -> Self {
         Self {
             key,
             unsupported: true,
-            message,
+            message: message.into(),
         }
     }
 }
@@ -608,14 +621,28 @@ pub struct InterviewContext<'a> {
     /// depreciation the user books themselves.
     pub depreciation: &'a [DepreciationLine],
     pub largest_expense: Option<&'a LargestExpense>,
+    /// Voucher numbers in the closing year, for validating an opening-voucher answer.
+    pub voucher_numbers: &'a [u64],
+    /// True when the books themselves already mark the opening vouchers (or the
+    /// fiscal year opens from an `OpeningBalance`), so the question is not needed.
+    pub books_mark_opening: bool,
 }
 
 /// Separate gross changes so a loan repaid during the period cannot disappear
 /// from the interview when both its opening and closing balances are zero.
 #[derive(Debug, Serialize)]
 pub struct LoanActivity {
+    /// Loan receivables at the start of the fiscal year (previous statements, or
+    /// zero in the first year).
+    pub opening: String,
+    /// Known gross increases and repayments after the opening position.
     pub debit: String,
     pub credit: String,
+    /// Net change brought in by an opening voucher compared with the start.
+    pub pre_move: String,
+    /// True when current-year opening vouchers exist; what happened before the
+    /// move inside the fiscal year is then asked from the owner.
+    pub before_move: bool,
     pub fingerprint: String,
 }
 
@@ -856,6 +883,7 @@ impl InterviewContext<'_> {
                 .collect()
         };
         let facts = match q {
+            Question::OpeningBalances => json!((self.voucher_numbers, self.books_mark_opening)),
             Question::Company
             | Question::People
             | Question::Exceptional
@@ -919,6 +947,15 @@ impl InterviewContext<'_> {
     pub fn applies(&self, q: Question, active: &Answers) -> Result<bool, DomainError> {
         let named = |case| self.named(case, active);
         Ok(match q {
+            Question::OpeningBalances => {
+                !self.books_mark_opening
+                    && !self.voucher_numbers.is_empty()
+                    && matches!(
+                        self.doc.comparison.kind,
+                        super::DocumentComparisonKind::Entered
+                            | super::DocumentComparisonKind::FirstFiscalYear
+                    )
+            }
             Question::Company
             | Question::People
             | Question::Staff
@@ -1142,6 +1179,18 @@ impl InterviewContext<'_> {
             Ok(())
         };
         match answer {
+            Answer::OpeningBalances(opening) => {
+                let mut seen = BTreeSet::new();
+                if opening
+                    .vouchers
+                    .iter()
+                    .any(|number| !self.voucher_numbers.contains(number) || !seen.insert(*number))
+                {
+                    return Err(invalid(
+                        "Anna jokainen avaavan tositteen numero kerran tämän tilikauden tositteista.",
+                    ));
+                }
+            }
             Answer::Company(c) => {
                 if !valid_text(&c.name)
                     || !valid_text(&c.domicile)
@@ -1263,6 +1312,13 @@ impl InterviewContext<'_> {
                 }
             }
             Answer::AfterPeriod(p) => {
+                if self.today <= self.end {
+                    let message = format!(
+                        "Tähän kysymykseen voi vastata vasta, kun tilikausi on päättynyt {}.",
+                        super::date_fi(self.end)
+                    );
+                    return Err(InterviewIssue::invalid(q, message));
+                }
                 if p.through < self.end || p.through != self.today {
                     return Err(invalid(
                         "Tarkista tilikauden jälkeen tapahtuneet asiat tähän päivään asti. Vahvista tämän päivän päivämäärä.",
@@ -1683,21 +1739,44 @@ impl InterviewContext<'_> {
             .filter(|_| self.statements.is_some())
             .ok_or_else(|| invalid("Lainasaamisten tilikauden kirjauksia ei voitu tarkistaa."))?;
         let closing = self.current_balance("BS-A-BII4").map_err(figures)?;
+        let opening = parse_amount(&activity.opening, "loan opening").map_err(figures)?;
         let debit = parse_amount(&activity.debit, "loan debits").map_err(figures)?;
         let credit = parse_amount(&activity.credit, "loan credits").map_err(figures)?;
-        let books = [closing - debit + credit, debit, credit, closing];
+        let pre_move = parse_amount(&activity.pre_move, "loan pre-move").map_err(figures)?;
         if (self.previous().is_some() || self.first())
-            && books[0] != self.previous_balance("BS-A-BII4").map_err(figures)?
+            && opening != self.previous_balance("BS-A-BII4").map_err(figures)?
         {
             return Err(invalid(
                 "Lainasaamisten alkusaldo ei täsmää edelliseen tilinpäätökseen.",
             ));
         }
-        if books.iter().zip(&total).any(|(book, ours)| ours > book) {
-            return Err(invalid("Johdon lainat ovat suuremmat kuin kirjanpidon lainasaamiset tai niiden muutokset. Tarkista määrät ja se, onko laina kirjattu toiselle tilille."));
-        }
-        if (books != total) != m.other_borrowers {
-            return Err(invalid("Erittele johdon ja muiden lainasaamiset niin, että ne täsmäävät taseeseen ja tilikauden kirjauksiin. Selvitä myös ennen vuoden loppua takaisin maksetut lainat."));
+        if activity.before_move {
+            if m.other_borrowers {
+                if total[0] > opening || total[3] > closing {
+                    return Err(invalid("Johdon lainat ovat suuremmat kuin kirjanpidon lainasaamiset tai niiden muutokset. Tarkista määrät ja se, onko laina kirjattu toiselle tilille."));
+                }
+            } else {
+                let extra_increases = total[1] - debit;
+                let extra_repayments = total[2] - credit;
+                if total[0] != opening
+                    || total[3] != closing
+                    || extra_increases < Decimal::ZERO
+                    || extra_repayments < Decimal::ZERO
+                    || extra_increases - extra_repayments != pre_move
+                {
+                    return Err(invalid(
+                        "Erittele johdon lainat niin, että alkusaldo ja loppusaldo täsmäävät taseeseen ja lisäykset ja takaisinmaksut kattavat myös ennen kirjanpidon siirtoa tehdyt muutokset. Selvitä myös ennen vuoden loppua takaisin maksetut lainat.",
+                    ));
+                }
+            }
+        } else {
+            let books = [opening, debit, credit, closing];
+            if books.iter().zip(&total).any(|(book, ours)| ours > book) {
+                return Err(invalid("Johdon lainat ovat suuremmat kuin kirjanpidon lainasaamiset tai niiden muutokset. Tarkista määrät ja se, onko laina kirjattu toiselle tilille."));
+            }
+            if (books != total) != m.other_borrowers {
+                return Err(invalid("Erittele johdon ja muiden lainasaamiset niin, että ne täsmäävät taseeseen ja tilikauden kirjauksiin. Selvitä myös ennen vuoden loppua takaisin maksetut lainat."));
+            }
         }
         Ok(by_body
             .into_iter()

@@ -25,6 +25,10 @@ pub struct EquityMovement {
     #[serde(serialize_with = "amount_text")]
     pub amount: Decimal,
     pub description: String,
+    /// True for a movement before the books were moved into the program; the
+    /// program knows the difference but not what happened in between.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub before_move: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
@@ -127,6 +131,11 @@ impl InterviewContext<'_> {
                 .find(|m| m.id == e.movement && seen.insert(&m.id))
                 .ok_or_else(|| invalid("Selitä jokainen lueteltu oman pääoman muutos kerran."))?;
             let grew = m.amount.is_sign_positive();
+            if m.before_move && e.reason == EquityReason::OpeningBalance {
+                return Err(invalid(
+                    "Muutos tapahtui ennen kirjanpidon siirtoa. Kerro, mikä se oli; se ei ole avaus vaan tilikauden tapahtuma.",
+                ));
+            }
             let fits = match &e.reason {
                 EquityReason::Dividend => !grew && m.row_id == RETAINED,
                 EquityReason::CapitalReturn => {
@@ -353,12 +362,20 @@ impl InterviewContext<'_> {
                 };
                 (
                     m.id.clone(),
-                    format!(
-                        "{}: {label} {verb} {}. Tositteella lukee ”{}”.",
-                        date_fi(m.date),
-                        format_eur_unit(m.amount.abs()),
-                        m.description
-                    ),
+                    if m.before_move {
+                        format!(
+                            "Ennen kirjanpidon siirtoa {}: {label} {verb} {}. Ohjelma ei tiedä, mitä siirtoa edeltäneellä kaudella tapahtui; kerro syy.",
+                            date_fi(m.date),
+                            format_eur_unit(m.amount.abs()),
+                        )
+                    } else {
+                        format!(
+                            "{}: {label} {verb} {}. Tositteella lukee ”{}”.",
+                            date_fi(m.date),
+                            format_eur_unit(m.amount.abs()),
+                            m.description
+                        )
+                    },
                 )
             })
             .collect()

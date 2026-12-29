@@ -186,6 +186,20 @@ yourself.
    sentence under each main row says what the row means. The figures are the
    same as in the year-end run.
 
+   All open periods are one point, for example “Kaudet 1–6/2026 ja
+   12/2026”. Months before the company's first voucher in this program belong
+   to the earlier system: their VAT returns are not reported as missing, and an
+   empty such month only has to be closed with `aggountant run start
+   close-period --period <period>` and approved. The program does not mark
+   empty months closed by itself, because a period's state is the bookkeeping
+   state and the basis of its VAT return. If the books were moved from another
+   program during the year and the opening vouchers are not marked, the draft
+   asks once which vouchers are opening balances; opening balances are the
+   opening position, not events of the year, and the questions about equity
+   and loans to management still ask what happened before the move because the
+   program does not know it. The question about events after the year sets
+   out that it can be answered only after the year has ended.
+
    Read the list at the start first. Answer the questions in your own words by
    number, for example “2 Maija Malli alone, 3 yes, 4 none of these”. What
    rarely happens is in one question: if something in it concerns the company,
@@ -369,11 +383,13 @@ More detail: [What is ready and what is not](../reference/status.md#year-end-fin
   `CLOSE_YEAR_FIRST_YEAR_PRIOR_RESULT` and
   `CLOSE_YEAR_FIRST_YEAR_PRIOR_ACTIVITY` are warnings: they appear in the dry
   run and at the gates and do not stop the seal when the figures are correct.
-  Check the negative equity, the unfiled VAT periods, an undepreciated carried
-  asset, balances on fixed-asset accounts outside the register and a
-  first-fiscal-year declaration whose opening balances name an earlier result
-  or an opening voucher dated in an earlier fiscal year before the final
-  approval anyway.
+  `CLOSE_YEAR_VAT_UNFILED` tells periods before the company's first voucher
+  apart as belonging to the earlier system; those are not unfiled returns of
+  this program. Check the negative equity, the unfiled VAT periods, an
+  undepreciated carried asset, balances on fixed-asset accounts outside the
+  register and a first-fiscal-year declaration whose opening balances name an
+  earlier result or an opening voucher dated in an earlier fiscal year before
+  the final approval anyway.
 - Only one close-year run may be open for a fiscal year. Starting another is
   refused with `CLOSE_YEAR_ALREADY_OPEN`, and the message names the existing
   run and the commands to continue or reject it.

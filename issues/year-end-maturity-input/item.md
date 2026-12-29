@@ -2,7 +2,7 @@
 created: 2026-12-28
 updated: 2026-12-29
 type: feature
-status: open
+status: in-progress
 priority: normal
 provenance: ai-review
 source_ref: taskfleet:01may1dj0pehf4x93kw79p62dw/review-finding:F2

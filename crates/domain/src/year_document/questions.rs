@@ -208,6 +208,13 @@ impl InterviewContext<'_> {
         let eur = format_eur_unit;
         let during = self.during();
         Ok(match q {
+            Question::OpeningBalances => Card::new(
+                "Mitkä tositteet ovat avaavat saldot?",
+                "Kirjanpito on voitu siirtää toisesta järjestelmästä kesken tilikauden. Avaavat saldot eivät silloin ole tämän vuoden tapahtumia, ja ohjelma tarvitsee niiden tositenumerot.",
+                "",
+                "Ei avaavia saldoja.",
+            )
+            .detail("Kerro avaavien saldojen tositenumerot. Jos kirjanpito aloitettiin uutena eikä avaavia saldoja ole, vastaa ettei niitä ole."),
             Question::Company => {
                 let mut card = Card::new(
                     "Mikä on yhtiön virallinen nimi, Y-tunnus ja kotipaikka?",
@@ -398,7 +405,11 @@ impl InterviewContext<'_> {
                         law,
                         "Hallituksen jäsen Matti, korko 4 %, maksaa vuosina 2027 ja 2028.",
                     )
-                    .detail("Kerro myös, jos yhtiö on taannut johdon lainan tai luvannut johdolle eläkkeen.")
+                    .detail(if self.loan_activity.is_some_and(|a| a.before_move) {
+                        "Kerro myös, jos yhtiö on taannut johdon lainan tai luvannut johdolle eläkkeen. Kirjanpito aloitettiin kesken tilikauden: ilmoita alkusaldo edellisestä tilinpäätöksestä ja erittele myös ennen kirjanpidon siirtoa tehdyt lisäykset ja takaisinmaksut, koska ohjelma ei tiedä niitä."
+                    } else {
+                        "Kerro myös, jos yhtiö on taannut johdon lainan tai luvannut johdolle eläkkeen."
+                    })
                     .known(self.loan_facts()?)
                 } else {
                     Card::new(
@@ -529,12 +540,17 @@ impl InterviewContext<'_> {
                     ),
                     _ => "Mistä nämä oman pääoman muutokset johtuivat?".into(),
                 };
+                let before_move = movements.iter().any(|m| m.before_move);
                 let mut card = Card::new(
                     ask,
                     "Oman pääoman muutokset eritellään tilinpäätöksessä.",
                     "PMA 1:1",
                     "Osinko edellisen vuoden voitosta.",
                 );
+                if before_move {
+                    card.detail = "Kirjanpito aloitettiin kesken tilikauden. Ohjelma tietää muutoksen määrän mutta ei sitä, mitä ennen kirjanpidon siirtoa tapahtui; kerro syy myös niille muutoksille.";
+                    card.ask = "Mitä omalle pääomalle tapahtui ennen kirjanpidon siirtoa ja sen jälkeen?".into();
+                }
                 let lines = self.equity_movement_lines();
                 card.items = lines
                     .into_iter()
@@ -571,13 +587,23 @@ impl InterviewContext<'_> {
                     )
                 }
             }
-            Question::AfterPeriod => Card::new(
-                "Onko tilikauden jälkeen tapahtunut jotain, mikä muuttaa kuvaa yhtiöstä?",
-                "Olennaisista tapahtumista kerrotaan myös, kuinka paljon ne vaikuttavat.",
-                "PMA 3:3",
-                "Ei mitään olennaista.",
-            )
-            .detail("Esimerkiksi suuri tilaus tai tappio, uusi laina tai oman pääoman painuminen miinukselle."),
+            Question::AfterPeriod => {
+                let ended = self.today > self.end;
+                let mut card = Card::new(
+                    "Onko tilikauden jälkeen tapahtunut jotain, mikä muuttaa kuvaa yhtiöstä?",
+                    "Olennaisista tapahtumista kerrotaan myös, kuinka paljon ne vaikuttavat.",
+                    "PMA 3:3",
+                    "Ei mitään olennaista.",
+                )
+                .detail("Esimerkiksi suuri tilaus tai tappio, uusi laina tai oman pääoman painuminen miinukselle.");
+                if !ended {
+                    card = card.known(format!(
+                        "Tähän kysymykseen voi vastata vasta, kun tilikausi on päättynyt {}.",
+                        date_fi(self.end)
+                    ));
+                }
+                card
+            }
             Question::OtherInformation => Card::new(
                 "Mitä muuta lukijan on tiedettävä, jotta luvut antavat oikean kuvan?",
                 "Pienyritys kertoo myös muut asiat, joita oikea kuva edellyttää.",
@@ -651,11 +677,31 @@ impl InterviewContext<'_> {
             format_eur_unit(self.previous_balance("BS-A-BII4")?)
         );
         if let Some(a) = self.loan_activity {
-            text.push_str(&format!(
-                " Lainaa annettiin {} ja maksettiin takaisin {}.",
-                format_eur_unit(super::parse_amount(&a.debit, "loan debits")?),
-                format_eur_unit(super::parse_amount(&a.credit, "loan credits")?)
-            ));
+            let debit = super::parse_amount(&a.debit, "loan debits")?;
+            let credit = super::parse_amount(&a.credit, "loan credits")?;
+            if !debit.is_zero() || !credit.is_zero() {
+                text.push_str(&format!(
+                    " Kirjanpidon mukaan lainaa annettiin {} ja maksettiin takaisin {}.",
+                    format_eur_unit(debit),
+                    format_eur_unit(credit)
+                ));
+            }
+            let pre_move = super::parse_amount(&a.pre_move, "loan pre-move")?;
+            if a.before_move {
+                if pre_move.is_zero() {
+                    text.push_str(" Kirjanpito aloitettiin kesken tilikauden; ohjelma ei tiedä, muuttuiko lainasaaminen ennen sitä.");
+                } else {
+                    let verb = if pre_move.is_sign_negative() {
+                        "pieneni"
+                    } else {
+                        "kasvoi"
+                    };
+                    text.push_str(&format!(
+                        " Kirjanpito aloitettiin kesken tilikauden; lainasaaminen {verb} ennen sitä {}, eikä ohjelma tiedä, mitä silloin tapahtui.",
+                        format_eur_unit(pre_move.abs())
+                    ));
+                }
+            }
         }
         Ok(text)
     }

@@ -2,7 +2,7 @@
 created: 2026-12-28
 updated: 2026-12-29
 type: improvement
-status: untriaged
+status: in-progress
 priority: high
 blocked_by: ['@year-end-document-interview']
 ---

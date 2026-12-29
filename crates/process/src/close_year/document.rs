@@ -249,6 +249,17 @@ pub(super) struct Projection {
     start: Date,
     end: Date,
     today: Date,
+    /// Raw evidence used to recompute the interview analysis when an answer
+    /// identifies the opening vouchers.
+    data: Option<aggountant_ledger::FiscalYearData>,
+    input: CloseYearInput,
+    previous_equity: Option<EquityPeriod>,
+    covered: BTreeSet<String>,
+    explicit_openings: BTreeSet<u64>,
+    canceled: BTreeSet<u64>,
+    voucher_numbers: Vec<u64>,
+    books_mark_opening: bool,
+    books_fingerprint: String,
 }
 
 impl Projection {
@@ -265,10 +276,16 @@ impl Projection {
         clock: &dyn Clock,
     ) -> Result<Self, ProcessError> {
         let fiscal = ledger.fiscal_year(document.year)?;
-        let (equity, loan_activity, largest_expense) = if statements.is_some() {
-            let data = ledger.fiscal_year_data(document.year)?;
-            let loan = |id: &AccountId| is_loan_receivable_account(id.as_str());
-            let mut covered = BTreeSet::new();
+        let mut data = None;
+        let mut previous_equity = None;
+        let mut covered = BTreeSet::new();
+        let mut explicit_openings = BTreeSet::new();
+        let mut canceled = BTreeSet::new();
+        let mut voucher_numbers = Vec::new();
+        let mut books_mark_opening = false;
+        let mut books_fingerprint = digest(&("no-statements", &input))?;
+        if statements.is_some() {
+            let year_data = ledger.fiscal_year_data(document.year)?;
             for attribution in ledger.adjustment_attributions_for_year(document.year)? {
                 covered.insert(
                     ledger
@@ -277,126 +294,313 @@ impl Projection {
                         .natural_key,
                 );
             }
-            let pending = |c: &&CorrectionInput| {
-                !covered.contains(&correction_natural_key(document.year, &c.correction_id))
-            };
-            let mut current = equity_period(&data);
-            let end = fiscal.end();
-            // Adjustments the draft projects but the books do not hold yet.
-            for c in input.corrections.iter().filter(pending) {
-                current.movements.extend(planned_equity(
-                    &format!("correction:{}", c.correction_id),
-                    end,
-                    &c.description,
-                    (&c.debit_account, &c.credit_account, &c.amount),
-                ));
-            }
-            for a in input
-                .accruals
+            voucher_numbers = year_data.vouchers.iter().map(|v| v.number()).collect();
+            explicit_openings = year_data
+                .vouchers
                 .iter()
-                .filter(|a| !covered.contains(&accrual_natural_key(document.year, &a.accrual_id)))
-            {
-                current.movements.extend(planned_equity(
-                    &format!("accrual:{}", a.accrual_id),
-                    end,
-                    &a.description,
-                    (&a.debit_account, &a.credit_account, &a.amount),
-                ));
-            }
-            // An entered comparison may be from before the first fiscal year
-            // these books define; then they have no movements for it.
+                .filter(|v| v.is_opening_balance())
+                .map(|v| v.number())
+                .collect();
+            canceled = reversal_canceled(&year_data.vouchers);
+            books_mark_opening =
+                !explicit_openings.is_empty() || year_data.opening_balance.is_some();
+            books_fingerprint = digest(&(
+                year_data
+                    .vouchers
+                    .iter()
+                    .map(|v| (v.number(), v.is_opening_balance(), v.postings()))
+                    .collect::<Vec<_>>(),
+                year_data.opening_balance.as_ref().map(|o| o.postings()),
+                input,
+            ))?;
+            // The previous year's own movements, when it is sealed in these books.
             let calendar = ledger.fiscal_calendar()?;
-            let previous = match document
+            if let Some(year) = document
                 .comparison
                 .previous_year
                 .filter(|year| calendar.year(*year).is_ok())
             {
-                Some(year)
-                    if ledger.fiscal_year_view(year)?.state
-                        == aggountant_ledger::FiscalYearState::Sealed =>
+                if ledger.fiscal_year_view(year)?.state
+                    == aggountant_ledger::FiscalYearState::Sealed
                 {
-                    Some(equity_period(&ledger.fiscal_year_data(year)?))
-                }
-                _ => None,
-            };
-            let equity = EquityBooks { current, previous };
-            let largest_expense = data
-                .vouchers
-                .iter()
-                .flat_map(|v| v.postings().iter().map(move |p| (v, p)))
-                .filter(|(_, p)| {
-                    p.side == Side::Debit && is_other_expense_account(p.account.as_str())
-                })
-                .max_by_key(|(v, p)| (p.amount.amount(), std::cmp::Reverse(v.number())))
-                .map(|(v, p)| LargestExpense {
-                    amount: p.amount.amount(),
-                    date: v.document_date(),
-                    description: v.description().to_owned(),
-                });
-            let mut movements = Vec::new();
-            let (mut debit, mut credit) = (Decimal::ZERO, Decimal::ZERO);
-            for voucher in &data.vouchers {
-                for posting in voucher.postings().iter().filter(|p| loan(&p.account)) {
-                    movements.push((voucher.number(), posting));
-                    match posting.side {
-                        Side::Debit => debit += posting.amount.amount(),
-                        Side::Credit => credit += posting.amount.amount(),
-                    }
+                    let prev = ledger.fiscal_year_data(year)?;
+                    previous_equity = Some(equity_period(&prev));
                 }
             }
-            // Corrections not yet attributed are projected in preview. An
-            // accrual can also target a loan account, so include it the same way.
-            let corrections: Vec<_> = input
-                .corrections
-                .iter()
-                .filter(pending)
-                .filter(|c| loan(&c.debit_account) || loan(&c.credit_account))
-                .collect();
-            let accruals: Vec<_> = input
-                .accruals
-                .iter()
-                .filter(|a| !covered.contains(&accrual_natural_key(document.year, &a.accrual_id)))
-                .filter(|a| loan(&a.debit_account) || loan(&a.credit_account))
-                .collect();
-            for (dr, cr, amount) in corrections
-                .iter()
-                .map(|c| (&c.debit_account, &c.credit_account, &c.amount))
-                .chain(
-                    accruals
-                        .iter()
-                        .map(|a| (&a.debit_account, &a.credit_account, &a.amount)),
-                )
-            {
-                if loan(dr) {
-                    debit += amount.amount();
-                }
-                if loan(cr) {
-                    credit += amount.amount();
-                }
-            }
-            let loan_activity = LoanActivity {
-                debit: debit.to_string(),
-                credit: credit.to_string(),
-                fingerprint: digest(&(movements, corrections, accruals))?,
-            };
-            (Some(equity), Some(loan_activity), largest_expense)
-        } else {
-            (None, None, None)
-        };
-        Ok(Self {
+            data = Some(year_data);
+        }
+        let mut projection = Self {
             document,
             statements,
             blockers,
             warnings,
             run,
-            equity,
-            loan_activity,
+            equity: None,
+            loan_activity: None,
             depreciation,
-            largest_expense,
+            largest_expense: None,
             start: fiscal.start(),
             end: fiscal.end(),
             today: clock_today(clock)?,
-        })
+            data,
+            input: input.clone(),
+            previous_equity,
+            covered,
+            explicit_openings: explicit_openings.clone(),
+            canceled,
+            voucher_numbers,
+            books_mark_opening,
+            books_fingerprint,
+        };
+        projection.rebuild_analysis(&explicit_openings)?;
+        Ok(projection)
+    }
+
+    fn selected_openings(&self, active: &Answers) -> BTreeSet<u64> {
+        let mut selected = self.explicit_openings.clone();
+        if !self.books_mark_opening {
+            if let Some(Answer::OpeningBalances(chosen)) = active.get(&Question::OpeningBalances) {
+                selected.extend(chosen.vouchers.iter().copied());
+            }
+        }
+        selected.retain(|number| !self.canceled.contains(number));
+        selected
+    }
+
+    fn rebuild_analysis(&mut self, selected_openings: &BTreeSet<u64>) -> Result<(), ProcessError> {
+        let Some(data) = &self.data else {
+            self.equity = None;
+            self.loan_activity = None;
+            self.largest_expense = None;
+            return Ok(());
+        };
+        let statements_ref = self.statements.as_ref();
+        let loan = |id: &AccountId| is_loan_receivable_account(id.as_str());
+        let pending = |c: &&CorrectionInput| {
+            !self.covered.contains(&correction_natural_key(
+                self.document.year,
+                &c.correction_id,
+            ))
+        };
+        let by_row = |postings: &[aggountant_model::Posting]| {
+            let mut rows = BTreeMap::<String, Decimal>::new();
+            for p in postings {
+                if let Some(row) = equity_row(p.account.as_str()) {
+                    *rows.entry(row.into()).or_default() -= p.signed_amount();
+                }
+            }
+            rows
+        };
+        let base_opening = data.opening_balance.as_ref().map(|o| by_row(o.postings()));
+        let carried = statements_ref.and_then(previous_carried_equity);
+        let opening_vouchers: Vec<&aggountant_model::VoucherBody> = data
+            .vouchers
+            .iter()
+            .filter(|v| selected_openings.contains(&v.number()))
+            .collect();
+        let mut opening_voucher_equity = BTreeMap::<String, Decimal>::new();
+        for voucher in &opening_vouchers {
+            for (row, amount) in by_row(voucher.postings()) {
+                if !amount.is_zero() {
+                    *opening_voucher_equity.entry(row).or_default() += amount;
+                }
+            }
+        }
+        let mut current = EquityPeriod {
+            opening: if opening_vouchers.is_empty() {
+                base_opening.clone()
+            } else {
+                base_opening.clone().or(carried.clone())
+            },
+            movements: Vec::new(),
+        };
+        if !opening_vouchers.is_empty() {
+            let start = current.opening.clone().unwrap_or_default();
+            let mut rows: BTreeSet<String> = start.keys().cloned().collect();
+            rows.extend(opening_voucher_equity.keys().cloned());
+            let cutover_date = opening_vouchers
+                .iter()
+                .map(|v| v.posting_date())
+                .min()
+                .unwrap_or(self.end);
+            for row_id in rows {
+                let before = start.get(&row_id).copied().unwrap_or_default();
+                let at_move = opening_voucher_equity
+                    .get(&row_id)
+                    .copied()
+                    .unwrap_or_default();
+                let diff = at_move - before;
+                if !diff.is_zero() {
+                    current.movements.push(EquityMovement {
+                        id: format!("before-move:{row_id}"),
+                        date: cutover_date,
+                        row_id,
+                        amount: diff,
+                        description: "Avaavat saldot".to_string(),
+                        before_move: true,
+                    });
+                }
+            }
+        }
+        let end = self.end;
+        for c in self.input.corrections.iter().filter(pending) {
+            current.movements.extend(planned_equity(
+                &format!("correction:{}", c.correction_id),
+                end,
+                &c.description,
+                (&c.debit_account, &c.credit_account, &c.amount),
+            ));
+        }
+        for a in self.input.accruals.iter().filter(|a| {
+            !self
+                .covered
+                .contains(&accrual_natural_key(self.document.year, &a.accrual_id))
+        }) {
+            current.movements.extend(planned_equity(
+                &format!("accrual:{}", a.accrual_id),
+                end,
+                &a.description,
+                (&a.debit_account, &a.credit_account, &a.amount),
+            ));
+        }
+        for voucher in &data.vouchers {
+            if self.canceled.contains(&voucher.number())
+                || selected_openings.contains(&voucher.number())
+            {
+                continue;
+            }
+            for (row_id, amount) in by_row(voucher.postings()) {
+                if !amount.is_zero() {
+                    current.movements.push(EquityMovement {
+                        id: format!("{}:{row_id}", voucher.number()),
+                        date: voucher.posting_date(),
+                        row_id,
+                        amount,
+                        description: voucher.description().to_owned(),
+                        before_move: false,
+                    });
+                }
+            }
+        }
+        let equity = EquityBooks {
+            current,
+            previous: self.previous_equity.clone(),
+        };
+        let largest_expense = data
+            .vouchers
+            .iter()
+            .filter(|v| {
+                !self.canceled.contains(&v.number()) && !selected_openings.contains(&v.number())
+            })
+            .flat_map(|v| v.postings().iter().map(move |p| (v, p)))
+            .filter(|(_, p)| p.side == Side::Debit && is_other_expense_account(p.account.as_str()))
+            .max_by_key(|(v, p)| (p.amount.amount(), std::cmp::Reverse(v.number())))
+            .map(|(v, p)| LargestExpense {
+                amount: p.amount.amount(),
+                date: v.document_date(),
+                description: v.description().to_owned(),
+            });
+        let previous_row = |key: &str| -> Decimal {
+            statements_ref
+                .and_then(|s| s.comparison.as_ref())
+                .and_then(|c| c.figures())
+                .and_then(|figures| {
+                    figures
+                        .balance
+                        .iter()
+                        .find(|row| row.row_id == key)
+                        .and_then(|row| row.amount.parse::<Decimal>().ok())
+                })
+                .unwrap_or_default()
+        };
+        let opening = if self.document.comparison.kind
+            == aggountant_domain::DocumentComparisonKind::FirstFiscalYear
+        {
+            Decimal::ZERO
+        } else {
+            previous_row("BS-A-BII4")
+        };
+        let mut opening_voucher_loan = Decimal::ZERO;
+        for voucher in &opening_vouchers {
+            for posting in voucher.postings().iter().filter(|p| loan(&p.account)) {
+                opening_voucher_loan += posting.signed_amount();
+            }
+        }
+        let before_move = !opening_vouchers.is_empty();
+        let pre_move = if before_move {
+            opening_voucher_loan - opening
+        } else {
+            Decimal::ZERO
+        };
+        let mut movements = Vec::new();
+        let (mut debit, mut credit) = (Decimal::ZERO, Decimal::ZERO);
+        for voucher in &data.vouchers {
+            if self.canceled.contains(&voucher.number())
+                || selected_openings.contains(&voucher.number())
+            {
+                continue;
+            }
+            for posting in voucher.postings().iter().filter(|p| loan(&p.account)) {
+                movements.push((voucher.number(), posting));
+                match posting.side {
+                    Side::Debit => debit += posting.amount.amount(),
+                    Side::Credit => credit += posting.amount.amount(),
+                }
+            }
+        }
+        let corrections: Vec<_> = self
+            .input
+            .corrections
+            .iter()
+            .filter(pending)
+            .filter(|c| loan(&c.debit_account) || loan(&c.credit_account))
+            .collect();
+        let accruals: Vec<_> = self
+            .input
+            .accruals
+            .iter()
+            .filter(|a| {
+                !self
+                    .covered
+                    .contains(&accrual_natural_key(self.document.year, &a.accrual_id))
+            })
+            .filter(|a| loan(&a.debit_account) || loan(&a.credit_account))
+            .collect();
+        for (dr, cr, amount) in corrections
+            .iter()
+            .map(|c| (&c.debit_account, &c.credit_account, &c.amount))
+            .chain(
+                accruals
+                    .iter()
+                    .map(|a| (&a.debit_account, &a.credit_account, &a.amount)),
+            )
+        {
+            if loan(dr) {
+                debit += amount.amount();
+            }
+            if loan(cr) {
+                credit += amount.amount();
+            }
+        }
+        let loan_activity = LoanActivity {
+            opening: opening.to_string(),
+            debit: debit.to_string(),
+            credit: credit.to_string(),
+            pre_move: pre_move.to_string(),
+            before_move,
+            fingerprint: digest(&(
+                &self.voucher_numbers,
+                selected_openings,
+                &self.canceled,
+                movements,
+                corrections,
+                accruals,
+            ))?,
+        };
+        self.equity = Some(equity);
+        self.loan_activity = Some(loan_activity);
+        self.largest_expense = largest_expense;
+        Ok(())
     }
 
     fn context(&self) -> InterviewContext<'_> {
@@ -410,6 +614,8 @@ impl Projection {
             loan_activity: self.loan_activity.as_ref(),
             depreciation: &self.depreciation,
             largest_expense: self.largest_expense.as_ref(),
+            voucher_numbers: &self.voucher_numbers,
+            books_mark_opening: self.books_mark_opening,
         }
     }
 
@@ -420,20 +626,44 @@ impl Projection {
             self.end,
             &self.run,
             self.statements.as_ref().map(Statements::statements_hash),
-            &self.equity,
-            &self.loan_activity,
+            &self.books_fingerprint,
             &self.depreciation,
             self.today,
         ))
     }
 
-    pub(super) fn show(mut self, home: &Path) -> Result<CloseYearDocument, ProcessError> {
+    /// Read the year file and settle the active answers, including an answer
+    /// that identifies the opening vouchers, before the draft is shown or an
+    /// answer is recorded.
+    fn with_active(&mut self, home: &Path) -> Result<(YearFile, Answers, String), ProcessError> {
         let path = path_for(home, self.document.year);
         let file = YearFile::read(&path, self.start, self.end)?;
+        let mut active = BTreeMap::new();
+        for _ in 0..4 {
+            let selected = {
+                let ctx = self.context();
+                active = file.active(&ctx)?;
+                self.selected_openings(&active)
+            };
+            self.rebuild_analysis(&selected)?;
+            let settled = {
+                let ctx = self.context();
+                file.active(&ctx)?
+            };
+            if settled == active {
+                break;
+            }
+            active = settled;
+        }
         let revision = file.revision();
         let binding = self.binding(revision)?;
+        Ok((file, active, binding))
+    }
+
+    pub(super) fn show(mut self, home: &Path) -> Result<CloseYearDocument, ProcessError> {
+        let (file, active, binding) = self.with_active(home)?;
+        let revision = file.revision();
         let context = self.context();
-        let active = file.active(&context)?;
         let mut points = Vec::new();
         let mut notes = Vec::new();
         let mut identity = None;
@@ -444,7 +674,7 @@ impl Projection {
                 points.push(settle_first(
                     "size-class",
                     "Millä säännöillä tilinpäätös tehdään?",
-                    issue.message,
+                    &issue.message,
                 ));
                 None
             }
@@ -454,7 +684,7 @@ impl Projection {
             Err(issue) if issue.key == Question::EquityMovements => points.push(settle_first(
                 "equity-mismatch",
                 "Miksi oma pääoma ei täsmää edelliseen tilinpäätökseen?",
-                issue.message,
+                &issue.message,
             )),
             // The size class already has its point.
             Err(_) => {}
@@ -576,6 +806,70 @@ impl Projection {
     }
 }
 
+/// Equity carried into this year from the previous statements: the previous
+/// balance sheet's components plus the previous year's result in retained
+/// earnings.
+fn previous_carried_equity(statements: &Statements) -> Option<BTreeMap<String, Decimal>> {
+    let figures = statements.comparison.as_ref()?.figures()?;
+    let mut rows = BTreeMap::new();
+    for row in &figures.balance {
+        if row.row_id.starts_with("BS-LA") && row.row_id != "BS-LA" && row.row_id != "BS-LAVI" {
+            if let Ok(amount) = row.amount.parse::<Decimal>() {
+                rows.insert(row.row_id.clone(), amount);
+            }
+        }
+    }
+    let result = figures
+        .balance
+        .iter()
+        .find(|row| row.row_id == "BS-LAVI")
+        .and_then(|row| row.amount.parse::<Decimal>().ok())
+        .or_else(|| figures.result.parse::<Decimal>().ok())
+        .unwrap_or_default();
+    *rows.entry("BS-LAV".to_string()).or_default() += result;
+    Some(rows)
+}
+
+/// Voucher numbers that are exact reversals of one another: both cancel out and
+/// are neither events nor opening balances in the interview.
+pub(super) fn reversal_canceled(vouchers: &[aggountant_model::VoucherBody]) -> BTreeSet<u64> {
+    type Leg = (String, u8, String, Option<String>);
+    fn legs(voucher: &aggountant_model::VoucherBody, opposite: bool) -> Vec<Leg> {
+        let mut out: Vec<Leg> = voucher
+            .postings()
+            .iter()
+            .map(|p| {
+                let debit = p.side == Side::Debit;
+                (
+                    p.account.as_str().to_string(),
+                    u8::from(debit != opposite),
+                    p.amount.amount().normalize().to_string(),
+                    p.vat_code.as_ref().map(|c| c.as_str().to_string()),
+                )
+            })
+            .collect();
+        out.sort();
+        out
+    }
+    let mut waiting: BTreeMap<Vec<Leg>, Vec<u64>> = BTreeMap::new();
+    let mut canceled = BTreeSet::new();
+    for voucher in vouchers {
+        let key = legs(voucher, false);
+        if let Some(list) = waiting.get_mut(&key) {
+            if let Some(prior) = list.pop() {
+                canceled.insert(prior);
+                canceled.insert(voucher.number());
+                continue;
+            }
+        }
+        waiting
+            .entry(legs(voucher, true))
+            .or_default()
+            .push(voucher.number());
+    }
+    canceled
+}
+
 fn read_back(
     ctx: &InterviewContext<'_>,
     answer: &Answer,
@@ -617,6 +911,7 @@ fn equity_period(data: &aggountant_ledger::FiscalYearData) -> EquityPeriod {
                         row_id,
                         amount,
                         description: v.description().to_owned(),
+                        before_move: false,
                     })
                     .collect::<Vec<_>>()
             })
@@ -643,6 +938,7 @@ fn planned_equity(
                 row_id: row?.into(),
                 amount,
                 description: description.to_owned(),
+                before_move: false,
             })
         })
         .collect()
@@ -710,7 +1006,7 @@ impl ProcessEngine {
         // read/check/append/publish transaction against other document writers.
         Ledger::open(&self.home)?.fiscal_year(input.year)?;
         let _lock = if dry_run { None } else { Some(lock(&path)?) };
-        let projection = match &input.context {
+        let mut projection = match &input.context {
             DocumentUpdateContext::Input { close } if close.year == input.year => {
                 self.document_input_projection(close, &PolicySet::default(), self.clock.as_ref())?
             }
@@ -731,9 +1027,8 @@ impl ProcessEngine {
                 "use a fresh draft for this fiscal year".into(),
             ));
         }
-        let mut file = YearFile::read(&path, projection.start, projection.end)?;
+        let (mut file, mut active, _current_binding) = projection.with_active(&self.home)?;
         let ctx = projection.context();
-        let mut active = file.active(&ctx)?;
         let next_action = "Read the note text back to the owner, then show a fresh draft using the same input or run.";
         if let Some(last) = file.latest(key) {
             if last.same_request(&input)

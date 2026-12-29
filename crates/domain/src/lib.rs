@@ -265,6 +265,10 @@ pub struct DraftInput {
     /// corrected in the current period's return.
     #[serde(default)]
     pub corrects_vat_period: Option<aggountant_model::PeriodId>,
+    /// True when the voucher records opening balances brought from another
+    /// system rather than an event of the fiscal year.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub opening_balance: bool,
 }
 
 /// Assemble a validated `VoucherDraft` from structured input. Local invariants
@@ -300,10 +304,11 @@ pub fn build_draft(input: DraftInput) -> Result<VoucherDraft, DomainError> {
         Some(buyer_vat_id) => draft.with_buyer_vat_id(buyer_vat_id)?,
         None => draft,
     };
-    Ok(match input.corrects_vat_period {
+    let draft = match input.corrects_vat_period {
         Some(period) => draft.with_corrects_vat_period(period)?,
         None => draft,
-    })
+    };
+    Ok(draft.with_opening_balance(input.opening_balance))
 }
 
 /// S1 policy stub (F6). A real `PolicySet` (candidate.md §7) is a map of

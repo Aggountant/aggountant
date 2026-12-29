@@ -7,6 +7,13 @@ saldoluettelo ei kerro.
 
 ## Päivä ja sisältö
 
+Merkitse avaava tosite sinetöintisyötteessä kentällä `"opening_balance": true`. Silloin
+vuoden päätös tietää, että saldot tulivat toisesta järjestelmästä eivätkä ole tilikauden
+tapahtumia. Jos avaus perutaan ja kirjataan uudelleen, merkitse myös uusi avaus samalla
+kentällä; täsmälleen avauksen peilikuva peruutus kumoaa sen. Vanhassa kodissa, jonka
+avauksessa merkintää ei ole, tilinpäätöksen luonnos kysyy avaavien tositteiden numerot
+kerran. Älä päättele avausta tositteen selitteestä.
+
 Päivä on päättyvän järjestelmän viimeinen päivä, ei uuden kirjanpidon ensimmäinen.
 Ensimmäiselle uudelle päivälle päivätty avaus toisi mukanaan tuodut tulostilit
 ensimmäisen kuukauden tulokseen. Kesken kuukauden siirryttäessä niin käy joka

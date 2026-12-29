@@ -511,6 +511,7 @@ pub(super) fn vat_expand_lines_resolved(
         attachment_ref: input.attachment_ref,
         buyer_vat_id: None,
         corrects_vat_period: None,
+        opening_balance: false,
     })?
     .with_vat_expansion_lines(expansions)
     .map_err(Into::into)
@@ -731,6 +732,7 @@ pub(super) fn vat_expand_resolved_with_roles(
         attachment_ref: input.attachment_ref,
         buyer_vat_id: None,
         corrects_vat_period: None,
+        opening_balance: false,
     })?
     .with_vat_expansion(expansion)
     .map_err(Into::into)

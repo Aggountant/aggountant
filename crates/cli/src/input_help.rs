@@ -46,7 +46,7 @@ pub(crate) const VOUCHER_DRAFT: &str = concat!(
     aggountant --home ./accounting --json chart list --at 2026-01-15
   Optional draft fields: attachment_ref (singular sha256 returned for an existing
   file by `aggountant --home ./accounting --json artifact attach --file ./receipt.pdf`),
-  buyer_vat_id, corrects_vat_period.
+  buyer_vat_id, corrects_vat_period, opening_balance.
   corrects_vat_period (YYYY-MM or YYYY-Qn) marks the voucher as a correction to
   the already filed VAT return of an earlier period: its VAT is then counted in
   that period's replacement return (`file-vat replace`) and left out of the
@@ -55,6 +55,12 @@ pub(crate) const VOUCHER_DRAFT: &str = concat!(
   resolved from it. Refused unless the named period is sealed and its return
   filed (VAT_PERIOD_NOT_FILED). Leave it out for a small error corrected in
   the current period's return.
+  opening_balance (optional boolean, default false) marks the voucher that
+  brings in opening balances from another program during the fiscal year. It is
+  not a business event, so the year-end interview treats its balances as the
+  opening position and questions before the move stay visible. Give the
+  replacement opening voucher the same flag; an exact reversal of an opening
+  voucher cancels with it.
   Omit optional fields when absent.
 "#,
     vat_code_input!(),
@@ -105,7 +111,7 @@ pub(crate) const VOUCHER_SEAL: &str = concat!(
     aggountant --home ./accounting --json chart list --at 2026-01-15
   Optional draft fields: attachment_ref (singular sha256 returned for an existing
   file by `aggountant --home ./accounting --json artifact attach --file ./receipt.pdf`),
-  buyer_vat_id, corrects_vat_period.
+  buyer_vat_id, corrects_vat_period, opening_balance.
   corrects_vat_period (YYYY-MM or YYYY-Qn) marks the voucher as a correction to
   the already filed VAT return of an earlier period: its VAT is then counted in
   that period's replacement return (`file-vat replace`) and left out of the
@@ -114,6 +120,12 @@ pub(crate) const VOUCHER_SEAL: &str = concat!(
   resolved from it. Refused unless the named period is sealed and its return
   filed (VAT_PERIOD_NOT_FILED). Leave it out for a small error corrected in
   the current period's return.
+  opening_balance (optional boolean, default false) marks the voucher that
+  brings in opening balances from another program during the fiscal year. It is
+  not a business event, so the year-end interview treats its balances as the
+  opening position and questions before the move stay visible. Give the
+  replacement opening voucher the same flag; an exact reversal of an opening
+  voucher cancels with it.
   Omit optional fields when absent.
 "#,
     vat_code_input!(),
@@ -386,6 +398,10 @@ pub(crate) const CLOSE_YEAR_DOCUMENT_UPDATE: &str = r#"INPUT (JSON on stdin)
 ANSWER VALUES BY KEY
   Dates are "YYYY-MM-DD" and amounts strings such as "480.00". WORDS is
   {"kind":"none"} or {"kind":"disclose","text":"..."}, the note text in Finnish.
+  opening_balances   {vouchers:[VOUCHER_NUMBER,...]}: the closing year's
+                     vouchers that bring in opening balances from another
+                     system, including any replaced opening; [] for none.
+                     Asked only when the books do not already mark them.
   company            {name, business_id, domicile, private_oy: true|false,
                      prefer_small_rules?: true|false}
   people             {board:[PERSON], deputies:[PERSON],
