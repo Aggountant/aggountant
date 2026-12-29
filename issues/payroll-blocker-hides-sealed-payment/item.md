@@ -1,10 +1,11 @@
 ---
 created: 2026-12-28
-updated: 2026-12-28
+updated: 2026-12-29
 type: bug
 reporter: akonan
 status: open
 priority: normal
+preparation: pending
 ---
 
 # Payroll voucher blockers hide an already sealed payment and name no way forward
@@ -51,3 +52,9 @@ Look up the payment key before returning either blocker and name the sealed paym
 - [ ] `PAYROLL_ACCRUAL_ALREADY_SEALED` does not say "before recording payment" when the payment voucher is sealed.
 - [ ] The guide (en and fi), `error-codes.md` (en and fi) and `skills/tuntipalkka` say how to recalculate after the accrual has been reversed.
 - [ ] Tests cover both blocker paths with the payment already sealed.
+
+## Comments
+
+### 2026-12-29T06:14:15Z · @agent
+
+Waiting for an accountant's view on two points before it is scheduled: how to record an expense whose period was closed without the accrual, and whether a recalculation after a reversed accrual takes a new pay reference.

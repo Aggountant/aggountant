@@ -1,10 +1,11 @@
 ---
 created: 2026-12-28
-updated: 2026-12-28
+updated: 2026-12-29
 type: task
 reporter: akonan
 status: open
 priority: normal
+preparation: pending
 ---
 
 # Decide whether the wage accrual may share an account with the payment liabilities
@@ -36,3 +37,9 @@ None on figures: balances and totals are correct either way. It is a question of
 
 - [ ] The decision and its reason are written on this issue.
 - [ ] Either `crates/domain/AGENTS.md` records that sharing is allowed, or the refusal is back with a test.
+
+## Comments
+
+### 2026-12-29T06:14:15Z · @agent
+
+Waiting for an accountant's view before it is decided or scheduled. The maintainers' proposal is to allow sharing.

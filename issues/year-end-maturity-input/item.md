@@ -1,8 +1,8 @@
 ---
 created: 2026-12-28
-updated: 2026-12-28
+updated: 2026-12-29
 type: feature
-status: untriaged
+status: open
 priority: normal
 provenance: ai-review
 source_ref: taskfleet:01may1dj0pehf4x93kw79p62dw/review-finding:F2
@@ -16,6 +16,8 @@ assessment_outcome: SPIN_OFF
 review_confidence: High on computation; medium-high on intended account semantics
 review_severity: P1 / must-fix
 review_target: 48dabc3..b87bcc0
+lane: year-end
+preparation: ready
 ---
 
 # Record the long-term portion of receivables and debt in year-end statements

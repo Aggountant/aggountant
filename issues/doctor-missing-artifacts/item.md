@@ -1,9 +1,9 @@
 ---
 created: 2026-12-22
-updated: 2026-12-22
+updated: 2026-12-29
 type: improvement
-status: untriaged
-priority: normal
+status: open
+priority: high
 provenance: ai-review
 source_ref: taskfleet:01mafd208hp7y8j01gnm9gr0xx/review-finding:pr38-6-artifacts
 review_source: ai-review
@@ -13,6 +13,8 @@ assessment_classification: CONFIRMED
 assessment_outcome: SPIN_OFF
 review_severity: smaller
 review_target: 'PR #38 (aggountant doctor)'
+lane: home-backup
+preparation: ready
 ---
 
 # Doctor does not detect missing artifacts referenced by sealed vouchers

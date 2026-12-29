@@ -1,10 +1,12 @@
 ---
 created: 2026-12-28
-updated: 2026-12-28
+updated: 2026-12-29
 type: bug
 reporter: akonan
-status: open
+status: wontfix
 priority: normal
+closed: 2026-12-29
+closed_by: agent
 ---
 
 # run-payroll approve-run defaults --answer to approve, which always fails
@@ -40,3 +42,9 @@ Make `--answer` required (a missing flag is then a usage error naming the flag),
 - [ ] `run-payroll approve-run` without `--answer` is a usage error that names `--answer reject`.
 - [ ] The help text and the guide's legacy-run section match.
 - [ ] A test covers the missing flag.
+
+## Resolution
+
+### 2026-12-29T06:14:15Z · @agent
+
+No known home has a legacy run-payroll batch, and the command only rejects them. Reopen if someone has a legacy batch to reject and is misled by the default.

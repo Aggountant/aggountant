@@ -1,8 +1,8 @@
 ---
 created: 2026-12-22
-updated: 2026-12-22
+updated: 2026-12-29
 type: bug
-status: untriaged
+status: wontfix
 priority: normal
 provenance: ai-review
 source_ref: taskfleet:01mafd208hp7y8j01gnm9gr0xx/review-finding:pr38-6-snapshot-interrupt
@@ -13,6 +13,8 @@ assessment_classification: CONFIRMED
 assessment_outcome: SPIN_OFF
 review_severity: smaller
 review_target: 'PR #38 (aggountant doctor)'
+closed: 2026-12-29
+closed_by: agent
 ---
 
 # Doctor leaves a SQLite snapshot behind when interrupted
@@ -30,3 +32,9 @@ Initialized a synthetic Esimerkki Oy home with a committed nonempty WAL. Sent SI
 ## Expected
 
 Handle a normal interrupt so temporary database and side files are removed without modifying the company home. Keep cleanup scoped to the current process's own private directory and document what can still remain after an uncatchable kill or a crash.
+
+## Resolution
+
+### 2026-12-29T06:14:15Z · @agent
+
+The copy is readable only by the user, and the whole check takes well under a second on a real-sized home. Reopen if the check starts to take seconds or a leftover copy is found.
