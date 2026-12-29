@@ -2,7 +2,7 @@
 created: 2026-12-29
 updated: 2026-12-29
 type: bug
-status: in-progress
+status: fixed
 priority: high
 provenance: ai-review
 source_ref: taskfleet:01mb05vf2fjt8vv2870a73ynve/review-finding:manual-vat-filing-legacy-attempt
@@ -11,6 +11,8 @@ originating_run_kind: spinoff
 review_source: ai-review
 related: ['@outbox-unresolved-attempt-fence']
 preparation: ready
+closed: 2026-12-29
+closed_by: agent
 ---
 
 # A period filed by hand before the outbox fence must keep a way out
@@ -46,13 +48,19 @@ The guide in both languages says that after the upgrade a period adopted through
 
 ## Acceptance criteria
 
-- [ ] A failing test reproduces the case through the public process API.
-- [ ] Repeating `complete-manual` with the original channel and evidence plus remote status evidence settles the slot without another filing, stores the evidence durably, and leaves the recorded filing unchanged.
-- [ ] Recovery guidance names the exact settling command with the recorded channel and evidence references, never suggesting `--replacement` while the slot is pending.
-- [ ] `complete-manual --replacement` is refused before recording anything while the slot is pending, for both the first and a later slot, and works after settlement.
-- [ ] A kept process-level test proves stale absence evidence cannot release a second retry after a timeout.
-- [ ] Both language guides describe the upgrade status and the manual-filing case.
+- [x] A failing test reproduces the case through the public process API.
+- [x] Repeating `complete-manual` with the original channel and evidence plus remote status evidence settles the slot without another filing, stores the evidence durably, and leaves the recorded filing unchanged.
+- [x] Recovery guidance names the exact settling command with the recorded channel and evidence references, never suggesting `--replacement` while the slot is pending.
+- [x] `complete-manual --replacement` is refused before recording anything while the slot is pending, for both the first and a later slot, and works after settlement.
+- [x] A kept process-level test proves stale absence evidence cannot release a second retry after a timeout.
+- [x] Both language guides describe the upgrade status and the manual-filing case.
 
 ## Known limit
 
 A blocked payroll resend parks with `OUTBOX_DISPATCH_BLOCKED` and has no reconcile command; it is unreachable while `run-payroll` refuses earlier. Recorded in `result.md`.
+
+## Resolution
+
+### 2026-12-29T06:15:15Z · @agent
+
+A pending outbox attempt in a slot with a manual filing now settles by repeating complete-manual with the recorded channel and evidence plus remote-status evidence. The evidence is stored with the outbox resolution, the recorded filing stays unchanged, bogus --replacement is refused before recording, and recovery messages print the exact command. The guide covers legacy reconcile and manual-filing upgrades. Full ci-local gate passed; review and assessment are beside the issue.
