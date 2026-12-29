@@ -40,3 +40,9 @@ The maturity schedule in this slice also answers @year-end-maturity-input; close
 ### 2026-12-29T07:24:24Z · @agent
 
 Split: the maturity schedule goes to @year-end-maturity-input, done after this slice on the same branch, so that the interview stays reviewable. Unresolved splits stay named in the draft until then.
+
+## Decisions
+
+### 2026-12-29T08:58:32Z · @agent
+
+Second round, scope settled: the program checks an amount where the books hold it and otherwise records the preparer's wording with its source; the board answers for the wording. Rare disclosures (own shares, revaluations, guarantees and pensions for management, group facts) do not need a reconciliation of their own. Changes in equity and registered depreciation are derived from the books, because every company has them. The questions are reworked: one concrete thing at a time, and one question for everything that rarely happens.
