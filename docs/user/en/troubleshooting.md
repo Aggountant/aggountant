@@ -36,9 +36,8 @@ from running). If a run journal shows an uncertain VAT filing and the books
 cannot be consulted, the warning still says not to resend.
 
 `doctor` also checks that every attachment file a sealed voucher refers to is
-still present. Vouchers without an attachment, older recognised voucher forms
-and references kept outside the home do not count as missing; a reference the
-program cannot judge is named by voucher number instead. The check tests file
+still present. A voucher without an attachment is not a gap. If the program cannot
+read a voucher or an attachment file, it names the voucher number. The check tests file
 presence only, not the file's content against its recorded hash. When files are
 missing it reports how many attachment files and vouchers are affected, and
 `aggountant doctor --json` lists the affected voucher numbers under

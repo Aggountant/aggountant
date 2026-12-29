@@ -49,9 +49,9 @@ While the version is 0.x, a minor version bump may contain breaking changes.
   attachment file a sealed voucher refers to exists and fails when files are
   missing, reporting the counts and affected voucher counts without printing
   attachment identifiers. `doctor --json` lists the affected voucher numbers
-  under `artifact_references.affected_vouchers`; vouchers without an attachment
-  and older recognised forms do not raise a false alarm, and a reference the
-  binary cannot judge is named by voucher number instead of reported missing.
+  under `artifact_references.affected_vouchers`; a voucher without an attachment
+  raises no alarm, and a voucher or file that cannot be read is named by voucher
+  number instead of reported missing.
   The check tests file presence only, not content against the recorded hash.
   Read-only: nothing is repaired or deleted. Guide: back-up-and-restore and
   troubleshooting in both languages.

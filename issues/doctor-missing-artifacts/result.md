@@ -9,8 +9,7 @@ a reference cannot be judged. `doctor --json` adds `artifact_references` with
 `referenced_files`, `present_files`, `missing_files`, `affected_vouchers` and
 `unjudged` (voucher number and reason). Vouchers without an attachment, an
 empty artifact store with no references, and older accepted voucher forms do
-not alarm; an unjudged reference (non-hash/external form or unreadable blob
-path) is named instead of counted as missing. The backup/restore guides,
+not alarm; an unjudged reference (an unreadable voucher body or blob path) is named instead of counted as missing. The backup/restore guides,
 troubleshooting pages, `--help` and `CHANGELOG.md` name the check.
 
 ## Decisions for later review
@@ -28,13 +27,10 @@ troubleshooting pages, `--help` and `CHANGELOG.md` name the check.
   an uncheckable reference means the diagnosis could not verify the data; both
   match the guide's `fail` definition. Homes with no references or vouchers
   without attachments stay `ok`.
-- **Tolerant reference reading without inventing a blob.** Old supported voucher
-  bodies decode through the strict model; a body the current binary cannot
-  decode also accepts the legacy `artifact_ref` field name and a valid hash
-  string, while a non-hash string, an object with `external`, or an unknown
-  format is reported as unjudged with a reason that never contains the
-  identifier. A voucher with `attachment_ref: null` or no reference is not
-  counted as missing.
+- **No guessing about unreadable vouchers.** A body the program cannot decode is
+  named as unjudged; the voucher chain check fails on it as well. A first version
+  also interpreted raw JSON and an "external" reference form, which no version
+  has ever written, so that code and its mention in the guide were removed.
 - **Counts are per distinct blob, voucher numbers per voucher.** Two vouchers
   sharing one missing statement count one missing file and both affected
   voucher numbers; `--json` lists each affected voucher once. The summary is
@@ -53,13 +49,16 @@ troubleshooting pages, `--help` and `CHANGELOG.md` name the check.
   absent references, an empty store, and an unjudged non-regular blob path.
 - `file_vat_status_cli` covers the corrected skipped-check counts and a failed
   voucher chain keeping the uncertain-filing warning intact.
-- A ledger unit test checks raw reference forms: hash, legacy alias, null,
-  external object, non-hash string and missing field.
 - Full local gate `scripts/ci-local.sh` passed: stable and MSRV build/tests,
   fmt, clippy, cargo-deny, and the bilingual guide/site/practice-month check.
   Focused review by GPT-6.3 Astra with an exact-diff continuation, its
   assessment, and the model-performance receipt are recorded; both findings
   were fixed before the gate.
+
+- Tried by hand on the practice month: a full restore passes, one lost file and all
+  lost files are reported with the right voucher numbers, and copying the files
+  from the original home as advised makes the check pass. On copies of existing
+  homes every referenced file was found.
 
 ## What was not verified
 
