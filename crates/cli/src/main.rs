@@ -3332,7 +3332,14 @@ fn human_line(command: &Command, value: &Value) -> String {
                 line
             }
             FileVatCmd::CompleteManual { .. } => format!(
-                "VAT filing recorded for {} via {} (evidence {})",
+                "{} for {} via {} (evidence {})",
+                match value["outcome"].as_str() {
+                    Some("settled") =>
+                        "Uncertain send settled; the VAT filing was already in the books",
+                    Some("already_recorded") =>
+                        "Nothing recorded; this VAT filing was already in the books",
+                    _ => "VAT filing recorded",
+                },
                 value["period"],
                 value["manual_filing"]["channel"],
                 value["manual_filing"]["evidence_ref"]

@@ -1453,14 +1453,40 @@ fn a_legacy_manual_filing_settles_with_its_slot_without_recording_another() {
         "refusal recorded nothing"
     );
 
-    engine
+    // The printed command run without replacing its placeholder settles nothing.
+    let refused = engine
         .complete_manual_vat(
             &q1(),
             "omavero",
             "archive/vero/2026-q1.pdf",
-            Some("archive/vero/2026-q1-status.pdf"),
+            Some("<evidence-of-authority-status>"),
         )
-        .unwrap();
+        .unwrap_err();
+    assert!(
+        refused.to_string().contains("is a placeholder"),
+        "{refused}"
+    );
+    assert_eq!(
+        status_with(&engine, home.path(), vec![]).unwrap().status,
+        FileVatFilingStatus::OutcomeUnknown
+    );
+
+    let settle_again = || {
+        serde_json::to_value(
+            engine
+                .complete_manual_vat(
+                    &q1(),
+                    "omavero",
+                    "archive/vero/2026-q1.pdf",
+                    Some("archive/vero/2026-q1-status.pdf"),
+                )
+                .unwrap(),
+        )
+        .unwrap()["outcome"]
+            .clone()
+    };
+    assert_eq!(settle_again(), "settled");
+    assert_eq!(settle_again(), "already_recorded");
     let after = Ledger::open(home.path())
         .unwrap()
         .vat_filings(&q1())
