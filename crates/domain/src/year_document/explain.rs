@@ -31,11 +31,10 @@ pub(super) fn row(row_id: &str, facts: &RowFacts<'_>) -> Option<String> {
             };
             return Some(format!("Myynti ilman arvonlisäveroa.{change}"));
         }
-        "IS-2" => match sign {
-            Ordering::Greater => "Omien tuotteiden varaston arvo kasvoi tilikauden aikana.",
-            Ordering::Less => "Omien tuotteiden varaston arvo pieneni tilikauden aikana.",
-            Ordering::Equal => "Omien tuotteiden varaston arvo ei muuttunut tilikauden aikana.",
-        },
+        // The row is not the whole change of the stock: a write-down is on IS-7c.
+        "IS-2" => {
+            "Kun omien tuotteiden varasto kasvaa, tulos paranee, ja päinvastoin."
+        }
         "IS-3" => "Omaan käyttöön tehdyn omaisuuden kustannukset, jotka on siirretty taseeseen.",
         "IS-4" => "Tuottoja, jotka eivät ole varsinaista myyntiä.",
         "IS-5" => "Myyntiä varten hankitut tavarat, aineet tai alihankinta.",
@@ -81,11 +80,11 @@ pub(super) fn row(row_id: &str, facts: &RowFacts<'_>) -> Option<String> {
             ))
         }
 
-        "BS-L" => "Millä varat on rahoitettu: oma pääoma, varaukset ja velat yhteensä.",
+        "BS-L" => "Millä varat on rahoitettu: oma pääoma, poistoero, varaukset ja velat yhteensä.",
         "BS-LA" if sign == Ordering::Less => {
-            "Varat, joista on vähennetty velat ja varaukset. Miinus tarkoittaa, että varat eivät riitä niihin."
+            "Varat, joista on vähennetty velat, varaukset ja poistoero. Miinus tarkoittaa, että varat eivät riitä niihin."
         }
-        "BS-LA" => "Varat, joista on vähennetty velat ja varaukset. Tämä on omistajien osuus.",
+        "BS-LA" => "Varat, joista on vähennetty velat, varaukset ja poistoero. Tämä on omistajien osuus.",
         "BS-LAI" => "Yhtiöön pysyvästi sijoitettu pääoma. Sitä ei voi jakaa osinkona.",
         "BS-LAII" => "Vanhan osakeyhtiölain aikainen rahasto. Sitä ei voi jakaa osinkona.",
         "BS-LAIII" => "Omaisuuden kirjanpitoarvoon tehty korotus. Sitä ei voi jakaa osinkona.",

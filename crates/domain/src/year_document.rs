@@ -1345,7 +1345,7 @@ fn build_summary(
             ""
         };
         format!(
-            "Tilikauden lopussa yhtiöllä oli varoja {}. Omaa pääomaa oli {}, velkaa {} ja varauksia {}.{equity_note}",
+            "Tilikauden lopussa yhtiöllä oli varoja {}. Omaa pääomaa oli {}, velkaa {} sekä poistoeroa ja varauksia yhteensä {}.{equity_note}",
             format_eur_unit(assets),
             format_eur_unit(equity),
             format_eur_unit(liabilities),

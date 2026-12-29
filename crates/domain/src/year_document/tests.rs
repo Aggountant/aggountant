@@ -1994,7 +1994,7 @@ fn position_summary_keeps_appropriations_and_provisions_out_of_debt() {
     let asema = normalize(&doc.summary.as_ref().unwrap().three[1].text);
     assert!(asema.contains("velkaa 5 000,00"), "{asema}");
     assert!(
-        asema.contains("varauksia") && asema.contains("400,00"),
+        asema.contains("poistoeroa ja varauksia yhteensä 400,00"),
         "{asema}"
     );
     assert!(!asema.contains("velkaa 5 400,00"), "{asema}");
@@ -2281,9 +2281,12 @@ fn a_sentence_follows_the_sign_of_the_rows_own_figures() {
     assert!(say("IS-1", 5, Some(4)).ends_with("Enemmän kuin edellisellä tilikaudella."));
     assert!(say("IS-1", 4, Some(5)).ends_with("Vähemmän kuin edellisellä tilikaudella."));
     assert!(say("IS-1", 5, Some(5)).ends_with("Yhtä paljon kuin edellisellä tilikaudella."));
-    // A stock change is shown as income: plus means that the stock grew.
-    assert!(say("IS-2", 1, None).contains("kasvoi"));
-    assert!(say("IS-2", -1, None).contains("pieneni"));
+    // The row alone does not tell whether the stock grew: a write-down of the
+    // same stock is on another row.
+    assert_eq!(say("IS-2", 1, None), say("IS-2", -1, None));
+    for sign in [-1, 1] {
+        assert!(say("BS-LA", sign, None).contains("poistoero"));
+    }
     assert!(say("IS-9", -1, None).contains("tappiota"));
     assert!(!say("IS-9", 1, None).contains("tappiota"));
     assert!(say("IS-15", 1, None).starts_with("Voitto"));

@@ -947,7 +947,8 @@ impl ProcessEngine {
                         .map(|(id, amount)| {
                             named_amount(
                                 names.get(id.as_str()).copied().unwrap_or(id),
-                                amount.abs(),
+                                // As in equity: a carried loss is negative.
+                                -*amount,
                             )
                         })
                         .collect();
@@ -1139,7 +1140,7 @@ impl ProcessEngine {
                         .join(", ")
                 ),
                 owner_text: format!(
-                    "ALV-ilmoitus puuttuu {} {}. Jos ilmoitus on jo annettu muualla, kerro siitä agentille. Muuten se on annettava ennen kuin tilinpäätös valmistuu.",
+                    "ALV-ilmoitus puuttuu {} {}. Jos ilmoitus on jo annettu muualla, kerro siitä agentille. Jos ei ole, selvitä agentin kanssa, pitääkö se vielä antaa.",
                     if unfiled.len() == 1 { "kaudelta" } else { "kausilta" },
                     join_fi(&unfiled.iter().map(|p| period_fi(p)).collect::<Vec<_>>())
                 ),

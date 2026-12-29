@@ -6348,6 +6348,40 @@ fn first_fiscal_year_with_earlier_retained_earnings_warns_without_blocking() {
         .unwrap_or_else(|| panic!("no warning after distribution: {:?}", preview.warnings));
     assert!(warning.message.contains("2250"), "{}", warning.message);
     assert!(warning.message.contains("7500.00"), "{}", warning.message);
+    let owner = warning.owner_text.replace('\u{a0}', " ");
+    assert!(owner.contains(" 7 500,00 €"), "{owner}");
+
+    // A carried loss keeps its minus sign in the owner's text, as in equity.
+    let loss = init_home();
+    let ledger = Ledger::open(loss.path()).unwrap();
+    seal_voucher(
+        &ledger,
+        "2025-12-31",
+        "1910",
+        "2000",
+        "2500.00",
+        "loss-capital",
+    );
+    seal_voucher(
+        &ledger,
+        "2025-12-31",
+        "2250",
+        "1910",
+        "500.00",
+        "loss-retained",
+    );
+    seal_quarters(&ledger, 2026);
+    let preview = open_engine(loss.path())
+        .preview_close_year(&input, &PolicySet::default())
+        .unwrap();
+    let owner = preview
+        .warnings
+        .iter()
+        .find(|w| w.code == WARNING_FIRST_YEAR_PRIOR_RESULT)
+        .unwrap_or_else(|| panic!("no warning for a loss: {:?}", preview.warnings))
+        .owner_text
+        .replace('\u{a0}', " ");
+    assert!(owner.contains("−500,00 €"), "{owner}");
 }
 
 #[test]
