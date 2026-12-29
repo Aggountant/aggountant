@@ -73,10 +73,10 @@ pub use statements::{
     TaseErittelyLine, TaseErittelyt,
 };
 pub use year_document::{
-    build_year_document, display_amount, format_eur, format_eur_unit, render_draft,
+    build_year_document, display_amount, format_eur, format_eur_unit, join_fi, render_draft,
     DocumentBlocker, DocumentComparison, DocumentComparisonKind, DocumentMaturityAccount,
-    DocumentMaturityNotice, DocumentParagraph, DocumentPoint, DocumentRow, DocumentSummary,
-    DocumentTaxStatus, DocumentWarning, MaturityPart, YearDocument,
+    DocumentMaturityNotice, DocumentParagraph, DocumentPoint, DocumentPointStatus, DocumentRow,
+    DocumentSummary, DocumentTaxStatus, DocumentWarning, MaturityPart, YearDocument,
 };
 
 pub use vat::{

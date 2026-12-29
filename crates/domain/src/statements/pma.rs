@@ -577,6 +577,15 @@ pub(super) fn row_ids_in_order() -> Vec<&'static str> {
     policy().rows.iter().map(|row| row.id.as_str()).collect()
 }
 
+#[cfg(test)]
+pub(super) fn row_ids() -> Vec<(&'static str, Option<&'static str>)> {
+    policy()
+        .rows
+        .iter()
+        .map(|row| (row.id.as_str(), row.parent.as_deref()))
+        .collect()
+}
+
 pub(super) fn row_label(id: &str) -> Option<&'static str> {
     policy()
         .rows

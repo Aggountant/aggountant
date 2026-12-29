@@ -37,6 +37,11 @@ pub(crate) fn pma_row_depth(row_id: &str) -> u8 {
     pma::row_depth(row_id)
 }
 
+/// Whether the row is an "of which" row, already included in its parent.
+pub(crate) fn pma_row_is_memo(row_id: &str) -> bool {
+    pma::is_memo_id(row_id)
+}
+
 pub(crate) fn pma_row_is_maturity_item(row_id: &str) -> bool {
     pma::row_is_maturity_item(row_id)
 }
@@ -45,6 +50,13 @@ pub(crate) fn pma_row_has_long_term_account(row_id: &str) -> bool {
     pma::row_has_long_term_account(row_id)
 }
 
+/// The ids of every row of the current layout, in the decree's order.
+#[cfg(test)]
+pub(crate) fn pma_row_ids() -> Vec<(&'static str, Option<&'static str>)> {
+    pma::row_ids()
+}
+
+#[cfg(test)]
 pub(crate) fn pma_row_label(row_id: &str) -> Option<&'static str> {
     pma::row_label(row_id)
 }

@@ -78,23 +78,35 @@ impl ReportFormat {
 }
 
 pub(crate) fn write_new(path: &Path, bytes: &[u8]) -> Result<(), CliError> {
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(path)
-        .map_err(|error| {
-            if error.kind() == std::io::ErrorKind::AlreadyExists {
-                CliError::user(
-                    "OUTPUT_EXISTS",
-                    format!("refusing to overwrite existing output {}", path.display()),
-                )
-            } else {
-                CliError::system(
-                    "OUTPUT_WRITE_ERROR",
-                    format!("could not create output {}: {error}", path.display()),
-                )
-            }
-        })?;
+    write_new_with(OpenOptions::new().write(true).create_new(true), path, bytes)
+}
+
+/// As [`write_new`], readable only by its owner from the moment it exists.
+pub(crate) fn write_new_private(path: &Path, bytes: &[u8]) -> Result<(), CliError> {
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    write_new_with(&options, path, bytes)
+}
+
+fn write_new_with(options: &OpenOptions, path: &Path, bytes: &[u8]) -> Result<(), CliError> {
+    let mut file = options.open(path).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::AlreadyExists {
+            CliError::user(
+                "OUTPUT_EXISTS",
+                format!("refusing to overwrite existing output {}", path.display()),
+            )
+        } else {
+            CliError::system(
+                "OUTPUT_WRITE_ERROR",
+                format!("could not create output {}: {error}", path.display()),
+            )
+        }
+    })?;
     file.write_all(bytes).map_err(|error| {
         CliError::system(
             "OUTPUT_WRITE_ERROR",
@@ -238,7 +250,7 @@ pub(crate) fn run(cmd: &ReportCmd, home: &Path, json: bool) -> Result<Value, Cli
     }
 }
 
-/// The report document a stdout-mode `report statements` prints verbatim in
+/// The document a stdout-mode `report statements` or `close-year document show` prints verbatim in
 /// text mode, instead of the summary line. `--json` keeps the envelope instead.
 pub(crate) fn stdout_content(value: &Value) -> Option<&str> {
     value["content"].as_str()

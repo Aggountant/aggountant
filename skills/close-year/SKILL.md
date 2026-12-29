@@ -29,23 +29,26 @@ Kun tilikauden kuukaudet on suljettu ja tilinpäätösajon syöte on tiedossa, v
 näyttää omistajalle luonnoksen:
 
 ```sh
-aggountant --json close-year document show < tilinpaatos-2026.json
-aggountant --json close-year document show --run-id cy-…
+aggountant --json close-year document show --output <kansio>/luonnos-2026-1.html < tilinpaatos-2026.json
+aggountant --json close-year document show --run-id cy-… --output <kansio>/luonnos-2026-2.html
 ```
 
-Komento kirjoittaa yksityisen HTML-tiedoston kodin ulkopuolelle ja palauttaa
-`path`-polun, `year`, `revision`, vakaat avaimet (`stable_keys`), numeroidut
-puuttuvat kohdat (`points`) ja seuraavan askeleen (`next_action`). Anna tiedosto
-omistajalle. Luonnos näyttää laskelmat vertailuineen ja tuloksen ja aseman
-tavallisella suomella sekä pitää esteet, varoitukset, eräpäivähuomautukset ja
-veron tilan näkyvissä. Puuttuvaa vertailua tai erittelemätöntä pitkäaikaista
-osuutta ei täytetä nollalla: se näkyy numeroidussa kohdassa nimeltä. Liitetiedot,
-hallituksen ehdotus ja allekirjoitukset eivät kuulu tähän luonnoksen vaiheeseen;
-luonnos sanoo itse, ettei se ole täydellinen tilinpäätös eikä
-allekirjoitettavissa, eikä siinä ole allekirjoituspaikkoja. Jokaisella
-tulostetulla sivulla lukee Luonnos. Luonnos ei ole hyväksyntä eikä sinetöi
-mitään. Komento ei muuta kirjanpitoa, ajoa eikä arkistoa. Kun syötettä
-muutetaan, aja komento uudelleen ja anna päivitetty tiedosto.
+Valitse kansio, josta voit antaa tiedoston omistajalle, ja jokaiselle luonnokselle uusi
+nimi: olemassa olevaa tiedostoa ei korvata (`OUTPUT_EXISTS`). Älä käytä väliaikaiskansiota,
+koska se voi näkyä vain sinulle ja tyhjenee. Tiedostossa on yhtiön luvut, joten älä laita
+sitä yrityskodin versionhallintaan äläkä jaettuun kansioon. Ilman `--output`-valitsinta
+luonnos tulostuu.
+
+Anna tiedosto omistajalle ja käy sen numeroidut kohdat läpi hänen kanssaan. Omistajan
+sanat ovat kentissä `points` ja `document.warnings[].text`. Samat asiat koodeineen,
+tunnisteineen ja tilinumeroineen ovat sinua varten kentissä `blockers` ja
+`warnings[].message`: kun kohta sanoo, että agentti kertoo tai selvittää, katso syy
+niistä. `stable_keys` pysyy samana luonnoksesta toiseen, numero ei.
+
+Yhtiön tiedot, liitetiedot, hallituksen ehdotus, paikka ja päiväys sekä allekirjoittajat
+ovat kohdissa aina, koska ohjelma ei vielä tallenna niitä. Kerää vastaukset valmista
+tilinpäätöstä varten, mutta älä lupaa, että ne näkyvät seuraavassa luonnoksessa. Luonnos
+ei ole hyväksyntä eikä muuta kirjanpitoa, ajoa tai arkistoa. Kun syöte muuttuu, tee uusi.
 
 ## Milloin vuosi sinetöidään
 

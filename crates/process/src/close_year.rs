@@ -35,7 +35,7 @@ use aggountant_domain::{
     accrual_voucher, build_year_document, chart_account_rules,
     check_entered_comparison_against_opening, compute_depreciation, compute_income_tax,
     compute_statements, compute_statements_with_comparison, depreciation_policy_version,
-    depreciation_rate_table, depreciation_voucher, entered_statement_comparison,
+    depreciation_rate_table, depreciation_voucher, entered_statement_comparison, join_fi,
     kpa_policy_for_chart, kpa_policy_version, kpa_policy_version_for_chart,
     legacy_depreciation_lines, not_computed_message, plan_asset_year, retain_approved_zero_rows,
     statutory_policy_version, tase_erittelyt, validate_income_tax_input_shape, AccrualInput,
@@ -290,6 +290,10 @@ pub(crate) struct CloseYearPreflight {
 pub struct CloseYearWarning {
     pub code: String,
     pub message: String,
+    /// The same in Finnish for the owner's year-end draft, without codes or
+    /// account numbers.
+    #[serde(skip)]
+    pub owner_text: String,
 }
 
 /// The start of a `close-year` Run (the `RunView` plus the computed adjustment
@@ -375,7 +379,8 @@ pub struct CloseYearDocument {
     pub run_id: Option<String>,
     /// The complete structured draft view behind the HTML.
     pub document: YearDocument,
-    /// The self-contained HTML draft.
+    /// The self-contained HTML draft; the caller decides where it goes.
+    #[serde(skip)]
     pub html: String,
 }
 
@@ -937,6 +942,15 @@ impl ProcessEngine {
                     })
                     .collect();
                 if !carried.is_empty() {
+                    let amounts: Vec<String> = carried_amounts
+                        .iter()
+                        .map(|(id, amount)| {
+                            named_amount(
+                                names.get(id.as_str()).copied().unwrap_or(id),
+                                amount.abs(),
+                            )
+                        })
+                        .collect();
                     warnings.push(CloseYearWarning {
                         code: WARNING_FIRST_YEAR_PRIOR_RESULT.to_string(),
                         message: format!(
@@ -948,6 +962,11 @@ impl ProcessEngine {
                              missing",
                             plan.fiscal_year.year(),
                             carried.join("; ")
+                        ),
+                        owner_text: format!(
+                            "Tilikausi {} on merkitty yhtiön ensimmäiseksi, mutta kirjanpidossa on aiempien vuosien tulosta: {}. Jos yhtiöllä on ollut aiempi tilikausi, anna sen tilinpäätös agentille, niin edellisen vuoden luvut saadaan mukaan.",
+                            plan.fiscal_year.year(),
+                            join_fi(&amounts)
                         ),
                     });
                 }
@@ -1004,6 +1023,11 @@ impl ProcessEngine {
                             aggountant_domain::statement_amount_str(asset.book_value_end.amount()),
                             plan.fiscal_year.year()
                         ),
+                        owner_text: format!(
+                            "Omaisuudesta ”{}” ei ole kirjattu poistoa, eli sen arvoa ei ole pienennetty tällä tilikaudella. Arvo kirjanpidossa on {}. Jos omaisuus on myyty tai romutettu, kerro siitä agentille.",
+                            asset.asset_id,
+                            aggountant_domain::format_eur_unit(asset.book_value_end.amount())
+                        ),
                     });
                 }
             }
@@ -1044,9 +1068,13 @@ impl ProcessEngine {
                         plan.fiscal_year.year(),
                         aggountant_domain::statement_amount_str(equity)
                     ),
+                    owner_text: format!(
+                        "Oma pääoma on miinuksella: {}. Tarkista ensin, että luvut ovat oikein. Jos ovat, hallituksen on selvitettävä heti, pitääkö osakepääoman menettämisestä tehdä ilmoitus kaupparekisteriin.",
+                        aggountant_domain::format_eur_unit(equity)
+                    ),
                 });
             }
-            let outside: Vec<String> = chart
+            let outside: Vec<(&aggountant_model::Account, Decimal)> = chart
                 .iter()
                 .filter(|account| {
                     account.kind == AccountKind::Asset
@@ -1058,24 +1086,36 @@ impl ProcessEngine {
                         .get(account.id.as_str())
                         .copied()
                         .unwrap_or(Decimal::ZERO);
-                    (!balance.is_zero()).then(|| {
+                    (!balance.is_zero()).then_some((account, balance))
+                })
+                .collect();
+            if !outside.is_empty() {
+                let listed: Vec<String> = outside
+                    .iter()
+                    .map(|(account, balance)| {
                         format!(
                             "{} {} ({})",
                             account.id,
                             account.name,
-                            aggountant_domain::statement_amount_str(balance)
+                            aggountant_domain::statement_amount_str(*balance)
                         )
                     })
-                })
-                .collect();
-            if !outside.is_empty() {
+                    .collect();
+                let named: Vec<String> = outside
+                    .iter()
+                    .map(|(account, balance)| named_amount(&account.name, *balance))
+                    .collect();
                 warnings.push(CloseYearWarning {
                     code: WARNING_ASSET_OUTSIDE_REGISTER.to_string(),
                     message: format!(
                         "fixed-asset accounts outside the depreciation register hold balances: \
                          {}; the register comparison leaves them out, so check that the balances \
                          belong on those accounts and disclose them in the notes before sealing",
-                        outside.join("; ")
+                        listed.join("; ")
+                    ),
+                    owner_text: format!(
+                        "Yhtiöllä on omaisuutta, josta ohjelma ei laske poistoja: {}. Tarkista, että summat ovat oikein ja että omaisuus on edelleen yhtiöllä. Kerro siitä myös liitetiedoissa.",
+                        join_fi(&named)
                     ),
                 });
             }
@@ -1083,7 +1123,7 @@ impl ProcessEngine {
         let mut unfiled = Vec::new();
         for period in subperiods {
             if !ledger.period_view(period)?.vat_filed {
-                unfiled.push(period.to_string());
+                unfiled.push(period);
             }
         }
         if !unfiled.is_empty() {
@@ -1092,7 +1132,16 @@ impl ProcessEngine {
                 message: format!(
                     "VAT return has not been filed for period(s) [{}]; the close can still \
                      proceed, but file these returns or settle why they are unfiled",
-                    unfiled.join(", ")
+                    unfiled
+                        .iter()
+                        .map(|period| period.to_string())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
+                owner_text: format!(
+                    "ALV-ilmoitus puuttuu {} {}. Jos ilmoitus on jo annettu muualla, kerro siitä agentille. Muuten se on annettava ennen kuin tilinpäätös valmistuu.",
+                    if unfiled.len() == 1 { "kaudelta" } else { "kausilta" },
+                    join_fi(&unfiled.iter().map(|p| period_fi(p)).collect::<Vec<_>>())
                 ),
             });
         }
@@ -1717,7 +1766,7 @@ impl ProcessEngine {
         let preview = self.preview_close_year_at(input, policy_set, clock)?;
         let ledger = Ledger::open(&self.home)?;
         let fiscal_year = ledger.fiscal_year(input.year)?;
-        let blockers = document_blockers(&preview.blockers);
+        let blockers = self.document_blockers(&fiscal_year, &preview.blockers)?;
         let (document, warnings) = finish_document(
             &fiscal_year,
             preview.statements.as_ref(),
@@ -1803,7 +1852,7 @@ impl ProcessEngine {
             state.asset_register.as_ref(),
             state.income_tax.as_ref(),
         )?;
-        let blockers = document_blockers(&raw_blockers);
+        let blockers = self.document_blockers(&fiscal_year, &raw_blockers)?;
         let (document, warnings) = finish_document(
             &fiscal_year,
             statements.as_ref(),
@@ -3772,100 +3821,164 @@ fn map_document_domain(error: aggountant_domain::DomainError) -> ProcessError {
     }
 }
 
-fn document_blockers(raw: &[String]) -> Vec<DocumentBlocker> {
-    raw.iter()
-        .filter(|blocker| !blocker.starts_with("open-run:"))
-        .map(|blocker| blocker_from_text(blocker))
-        .collect()
+/// `Maa- ja vesialueet 18 400,00 €`.
+fn named_amount(name: &str, amount: Decimal) -> String {
+    format!("{name} {}", aggountant_domain::format_eur_unit(amount))
 }
 
-fn blocker_from_text(blocker: &str) -> DocumentBlocker {
-    let prefix = blocker.split(':').next().unwrap_or(blocker);
-    let make = |key: String, title: String, detail: String| DocumentBlocker { key, title, detail };
-    match prefix {
-        "comparison-required" => make(
-            "comparison-required".to_string(),
-            "Edellisen vuoden vertailu puuttuu".to_string(),
-            "Edellisen vuoden luvut puuttuvat, joten vertailusaraketta ei voi näyttää eikä nolliksi täyttää. Anna edellisen vuoden hyväksytyt rivit tai merkitse ensimmäinen tilikausi.".to_string(),
+fn date_fi(date: Date) -> String {
+    format!("{}.{}.{}", date.day(), date.month(), date.year())
+}
+
+/// A VAT or bookkeeping period as its dates, which need no explaining.
+fn period_fi(period: &PeriodId) -> String {
+    let (first, last) = period.month_bounds();
+    if first == last {
+        format!("{last}/{}", period.year())
+    } else {
+        // Word joiners keep the months on one line.
+        format!("{first}\u{2060}–\u{2060}{last}/{}", period.year())
+    }
+}
+
+impl ProcessEngine {
+    /// The blockers as points the owner can read. What the program knows only in
+    /// English or by an identifier stays in `blockers` for the agent.
+    fn document_blockers(
+        &self,
+        fiscal_year: &aggountant_model::FiscalYear,
+        raw: &[String],
+    ) -> Result<Vec<DocumentBlocker>, ProcessError> {
+        let candidates = crate::intake::Intake::open(&self.home).list()?;
+        let obligations = self.obligations().list()?;
+        Ok(raw
+            .iter()
+            .filter(|blocker| !blocker.starts_with("open-run:"))
+            .map(|blocker| blocker_for_owner(blocker, fiscal_year, &candidates, &obligations))
+            .collect())
+    }
+}
+
+fn blocker_for_owner(
+    blocker: &str,
+    fiscal_year: &aggountant_model::FiscalYear,
+    candidates: &[crate::intake::MatchCandidate],
+    obligations: &[crate::obligation::Obligation],
+) -> DocumentBlocker {
+    use aggountant_domain::DocumentPointStatus::{Puuttuu, Tarkista, Tee};
+    let (prefix, rest) = blocker.split_once(':').unwrap_or((blocker, ""));
+    // A blocker about one thing is keyed by that thing; the others by their kind.
+    let (key, status, title, detail) = match prefix {
+        "comparison-required" => (
+            prefix,
+            Puuttuu,
+            "Edellisen tilikauden luvut".to_string(),
+            "Tilinpäätöksessä on oltava rinnalla myös edellisen tilikauden luvut. Anna agentille edellinen tilinpäätös, tai kerro, jos tämä on yhtiön ensimmäinen tilikausi.".to_string(),
         ),
         "subperiod-not-sealed" => {
-            let period = blocker.strip_prefix("subperiod-not-sealed:").unwrap_or("?");
-            make(
-                blocker.to_string(),
-                format!("Kausi {period} on sulkematta"),
-                format!("Kautta {period} ei ole vielä suljettu, joten vuoden lukuja ei voi laskea."),
+            let period = PeriodId::parse(rest).map_or_else(|_| rest.to_string(), |p| period_fi(&p));
+            (
+                blocker,
+                Tee,
+                format!("Kauden {period} kirjanpito on kesken"),
+                "Kausi on suljettava, ennen kuin vuoden luvut ovat lopulliset.".to_string(),
             )
         }
-        "previous-year-not-sealed" => {
-            let year = blocker.strip_prefix("previous-year-not-sealed:").unwrap_or("?");
-            make(
-                blocker.to_string(),
-                format!("Edellinen tilikausi {year} on sinetöimättä"),
-                format!("Edellistä tilikautta {year} ei ole vielä sinetöity, joten avaavia saldoja ei voi laskea."),
-            )
-        }
-        "year-not-ended" => make(
-            "year-not-ended".to_string(),
-            "Tilikausi ei ole päättynyt".to_string(),
-            "Tilikauden viimeinen päivä ei ole vielä ohitettu, joten tilinpäätöstä ei voi vielä laskea.".to_string(),
+        "previous-year-not-sealed" => (
+            blocker,
+            Tee,
+            format!("Edellisen tilikauden {rest} tilinpäätös on kesken"),
+            "Tämän tilikauden luvut jatkuvat siitä, mihin edellinen päättyi. Siksi edellinen tilikausi on päätettävä ensin.".to_string(),
         ),
-        "open-obligation" => {
-            let id = blocker.strip_prefix("open-obligation:").unwrap_or("?");
-            make(
-                blocker.to_string(),
-                format!("Avoin velvoite {id}"),
-                format!("Velvoite {id} on vielä avoin ja estää tilinpäätösajon."),
-            )
-        }
-        "unresolved-intake" => {
-            let id = blocker.strip_prefix("unresolved-intake:").unwrap_or("?");
-            make(
-                blocker.to_string(),
-                format!("Ratkaisematon tosite {id}"),
-                format!("Tosite {id} odottaa ratkaisua tilikaudella."),
-            )
-        }
-        "asset-register-mismatch" => make(
-            "asset-register-mismatch".to_string(),
-            "Hyödykerekisteri ei täsmää".to_string(),
-            format!("Hyödykerekisteri ei vastaa hyödyketilejä. Tarkista hyödykkeet ja poistot. ({blocker})"),
+        "year-not-ended" => (
+            prefix,
+            Tee,
+            "Tilikausi ei ole vielä päättynyt".to_string(),
+            format!(
+                "Tilikausi päättyy {}. Tilinpäätöksen voi tehdä vasta sen jälkeen.",
+                date_fi(fiscal_year.end())
+            ),
         ),
-        "income-tax-input-required" => make(
-            "income-tax-input-required".to_string(),
-            "Tuloveron laskenta tarvitsee tiedon".to_string(),
-            format!("Anna puuttuva tieto tuloveron laskentaan tai valitse, ettei ohjelma laske veroa. ({blocker})"),
+        "open-obligation" => (
+            blocker,
+            Tee,
+            "Kirjanpidossa on tekemätön tehtävä".to_string(),
+            match obligations.iter().find(|obligation| obligation.id == rest) {
+                Some(obligation) => format!(
+                    "Agentti on merkinnyt muistiin: ”{}”. Tehtävä on hoidettava ensin.",
+                    obligation.description
+                ),
+                None => "Agentti kertoo, mistä tehtävästä on kyse. Se on hoidettava ensin.".to_string(),
+            },
         ),
-        "sealed-adjustment-changed" => make(
-            "sealed-adjustment-changed".to_string(),
-            "Sinetöity oikaisu on muuttunut".to_string(),
-            blocker.to_string(),
+        "unresolved-intake" => (
+            blocker,
+            Tee,
+            "Tapahtuma odottaa kirjaamista".to_string(),
+            match candidates.iter().find(|candidate| candidate.id == rest) {
+                Some(candidate) => {
+                    let amount = candidate.amount.parse::<Decimal>().map_or_else(
+                        |_| candidate.amount.clone(),
+                        aggountant_domain::format_eur_unit,
+                    );
+                    let date = Date::parse(&candidate.date)
+                        .map_or_else(|_| candidate.date.clone(), date_fi);
+                    format!(
+                        "{}, {amount}, {date}. Tarkista löydetty kuitti ja kerro agentille, kuuluuko se tähän tapahtumaan.",
+                        candidate.counterparty
+                    )
+                }
+                None => "Agentti kertoo, mistä tapahtumasta on kyse.".to_string(),
+            },
         ),
-        "statements-refused" => make(
-            "statements-refused".to_string(),
-            "Laskelmia ei voitu laskea".to_string(),
-            blocker
-                .strip_prefix("statements-refused: ")
-                .unwrap_or(blocker)
-                .to_string(),
+        "asset-register-mismatch" => (
+            prefix,
+            Tarkista,
+            "Koneiden ja muun pitkäaikaisen omaisuuden arvo".to_string(),
+            "Omaisuusluettelon yhteissumma on eri kuin kirjanpidossa. Käy omaisuus läpi agentin kanssa: puuttuuko luettelosta jotain, tai onko jotain myyty tai romutettu?".to_string(),
         ),
-        "statements-unbalanced" => make(
-            "statements-unbalanced".to_string(),
+        "income-tax-input-required" => (
+            prefix,
+            Puuttuu,
+            "Tieto tuloveron laskemista varten".to_string(),
+            "Agentti kysyy sinulta, mitä veron laskemiseen vielä tarvitaan.".to_string(),
+        ),
+        "sealed-adjustment-changed" => (
+            prefix,
+            Tarkista,
+            "Tilinpäätöksen kirjaus, joka on jo tehty".to_string(),
+            "Annetut tiedot poikkeavat kirjauksesta, joka on jo tehty lopullisesti. Käy ero läpi agentin kanssa.".to_string(),
+        ),
+        "statements-refused" => (
+            prefix,
+            Tee,
+            "Lukuja ei voitu laskea".to_string(),
+            "Ohjelma ei saanut tilinpäätöksen lukuja valmiiksi kirjanpidosta. Agentti näkee syyn ja ehdottaa korjausta.".to_string(),
+        ),
+        "statements-unbalanced" => (
+            prefix,
+            Tee,
             "Tase ei täsmää".to_string(),
-            blocker.to_string(),
+            "Vastaavaa ja Vastattavaa ovat eri suuret. Agentin on etsittävä virhe ennen kuin lukuihin voi luottaa.".to_string(),
         ),
-        "statements-stale" => make(
-            "statements-stale".to_string(),
-            "Laskelmien tilannekuva on vanhentunut".to_string(),
-            blocker
-                .strip_prefix("statements-stale: ")
-                .unwrap_or(blocker)
-                .to_string(),
+        "statements-stale" => (
+            prefix,
+            Tee,
+            "Luvut voivat olla vanhentuneet".to_string(),
+            "Luonnos näyttää aiemmin lasketut luvut, eivätkä ne vastaa kirjanpitoa tai niitä ei voitu tarkistaa. Agentin on aloitettava tilinpäätös uudelleen.".to_string(),
         ),
-        _ => make(
-            prefix.to_string(),
-            "Puuttuva tieto".to_string(),
-            blocker.to_string(),
+        _ => (
+            prefix,
+            Tarkista,
+            "Asia, jonka agentti selvittää".to_string(),
+            "Ohjelma löysi esteen, jota se ei osaa selittää tässä. Kysy siitä agentilta.".to_string(),
         ),
+    };
+    DocumentBlocker {
+        key: key.to_string(),
+        status,
+        title,
+        detail,
     }
 }
 
@@ -3881,6 +3994,7 @@ fn finish_document(
         .map(|warning| DocumentWarning {
             code: warning.code.clone(),
             message: warning.message.clone(),
+            text: warning.owner_text.clone(),
         })
         .collect();
     let document = build_year_document(
@@ -3904,16 +4018,12 @@ fn document_view(
     let points = document.points.clone();
     let stable_keys = points.iter().map(|point| point.key.clone()).collect();
     let statements_available = document.statements_available;
-    let next_action = if !statements_available {
-        "Fix the blockers in points, then run `aggountant close-year document show` again."
-            .to_string()
-    } else if points.is_empty() {
-        "Review the draft and give it to the owner; the notes and signatures are not yet available."
-            .to_string()
+    let next_action = if statements_available {
+        "Give the file to the owner and go through the numbered points; after a change, run `aggountant close-year document show` again with a new --output file. The company details, notes, board proposal, place, date and signers are completed outside aggountant for now."
     } else {
-        "Resolve the numbered points, then run `aggountant close-year document show` again."
-            .to_string()
-    };
+        "No figures can be computed yet: settle what `blockers` names, then run `aggountant close-year document show` again with a new --output file."
+    }
+    .to_string();
     let html = document.render_html();
     CloseYearDocument {
         year: document.year,

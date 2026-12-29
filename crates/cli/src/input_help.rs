@@ -340,9 +340,17 @@ pub(crate) const CLOSE_YEAR_DOCUMENT_SHOW: &str = r#"INPUT (JSON on stdin when -
   Unknown fields are refused. With --run-id the command reads no stdin and
   follows that run's saved input and statements instead.
 
-  The command writes a private HTML draft outside the company home and returns
-  its path, year, revision, stable_keys, numbered points and next_action. It
-  changes nothing in the books, a run or the archive.
+OUTPUT
+  With --output FILE the draft is a new HTML file that only you can read. The
+  file must not exist (OUTPUT_EXISTS), so give each draft its own name. stdout
+  carries the summary: output, year, revision, stable_keys, numbered points,
+  warnings, blockers and next_action. Without --output (or with --output -) the
+  draft goes to stdout: the HTML itself in text mode, and in "content" with
+  "output":"-" with --json.
+
+  `points` lists everything between the draft and signing, in the owner's words
+  and with stable keys. `blockers` and each warning's `message` say the same
+  with codes, for the agent. Nothing in the books, a run or the archive changes.
 
 Example JSON (input-shape demonstration only, not accounting advice):
 ```json
@@ -353,8 +361,10 @@ Example JSON (input-shape demonstration only, not accounting advice):
 }
 ```
 
-    aggountant --home ./accounting --json close-year document show < close-year-2026.json
-    aggountant --home ./accounting --json close-year document show --run-id cy-…"#;
+    aggountant --home ./accounting --json close-year document show \
+      --output luonnos-2026-1.html < close-year-2026.json
+    aggountant --home ./accounting --json close-year document show --run-id cy-… \
+      --output luonnos-2026-2.html"#;
 
 pub(crate) const CLOSE_YEAR_START: &str = r#"INPUT (JSON on stdin)
   Unknown fields are refused.

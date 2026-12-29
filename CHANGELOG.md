@@ -26,18 +26,18 @@ While the version is 0.x, a minor version bump may contain breaking changes.
   made. Guide: "Sulje kuukausi" / "Close the month"; the `capture-receipt`
   skill describes the notices. No store migration.
 - **A read-only year-end draft in plain Finnish.** `close-year document show`
-  renders the Selitys draft from ordinary close input on stdin or from a run
-  with `--run-id`, before anything is sealed or at any gate. It writes only a
-  private HTML file outside the company home and returns its path, year,
-  revision, stable keys, numbered missing points and next action. The draft
-  shows the PMA statement rows with the previous-year comparison, the result
-  and position as rule-generated sentences, and keeps blockers, warnings,
-  maturity reminders and the tax status visible. A missing comparison or an
-  unresolved long-term split is named, never zero-filled or guessed. The notes,
-  board proposal and signatures are not in this slice and the draft says so;
-  it has no signature lines and every printed page says Luonnos. New error code
-  `DOCUMENT_UNSUPPORTED`. The guide, help, error catalogue and `close-year`
-  skill describe the draft.
+  makes the draft from ordinary close input on stdin or from a run with
+  `--run-id`, before anything is sealed or at any gate. `--output FILE` writes a
+  new private HTML file (an existing file is refused with `OUTPUT_EXISTS`);
+  without it the draft goes to stdout. The page starts with a numbered list of
+  everything between the draft and signing, including the company details,
+  notes, board's proposal, date and signers it cannot hold yet. The income
+  statement and balance sheet show each group's heading, its parts and then its
+  total, with the previous year beside them and one sentence under each main row
+  that says what it means. A missing comparison or an unknown due date is named,
+  never zero-filled or guessed, and warnings are in the owner's words; `--json`
+  keeps the codes. The draft has no signature lines and every printed page says
+  Luonnos. New error code `DOCUMENT_UNSUPPORTED`.
 
 - **The year close computes the corporate income tax and proposes its entry.**
   On the second chart edition `close-year` computes taxable income from the

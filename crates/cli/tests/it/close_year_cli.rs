@@ -866,7 +866,7 @@ fn start_help_explains_income_tax_and_its_limits() {
 }
 
 #[test]
-fn document_show_returns_a_private_draft_path_and_leaves_the_home_unchanged() {
+fn document_show_writes_a_new_private_file_and_leaves_the_home_unchanged() {
     let home_dir = tempfile::tempdir().unwrap();
     let home = home_dir.path().to_str().unwrap();
     assert_eq!(invoke(&["--home", home, "init"]).status.code(), Some(0));
@@ -950,10 +950,20 @@ fn document_show_returns_a_private_draft_path_and_leaves_the_home_unchanged() {
 
     let input = r#"{"year": 2025, "comparison": {"kind": "first_fiscal_year"}, "income_tax": {"mode": "not_computed"}}"#;
     let before = snapshot(home_dir.path());
-    let output = invoke_with_stdin(
-        &["--home", home, "--json", "close-year", "document", "show"],
-        input,
-    );
+    let drafts = tempfile::tempdir().unwrap();
+    let path = drafts.path().join("luonnos.html");
+    let target = path.to_str().unwrap();
+    let show = [
+        "--home",
+        home,
+        "--json",
+        "close-year",
+        "document",
+        "show",
+        "--output",
+        target,
+    ];
+    let output = invoke_with_stdin(&show, input);
     assert_eq!(
         output.status.code(),
         Some(0),
@@ -969,17 +979,19 @@ fn document_show_returns_a_private_draft_path_and_leaves_the_home_unchanged() {
     assert!(value["next_action"].as_str().is_some_and(|s| !s.is_empty()));
     assert_eq!(value["notes_available"], false);
     assert_eq!(value["statements_available"], true);
-    let path = std::path::PathBuf::from(value["path"].as_str().unwrap());
-    assert!(path.is_file(), "draft file exists at {}", path.display());
-    assert!(
-        !path.starts_with(home_dir.path()),
-        "draft stays outside the home"
-    );
+    assert_eq!(value["output"], target);
+    assert!(value.get("content").is_none() && value.get("html").is_none());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600, "only the owner can read the draft");
+    }
     let html = std::fs::read_to_string(&path).unwrap();
     assert!(html.contains("Luonnos"));
     assert!(html.contains("1.1.–31.12.2025"));
     assert!(html.contains("5\u{a0}000,00"));
-    assert!(html.contains("Liitetiedot eivät sisälly"));
+    assert!(html.contains("Liitetiedot eivät ole vielä mukana"));
     assert!(!html.contains("<script"));
     assert_eq!(
         snapshot(home_dir.path()),
@@ -987,12 +999,53 @@ fn document_show_returns_a_private_draft_path_and_leaves_the_home_unchanged() {
         "showing the draft changed no home file"
     );
 
-    // Human output names the path and next action.
-    let human = invoke_with_stdin(&["--home", home, "close-year", "document", "show"], input);
+    // A second draft never replaces the first.
+    let again = invoke_with_stdin(&show, input);
+    assert_eq!(again.status.code(), Some(1));
+    let error: serde_json::Value = serde_json::from_slice(&again.stderr).unwrap();
+    assert_eq!(error["error_code"], "OUTPUT_EXISTS");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), html);
+
+    // Without --output the draft itself is the output, as in `report statements`.
+    let piped = invoke_with_stdin(&["--home", home, "close-year", "document", "show"], input);
+    assert_eq!(piped.status.code(), Some(0));
+    assert_eq!(String::from_utf8_lossy(&piped.stdout), html);
+    let piped = invoke_with_stdin(
+        &[
+            "--home",
+            home,
+            "--json",
+            "close-year",
+            "document",
+            "show",
+            "--output",
+            "-",
+        ],
+        input,
+    );
+    let piped: serde_json::Value = serde_json::from_slice(&piped.stdout).unwrap();
+    assert_eq!(piped["output"], "-");
+    assert_eq!(piped["content"], html);
+
+    // Human output names the file, the next action and every point.
+    let second = drafts.path().join("toinen.html");
+    let human = invoke_with_stdin(
+        &[
+            "--home",
+            home,
+            "close-year",
+            "document",
+            "show",
+            "--output",
+            second.to_str().unwrap(),
+        ],
+        input,
+    );
     assert_eq!(human.status.code(), Some(0));
     let human = String::from_utf8_lossy(&human.stdout);
     assert!(human.contains("year-end draft 2025"), "{human}");
-    assert!(human.contains(&path.display().to_string()), "{human}");
+    assert!(human.contains(second.to_str().unwrap()), "{human}");
+    assert!(human.contains("[Puuttuu] Liitetiedot"), "{human}");
 
     // The same command follows a run by --run-id.
     let started = invoke_with_stdin(&["--home", home, "--json", "close-year", "start"], input);
@@ -1026,7 +1079,6 @@ fn document_show_returns_a_private_draft_path_and_leaves_the_home_unchanged() {
     let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(value["run_id"], run_id);
     assert_eq!(value["year"], 2025);
-    assert!(path.is_file());
     assert_eq!(snapshot(home_dir.path()), before);
 
     let help =
@@ -1042,7 +1094,8 @@ fn document_show_returns_a_private_draft_path_and_leaves_the_home_unchanged() {
             .to_string();
     for needle in [
         "--run-id",
-        "path",
+        "--output",
+        "OUTPUT_EXISTS",
         "year",
         "revision",
         "stable keys",

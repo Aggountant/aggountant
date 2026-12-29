@@ -8080,9 +8080,18 @@ fn document_show_short_matches_prototype_and_changes_nothing_before_start() {
     assert!(!shown.comparison_missing);
     assert!(shown.statements_available);
     assert!(!shown.notes_available);
-    assert!(shown.points.is_empty(), "{:?}", shown.points);
-    assert_eq!(shown.stable_keys, Vec::<String>::new());
-    assert!(shown.next_action.contains("Review the draft"));
+    assert_eq!(
+        shown.stable_keys,
+        [
+            "maturity-check",
+            "company-details",
+            "notes",
+            "board-proposal",
+            "place-and-date",
+            "signers"
+        ]
+    );
+    assert!(shown.next_action.contains("--output"));
 
     let doc = &shown.document;
     assert_eq!(
@@ -8152,7 +8161,7 @@ fn document_show_short_matches_prototype_and_changes_nothing_before_start() {
 
     assert!(shown.html.contains("Luonnos"));
     assert!(shown.html.contains("Ei vielä allekirjoitettavissa"));
-    assert!(shown.html.contains("Liitetiedot eivät sisälly"));
+    assert!(shown.html.contains("Liitetiedot eivät ole vielä mukana"));
     assert!(!shown.html.contains("<script"));
     assert!(!shown.html.contains("http://") && !shown.html.contains("https://"));
     assert!(doc.tax.is_some(), "tax status stays visible");
@@ -8248,8 +8257,24 @@ fn document_show_long_matches_prototype_and_flags_the_unresolved_loan_split() {
     assert!(lead.contains("Kulut olivat tuottoja suuremmat."), "{lead}");
     let asema = summary.three[1].text.replace('\u{a0}', " ");
     assert!(
-        asema.contains("41 427,39") && asema.contains("negatiivinen"),
+        asema.contains("41 427,39") && asema.contains("miinuksella"),
         "{asema}"
+    );
+    // The owner reads names and Finnish amounts; codes stay in the agent's view.
+    let owner = |code: &str| {
+        doc.warnings
+            .iter()
+            .find(|warning| warning.code == code)
+            .map(|warning| warning.text.replace('\u{a0}', " ").replace('\u{2060}', ""))
+            .unwrap()
+    };
+    assert!(owner(WARNING_VAT_UNFILED)
+        .starts_with("ALV-ilmoitus puuttuu kausilta 1–3/2026, 4–6/2026, 7–9/2026 ja 10–12/2026."));
+    assert!(owner(WARNING_NEGATIVE_EQUITY).contains("−41 427,39 €"));
+    let outside = owner("CLOSE_YEAR_ASSET_OUTSIDE_REGISTER");
+    assert!(
+        outside.contains("Maa- ja vesialueet 18 400,00 € ja Muut osakkeet ja osuudet 2 000,00 €"),
+        "{outside}"
     );
 }
 

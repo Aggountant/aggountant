@@ -2,6 +2,8 @@
 //! Selitys draft with plain-language summary sentences, named missing pieces and
 //! an HTML rendering. The draft never fills a gap with zero or a guess.
 
+mod explain;
+mod layout;
 mod render;
 #[cfg(test)]
 mod tests;
@@ -16,7 +18,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::income_tax::StatementIncomeTax;
 use crate::statements::{
-    pma_row_depth, pma_row_has_long_term_account, pma_row_is_maturity_item,
+    pma_row_depth, pma_row_has_long_term_account, pma_row_is_maturity_item, pma_row_is_memo,
     pma_row_maturity_needs_schedule, statutory_policy_version, ComparisonFigures, RowNature,
     StatementComparison, StatementRow, Statements,
 };
@@ -27,15 +29,39 @@ use crate::{DomainError, StatementPeriod};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DocumentBlocker {
     pub key: String,
+    pub status: DocumentPointStatus,
     pub title: String,
     pub detail: String,
 }
 
-/// One non-blocking warning, kept visible in the draft.
+/// What a point needs from its reader; the draft prints one of these words.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DocumentPointStatus {
+    /// Something is missing.
+    Puuttuu,
+    /// The program has a value a person must check.
+    Tarkista,
+    /// Something must be done in the books first.
+    Tee,
+}
+
+impl DocumentPointStatus {
+    pub fn fi(self) -> &'static str {
+        match self {
+            Self::Puuttuu => "Puuttuu",
+            Self::Tarkista => "Tarkista",
+            Self::Tee => "Tee",
+        }
+    }
+}
+
+/// One non-blocking warning, kept visible in the draft. `message` is the machine
+/// and agent text; `text` says the same to the owner in Finnish.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DocumentWarning {
     pub code: String,
     pub message: String,
+    pub text: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -67,15 +93,6 @@ pub enum MaturityPart {
     Current,
 }
 
-impl MaturityPart {
-    pub fn fi(self) -> &'static str {
-        match self {
-            Self::LongTerm => "pitkäaikainen",
-            Self::Current => "lyhytaikainen",
-        }
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DocumentRow {
     /// Stable row key (`IS-1`, or `BS-LD3:long_term` for a maturity part).
@@ -85,8 +102,19 @@ pub struct DocumentRow {
     pub nature: RowNature,
     pub level: u8,
     pub subtotal: bool,
+    /// The row this one is a part of (or an "of which" row of).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<String>,
+    /// An "of which" row: its amount is already in the parent.
+    #[serde(default)]
+    pub memo: bool,
+    /// The established due-date part. `None` on a receivable or liability means
+    /// that its parts are not known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub maturity: Option<MaturityPart>,
+    /// One plain sentence that says what the row means.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub explanation: Option<String>,
     /// Visible text value of the current column, formatted in Finnish EUR notation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub current: Option<String>,
@@ -123,7 +151,7 @@ pub struct DocumentTaxStatus {
 pub struct DocumentPoint {
     pub number: u32,
     pub key: String,
-    pub status: String,
+    pub status: DocumentPointStatus,
     pub title: String,
     pub detail: String,
 }
@@ -346,7 +374,7 @@ pub fn build_year_document(
         | Some(StatementComparison::Reclassified(figures))
         | Some(StatementComparison::Entered(figures)) => figures.message.clone(),
         None if comparison_missing || statements.is_some() => {
-            Some("Edellisen vuoden vertailutiedot puuttuvat.".to_string())
+            Some("Edellisen tilikauden luvut puuttuvat.".to_string())
         }
         None => None,
     };
@@ -363,8 +391,8 @@ pub fn build_year_document(
     };
 
     let Some(statements) = statements else {
-        let mut points = number_points(blockers);
-        points.shrink_to_fit();
+        blockers.extend(unwritten_parts(None));
+        let points = number_points(blockers);
         return Ok(YearDocument {
             year,
             period_start: fiscal_year.start().to_string(),
@@ -386,15 +414,15 @@ pub fn build_year_document(
     check_supported_layout(statements)?;
     let previous_figures = figures;
 
-    let mut unresolved: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    let income = build_rows(
+    let mut unresolved: Vec<UnknownDueDates> = Vec::new();
+    let mut income = build_rows(
         &statements.income,
         previous_figures.map(|f| f.income.as_slice()),
         kind,
         false,
         &mut unresolved,
     )?;
-    let balance = build_rows(
+    let mut balance = build_rows(
         &statements.balance,
         previous_figures.map(|f| f.balance.as_slice()),
         kind,
@@ -402,23 +430,56 @@ pub fn build_year_document(
         &mut unresolved,
     )?;
 
-    // Maturity blockers, one stable point per unresolved row, in row order.
-    let mut maturity_points = Vec::new();
-    for (row_id, reasons) in unresolved {
-        let label = crate::statements::pma_row_label(&row_id).unwrap_or(row_id.as_str());
-        let detail = format!(
-            "Eräpäiväjakoa ei voi päätellä kirjanpidosta: {}. Pitkäaikainen ja lyhytaikainen osuus on vahvistettava ennen allekirjoitusta.",
-            reasons.join("; ")
-        );
-        maturity_points.push(DocumentBlocker {
+    explain_rows(
+        &mut income,
+        &statements.income,
+        figures.map(|f| f.income.as_slice()),
+        &comparison.current_balance_label,
+    )?;
+    explain_rows(
+        &mut balance,
+        &statements.balance,
+        figures.map(|f| f.balance.as_slice()),
+        &comparison.current_balance_label,
+    )?;
+
+    // One stable point per row whose due dates are unknown, in row order.
+    for UnknownDueDates {
+        row_id,
+        current,
+        previous,
+    } in unresolved
+    {
+        let Some(row) = balance.iter().find(|row| row.key == row_id) else {
+            continue;
+        };
+        blockers.push(DocumentBlocker {
             key: format!("maturity-split:{row_id}"),
-            title: format!("Eräpäiväjako puuttuu: {label}"),
-            detail,
+            status: DocumentPointStatus::Puuttuu,
+            title: format!("{}: mikä osa erääntyy vuoden sisällä", row.label),
+            detail: format!(
+                "Rivillä {} on {}. Kerro, mikä osa erääntyy vuoden sisällä tilikauden päättymisestä ja mikä myöhemmin. Ohjelma ei tiedä sitä.",
+                row.label,
+                dated_amounts(row, &comparison, current, previous)
+            ),
         });
     }
-    blockers.extend(maturity_points);
+    let tax = tax_status(statements);
+    if tax.kind != "computed" {
+        blockers.push(DocumentBlocker {
+            key: "income-tax-check".to_string(),
+            status: DocumentPointStatus::Tarkista,
+            title: "Tulovero".to_string(),
+            detail: format!(
+                "{} Tarkista, onko tilikauden tulovero kirjattu oikein.",
+                tax.text
+            ),
+        });
+    }
+    blockers.extend(maturity_check(&balance));
+    blockers.extend(unwritten_parts(Some(statements)));
 
-    let summary = build_summary(statements, previous_figures, comparison.previous_year, year)?;
+    let summary = build_summary(statements, previous_figures, comparison.previous_year)?;
     let maturity_notice =
         statements
             .maturity_notice
@@ -445,7 +506,6 @@ pub fn build_year_document(
                     })
                     .collect(),
             });
-    let tax = Some(tax_status(statements.income_tax.as_ref()));
 
     Ok(YearDocument {
         year,
@@ -459,15 +519,153 @@ pub fn build_year_document(
         points: number_points(blockers),
         warnings,
         maturity_notice,
-        tax,
+        tax: Some(tax),
         notes_available: false,
         notes_message: NOTES_MESSAGE.to_string(),
     })
 }
 
-const NOTES_MESSAGE: &str = "Liitetiedot eivät sisälly tähän luonnoksen vaiheeseen. Niitä ei ole vielä laadittu, eikä tämä luonnos ole täydellinen tilinpäätös.";
+const NOTES_MESSAGE: &str =
+    "Liitetiedot eivät ole vielä mukana. Ilman niitä tämä ei ole täydellinen tilinpäätös.";
 
-pub const NOTES_UNAVAILABLE_MESSAGE: &str = NOTES_MESSAGE;
+/// What every signed document has and this draft cannot hold yet. They are points
+/// like any other, so that the count at the top is everything that is left.
+fn unwritten_parts(statements: Option<&Statements>) -> Vec<DocumentBlocker> {
+    let point = |key: &str, title: &str, detail: &str| DocumentBlocker {
+        key: key.to_string(),
+        status: DocumentPointStatus::Puuttuu,
+        title: title.to_string(),
+        detail: detail.to_string(),
+    };
+    let loss = statements.is_some_and(|s| s.result.starts_with('-'));
+    vec![
+        point(
+            "company-details",
+            "Yhtiön nimi, Y-tunnus ja kotipaikka",
+            "Niiden on oltava valmiissa tilinpäätöksessä samat kuin kaupparekisterissä.",
+        ),
+        point(
+            "notes",
+            "Liitetiedot",
+            "Liitetiedoissa kerrotaan esimerkiksi, millä säännöillä tilinpäätös on tehty, miten oma pääoma muuttui, montako työntekijää yhtiöllä oli ja mitä vakuuksia tai muita sitoumuksia sillä on.",
+        ),
+        point(
+            "board-proposal",
+            "Hallituksen ehdotus voitonkäytöstä",
+            if loss {
+                "Hallitus ehdottaa, miten tappio käsitellään. Ehdotus tarvitaan myös tappiovuonna."
+            } else {
+                "Hallitus ehdottaa, jaetaanko osinkoa ja paljonko jää yhtiöön."
+            },
+        ),
+        point(
+            "place-and-date",
+            "Paikka ja päiväys",
+            "Päiväys on päivä, jona tilinpäätös allekirjoitetaan. Tilinpäätös on tehtävä neljän kuukauden kuluessa tilikauden päättymisestä.",
+        ),
+        point(
+            "signers",
+            "Allekirjoittajat",
+            "Tilinpäätöksen allekirjoittavat hallitus ja toimitusjohtaja, jos yhtiöllä on sellainen.",
+        ),
+    ]
+}
+
+/// The program reads due dates from the accounts, so a person checks them. The
+/// rows and amounts are named as the balance sheet shows them.
+fn maturity_check(balance: &[DocumentRow]) -> Option<DocumentBlocker> {
+    let named = |part: MaturityPart| {
+        let items: Vec<String> = balance
+            .iter()
+            .filter(|row| row.maturity == Some(part) && !row.subtotal)
+            .filter_map(|row| {
+                let amount = row.current.as_deref().filter(|amount| *amount != "0,00")?;
+                Some(format!("{} {amount}\u{a0}€", row.label))
+            })
+            .collect();
+        (!items.is_empty()).then(|| join_fi(&items))
+    };
+    let current =
+        named(MaturityPart::Current).map(|list| format!("Vuoden sisällä erääntyvät: {list}."));
+    let long = named(MaturityPart::LongTerm).map(|list| format!("Myöhemmin erääntyvät: {list}."));
+    let parts: Vec<String> = [current, long].into_iter().flatten().collect();
+    (!parts.is_empty()).then(|| DocumentBlocker {
+        key: "maturity-check".to_string(),
+        status: DocumentPointStatus::Tarkista,
+        title: "Saamisten ja velkojen eräpäivät".to_string(),
+        detail: format!(
+            "Ohjelma on päätellyt tämän siitä, mille tilille erä on kirjattu. {} Vertaa esimerkiksi lainasopimuksiin.",
+            parts.join(" ")
+        ),
+    })
+}
+
+/// `a, b ja c`.
+pub fn join_fi(items: &[String]) -> String {
+    match items {
+        [] => String::new(),
+        [only] => only.clone(),
+        [head @ .., last] => format!("{} ja {last}", head.join(", ")),
+    }
+}
+
+/// A balance row whose due dates are not known in the named years.
+struct UnknownDueDates {
+    row_id: String,
+    current: bool,
+    previous: bool,
+}
+
+/// The asked years' figures of a row with their dates, as the balance sheet
+/// prints them.
+fn dated_amounts(
+    row: &DocumentRow,
+    comparison: &DocumentComparison,
+    current: bool,
+    previous: bool,
+) -> String {
+    let mut items = Vec::new();
+    if let Some(amount) = row.current.as_ref().filter(|_| current) {
+        items.push(format!(
+            "{amount}\u{a0}€ ({})",
+            comparison.current_balance_label
+        ));
+    }
+    if let (Some(amount), Some(date)) = (
+        row.previous.as_ref().filter(|_| previous),
+        &comparison.previous_balance_label,
+    ) {
+        items.push(format!("{amount}\u{a0}€ ({date})"));
+    }
+    join_fi(&items)
+}
+
+fn explain_rows(
+    rows: &mut [DocumentRow],
+    current: &[StatementRow],
+    previous: Option<&[StatementRow]>,
+    balance_date: &str,
+) -> Result<(), DomainError> {
+    let current = display_map(current)?;
+    let previous = previous.map(display_map).transpose()?;
+    for row in rows.iter_mut().filter(|row| row.explanation.is_none()) {
+        row.explanation = match (row.maturity, row.subtotal) {
+            (Some(MaturityPart::LongTerm), true) => Some(explain::LONG_TERM.to_string()),
+            (Some(MaturityPart::Current), true) => Some(explain::CURRENT.to_string()),
+            _ => explain::row(
+                &row.row_id,
+                &explain::RowFacts {
+                    current: current.get(&row.row_id).copied().unwrap_or(Decimal::ZERO),
+                    previous: previous
+                        .as_ref()
+                        .map(|map| map.get(&row.row_id).copied().unwrap_or(Decimal::ZERO)),
+                    balance_date,
+                },
+            ),
+        };
+    }
+    Ok(())
+}
 
 fn check_supported_layout(statements: &Statements) -> Result<(), DomainError> {
     if statements.provenance.kpa_policy_version != statutory_policy_version() {
@@ -514,7 +712,7 @@ fn number_points(blockers: Vec<DocumentBlocker>) -> Vec<DocumentPoint> {
             DocumentPoint {
                 number: (index + 1) as u32,
                 key,
-                status: "Puuttuu".to_string(),
+                status: blocker.status,
                 title: blocker.title,
                 detail: blocker.detail,
             }
@@ -527,7 +725,7 @@ fn build_rows(
     previous_rows: Option<&[StatementRow]>,
     comparison_kind: DocumentComparisonKind,
     balance: bool,
-    unresolved: &mut BTreeMap<String, Vec<String>>,
+    unresolved: &mut Vec<UnknownDueDates>,
 ) -> Result<Vec<DocumentRow>, DomainError> {
     let previous_map: BTreeMap<&str, &StatementRow> = previous_rows
         .into_iter()
@@ -575,7 +773,6 @@ fn build_rows(
                 can_express_long,
                 comparison_kind,
                 false,
-                unresolved,
             )
         });
         let current_cell = match current_cell {
@@ -590,7 +787,6 @@ fn build_rows(
                 can_express_long,
                 comparison_kind,
                 true,
-                unresolved,
             )
         });
         let previous_cell = match previous_cell {
@@ -600,13 +796,12 @@ fn build_rows(
 
         // If either year cannot be split, show the total for both years with the
         // named blocker instead of filling one year with zero or a guess.
-        let any_unresolved = matches!(
-            current_cell.as_ref().map(|c| &c.value),
-            Some(RowValues::Unresolved(_))
-        ) || matches!(
-            previous_cell.as_ref().map(|c| &c.value),
-            Some(RowValues::Unresolved(_))
-        );
+        let is_unresolved = |cell: Option<&YearCell>| {
+            matches!(cell.map(|c| &c.value), Some(RowValues::Unresolved(_)))
+        };
+        let current_unresolved = is_unresolved(current_cell.as_ref());
+        let previous_unresolved = is_unresolved(previous_cell.as_ref());
+        let any_unresolved = current_unresolved || previous_unresolved;
         let any_split = matches!(
             current_cell.as_ref().map(|c| &c.value),
             Some(RowValues::Split { .. })
@@ -627,11 +822,14 @@ fn build_rows(
                 out.push(DocumentRow {
                     key: format!("{row_id}:long_term"),
                     row_id: row_id.clone(),
-                    label: format!("{label} ({})", MaturityPart::LongTerm.fi()),
+                    label: label.clone(),
                     nature: presentation_row.nature,
                     level,
                     subtotal: false,
+                    parent: presentation.parent.clone(),
+                    memo: false,
                     maturity: Some(MaturityPart::LongTerm),
+                    explanation: None,
                     current: cur_long.map(format_eur),
                     previous: if previous_cell.is_some() {
                         prev_long.map(format_eur)
@@ -643,11 +841,14 @@ fn build_rows(
                     out.push(DocumentRow {
                         key: format!("{row_id}:short_term"),
                         row_id: row_id.clone(),
-                        label: format!("{label} ({})", MaturityPart::Current.fi()),
+                        label: label.clone(),
                         nature: presentation_row.nature,
                         level,
                         subtotal: false,
+                        parent: presentation.parent.clone(),
+                        memo: false,
                         maturity: Some(MaturityPart::Current),
+                        explanation: None,
                         current: cur_short.map(format_eur),
                         previous: if previous_cell.is_some() {
                             prev_short.map(format_eur)
@@ -658,7 +859,7 @@ fn build_rows(
                 }
                 continue;
             }
-            // No long-term portion in either year: one ordinary row, no split label.
+            // No long-term portion in either year: one ordinary row, all current.
             out.push(DocumentRow {
                 key: row_id.clone(),
                 row_id,
@@ -666,7 +867,10 @@ fn build_rows(
                 nature: presentation_row.nature,
                 level,
                 subtotal: false,
-                maturity: None,
+                parent: presentation.parent.clone(),
+                memo: false,
+                maturity: Some(MaturityPart::Current),
+                explanation: None,
                 current: cur_short.map(format_eur),
                 previous: if previous_cell.is_some() {
                     prev_short.map(format_eur)
@@ -702,10 +906,27 @@ fn build_rows(
             nature: presentation_row.nature,
             level,
             subtotal,
+            parent: presentation.parent.clone(),
+            memo: pma_row_is_memo(&presentation_row.row_id),
             maturity: None,
+            explanation: any_unresolved.then(|| explain::UNRESOLVED_MATURITY.to_string()),
             current,
             previous,
         });
+        if any_unresolved {
+            unresolved.push(UnknownDueDates {
+                row_id: presentation_row.row_id.clone(),
+                current: current_unresolved,
+                previous: previous_unresolved,
+            });
+        }
+        if subtotal {
+            out.extend(maturity_totals(
+                presentation_row,
+                current_row,
+                previous_row,
+            )?);
+        }
     }
 
     if balance {
@@ -714,7 +935,6 @@ fn build_rows(
     Ok(out)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn classify_cell(
     row: &StatementRow,
     row_id: &str,
@@ -722,7 +942,6 @@ fn classify_cell(
     can_express_long: bool,
     comparison_kind: DocumentComparisonKind,
     is_previous: bool,
-    unresolved: &mut BTreeMap<String, Vec<String>>,
 ) -> Result<YearCell, DomainError> {
     let total = display_amount(row)?;
     let presentation = row.presentation.as_ref().ok_or_else(|| {
@@ -737,10 +956,6 @@ fn classify_cell(
     let entered_comparison = is_previous && comparison_kind == DocumentComparisonKind::Entered;
     if entered_comparison {
         if !total.is_zero() {
-            unresolved
-                .entry(row_id.to_string())
-                .or_default()
-                .push(format!("aiemman vuoden luku {}", format_eur_unit(total)));
             cell.value = RowValues::Unresolved(total);
         }
         return Ok(cell);
@@ -774,13 +989,76 @@ fn classify_cell(
         return Ok(cell);
     }
     if !total.is_zero() {
-        unresolved
-            .entry(row_id.to_string())
-            .or_default()
-            .push(format!("{} {}", row.label, format_eur_unit(total)));
         cell.value = RowValues::Unresolved(total);
     }
     Ok(cell)
+}
+
+/// The liabilities' own long-term and current totals, which the statements hold on
+/// the liability total. Left out when either year does not state them.
+fn maturity_totals(
+    row: &StatementRow,
+    current: Option<&StatementRow>,
+    previous: Option<&StatementRow>,
+) -> Result<Vec<DocumentRow>, DomainError> {
+    let stated = |row: Option<&StatementRow>| -> Result<Option<(Decimal, Decimal)>, DomainError> {
+        let Some(row) = row else { return Ok(None) };
+        let Some(short) = row
+            .presentation
+            .as_ref()
+            .and_then(|p| p.short_term.as_deref())
+        else {
+            // A row that is only there to align with the other year is zero.
+            return Ok(display_amount(row)?
+                .is_zero()
+                .then_some((Decimal::ZERO, Decimal::ZERO)));
+        };
+        let short = parse_amount(short, "presentation.short_term")?;
+        let long = match row.presentation.as_ref().and_then(presence_long) {
+            Some(long) => parse_amount(&long, "presentation.long_term")?,
+            None => Decimal::ZERO,
+        };
+        Ok(Some((long, short)))
+    };
+    if row
+        .presentation
+        .as_ref()
+        .is_none_or(|p| p.short_term.is_none())
+        || (current.is_some() && stated(current)?.is_none())
+        || (previous.is_some() && stated(previous)?.is_none())
+    {
+        return Ok(Vec::new());
+    }
+    let (current, previous) = (stated(current)?, stated(previous)?);
+    let total =
+        |suffix: &str, part, label: &str, pick: fn((Decimal, Decimal)) -> Decimal| DocumentRow {
+            key: format!("{}:{suffix}", row.row_id),
+            row_id: row.row_id.clone(),
+            label: label.to_string(),
+            nature: row.nature,
+            level: pma_row_depth(&row.row_id) + 1,
+            subtotal: true,
+            parent: Some(row.row_id.clone()),
+            memo: false,
+            maturity: Some(part),
+            explanation: None,
+            current: current.map(|pair| format_eur(pick(pair))),
+            previous: previous.map(|pair| format_eur(pick(pair))),
+        };
+    Ok(vec![
+        total(
+            "long_term",
+            MaturityPart::LongTerm,
+            "Pitkäaikainen vieras pääoma",
+            |(long, _)| long,
+        ),
+        total(
+            "short_term",
+            MaturityPart::Current,
+            "Lyhytaikainen vieras pääoma",
+            |(_, short)| short,
+        ),
+    ])
 }
 
 fn presence_long(presentation: &crate::statements::PmaRowPresentation) -> Option<String> {
@@ -893,7 +1171,6 @@ fn build_summary(
     statements: &Statements,
     previous: Option<&ComparisonFigures>,
     previous_year: Option<i32>,
-    year: i32,
 ) -> Result<DocumentSummary, DomainError> {
     let result = parse_amount(&statements.result, "result")?;
     let (revenue, expenses) = totals(&statements.income)?;
@@ -922,26 +1199,22 @@ fn build_summary(
     let mut lead_sentences: Vec<String> = Vec::new();
     let has_turnover = turnover.is_some_and(|v| !v.is_zero());
     if result < Decimal::ZERO {
-        lead_sentences.push(format!(
-            "Yhtiö teki tappiota {} vuonna {year}.",
-            format_eur_unit(-result)
-        ));
         if !has_turnover {
             lead_sentences.push("Yhtiöllä ei ollut liikevaihtoa.".to_string());
         } else if let (Some(current), Some(prior)) = (turnover, previous_turnover) {
             let change = prior - current;
             if change > Decimal::ZERO {
                 lead_sentences.push(format!(
-                    "Myynti pieneni {} edellisestä vuodesta.",
-                    format_eur_unit(change)
+                    "Myynti pieneni {} euroa edellisestä tilikaudesta.",
+                    format_eur(change)
                 ));
             } else if change < Decimal::ZERO {
                 lead_sentences.push(format!(
-                    "Myynti kasvoi {} edellisestä vuodesta.",
-                    format_eur_unit(-change)
+                    "Myynti kasvoi {} euroa edellisestä tilikaudesta.",
+                    format_eur(-change)
                 ));
             } else {
-                lead_sentences.push("Myynti oli sama kuin edellisenä vuonna.".to_string());
+                lead_sentences.push("Myynti oli sama kuin edellisellä tilikaudella.".to_string());
             }
         }
         if expenses > revenue {
@@ -963,22 +1236,22 @@ fn build_summary(
             };
             if tax > Decimal::ZERO {
                 lead_sentences.push(format!(
-                    "Voittoa jäi, kun {} {source} vähennettiin {} kuluja ja {} veroa.",
-                    format_eur_unit(revenue),
-                    format_eur_unit(expenses_before_tax),
-                    format_eur_unit(tax),
+                    "Voittoa jäi, kun {} euron {source} vähennettiin {} euroa kuluja ja {} euroa veroa.",
+                    format_eur(revenue),
+                    format_eur(expenses_before_tax),
+                    format_eur(tax),
                 ));
             } else if tax_known_zero {
                 lead_sentences.push(format!(
-                    "Voittoa jäi, kun {} {source} vähennettiin {} kuluja, eikä tuloveroa ollut.",
-                    format_eur_unit(revenue),
-                    format_eur_unit(expenses_before_tax),
+                    "Voittoa jäi, kun {} euron {source} vähennettiin {} euroa kuluja, eikä tuloveroa ollut.",
+                    format_eur(revenue),
+                    format_eur(expenses_before_tax),
                 ));
             } else {
                 lead_sentences.push(format!(
-                    "Voittoa jäi, kun {} {source} vähennettiin {} kuluja. Tuloveroa ei ole vielä laskettu.",
-                    format_eur_unit(revenue),
-                    format_eur_unit(expenses_before_tax),
+                    "Voittoa jäi, kun {} euron {source} vähennettiin {} euroa kuluja. Tuloveroa ei ole vielä laskettu.",
+                    format_eur(revenue),
+                    format_eur(expenses_before_tax),
                 ));
             }
         } else {
@@ -1020,10 +1293,10 @@ fn build_summary(
         (_, None) => match statements.comparison.as_ref() {
             Some(StatementComparison::FirstFiscalYear { .. }) => {
                 result_text.push_str(
-                    " Tämä on yhtiön ensimmäinen tilikausi, joten edellisen vuoden vertailutietoja ei ole.",
+                    " Tämä on yhtiön ensimmäinen tilikausi, joten edellisiä lukuja ei ole.",
                 );
             }
-            _ => result_text.push_str(" Edellisen vuoden vertailutieto puuttuu."),
+            _ => result_text.push_str(" Edellisen tilikauden luvut puuttuvat."),
         },
         (Some(previous_map), Some(prior_year)) => {
             let prior_result = previous_map
@@ -1046,7 +1319,7 @@ fn build_summary(
                 )),
             }
         }
-        _ => result_text.push_str(" Edellisen vuoden vertailutieto puuttuu."),
+        _ => result_text.push_str(" Edellisen tilikauden luvut puuttuvat."),
     }
     three.push(DocumentParagraph {
         title: "Tulos".to_string(),
@@ -1067,12 +1340,12 @@ fn build_summary(
     let other_funding = funding_total - equity - liabilities;
     let position_text = if !other_funding.is_zero() {
         let equity_note = if equity < Decimal::ZERO {
-            " Oma pääoma on negatiivinen."
+            " Oma pääoma on siis miinuksella."
         } else {
             ""
         };
         format!(
-            "Vuoden lopussa yhtiön varat olivat {}. Oma pääoma oli {}, vieras pääoma {} ja muu rahoitus (varaukset ja tilinpäätössiirtojen kertymä) {}.{equity_note}",
+            "Tilikauden lopussa yhtiöllä oli varoja {}. Omaa pääomaa oli {}, velkaa {} ja varauksia {}.{equity_note}",
             format_eur_unit(assets),
             format_eur_unit(equity),
             format_eur_unit(liabilities),
@@ -1082,26 +1355,26 @@ fn build_summary(
         let shortfall = -equity;
         if liabilities > Decimal::ZERO || assets > Decimal::ZERO {
             format!(
-                "Vuoden lopussa yhtiöllä oli varoja {} ja velkaa {}. Velkaa on siis {} enemmän kuin varoja, eli oma pääoma on negatiivinen.",
+                "Tilikauden lopussa yhtiöllä oli varoja {} ja velkaa {}. Velkaa on siis {} enemmän kuin varoja, eli oma pääoma on miinuksella.",
                 format_eur_unit(assets),
                 format_eur_unit(liabilities),
                 format_eur_unit(shortfall)
             )
         } else {
             format!(
-                "Yhtiön oma pääoma on negatiivinen: {}.",
+                "Yhtiön oma pääoma on miinuksella: {}.",
                 format_eur_unit(equity)
             )
         }
     } else if liabilities.is_zero() {
         format!(
-            "Vuoden lopussa yhtiöllä oli varoja {} eikä velkaa. Oma pääoma on {}.",
+            "Tilikauden lopussa yhtiöllä oli varoja {} eikä velkaa. Oma pääoma on {}.",
             format_eur_unit(assets),
             format_eur_unit(equity)
         )
     } else {
         format!(
-            "Vuoden lopussa yhtiöllä oli varoja {} ja velkaa {}. Erotus {} on yhtiön omaa pääomaa.",
+            "Tilikauden lopussa yhtiöllä oli varoja {} ja velkaa {}. Erotus {} on yhtiön omaa pääomaa.",
             format_eur_unit(assets),
             format_eur_unit(liabilities),
             format_eur_unit(equity)
@@ -1128,25 +1401,28 @@ fn build_summary(
     })
 }
 
-fn tax_status(tax: Option<&StatementIncomeTax>) -> DocumentTaxStatus {
-    match tax {
-        Some(StatementIncomeTax::Computed(computation)) => DocumentTaxStatus {
-            kind: "computed".to_string(),
-            text: format!(
-                "Tulovero on laskettu kirjanpidosta: {}.",
-                format_eur_unit(computation.tax.parse::<Decimal>().unwrap_or(Decimal::ZERO))
-            ),
-            amount: Some(computation.tax.clone()),
-        },
-        Some(StatementIncomeTax::NotComputed { message: _ }) => DocumentTaxStatus {
-            kind: "not_computed".to_string(),
-            text: "Tuloveroa ei ole laskettu tässä luonnoksessa.".to_string(),
-            amount: None,
-        },
-        None => DocumentTaxStatus {
-            kind: "missing".to_string(),
-            text: "Tuloveron tila puuttuu tästä luonnoksesta.".to_string(),
-            amount: None,
-        },
+fn tax_status(statements: &Statements) -> DocumentTaxStatus {
+    let (kind, amount) = match &statements.income_tax {
+        Some(StatementIncomeTax::Computed(computation)) => {
+            let amount = computation.tax.clone();
+            return DocumentTaxStatus {
+                kind: "computed".to_string(),
+                text: match amount.parse::<Decimal>() {
+                    Ok(tax) if tax.is_zero() => {
+                        "Ohjelman laskelman mukaan tuloveroa ei tule.".to_string()
+                    }
+                    Ok(tax) => format!("Ohjelma on laskenut tuloveron: {}.", format_eur_unit(tax)),
+                    Err(_) => "Ohjelma on laskenut tuloveron.".to_string(),
+                },
+                amount: Some(amount),
+            };
+        }
+        Some(StatementIncomeTax::NotComputed { .. }) => ("not_computed", None),
+        None => ("missing", None),
+    };
+    DocumentTaxStatus {
+        kind: kind.to_string(),
+        text: "Ohjelma ei ole laskenut tuloveroa.".to_string(),
+        amount,
     }
 }

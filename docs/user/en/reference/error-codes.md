@@ -117,7 +117,7 @@ The Vero.fi readiness blocker codes (`VERO_…`) have their own page:
 | `MISSING_ASSIGNMENT` | a transaction on the bank statement has no entry, so the whole statement was rejected | the agent completes the entries ([Import the bank statement](../tasks/import-bank-statement.md)) |
 | `NATURAL_KEY_ALREADY_SEALED` | warning from `voucher validate`: the same content has already been sealed under this `natural_key` | nothing; sealing returns the existing voucher and writes nothing new. Do not change the key to get past it |
 | `OPEN_OBLIGATION` | an open obligation blocks the period's close | deal with the matter and mark the obligation resolved ([Periods](../concepts/periods.md#obligations)) |
-| `OUTPUT_EXISTS` | the report or export file already exists | give a new file name |
+| `OUTPUT_EXISTS` | the report, export or draft file already exists; it was not changed | give a new file name |
 | `PAYROLL_RATES` | a legacy payroll run cannot start, be approved or drive further effects without a confirmed legacy rate edition | reject a run awaiting approval, or inspect an approved run with `run show` and reconcile prior effects before replacing it |
 | `PAYROLL` | a legacy payroll computation could not use the wage or tax card details | inspect the saved run; calculate new wages outside the legacy workflow |
 | `TULOLAJI` | a legacy payroll run could not use its income type code | check the income type in the current Incomes Register catalogue |

@@ -174,20 +174,30 @@ yourself.
 
    > Show the draft of the 2026 financial statements.
 
-   The agent runs `aggountant close-year document show` either with the
-   ordinary year-end input or with an open run's identifier (`--run-id`). The
-   command writes a private HTML file outside the company home and returns its
-   path, the year, revision, stable keys, numbered missing points and the next
-   action. The draft shows the same statement rows and comparison figures as
-   the run, plus the result and position in plain language. It keeps blockers,
-   warnings, maturity reminders and the tax status visible. A missing
-   comparison or an unresolved long-term portion is not filled with zero; it is
-   named in a numbered point. The notes, the board's proposal and the
-   signatures are not part of this draft stage, and the draft says plainly
-   that it is not a complete financial statement and is not ready to sign.
-   Every printed page says Luonnos. The command changes nothing in the books, a
-   run or the archive. Give the file to the owner and run the command again
-   when the input changes.
+   The agent makes the draft as an HTML file and gives it to you. You can open
+   it on a phone or a computer, or print it. The file goes to a folder the
+   agent chooses, and only your user account can read it. Every draft is a new
+   file: an earlier one is never replaced.
+
+   The draft is in Finnish. It starts with a list of everything still to be
+   settled before signing. Then come the result and the position in a few
+   sentences, and the income statement and the balance sheet. In them the parts
+   of a group are under its heading and the total follows the parts, and a
+   sentence under each main row says what the row means. The figures are the
+   same as in the year-end run.
+
+   Read the list at the start first. A point is *Puuttuu* (information is
+   missing), *Tarkista* (the program has worked something out that you need to
+   confirm) or *Tee* (something in the books is unfinished). Answer the agent
+   by the number of the point. If the previous year's figures are missing, or
+   it is not known when a receivable or a debt falls due, the draft says so
+   instead of guessing. The company details, notes, board's proposal, date and
+   signers are always on the list, because for now they are added only to the
+   finished financial statements, outside aggountant.
+
+   The draft cannot be signed: it has no signature lines, and every printed
+   page says Luonnos (draft). Making it changes nothing in the books or the
+   year-end run. When something changes, ask for a new draft.
 
 7. **Start the run and approve its steps.**
 
@@ -272,8 +282,10 @@ aggountant voucher list --posting-from 2026-01-01 --posting-to 2026-12-31
 aggountant report statements --period 2026-12 --company "Esimerkki Oy" \
   --format html --output esimerkki-2026-12.html
 aggountant close-year start --dry-run < close-year-2026.json
-aggountant close-year document show < close-year-2026.json
-aggountant close-year document show --run-id cy-…
+aggountant close-year document show --output luonnos-2026-1.html \
+  < close-year-2026.json
+aggountant close-year document show --run-id cy-… \
+  --output luonnos-2026-2.html
 aggountant close-year start < close-year-2026.json
 aggountant close-year seal-correction --run-id cy-… --correction <id>
 aggountant close-year show --run-id cy-…
@@ -309,6 +321,8 @@ More detail: [What is ready and what is not](../reference/status.md#year-end-fin
 ## If something goes wrong
 
 - If the run is interrupted, the agent can show the open step again later.
+- `OUTPUT_EXISTS` when making a draft: a file with the same name already
+  exists and is not replaced. Give the new draft a new name.
 - If the fiscal year has not ended yet, the run is refused with the blocker
   `year-not-ended`, which names the first possible day.
 - `CLOSE_YEAR_BLOCKED` with blocker `asset-register-mismatch`: the asset

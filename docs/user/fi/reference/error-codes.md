@@ -118,7 +118,7 @@ Vero.fi-valmiuden esteiden koodit (`VERO_…`) ovat omalla sivullaan:
 | `MISSING_ASSIGNMENT` | tiliotteen jollekin tapahtumalle ei ole kirjausta, joten koko tiliote hylättiin | agentti täydentää kirjaukset ([Tuo pankin tiliote](../tasks/import-bank-statement.md)) |
 | `NATURAL_KEY_ALREADY_SEALED` | `voucher validate` -komennon varoitus: sama sisältö on jo sinetöity tällä `natural_key`-avaimella | ei mitään; sinetöinti palauttaa olemassa olevan tositteen eikä kirjoita uutta. Älä vaihda avainta varoituksen ohittamiseksi |
 | `OPEN_OBLIGATION` | avoin velvoite estää kauden sulun | hoida asia ja merkitse velvoite ratkaistuksi ([Kaudet](../concepts/periods.md#velvoitteet)) |
-| `OUTPUT_EXISTS` | raportti- tai vientitiedosto on jo olemassa | anna uusi tiedostonimi |
+| `OUTPUT_EXISTS` | raportti-, vienti- tai luonnostiedosto on jo olemassa; sitä ei muutettu | anna uusi tiedostonimi |
 | `PAYROLL_RATES` | vanhaa palkka-ajoa ei voi aloittaa, hyväksyä tai jatkaa ilman vahvistettuja maksuja | hylkää hyväksyntää odottava ajo tai tarkista jo hyväksytty ajo komennolla `run show` ja selvitä aiempien toimien tila ennen ajon korvaamista |
 | `PAYROLL` | vanhan palkka-ajon laskenta ei voinut käyttää annettua palkkaa tai verokortin tietoja | tarkista tallennettu ajo; laske uudet palkat vanhan ajon ulkopuolella |
 | `TULOLAJI` | vanha palkka-ajo ei voinut käyttää annettua tulolajia | tarkista tulolaji ajantasaisesta Tulorekisterin luettelosta |

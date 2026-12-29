@@ -173,20 +173,30 @@ tilitoimiston tai kirjanpitäjän kanssa tai itse.
 
    > Näytä tilikauden 2026 tilinpäätöksen luonnos.
 
-   Agentti ajaa `aggountant close-year document show` joko tavallisella
-   tilinpäätösajon syötteellä tai avoimen ajon tunnisteella (`--run-id`).
-   Komento kirjoittaa yksityisen HTML-tiedoston kodin ulkopuolelle ja kertoo
-   sen polun, vuoden, version, vakaat avaimet, numeroidut puuttuvat kohdat ja
-   seuraavan askeleen. Luonnos näyttää samat laskelmarivit ja vertailuluvut
-   kuin ajo sekä tuloksen ja aseman tavallisella suomella. Se pitää esteet,
-   varoitukset, eräpäivähuomautukset ja veron tilan näkyvissä. Puuttuvaa
-   vertailua tai erittelemätöntä pitkäaikaista osuutta ei täytetä nollalla,
-   vaan se nimetään numeroidussa kohdassa. Liitetiedot, hallituksen ehdotus ja
-   allekirjoitukset eivät kuulu tähän luonnoksen vaiheeseen, ja luonnos sanoo
-   selvästi, ettei se ole täydellinen tilinpäätös eikä allekirjoitettavissa.
-   Jokaisella tulostetulla sivulla lukee Luonnos. Komento ei muuta kirjanpitoa,
-   ajoa eikä arkistoa. Anna tiedosto omistajalle ja aja komento uudelleen, kun
-   syötettä muutetaan.
+   Agentti tekee luonnoksesta HTML-tiedoston ja antaa sen sinulle. Voit avata
+   sen puhelimella tai tietokoneella tai tulostaa sen. Tiedosto tulee
+   kansioon, jonka agentti valitsee, ja vain sinun käyttäjätunnuksesi voi
+   lukea sen. Jokainen luonnos on uusi tiedosto: aiempaa ei korvata.
+
+   Alussa on luettelo kaikesta, mitä on vielä hoidettava ennen
+   allekirjoitusta. Sitten tulevat tulos ja asema muutamalla lauseella sekä
+   tuloslaskelma ja tase. Niissä ryhmän osat ovat otsikon alla ja summa osien
+   jälkeen, ja päärivien alla lukee, mitä rivi tarkoittaa. Luvut ovat samat
+   kuin tilinpäätösajossa.
+
+   Lue ensin alun luettelo. Kohta on *Puuttuu* (tieto puuttuu), *Tarkista*
+   (ohjelma on päätellyt jotain, mikä sinun on varmistettava) tai *Tee*
+   (kirjanpidossa on jotain kesken). Vastaa agentille kohdan numerolla. Jos
+   edellisen tilikauden luvut puuttuvat tai ei tiedetä, milloin saaminen tai
+   velka erääntyy, luonnos kertoo sen eikä arvaa. Yhtiön tiedot, liitetiedot,
+   hallituksen ehdotus, päiväys ja allekirjoittajat ovat luettelossa aina,
+   koska ne lisätään toistaiseksi vasta valmiiseen tilinpäätökseen
+   aggountantin ulkopuolella.
+
+   Luonnosta ei voi allekirjoittaa: siinä ei ole allekirjoituspaikkoja, ja
+   jokaisella tulostetulla sivulla lukee Luonnos. Luonnoksen tekeminen ei
+   muuta kirjanpitoa eikä tilinpäätösajoa. Kun jokin tieto muuttuu, pyydä uusi
+   luonnos.
 
 7. **Käynnistä ajo ja hyväksy sen vaiheet.**
 
@@ -269,8 +279,10 @@ aggountant voucher list --posting-from 2026-01-01 --posting-to 2026-12-31
 aggountant report statements --period 2026-12 --company "Esimerkki Oy" \
   --format html --output esimerkki-2026-12.html
 aggountant close-year start --dry-run < tilinpaatos-2026.json
-aggountant close-year document show < tilinpaatos-2026.json
-aggountant close-year document show --run-id cy-…
+aggountant close-year document show --output luonnos-2026-1.html \
+  < tilinpaatos-2026.json
+aggountant close-year document show --run-id cy-… \
+  --output luonnos-2026-2.html
 aggountant close-year start < tilinpaatos-2026.json
 aggountant close-year seal-correction --run-id cy-… --correction <id>
 aggountant close-year show --run-id cy-…
@@ -305,6 +317,8 @@ Tarkemmin: [Mitä on valmista ja mitä ei](../reference/status.md#tilinpäätös
 
 - Jos ajo keskeytyy, agentti voi näyttää avoimen vaiheen myöhemmin
   uudelleen.
+- `OUTPUT_EXISTS` luonnosta tehdessä: samanniminen tiedosto on jo olemassa,
+  eikä sitä korvata. Anna uudelle luonnokselle uusi nimi.
 - Jos tilikausi ei ole vielä päättynyt, ajo evätään esteellä
   `year-not-ended`, joka nimeää ensimmäisen mahdollisen päivän.
 - `CLOSE_YEAR_BLOCKED` ja este `asset-register-mismatch`: hyödykerekisteri

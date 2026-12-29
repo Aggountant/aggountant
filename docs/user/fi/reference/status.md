@@ -281,12 +281,11 @@ tilikauden. Sinetöintiä ei voi perua. Vaiheet ovat sivulla
   hyväksytään, ja vain ajon omat kirjaukset kohdistetaan suljettavalle
   vuodelle. Tosite, jonka kirjaat itse seuraavan vuoden kaudelle, näkyy
   seuraavan vuoden tuloksessa.
-- Tilinpäätöksestä voi näyttää luonnoksen (`close-year document show`) ennen
-  ajoa tai ajon vaiheessa. Luonnos sisältää laskelmat vertailuineen, tuloksen
-  ja aseman tavallisella kielellä sekä nimeää puuttuvat kohdat, varoitukset ja
-  veron tilan; liitetiedot, hallituksen ehdotus ja allekirjoitukset eivät ole
-  siinä, ja luonnos sanoo sen itse. Virallinen tilinpäätösasiakirja
-  liitetietojen sanallisine osineen, allekirjoituksineen, ilmoitus
+- Tilinpäätöksestä saa luonnoksen (`close-year document show`) ennen ajoa tai
+  sen aikana. Siinä ovat laskelmat edellisen vuoden lukuineen ja selityksineen
+  sekä luettelo kaikesta, mitä puuttuu ennen allekirjoitusta. Yhtiön tietoja,
+  liitetietoja, hallituksen ehdotusta, päiväystä ja allekirjoittajia ei voi
+  vielä lisätä siihen. Virallinen tilinpäätösasiakirja niineen, ilmoitus
   kaupparekisteriin ja veroilmoitus tehdään aggountantin ulkopuolella.
 
 ## Yrityskoti ja käyttöönotto

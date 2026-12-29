@@ -4,7 +4,8 @@
 
 use std::fmt::Write as _;
 
-use super::{DocumentComparisonKind, DocumentParagraph, DocumentRow, YearDocument};
+use super::layout::{lines, Line, LineKind};
+use super::{DocumentComparisonKind, DocumentParagraph, DocumentPoint, DocumentRow, YearDocument};
 
 fn esc(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
@@ -22,106 +23,105 @@ fn esc(text: &str) -> String {
 }
 
 fn comparison_text(doc: &YearDocument) -> String {
-    let mut text = match doc.comparison.kind {
-        DocumentComparisonKind::Missing => {
-            if doc.statements_available {
-                "Edellisen vuoden vertailutiedot puuttuvat. Luonnos näyttää vain kuluvan vuoden luvut."
-                    .to_string()
-            } else {
-                "Edellisen vuoden vertailua ei voitu selvittää.".to_string()
-            }
+    let previous = doc.comparison.previous_year.unwrap_or_default();
+    match doc.comparison.kind {
+        DocumentComparisonKind::Missing if doc.statements_available => {
+            "Luvut puuttuvat. Luonnoksessa on vain tämän tilikauden luvut.".to_string()
         }
+        DocumentComparisonKind::Missing => "Lukuja ei ole vielä saatu.".to_string(),
         DocumentComparisonKind::FirstFiscalYear => {
-            "Yhtiön ensimmäinen tilikausi; edellistä vuotta ei ole.".to_string()
+            "Tämä on yhtiön ensimmäinen tilikausi.".to_string()
         }
-        DocumentComparisonKind::Sealed => format!(
-            "Edellinen tilikausi {} on sinetöity kirjanpidossa.",
-            doc.comparison.previous_year.unwrap_or_default()
-        ),
+        DocumentComparisonKind::Sealed => {
+            format!("Vuoden {previous} luvut tulevat päätetystä kirjanpidosta.")
+        }
         DocumentComparisonKind::Reclassified => format!(
-            "Edellinen tilikausi {} on esitetty nykyisellä rivikaavalla laskemalla se uudelleen tileittäin.",
-            doc.comparison.previous_year.unwrap_or_default()
+            "Vuoden {previous} luvut tulevat päätetystä kirjanpidosta. Ne on järjestetty samoille riveille kuin tämän tilikauden luvut."
         ),
-        DocumentComparisonKind::Entered => format!(
-            "Edellisen tilikauden {} luvut on annettu syötteessä hyväksyttyinä riveinä.",
-            doc.comparison.previous_year.unwrap_or_default()
+        DocumentComparisonKind::Entered if doc.comparison.note.is_some() => format!(
+            "Vuoden {previous} luvut on annettu aiemmasta tilinpäätöksestä. Ohjelma ei ole voinut verrata niitä kirjanpitoon, joten tarkista ne."
         ),
-    };
-    if let Some(note) = &doc.comparison.note {
-        if matches!(
-            doc.comparison.kind,
-            DocumentComparisonKind::Reclassified | DocumentComparisonKind::Entered
-        ) {
-            text.push(' ');
-            text.push_str(note);
+        DocumentComparisonKind::Entered => {
+            format!("Vuoden {previous} luvut on annettu aiemmasta tilinpäätöksestä.")
         }
     }
-    text
+}
+
+/// A period may break after its dash on a phone.
+fn breakable(period: &str) -> String {
+    esc(period).replace('–', "–<wbr/>")
+}
+
+fn table_line(line: &Line<'_>, with_previous: bool) -> String {
+    let class = match line.kind {
+        LineKind::Heading => "h",
+        LineKind::Row => "r",
+        LineKind::Total => "s",
+        LineKind::Main => "k",
+        LineKind::Final => "t",
+    };
+    let id = line
+        .key
+        .map(|key| format!(r##" id="{}""##, esc(key)))
+        .unwrap_or_default();
+    let why = line
+        .explanation
+        .map(|text| format!(r##"<span class="why">{}</span>"##, esc(text)))
+        .unwrap_or_default();
+    let mut out = format!(
+        r##"<tr{id} class="{class} l{}"><th scope="row">{}{why}</th>"##,
+        line.level,
+        esc(&line.label)
+    );
+    let columns = if with_previous { 2 } else { 1 };
+    for value in line.values.iter().take(columns) {
+        let _ = match (line.kind, value) {
+            (LineKind::Heading, _) => write!(out, r##"<td class="n"></td>"##),
+            (_, Some(value)) => write!(out, r##"<td class="n">{}</td>"##, esc(value)),
+            (_, None) => write!(
+                out,
+                r##"<td class="n"><span class="missing">puuttuu</span></td>"##
+            ),
+        };
+    }
+    out.push_str("</tr>");
+    out
 }
 
 fn statement_table(
     section_id: &str,
     title: &str,
-    first_col: &str,
+    intro: &str,
     current_head: &str,
     previous_head: Option<&str>,
     rows: &[DocumentRow],
 ) -> String {
-    let mut out = String::new();
-    let _ = write!(
-        out,
-        r##"<section class="stmt-section" id="{}"><h2>{}</h2><table class="stmt"><thead><tr><th scope="col">{}</th><th scope="col" class="n">{}</th>"##,
+    let heads: String = [Some(current_head), previous_head]
+        .into_iter()
+        .flatten()
+        .map(|head| format!(r##"<th scope="col" class="n">{}</th>"##, breakable(head)))
+        .collect();
+    let body: String = lines(rows)
+        .iter()
+        .map(|line| table_line(line, previous_head.is_some()))
+        .collect();
+    format!(
+        r##"<section class="stmt-section" id="{}"><h2>{}</h2><p class="intro">{}</p><table class="stmt"><thead><tr><th scope="col">Euroa</th>{heads}</tr></thead><tbody>{body}</tbody></table></section>"##,
         esc(section_id),
         esc(title),
-        esc(first_col),
-        esc(current_head)
-    );
-    if let Some(previous) = previous_head {
-        let _ = write!(out, r##"<th scope="col" class="n">{}</th>"##, esc(previous));
-    }
-    out.push_str("</tr></thead><tbody>");
-    for row in rows {
-        let class = if row.subtotal { " class=\"s\"" } else { "" };
-        let _ = write!(
-            out,
-            r##"<tr id="{}"{}><th scope="row" class="l{}">{}</th>"##,
-            esc(&row.key),
-            class,
-            row.level,
-            esc(&row.label)
-        );
-        match &row.current {
-            Some(value) => {
-                let _ = write!(out, r##"<td class="n">{}</td>"##, esc(value));
-            }
-            None => out.push_str(r##"<td class="n"><span class="missing">puuttuu</span></td>"##),
-        }
-        if previous_head.is_some() {
-            match &row.previous {
-                Some(value) => {
-                    let _ = write!(out, r##"<td class="n">{}</td>"##, esc(value));
-                }
-                None => {
-                    out.push_str(r##"<td class="n"><span class="missing">puuttuu</span></td>"##)
-                }
-            }
-        }
-        out.push_str("</tr>");
-    }
-    out.push_str("</tbody></table></section>");
-    out
+        esc(intro)
+    )
 }
 
 fn three_item(item: &DocumentParagraph) -> String {
     let anchor = item.anchor.as_deref().unwrap_or("tulos");
     let link = match item.title.as_str() {
-        "Tulos" => "Tuloslaskelma",
         "Asema" => "Tase",
-        "Ehdotus" => "Koko ehdotus",
-        _ => "Katso luvut",
+        "Ehdotus" => "Lue lisää",
+        _ => "Tuloslaskelma",
     };
     format!(
-        r##"<li><b>{}. </b>{} <a href="#{}">{}</a></li>"##,
+        r##"<li><b>{}.</b> {} <a href="#{}">{}</a></li>"##,
         esc(&item.title),
         esc(&item.text),
         esc(anchor),
@@ -129,48 +129,14 @@ fn three_item(item: &DocumentParagraph) -> String {
     )
 }
 
-fn warning_text(warning: &super::DocumentWarning) -> String {
-    match warning.code.as_str() {
-        "CLOSE_YEAR_NEGATIVE_EQUITY" => {
-            "Oma pääoma on negatiivinen. Tarkista luvut; vuoden voi silti sinetöidä, jos luvut ovat oikein."
-                .to_string()
-        }
-        "CLOSE_YEAR_VAT_UNFILED" => {
-            let periods = warning
-                .message
-                .split_once('[')
-                .and_then(|(_, rest)| rest.split_once(']').map(|(inside, _)| inside))
-                .unwrap_or("");
-            if periods.is_empty() {
-                "Joidenkin kausien ALV-ilmoituksia ei ole ilmoitettu. Tarkista ja ilmoita puuttuvat ALV:t ennen vuoden sinetöintiä, jos luvut ovat lopulliset.".to_string()
-            } else {
-                format!(
-                    "Kausien {periods} ALV-ilmoituksia ei ole ilmoitettu. Tarkista ja ilmoita puuttuvat ALV:t ennen vuoden sinetöintiä, jos luvut ovat lopulliset."
-                )
-            }
-        }
-        "CLOSE_YEAR_ASSET_OUTSIDE_REGISTER" => {
-            let list = warning
-                .message
-                .split_once("balances: ")
-                .and_then(|(_, rest)| rest.split_once("; the register").map(|(inside, _)| inside))
-                .unwrap_or("");
-            if list.is_empty() {
-                "Hyödyketileillä, jotka eivät kuulu poistorekisterin piiriin, on saldoja. Tarkista, että saldot kuuluvat kyseisille tileille ja esitä ne liitetiedoissa ennen sinetöintiä.".to_string()
-            } else {
-                format!(
-                    "Hyödyketileillä, jotka eivät kuulu poistorekisterin piiriin, on saldoja: {list}. Tarkista, että saldot kuuluvat kyseisille tileille ja esitä ne liitetiedoissa ennen sinetöintiä."
-                )
-            }
-        }
-        "CLOSE_YEAR_ASSET_NOT_DEPRECIATED" => {
-            "Siirtyneelle hyödykkeelle, jolla ei ole luokkaa, ei ole kirjattu poistoa tänä vuonna. Tarkista hyödyke.".to_string()
-        }
-        "CLOSE_YEAR_FIRST_YEAR_PRIOR_RESULT" => {
-            "Ensimmäiseksi tilikaudeksi merkityn vuoden avaavissa saldoissa on aiempien vuosien tulosta tai edellisten tilikausien voittoa. Tarkista, onko vertailu annettava.".to_string()
-        }
-        _ => warning.message.clone(),
-    }
+/// The numbered slip of one point, shown again where the document will hold it.
+fn point_slip(point: &DocumentPoint) -> String {
+    format!(
+        r##"<p class="open"><span class="no">{}</span> <b class="st">{}</b> {}</p>"##,
+        point.number,
+        point.status.fi(),
+        esc(&point.title)
+    )
 }
 
 pub fn render_draft(doc: &YearDocument) -> String {
@@ -202,7 +168,8 @@ a:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 .sheet::before { content: ""; position: absolute; top: 0; bottom: 0; left: 14mm; border-left: 1.5px solid var(--margin); }
 .sheet :is(h1, h2, h3, p, dl, dd, table, ol, ul) { margin: 0; }
 .sheet :is(h1, h2) { font-weight: 400; text-wrap: balance; }
-.sheet h2 { font-size: 21px; line-height: 1.25; }
+.sheet h2 { font-size: 21px; line-height: 1.25; padding-bottom: 5px; border-bottom: 1.5px solid var(--ink); }
+wbr { display: none; }
 .sheet h3 { font-size: 15px; line-height: 1.35; font-weight: 700; }
 .sheet section { margin-top: 28px; scroll-margin-top: 12px; }
 .sheet :is(p + p, p + table, table + p, dl + p) { margin-top: 5px; }
@@ -221,12 +188,18 @@ a:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 .sheet :is(th, td) { text-align: left; font-weight: 400; vertical-align: baseline; padding: 4px 0; border-bottom: 1px dotted var(--edge); }
 .sheet thead :is(th, td) { font: 600 12.5px/1.3 var(--sans); color: var(--soft); vertical-align: bottom; border-bottom: 1px solid var(--ink); }
 .sheet .n { width: 1%; text-align: right; padding-left: 18px; font-variant-numeric: tabular-nums lining-nums; white-space: nowrap; }
-.sheet tr.s > :is(th, .n) { font-weight: 700; border-top: 1px solid var(--ink); border-bottom: 1px solid var(--ink); }
+.sheet tr.h > :is(th, td) { border-bottom: 0; padding-top: 9px; }
+.sheet tr.h.l0 > th { font-weight: 700; }
+.sheet tr.s > .n { border-top: 1px solid var(--ink); }
+.sheet tr.k > :is(th, .n) { font-weight: 700; border-top: 1px solid var(--ink); border-bottom: 1px solid var(--ink); }
+.sheet tr.t > :is(th, .n) { font-weight: 700; font-size: 1.1em; border-top: 1px solid var(--ink); border-bottom: 4px double var(--ink); padding-top: 7px; padding-bottom: 5px; }
+.why { display: block; font-size: 13.5px; line-height: 1.4; color: var(--soft); max-width: 34em; font-weight: 400; }
 .sheet tr.l1 > th { padding-left: 1.1em; }
 .sheet tr.l2 > th { padding-left: 2.2em; }
 .sheet tr.l3 > th { padding-left: 3.3em; }
+.sheet tr.l4 > th { padding-left: 4.4em; }
 .facts { display: grid; grid-template-columns: 1fr 1fr; gap: 0 28px; }
-.facts > div { display: grid; grid-template-columns: 7.4em 1fr; gap: 10px; padding: 4px 0; border-bottom: 1px dotted var(--edge); }
+.facts > div { display: grid; grid-template-columns: 8.6em 1fr; gap: 10px; padding: 4px 0; border-bottom: 1px dotted var(--edge); }
 .facts dt { color: var(--soft); }
 .three { list-style: none; padding: 0; }
 .three li { padding: 9px 0; border-bottom: 1px dotted var(--edge); }
@@ -234,46 +207,48 @@ a:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 .ask { list-style: none; padding: 0; }
 .ask > li { display: grid; grid-template-columns: 2.4em 1fr; padding: 13px 0; border-bottom: 1px dotted var(--edge); }
 .ask > li > div > * + * { margin-top: 4px; }
-.ask dl { display: grid; grid-template-columns: 7.2em 1fr; gap: 3px 10px; font-size: 14px; }
-.ask dt { color: var(--soft); }
+.ask .detail { font-size: 14px; }
 .no { display: inline-block; min-width: 1.75em; padding: 0 .4em; border: 1px solid var(--margin); border-radius: 1em; text-align: center; font: 600 12px/1.6 var(--sans); color: var(--margin); }
 .warnings { list-style: none; padding: 0; }
 .warnings li { padding: 6px 0; border-bottom: 1px dotted var(--edge); }
-.accounts { list-style: none; padding: 0; font-size: 14px; }
-.accounts li { padding: 2px 0; }
-.print-mark { display: none; }
+.left { padding-left: 1.6em; }
+.left li { padding: 1px 0; }
 @page { size: A4; margin: 13mm 14mm 17mm 12mm; }
 @media screen and (max-width: 640px) {
   .sheet { width: 100%; padding: 20px 14px 26px 22px; border-width: 1px 0; font-size: 15px; }
   .sheet::before { left: 10px; }
   .facts { grid-template-columns: 1fr; }
-  .sheet .n { padding-left: 9px; font-size: 12px; }
-  .sheet :is(th, td) { font-size: 13px; }
-  .sheet thead :is(th, td) { font-size: 10.5px; }
+  .sheet .n { padding-left: 9px; font-size: 13.5px; }
+  .sheet tr.t > .n { font-size: 14px; }
+  .sheet thead .n { white-space: normal; }
+  wbr { display: inline; }
   .sheet tr.l1 > th { padding-left: .6em; }
   .sheet tr.l2 > th { padding-left: 1.2em; }
   .sheet tr.l3 > th { padding-left: 1.8em; }
+  .sheet tr.l4 > th { padding-left: 2.4em; }
   .big { font-size: 46px; }
   .ask > li { grid-template-columns: 2.2em 1fr; }
-  .ask dl { grid-template-columns: 1fr; gap: 0; }
   .top { flex-wrap: wrap; gap: 0 16px; }
 }
 @media print {
   :root { color-scheme: light; --paper: #fff; --card: #fff; --ink: #000; --soft: #333; --edge: #888; --margin: #000; --tint: #fff; --rule: transparent; }
   html, body { background: #fff !important; }
   a { text-decoration: none; }
+  .three a { display: none; }
+  .why, .ask .detail { font-size: 8.8pt; line-height: 1.28; }
+  .sheet tr.h { break-after: avoid; }
+  .sheet tr.h > :is(th, td) { padding-top: 6px; }
+  .sheet tr.t > :is(th, .n) { padding-top: 4px; padding-bottom: 3px; }
   .sheet { width: auto; min-height: 0 !important; margin: 0 !important; padding: 4mm 1px 0 9mm; border: 0; background: none; font-size: 10pt; line-height: 1.34; }
   .sheet::before { display: block; left: 3mm; border-left: .75pt solid #000; }
-  .print-mark { display: none; }
-  .sheet h2 { font-size: 14pt; break-after: avoid; }
+    .sheet h2 { font-size: 14pt; break-after: avoid; }
   .sheet h3 { font-size: 10pt; break-after: avoid; }
   .sheet section { margin-top: 18px; }
   .sheet :is(th, td) { padding-top: 2.6px; padding-bottom: 2.6px; }
   .sheet thead :is(th, td) { font-size: 8pt; }
   .sheet thead { display: table-header-group; }
-  .sheet tr, .facts > div, .note, .qa, .open, .keep, .three li, .ask > li { break-inside: avoid; }
+  .sheet tr, .facts > div, .open, .keep, .three li, .ask > li { break-inside: avoid; }
   .sheet table.stmt, .sheet section.stmt-section { break-inside: avoid; }
-  .sheet section.keep { break-inside: auto; }
   .big { font-size: 40pt; }
   .lead { margin-top: 16px; }
   .lead h1 { font-size: 15pt; }
@@ -283,7 +258,6 @@ a:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 </style>
 </head>
 <body>
-<div class="print-mark" aria-hidden="true">Luonnos · ei allekirjoitettavissa</div>
 <article class="sheet">
 "##,
     );
@@ -294,20 +268,33 @@ a:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
         esc(&doc.comparison.current_income_label)
     );
     let point_count = doc.points.len();
-    let banner = if point_count > 0 {
-        if point_count == 1 {
-            r##"<a href="#luonnos">1 asia puuttuu ennen allekirjoitusta.</a>"##.to_string()
-        } else {
-            format!(
-                r##"<a href="#luonnos">{point_count} asiaa puuttuu ennen allekirjoitusta.</a>"##
-            )
-        }
+    let count = if point_count == 1 {
+        "1 asia".to_string()
     } else {
-        "Liitetiedot ja allekirjoitukset puuttuvat vielä.".to_string()
+        format!("{point_count} asiaa")
+    };
+    let titles: String = doc
+        .points
+        .iter()
+        .map(|point| {
+            format!(
+                r##"<li><a href="#kohta-{}">{}</a></li>"##,
+                esc(&point.key),
+                esc(&point.title)
+            )
+        })
+        .collect();
+    let warnings_note = match doc.warnings.len() {
+        0 => String::new(),
+        1 => r##"<p>Lisäksi on <a href="#huomautukset">1 huomautus</a>, joka kannattaa tarkistaa.</p>"##
+            .to_string(),
+        n => format!(
+            r##"<p>Lisäksi on <a href="#huomautukset">{n} huomautusta</a>, jotka kannattaa tarkistaa.</p>"##
+        ),
     };
     let _ = write!(
         out,
-        r##"<p class="open draft-banner"><b class="st">Luonnos</b> Ei vielä allekirjoitettavissa. {banner}</p>"##,
+        r##"<div class="open draft-banner"><p><b class="st">Luonnos</b> Ei vielä allekirjoitettavissa. Ennen allekirjoitusta on hoidettava {count}:</p><ol class="left">{titles}</ol>{warnings_note}</div>"##,
     );
 
     if let Some(summary) = &doc.summary {
@@ -328,64 +315,52 @@ a:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
     } else {
         let _ = write!(
             out,
-            r##"<div class="lead"><h1>Tilinpäätöksen luonnos vuodelta {}</h1><p>Lukuja ei voida vielä laskea. Puuttuvat tiedot ja syyt on lueteltu alla.</p></div>"##,
+            r##"<div class="lead"><h1>Tilinpäätöksen luonnos vuodelta {}</h1><p>Lukuja ei voida vielä laskea. Syyt ovat alla.</p></div>"##,
             doc.year
         );
     }
 
+    let missing = r##"<span class="missing">Puuttuu</span>"##;
+    let tax = doc
+        .tax
+        .as_ref()
+        .map(|tax| format!("<div><dt>Tulovero</dt><dd>{}</dd></div>", esc(&tax.text)))
+        .unwrap_or_default();
     let _ = write!(
         out,
-        r##"<section><h2>Yhtiö ja tilikausi</h2><dl class="facts"><div><dt>Yritys</dt><dd><span class="missing">Puuttuu</span> Yrityksen nimi ja Y-tunnus täydennetään vastausten myötä.</dd></div><div><dt>Tilikausi</dt><dd>{}</dd></div><div><dt>Vertailu</dt><dd>{}</dd></div></dl></section>"##,
+        r##"<section><h2>Yhtiö ja tilikausi</h2><dl class="facts"><div><dt>Nimi</dt><dd>{missing}</dd></div><div><dt>Y-tunnus</dt><dd>{missing}</dd></div><div><dt>Kotipaikka</dt><dd>{missing}</dd></div><div><dt>Tilikausi</dt><dd>{}</dd></div><div><dt>Edellinen tilikausi</dt><dd>{}</dd></div>{tax}</dl></section>"##,
         esc(&doc.comparison.current_income_label),
         esc(&comparison_text(doc))
     );
 
-    if let Some(tax) = &doc.tax {
-        let _ = write!(
-            out,
-            r##"<section><h2>Tulovero</h2><p>{}</p></section>"##,
-            esc(&tax.text)
-        );
-    }
-
-    if !doc.points.is_empty() {
-        let mut items = String::new();
-        for point in &doc.points {
-            let _ = write!(
-                items,
-                r##"<li id="kohta-{}"><span><span class="no">{}</span></span><div><h3>{}</h3><dl><dt><span class="missing">{}</span></dt><dd>{}</dd></dl></div></li>"##,
+    let items: String = doc
+        .points
+        .iter()
+        .map(|point| {
+            format!(
+                r##"<li id="kohta-{}"><span><span class="no">{}</span></span><div><h3>{}</h3><p class="detail"><b class="st missing">{}</b> {}</p></div></li>"##,
                 esc(&point.key),
                 point.number,
                 esc(&point.title),
-                esc(&point.status),
+                point.status.fi(),
                 esc(&point.detail)
-            );
-        }
-        let heading = if doc.points.len() == 1 {
-            "1 asia, joka puuttuu ennen allekirjoitusta".to_string()
-        } else {
-            format!(
-                "{} asiaa, jotka puuttuvat ennen allekirjoitusta",
-                doc.points.len()
             )
-        };
-        let _ = write!(
-            out,
-            r##"<section id="luonnos"><h2>{}</h2><p class="intro">Vastaa agentillesi kohdan numerolla. Tämä luonnos ei ole allekirjoitettavissa ennen kuin kohdat on ratkaistu.</p><ol class="ask">{}</ol></section>"##,
-            esc(&heading),
-            items
-        );
-    }
+        })
+        .collect();
+    let _ = write!(
+        out,
+        r##"<section id="luonnos"><h2>{count} ennen allekirjoitusta</h2><p class="intro">Vastaa agentillesi omin sanoin, kohdan numero riittää viitteeksi. Yhtiön tiedot, liitetiedot, hallituksen ehdotus ja allekirjoitukset lisätään toistaiseksi valmiiseen tilinpäätökseen erikseen, ei tähän luonnokseen.</p><ol class="ask">{items}</ol></section>"##,
+    );
 
     if !doc.warnings.is_empty() {
-        let mut items = String::new();
-        for warning in &doc.warnings {
-            let _ = write!(items, r##"<li>{}</li>"##, esc(&warning_text(warning)));
-        }
+        let items: String = doc
+            .warnings
+            .iter()
+            .map(|warning| format!("<li>{}</li>", esc(&warning.text)))
+            .collect();
         let _ = write!(
             out,
-            r##"<section><h2>Huomautukset</h2><ul class="warnings">{}</ul></section>"##,
-            items
+            r##"<section id="huomautukset"><h2>Huomautukset</h2><ul class="warnings">{items}</ul></section>"##,
         );
     }
 
@@ -393,7 +368,7 @@ a:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
         out.push_str(&statement_table(
             "tulos",
             "Tuloslaskelma",
-            "Euroa",
+            "Mitä yhtiö tienasi ja mihin raha meni. Miinusmerkki tarkoittaa kulua tai tappiota.",
             &doc.comparison.current_income_label,
             doc.comparison.previous_income_label.as_deref(),
             &doc.income,
@@ -413,7 +388,7 @@ a:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
         out.push_str(&statement_table(
             "tase",
             "Tase: vastaavaa",
-            "Vastaavaa",
+            "Mitä yhtiöllä oli tilikauden viimeisenä päivänä.",
             &doc.comparison.current_balance_label,
             doc.comparison.previous_balance_label.as_deref(),
             &assets,
@@ -421,68 +396,33 @@ a:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
         out.push_str(&statement_table(
             "tase-vastattavaa",
             "Tase: vastattavaa",
-            "Vastattavaa",
+            "Kenelle varat kuuluvat: mikä on omistajien ja mikä velkaa.",
             &doc.comparison.current_balance_label,
             doc.comparison.previous_balance_label.as_deref(),
             &funding,
         ));
     }
 
+    let slips = |keys: &[&str]| -> String {
+        doc.points
+            .iter()
+            .filter(|point| keys.contains(&point.key.as_str()))
+            .map(point_slip)
+            .collect()
+    };
     let _ = write!(
         out,
-        r##"<section id="liitteet"><h2>Liitetiedot</h2><p class="open"><b class="st">Ei vielä saatavilla</b> {}</p></section>"##,
-        esc(&doc.notes_message)
-    );
-
-    if let Some(notice) = &doc.maturity_notice {
-        let mut accounts = String::new();
-        let amount_text = |raw: &str| {
-            raw.parse::<rust_decimal::Decimal>()
-                .map(super::format_eur_unit)
-                .unwrap_or_else(|_| raw.to_string())
-        };
-        for account in &notice.current_accounts {
-            let label =
-                crate::statements::pma_row_label(&account.row_id).unwrap_or(&account.row_id);
-            let _ = write!(
-                accounts,
-                r##"<li>{} {} ({}): {}</li>"##,
-                esc(&account.account),
-                esc(label),
-                esc(&account.row_id),
-                esc(&amount_text(&account.amount))
-            );
-        }
-        for account in &notice.long_term_accounts {
-            let label =
-                crate::statements::pma_row_label(&account.row_id).unwrap_or(&account.row_id);
-            let _ = write!(
-                accounts,
-                r##"<li>{} {} ({}), pitkäaikainen: {}</li>"##,
-                esc(&account.account),
-                esc(label),
-                esc(&account.row_id),
-                esc(&amount_text(&account.amount))
-            );
-        }
-        let list = if accounts.is_empty() {
-            String::new()
-        } else {
-            format!(r##"<ul class="accounts">{accounts}</ul>"##)
-        };
-        let _ = write!(
-            out,
-            r##"<section id="erapaivat"><h2>Eräpäivät</h2><p class="open"><b class="st">Tarkista</b> Ohjelma on esittänyt luetellut saldot vuoden kuluessa erääntyvinä tai pitkäaikaisina tilien perusteella. Tarkista eräpäivät ennen allekirjoitusta. {list}</p></section>"##
-        );
-    }
-
-    out.push_str(
-        r##"<div class="keep"><section id="ehdotus"><h2>Hallituksen ehdotus voitonkäytöstä</h2><p class="open"><b class="st">Puuttuu</b> Hallituksen ehdotus voitonkäytöstä puuttuu.</p></section>
-<section id="allekirjoitus"><h2>Päiväys ja allekirjoitukset</h2><p class="intro">Allekirjoittajat vastaavat siitä, että tilinpäätös antaa oikean ja riittävän kuvan yhtiöstä.</p><p class="open"><b class="st">Puuttuu</b> Paikka, päiväys ja allekirjoittajat puuttuvat. Luonnokseen ei tulosteta allekirjoituspaikkoja.</p></section></div>
+        r##"<section id="liitteet" class="keep"><h2>Liitetiedot</h2><p class="intro">{}</p>{}</section>
+<section id="ehdotus" class="keep"><h2>Hallituksen ehdotus voitonkäytöstä</h2><p class="intro">Osakkeenomistajat päättävät ehdotuksesta, kun he vahvistavat tilinpäätöksen.</p>{}</section>
+<section id="allekirjoitus" class="keep"><h2>Päiväys ja allekirjoitukset</h2><p class="intro">Allekirjoittajat vastaavat siitä, että tilinpäätös antaa oikean ja riittävän kuvan yhtiöstä. Luonnoksessa ei ole allekirjoituspaikkoja, jotta sitä ei allekirjoiteta vahingossa.</p>{}</section>
 </article>
 </body>
 </html>
 "##,
+        esc(&doc.notes_message),
+        slips(&["notes"]),
+        slips(&["board-proposal"]),
+        slips(&["place-and-date", "signers"]),
     );
     out
 }
