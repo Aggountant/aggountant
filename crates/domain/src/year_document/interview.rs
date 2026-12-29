@@ -808,9 +808,21 @@ impl InterviewContext<'_> {
     /// The long-term and current parts of all liabilities, when the accounts
     /// establish them.
     pub(super) fn liabilities(&self) -> Option<(Decimal, Decimal)> {
-        let part = find(&self.statements?.balance, "BS-LD")?
-            .presentation
-            .as_ref()?;
+        let statements = self.statements?;
+        let row = find(&statements.balance, "BS-LD")?;
+        if let Some(supplement) = statements.maturity.as_ref() {
+            if let Some(scheduled) = supplement.rows.iter().find(|row| {
+                row.period == crate::statements::MaturityPeriod::Current && row.row_id == "BS-LD"
+            }) {
+                let long = decimal(&scheduled.long_term, 2)?;
+                let total = decimal(&row.amount, 2)?;
+                let short = total - long;
+                if long >= Decimal::ZERO && short >= Decimal::ZERO {
+                    return Some((long, short));
+                }
+            }
+        }
+        let part = row.presentation.as_ref()?;
         Some((
             decimal(part.long_term.as_deref()?, 2)?,
             decimal(part.short_term.as_deref()?, 2)?,

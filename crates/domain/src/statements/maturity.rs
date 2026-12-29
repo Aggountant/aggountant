@@ -339,6 +339,8 @@ pub fn verify_maturity_supplement(
         )));
     }
     let mut out = Vec::new();
+    let mut parent_long: Option<Decimal> = None;
+    let mut liability_leaf_long = Decimal::ZERO;
     for row in &supplement.rows {
         if row.period != MaturityPeriod::Current {
             continue;
@@ -349,16 +351,27 @@ pub fn verify_maturity_supplement(
                 row.row_id
             ))
         })?;
-        if row.row_id != "BS-LD" {
-            validate_row_entry(
-                statements,
-                MaturityPeriod::Current,
-                &row.row_id,
-                long,
-                &row.source,
-            )?;
-        } else if row_amount(statements, MaturityPeriod::Current, "BS-LD")?.is_none() {
-            return Err(error("prior maturity supplement names a missing BS-LD row"));
+        if row.row_id == "BS-LD" {
+            let Some(total) = row_amount(statements, MaturityPeriod::Current, "BS-LD")? else {
+                return Err(error("prior maturity supplement names a missing BS-LD row"));
+            };
+            if long < Decimal::ZERO || long > total {
+                return Err(error(
+                    "prior maturity supplement BS-LD long-term portion is outside the liability total",
+                ));
+            }
+            parent_long = Some(long);
+            continue;
+        }
+        validate_row_entry(
+            statements,
+            MaturityPeriod::Current,
+            &row.row_id,
+            long,
+            &row.source,
+        )?;
+        if pma::row_is_liability_maturity(&row.row_id) {
+            liability_leaf_long += long;
         }
         out.push(MaturitySupplementRow {
             period: MaturityPeriod::Entered,
@@ -366,6 +379,24 @@ pub fn verify_maturity_supplement(
             long_term: statement_amount_str(long),
             source: row.source.clone(),
         });
+    }
+    if let Some(parent_long) = parent_long {
+        let parent = statements
+            .balance
+            .iter()
+            .find(|row| row.row_id == "BS-LD")
+            .ok_or_else(|| error("prior maturity supplement names a missing BS-LD row"))?;
+        let classified = parent
+            .presentation
+            .as_ref()
+            .and_then(|p| p.long_term.as_deref())
+            .and_then(|value| value.parse::<Decimal>().ok())
+            .unwrap_or_default();
+        if parent_long != classified + liability_leaf_long {
+            return Err(error(
+                "prior maturity supplement BS-LD aggregate does not match its classified and scheduled children",
+            ));
+        }
     }
     Ok(out)
 }

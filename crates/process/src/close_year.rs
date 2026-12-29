@@ -245,7 +245,7 @@ pub struct CloseYearInput {
     /// establish the split. It is supplemental display data, bound by the
     /// statements hash, not a change to any statement figure.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub maturity: Option<MaturitySchedule>,
+    pub maturity: Option<Box<MaturitySchedule>>,
 }
 
 /// Run-scoped state persisted so answer/resume re-derive the exact drafts + the
@@ -3254,12 +3254,12 @@ impl ProcessEngine {
                     | StatementComparison::Reclassified(figures) => Some(figures.fiscal_year),
                     _ => None,
                 }) {
-            prior_maturity_rows(&self.home, &ledger, prior_year)?
+            prior_maturity_rows(&self.home, &ledger, prior_year, &state.policy_set)?
         } else {
             Vec::new()
         };
         statements.maturity =
-            build_maturity_supplement(&statements, state.input.maturity.as_ref(), &prior_rows)
+            build_maturity_supplement(&statements, state.input.maturity.as_deref(), &prior_rows)
                 .map_err(|error| ProcessError::from(aggountant_ledger::LedgerError::from(error)))?;
         Ok(statements)
     }
@@ -4930,6 +4930,7 @@ fn prior_maturity_rows(
     home: &std::path::Path,
     ledger: &Ledger,
     prior_year: i32,
+    policy_set: &str,
 ) -> Result<Vec<MaturitySupplementRow>, ProcessError> {
     let view = ledger.fiscal_year_view(prior_year)?;
     if view.state != FiscalYearState::Sealed {
@@ -4938,37 +4939,126 @@ fn prior_maturity_rows(
     let Some(sealed_hash) = view.statements_hash else {
         return Ok(Vec::new());
     };
-    let path = home
+    let archive_path = home
         .join("archive")
         .join(prior_year.to_string())
         .join("tilinpaatos.json");
-    let Ok(bytes) = fs::read(&path) else {
-        return Ok(Vec::new());
-    };
-    let bundle: serde_json::Value = serde_json::from_slice(&bytes).map_err(|e| {
-        ProcessError::JournalCorrupt(format!(
-            "cannot read prior year archive {}: {e}",
-            path.display()
-        ))
-    })?;
-    let Some(statements_value) = bundle.get("statements") else {
-        return Ok(Vec::new());
-    };
-    let archive_statements: Statements =
-        serde_json::from_value(statements_value.clone()).map_err(|e| {
+    let statements = if archive_path.exists() {
+        let bytes = fs::read(&archive_path).map_err(|e| {
             ProcessError::JournalCorrupt(format!(
-                "prior year archive statements are unreadable: {e}"
+                "cannot read prior year archive {}: {e}",
+                archive_path.display()
             ))
         })?;
-    if archive_statements.statements_hash() != sealed_hash {
-        return Err(ProcessError::JournalCorrupt(format!(
-            "prior year archive statements do not match sealed fiscal year {prior_year}"
-        )));
-    }
-    let Some(supplement) = archive_statements.maturity.as_ref() else {
+        let bundle: serde_json::Value = serde_json::from_slice(&bytes).map_err(|e| {
+            ProcessError::JournalCorrupt(format!(
+                "cannot read prior year archive {}: {e}",
+                archive_path.display()
+            ))
+        })?;
+        let statements_value = bundle.get("statements").ok_or_else(|| {
+            ProcessError::JournalCorrupt(format!(
+                "prior year archive {} has no statements",
+                archive_path.display()
+            ))
+        })?;
+        let statements: Statements =
+            serde_json::from_value(statements_value.clone()).map_err(|e| {
+                ProcessError::JournalCorrupt(format!(
+                    "prior year archive statements are unreadable: {e}"
+                ))
+            })?;
+        Some(statements)
+    } else if let Some(run_id) = view.sealed_by_run_id.as_deref() {
+        let state_path = home
+            .join("process/runs")
+            .join(run_id)
+            .join("close_year_state.json");
+        if state_path.exists() {
+            let bytes = fs::read(&state_path).map_err(|e| {
+                ProcessError::JournalCorrupt(format!(
+                    "cannot read sealing run state {}: {e}",
+                    state_path.display()
+                ))
+            })?;
+            let state: serde_json::Value = serde_json::from_slice(&bytes).map_err(|e| {
+                ProcessError::JournalCorrupt(format!(
+                    "sealing run state {} is unreadable: {e}",
+                    state_path.display()
+                ))
+            })?;
+            let statements_value = state.get("statements").ok_or_else(|| {
+                ProcessError::JournalCorrupt(format!(
+                    "sealing run state {} has no statements",
+                    state_path.display()
+                ))
+            })?;
+            let statements: Statements =
+                serde_json::from_value(statements_value.clone()).map_err(|e| {
+                    ProcessError::JournalCorrupt(format!(
+                        "sealing run statements are unreadable: {e}"
+                    ))
+                })?;
+            Some(statements)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    let statements = match statements {
+        Some(statements) => {
+            if statements.statements_hash() != sealed_hash {
+                return Err(ProcessError::JournalCorrupt(format!(
+                    "prior year archive or run state statements do not match sealed fiscal year {prior_year}"
+                )));
+            }
+            statements
+        }
+        None => {
+            let data = ledger.fiscal_year_data(prior_year)?;
+            let mut matched = false;
+            for kpa in [
+                statutory_policy_version().to_string(),
+                kpa_policy_version().to_string(),
+                kpa_policy_version_for_chart(&data.chart_version).to_string(),
+            ] {
+                for policy in [policy_set.to_string(), PolicySet::default().id] {
+                    let provenance = StatementProvenance {
+                        chart_version: data.chart_version.clone(),
+                        policy_set: policy,
+                        kpa_policy_version: kpa.clone(),
+                    };
+                    if let Ok(statement) = compute_statements(
+                        &data.fiscal_year,
+                        data.opening_balance.as_ref(),
+                        &data.vouchers,
+                        &data.chart,
+                        data.kpa_policy,
+                        provenance,
+                    ) {
+                        if statement.statements_hash() == sealed_hash {
+                            matched = true;
+                            break;
+                        }
+                    }
+                }
+                if matched {
+                    break;
+                }
+            }
+            if !matched {
+                return Err(ProcessError::JournalCorrupt(format!(
+                    "sealed fiscal year {prior_year} has a maturity classification whose approved statements cannot be recovered: its archive and sealing run state are missing or unreadable"
+                )));
+            }
+            return Ok(Vec::new());
+        }
+    };
+    let Some(supplement) = statements.maturity.as_ref() else {
         return Ok(Vec::new());
     };
-    verify_maturity_supplement(&archive_statements, supplement)
+    verify_maturity_supplement(&statements, supplement)
         .map_err(|error| ProcessError::from(aggountant_ledger::LedgerError::from(error)))
 }
 

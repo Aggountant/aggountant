@@ -849,6 +849,25 @@ fn maturity_schedule_splits_trade_receivables_and_payables_and_refuses_overrides
         .rows
         .iter()
         .any(|r| r.row_id == "BS-LD" && r.long_term == "4000.00"));
+    // The verified aggregate is recomputed from leaf rows next year, not passed
+    // as a subtotal input that would be refused.
+    let mut sealed_payable = payable.clone();
+    sealed_payable.maturity = Some(supplement.clone());
+    let prior_rows =
+        crate::statements::verify_maturity_supplement(&sealed_payable, &supplement).unwrap();
+    assert!(prior_rows.iter().all(|r| r.row_id != "BS-LD"));
+    let mut next_payable = payable.clone();
+    next_payable.maturity = None;
+    next_payable.comparison = Some(StatementComparison::Entered(
+        ComparisonFigures::from_statements(&payable, None),
+    ));
+    let next_supplement = build_maturity_supplement(&next_payable, None, &prior_rows)
+        .unwrap()
+        .unwrap();
+    assert!(next_supplement
+        .rows
+        .iter()
+        .any(|r| r.period == MaturityPeriod::Entered && r.row_id == "BS-LD6"));
 
     // A row the chart already classifies long-term cannot be overridden.
     let classified = compute(&[("1910", 2000, 0), ("2500", 0, 2000)]).unwrap();
