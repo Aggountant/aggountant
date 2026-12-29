@@ -2,7 +2,7 @@
 created: 2026-12-29
 updated: 2026-12-29
 type: feature
-status: open
+status: in-progress
 priority: normal
 provenance: other
 provenance_detail: Maintainer-requested year-end document implementation slice
@@ -20,3 +20,13 @@ lane_seq: 40
 ## Description
 
 The close returns figures but the owner cannot read them as a draft before approval. Implement [slice 1](../year-end-document/plan.md#1-read-the-draft) of @year-end-document. Use the existing projection and show blockers without inventing comparisons or maturity splits. Check both examples on screen and paper.
+
+## Acceptance Criteria
+
+- [ ] `close-year document show` works from ordinary close input and from `--run-id`, returning the draft file path, year, revision, stable keys, numbered points and next action, and writes the HTML draft.
+- [ ] The draft renders `Statements` in policy order with one display conversion for both columns, keeps the previous-year comparison type and dates, and never zero-fills a missing comparison or an unresolved maturity split; figures that cannot be computed are named as missing.
+- [ ] Blockers, warnings, maturity checks, tax status and the incomplete notes are visible in the draft; it has no signature or audit lines and repeats *Luonnos* on every printed page.
+- [ ] Showing the draft changes nothing in the books, the run or the archive, before start and at a gate.
+- [ ] Domain tests use both prototype examples transcribed independently (including prior-only rows, expense signs, maturity splits and non-calendar dates) and cover the plain-language rules for a loss, negative equity, no revenue, a first year and zero tax.
+- [ ] Both example drafts are checked at 390 and 1440 px and printed to A4; the rendered HTML files and AVIF A4 images are under `attachments/` and seen defects are fixed.
+- [ ] The user guide in Finnish and English, the close-year skill, `--help` and the error catalogue describe the draft.

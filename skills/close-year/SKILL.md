@@ -16,10 +16,36 @@ mikä tässä työssä on pysyvää ja miten työkalua luetaan.
 
 Tilinpäätösajo (`aggountant close-year`) tekee kaksi asiaa: se vie tilinpäätöksen
 kirjaukset päättyneelle vuodelle, jonka kuukaudet on jo suljettu, ja sinetöi
-tilikauden. Virallinen tilinpäätösasiakirja sanallisine liitetietoineen,
-allekirjoitukset, kaupparekisteri-ilmoitus ja veroilmoitus tehdään ohjelman
+tilikauden. Luonnoksen tilinpäätöksestä voi näyttää komennolla
+`close-year document show`. Valmis allekirjoitettava tilinpäätösasiakirja
+sanallisine liitetietoineen, hallituksen ehdotuksineen ja allekirjoituksineen,
+kaupparekisteri-ilmoitus ja veroilmoitus tehdään toistaiseksi ohjelman
 ulkopuolella. Hyvä lopputulos on sinetöity vuosi, jonka tuloslaskelma ja tase ovat
 samat kuin siinä tilinpäätöksessä, jonka käyttäjä allekirjoittaa.
+
+## Tilinpäätösluonnos
+
+Kun tilikauden kuukaudet on suljettu ja tilinpäätösajon syöte on tiedossa, voit
+näyttää omistajalle luonnoksen:
+
+```sh
+aggountant --json close-year document show < tilinpaatos-2026.json
+aggountant --json close-year document show --run-id cy-…
+```
+
+Komento kirjoittaa yksityisen HTML-tiedoston kodin ulkopuolelle ja palauttaa
+`path`-polun, `year`, `revision`, vakaat avaimet (`stable_keys`), numeroidut
+puuttuvat kohdat (`points`) ja seuraavan askeleen (`next_action`). Anna tiedosto
+omistajalle. Luonnos näyttää laskelmat vertailuineen ja tuloksen ja aseman
+tavallisella suomella sekä pitää esteet, varoitukset, eräpäivähuomautukset ja
+veron tilan näkyvissä. Puuttuvaa vertailua tai erittelemätöntä pitkäaikaista
+osuutta ei täytetä nollalla: se näkyy numeroidussa kohdassa nimeltä. Liitetiedot,
+hallituksen ehdotus ja allekirjoitukset eivät kuulu tähän luonnoksen vaiheeseen;
+luonnos sanoo itse, ettei se ole täydellinen tilinpäätös eikä
+allekirjoitettavissa, eikä siinä ole allekirjoituspaikkoja. Jokaisella
+tulostetulla sivulla lukee Luonnos. Luonnos ei ole hyväksyntä eikä sinetöi
+mitään. Komento ei muuta kirjanpitoa, ajoa eikä arkistoa. Kun syötettä
+muutetaan, aja komento uudelleen ja anna päivitetty tiedosto.
 
 ## Milloin vuosi sinetöidään
 

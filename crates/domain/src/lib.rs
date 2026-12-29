@@ -32,6 +32,7 @@ pub mod statements;
 pub mod travel;
 pub mod vat;
 pub mod workplace;
+pub mod year_document;
 
 pub use chart_edition::{verify_additive_edition, verify_equivalent_edition_roles};
 pub use closeyear::{
@@ -71,6 +72,13 @@ pub use statements::{
     StatementPeriod, StatementProvenance, StatementRow, StatementSourceRef, Statements,
     TaseErittelyLine, TaseErittelyt,
 };
+pub use year_document::{
+    build_year_document, display_amount, format_eur, format_eur_unit, render_draft,
+    DocumentBlocker, DocumentComparison, DocumentComparisonKind, DocumentMaturityAccount,
+    DocumentMaturityNotice, DocumentParagraph, DocumentPoint, DocumentRow, DocumentSummary,
+    DocumentTaxStatus, DocumentWarning, MaturityPart, YearDocument,
+};
+
 pub use vat::{
     check_eu_sale_buyer_vat_id, check_no_eu_acquisition_code, check_vat_rate_class_mistag,
     check_vat_rate_class_mistag_with_role_table, check_voucher_vat_structure,
@@ -169,6 +177,10 @@ pub enum DomainError {
     /// KPA row / is not in the chart, a foreign currency, or an invalid policy).
     #[error("STATEMENTS: {0}")]
     Statements(String),
+    /// A year-end document draft cannot be rendered from a statement layout that
+    /// lacks the PMA presentation, or from an older layout, without improvising.
+    #[error("DOCUMENT_UNSUPPORTED: {0}")]
+    DocumentUnsupported(String),
     /// A tax year has no confirmed corporate income tax rate in the bundled data.
     #[error("INCOME_TAX_RATE_UNCONFIRMED: {0}")]
     IncomeTaxRateUnconfirmed(String),
@@ -216,6 +228,7 @@ impl DomainError {
                 "ASSET_DEPRECIATION_ACCOUNTS_REQUIRED"
             }
             DomainError::Statements(_) => "STATEMENTS",
+            DomainError::DocumentUnsupported(_) => "DOCUMENT_UNSUPPORTED",
             DomainError::IncomeTaxRateUnconfirmed(_) => "INCOME_TAX_RATE_UNCONFIRMED",
             DomainError::IncomeTaxRuleUnconfirmed(_) => "INCOME_TAX_RULE_UNCONFIRMED",
             DomainError::IncomeTaxInputRequired(_) => "INCOME_TAX_INPUT_REQUIRED",

@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="fi">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<link rel="icon" href="data:,"/>
+<title>Tilinpäätöksen luonnos</title>
+<style>
+:root {
+  color-scheme: light;
+  --paper: #f5f1e6; --card: #fffdf7; --ink: #1f2a33; --soft: #55606a;
+  --edge: #d8d0bb; --margin: #b4493c; --tint: #f8f3e6; --rule: rgba(80, 120, 140, .13);
+  --serif: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Charter, "Bitstream Charter", Cambria, Georgia, serif;
+  --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--paper); color: var(--ink); font: 16px/1.5 var(--serif); -webkit-text-size-adjust: 100%;
+  background-image: repeating-linear-gradient(180deg, transparent 0, transparent calc(9mm - 1px), var(--rule) calc(9mm - 1px), var(--rule) 9mm); }
+a { color: inherit; text-decoration-color: var(--margin); text-decoration-thickness: 1px; text-underline-offset: .2em; }
+a:hover { color: var(--margin); }
+a:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.sheet { position: relative; width: 210mm; max-width: 100%; margin: 0 auto 24px; padding: 14mm 16mm 14mm 22mm;
+  background: var(--card); border: 1px solid var(--edge); font-size: 15px; line-height: 1.45; }
+.sheet::before { content: ""; position: absolute; top: 0; bottom: 0; left: 14mm; border-left: 1.5px solid var(--margin); }
+.sheet :is(h1, h2, h3, p, dl, dd, table, ol, ul) { margin: 0; }
+.sheet :is(h1, h2) { font-weight: 400; text-wrap: balance; }
+.sheet h2 { font-size: 21px; line-height: 1.25; }
+.sheet h3 { font-size: 15px; line-height: 1.35; font-weight: 700; }
+.sheet section { margin-top: 28px; scroll-margin-top: 12px; }
+.sheet :is(p + p, p + table, table + p, dl + p) { margin-top: 5px; }
+.soft { color: var(--soft); }
+.nw { white-space: nowrap; font-variant-numeric: tabular-nums lining-nums; }
+.top { display: flex; justify-content: space-between; align-items: baseline; gap: 20px; font-size: 13.5px; color: var(--soft); }
+.lead { margin-top: 26px; }
+.lead h1 { font-size: 23px; line-height: 1.25; }
+.big { font-size: 64px; line-height: 1.12; letter-spacing: -.02em; }
+.intro { padding: 7px 0 8px; max-width: 40em; }
+.open { border: 1px dashed var(--margin); background: var(--tint); padding: 6px 10px; }
+.open b.st, .missing { color: var(--margin); }
+.st, .missing { font: 600 12px/1.4 var(--sans); letter-spacing: .02em; }
+.draft-banner { margin-top: 14px !important; }
+.sheet table { width: 100%; border-collapse: collapse; }
+.sheet :is(th, td) { text-align: left; font-weight: 400; vertical-align: baseline; padding: 4px 0; border-bottom: 1px dotted var(--edge); }
+.sheet thead :is(th, td) { font: 600 12.5px/1.3 var(--sans); color: var(--soft); vertical-align: bottom; border-bottom: 1px solid var(--ink); }
+.sheet .n { width: 1%; text-align: right; padding-left: 18px; font-variant-numeric: tabular-nums lining-nums; white-space: nowrap; }
+.sheet tr.s > :is(th, .n) { font-weight: 700; border-top: 1px solid var(--ink); border-bottom: 1px solid var(--ink); }
+.sheet tr.l1 > th { padding-left: 1.1em; }
+.sheet tr.l2 > th { padding-left: 2.2em; }
+.sheet tr.l3 > th { padding-left: 3.3em; }
+.facts { display: grid; grid-template-columns: 1fr 1fr; gap: 0 28px; }
+.facts > div { display: grid; grid-template-columns: 7.4em 1fr; gap: 10px; padding: 4px 0; border-bottom: 1px dotted var(--edge); }
+.facts dt { color: var(--soft); }
+.three { list-style: none; padding: 0; }
+.three li { padding: 9px 0; border-bottom: 1px dotted var(--edge); }
+.three b { font-weight: 700; }
+.ask { list-style: none; padding: 0; }
+.ask > li { display: grid; grid-template-columns: 2.4em 1fr; padding: 13px 0; border-bottom: 1px dotted var(--edge); }
+.ask > li > div > * + * { margin-top: 4px; }
+.ask dl { display: grid; grid-template-columns: 7.2em 1fr; gap: 3px 10px; font-size: 14px; }
+.ask dt { color: var(--soft); }
+.no { display: inline-block; min-width: 1.75em; padding: 0 .4em; border: 1px solid var(--margin); border-radius: 1em; text-align: center; font: 600 12px/1.6 var(--sans); color: var(--margin); }
+.warnings { list-style: none; padding: 0; }
+.warnings li { padding: 6px 0; border-bottom: 1px dotted var(--edge); }
+.accounts { list-style: none; padding: 0; font-size: 14px; }
+.accounts li { padding: 2px 0; }
+.print-mark { display: none; }
+@page { size: A4; margin: 13mm 14mm 17mm 12mm; }
+@media screen and (max-width: 640px) {
+  .sheet { width: 100%; padding: 20px 14px 26px 22px; border-width: 1px 0; font-size: 15px; }
+  .sheet::before { left: 10px; }
+  .facts { grid-template-columns: 1fr; }
+  .sheet .n { padding-left: 9px; font-size: 12px; }
+  .sheet :is(th, td) { font-size: 13px; }
+  .sheet thead :is(th, td) { font-size: 10.5px; }
+  .sheet tr.l1 > th { padding-left: .6em; }
+  .sheet tr.l2 > th { padding-left: 1.2em; }
+  .sheet tr.l3 > th { padding-left: 1.8em; }
+  .big { font-size: 46px; }
+  .ask > li { grid-template-columns: 2.2em 1fr; }
+  .ask dl { grid-template-columns: 1fr; gap: 0; }
+  .top { flex-wrap: wrap; gap: 0 16px; }
+}
+@media print {
+  :root { color-scheme: light; --paper: #fff; --card: #fff; --ink: #000; --soft: #333; --edge: #888; --margin: #000; --tint: #fff; --rule: transparent; }
+  html, body { background: #fff !important; }
+  a { text-decoration: none; }
+  .sheet { width: auto; min-height: 0 !important; margin: 0 !important; padding: 4mm 1px 0 9mm; border: 0; background: none; font-size: 10pt; line-height: 1.34; }
+  .sheet::before { display: block; left: 3mm; border-left: .75pt solid #000; }
+  .print-mark { display: none; }
+  .sheet h2 { font-size: 14pt; break-after: avoid; }
+  .sheet h3 { font-size: 10pt; break-after: avoid; }
+  .sheet section { margin-top: 18px; }
+  .sheet :is(th, td) { padding-top: 2.6px; padding-bottom: 2.6px; }
+  .sheet thead :is(th, td) { font-size: 8pt; }
+  .sheet thead { display: table-header-group; }
+  .sheet tr, .facts > div, .note, .qa, .open, .keep, .three li, .ask > li { break-inside: avoid; }
+  .sheet table.stmt, .sheet section.stmt-section { break-inside: avoid; }
+  .sheet section.keep { break-inside: auto; }
+  .big { font-size: 40pt; }
+  .lead { margin-top: 16px; }
+  .lead h1 { font-size: 15pt; }
+  .ask > li { padding: 8px 0; }
+  @page { @top-right { content: "Luonnos · ei allekirjoitettavissa"; font: 600 8pt/1.2 system-ui, sans-serif; } @bottom-left { content: "Luonnos"; font: 8pt Georgia, serif; } }
+}
+</style>
+</head>
+<body>
+<div class="print-mark" aria-hidden="true">Luonnos · ei allekirjoitettavissa</div>
+<article class="sheet">
+<div class="top"><span>Tilinpäätöksen luonnos</span><span>Tilikausi 1.1.–31.12.2026</span></div><p class="open draft-banner"><b class="st">Luonnos</b> Ei vielä allekirjoitettavissa. Liitetiedot ja allekirjoitukset puuttuvat vielä.</p><div class="lead"><h1>Tilikauden voitto vuodelta 2026</h1><p class="big nw">48 288,00 €</p><p>Voittoa jäi, kun 80 000,00 € myynnistä vähennettiin 19 640,00 € kuluja ja 12 072,00 € veroa.</p></div><section><h2>Mitä olet allekirjoittamassa</h2><ol class="three"><li><b>Tulos. </b>Yhtiö teki voittoa 48 288,00 €. Vuonna 2025 voitto oli 14 000,00 €. <a href="#tulos">Tuloslaskelma</a></li><li><b>Asema. </b>Vuoden lopussa yhtiöllä oli varoja 78 460,00 € ja velkaa 3 672,00 €. Erotus 74 788,00 € on yhtiön omaa pääomaa. <a href="#tase">Tase</a></li><li><b>Ehdotus. </b>Hallituksen ehdotus voitonkäytöstä puuttuu. <a href="#ehdotus">Koko ehdotus</a></li></ol></section><section><h2>Yhtiö ja tilikausi</h2><dl class="facts"><div><dt>Yritys</dt><dd><span class="missing">Puuttuu</span> Yrityksen nimi ja Y-tunnus täydennetään vastausten myötä.</dd></div><div><dt>Tilikausi</dt><dd>1.1.–31.12.2026</dd></div><div><dt>Vertailu</dt><dd>Edellinen tilikausi 2025 on sinetöity kirjanpidossa.</dd></div></dl></section><section><h2>Tulovero</h2><p>Tulovero on laskettu kirjanpidosta: 12 072,00 €.</p></section><section><h2>Huomautukset</h2><ul class="warnings"><li>Kausien 2026-Q1, 2026-Q2, 2026-Q3, 2026-Q4 ALV-ilmoituksia ei ole ilmoitettu. Tarkista ja ilmoita puuttuvat ALV:t ennen vuoden sinetöintiä, jos luvut ovat lopulliset.</li></ul></section><section class="stmt-section"><h2>Tuloslaskelma</h2><table class="stmt"><thead><tr><th scope="col">Euroa</th><th scope="col" class="n">1.1.–31.12.2026</th><th scope="col" class="n">1.1.–31.12.2025</th></tr></thead><tbody><tr id="IS-1"><th scope="row" class="l0">Liikevaihto</th><td class="n">80 000,00</td><td class="n">64 000,00</td></tr><tr id="IS-5" class="s"><th scope="row" class="l0">Materiaalit ja palvelut</th><td class="n">−8 000,00</td><td class="n">−33 000,00</td></tr><tr id="IS-5b"><th scope="row" class="l1">Ulkopuoliset palvelut</th><td class="n">−8 000,00</td><td class="n">−33 000,00</td></tr><tr id="IS-8"><th scope="row" class="l0">Liiketoiminnan muut kulut</th><td class="n">−11 640,00</td><td class="n">−13 500,00</td></tr><tr id="IS-9" class="s"><th scope="row" class="l0">Liikevoitto (-tappio)</th><td class="n">60 360,00</td><td class="n">17 500,00</td></tr><tr id="IS-11" class="s"><th scope="row" class="l0">Voitto (tappio) ennen tilinpäätössiirtoja ja veroja</th><td class="n">60 360,00</td><td class="n">17 500,00</td></tr><tr id="IS-13"><th scope="row" class="l0">Tuloverot</th><td class="n">−12 072,00</td><td class="n">−3 500,00</td></tr><tr id="IS-15" class="s"><th scope="row" class="l0">Tilikauden voitto (tappio)</th><td class="n">48 288,00</td><td class="n">14 000,00</td></tr></tbody></table></section><section class="stmt-section"><h2>Tase: vastaavaa</h2><table class="stmt"><thead><tr><th scope="col">Vastaavaa</th><th scope="col" class="n">31.12.2026</th><th scope="col" class="n">31.12.2025</th></tr></thead><tbody><tr id="BS-A" class="s"><th scope="row" class="l0">Vastaavaa</th><td class="n">78 460,00</td><td class="n">30 275,00</td></tr><tr id="BS-A-B" class="s"><th scope="row" class="l1">Vaihtuvat vastaavat</th><td class="n">78 460,00</td><td class="n">30 275,00</td></tr><tr id="BS-A-BII" class="s"><th scope="row" class="l2">Saamiset</th><td class="n">9 330,00</td><td class="n">6 275,00</td></tr><tr id="BS-A-BII1"><th scope="row" class="l3">Myyntisaamiset</th><td class="n">9 330,00</td><td class="n">6 275,00</td></tr><tr id="BS-A-BIV"><th scope="row" class="l2">Rahat ja pankkisaamiset</th><td class="n">69 130,00</td><td class="n">24 000,00</td></tr></tbody></table></section><section class="stmt-section"><h2>Tase: vastattavaa</h2><table class="stmt"><thead><tr><th scope="col">Vastattavaa</th><th scope="col" class="n">31.12.2026</th><th scope="col" class="n">31.12.2025</th></tr></thead><tbody><tr id="BS-L" class="s"><th scope="row" class="l0">Vastattavaa</th><td class="n">78 460,00</td><td class="n">30 275,00</td></tr><tr id="BS-LA" class="s"><th scope="row" class="l1">Oma pääoma</th><td class="n">74 788,00</td><td class="n">26 500,00</td></tr><tr id="BS-LAI"><th scope="row" class="l2">Osake-, osuus- tai muu vastaava pääoma</th><td class="n">2 500,00</td><td class="n">2 500,00</td></tr><tr id="BS-LAV"><th scope="row" class="l2">Edellisten tilikausien voitto (tappio)</th><td class="n">24 000,00</td><td class="n">10 000,00</td></tr><tr id="BS-LAVI"><th scope="row" class="l2">Tilikauden voitto (tappio)</th><td class="n">48 288,00</td><td class="n">14 000,00</td></tr><tr id="BS-LD" class="s"><th scope="row" class="l1">Vieras pääoma</th><td class="n">3 672,00</td><td class="n">3 775,00</td></tr><tr id="BS-LD6"><th scope="row" class="l2">Ostovelat</th><td class="n">0,00</td><td class="n">275,00</td></tr><tr id="BS-LD11"><th scope="row" class="l2">Siirtovelat</th><td class="n">3 672,00</td><td class="n">3 500,00</td></tr></tbody></table></section><section id="liitteet"><h2>Liitetiedot</h2><p class="open"><b class="st">Ei vielä saatavilla</b> Liitetiedot eivät sisälly tähän luonnoksen vaiheeseen. Niitä ei ole vielä laadittu, eikä tämä luonnos ole täydellinen tilinpäätös.</p></section><section id="erapaivat"><h2>Eräpäivät</h2><p class="open"><b class="st">Tarkista</b> Ohjelma on esittänyt luetellut saldot vuoden kuluessa erääntyvinä tai pitkäaikaisina tilien perusteella. Tarkista eräpäivät ennen allekirjoitusta. <ul class="accounts"><li>1700 Myyntisaamiset (BS-A-BII1): 9 330,00 €</li><li>2761 Siirtovelat (BS-LD11): 3 672,00 €</li></ul></p></section><div class="keep"><section id="ehdotus"><h2>Hallituksen ehdotus voitonkäytöstä</h2><p class="open"><b class="st">Puuttuu</b> Hallituksen ehdotus voitonkäytöstä puuttuu.</p></section>
+<section id="allekirjoitus"><h2>Päiväys ja allekirjoitukset</h2><p class="intro">Allekirjoittajat vastaavat siitä, että tilinpäätös antaa oikean ja riittävän kuvan yhtiöstä.</p><p class="open"><b class="st">Puuttuu</b> Paikka, päiväys ja allekirjoittajat puuttuvat. Luonnokseen ei tulosteta allekirjoituspaikkoja.</p></section></div>
+</article>
+</body>
+</html>

@@ -585,6 +585,55 @@ pub(super) fn row_label(id: &str) -> Option<&'static str> {
         .map(|row| row.label.as_str())
 }
 
+/// Whether `row_id` sits under receivables (B II) or liabilities (D), the
+/// balance-sheet items whose maturity Annex V splits into long-term and current.
+pub(super) fn row_is_maturity_item(row_id: &str) -> bool {
+    let policy = policy();
+    is_under(policy, row_id, "BS-A-BII") || is_under(policy, row_id, LIABILITIES)
+}
+
+/// Whether the chart has any long-term account mapped to this row. A row without
+/// one cannot express a long-term portion, so a chart-derived amount with no
+/// long-term presentation leaves its split unresolved rather than all current.
+pub(super) fn row_has_long_term_account(row_id: &str) -> bool {
+    let policy = policy();
+    policy
+        .rows
+        .iter()
+        .find(|row| row.id == row_id)
+        .is_some_and(|row| {
+            row.accounts
+                .iter()
+                .any(|account| policy.long_term.contains(account))
+        })
+}
+
+/// A row whose chart accounts do not establish a current maturity and which has
+/// no long-term account to express a long portion either. The bundled chart maps
+/// loan receivables only to the generic `1710`, so their split cannot be read from
+/// the accounts and needs evidenced input (the maturity schedule added later).
+pub(super) fn row_maturity_needs_schedule(row_id: &str) -> bool {
+    row_id == "BS-A-BII4" && !row_has_long_term_account(row_id)
+}
+
+pub(super) fn row_depth(row_id: &str) -> u8 {
+    let policy = policy();
+    let mut depth = 0u8;
+    let mut current = Some(row_id);
+    while let Some(id) = current {
+        let Some(row) = policy.rows.iter().find(|row| row.id == id) else {
+            break;
+        };
+        if let Some(parent) = row.parent.as_deref() {
+            depth = depth.saturating_add(1);
+            current = Some(parent);
+        } else {
+            break;
+        }
+    }
+    depth
+}
+
 /// Build the current-layout comparison from rows entered for an adopted prior
 /// year's financial statements. The current layout is the authority for the
 /// row hierarchy, labels, subtotals and totals; a supplied row that disagrees

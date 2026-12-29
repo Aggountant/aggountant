@@ -2,8 +2,10 @@
 
 Kun tilikauden kaikki kuukaudet on suljettu, kokoat aineiston tilinpäätöksen
 tekijälle ja kirjaat poistot, jaksotukset ja oikaisut tilinpäätösajolla.
-Aineisto on kuukausiraportit ja sinetöidyt tositteet liitteineen. Virallinen
-tilinpäätösasiakirja tehdään toistaiseksi aggountantin ulkopuolella,
+Aineisto on kuukausiraportit ja sinetöidyt tositteet liitteineen. Voit
+näyttää omistajalle tilinpäätöksen luonnoksen, mutta valmis allekirjoitettava
+tilinpäätösasiakirja liitetietoineen, hallituksen ehdotuksineen ja
+allekirjoituksineen tehdään toistaiseksi aggountantin ulkopuolella,
 tilitoimiston tai kirjanpitäjän kanssa tai itse.
 
 ## Ennen kuin aloitat
@@ -167,7 +169,26 @@ tilitoimiston tai kirjanpitäjän kanssa tai itse.
    evätään rivittäin myös esikatselussa; laskelmia ilman vertailua ei voi
    hyväksyä eikä sinetöidä.
 
-6. **Käynnistä ajo ja hyväksy sen vaiheet.**
+6. **Näytä luonnos omistajalle ennen ajoa.**
+
+   > Näytä tilikauden 2026 tilinpäätöksen luonnos.
+
+   Agentti ajaa `aggountant close-year document show` joko tavallisella
+   tilinpäätösajon syötteellä tai avoimen ajon tunnisteella (`--run-id`).
+   Komento kirjoittaa yksityisen HTML-tiedoston kodin ulkopuolelle ja kertoo
+   sen polun, vuoden, version, vakaat avaimet, numeroidut puuttuvat kohdat ja
+   seuraavan askeleen. Luonnos näyttää samat laskelmarivit ja vertailuluvut
+   kuin ajo sekä tuloksen ja aseman tavallisella suomella. Se pitää esteet,
+   varoitukset, eräpäivähuomautukset ja veron tilan näkyvissä. Puuttuvaa
+   vertailua tai erittelemätöntä pitkäaikaista osuutta ei täytetä nollalla,
+   vaan se nimetään numeroidussa kohdassa. Liitetiedot, hallituksen ehdotus ja
+   allekirjoitukset eivät kuulu tähän luonnoksen vaiheeseen, ja luonnos sanoo
+   selvästi, ettei se ole täydellinen tilinpäätös eikä allekirjoitettavissa.
+   Jokaisella tulostetulla sivulla lukee Luonnos. Komento ei muuta kirjanpitoa,
+   ajoa eikä arkistoa. Anna tiedosto omistajalle ja aja komento uudelleen, kun
+   syötettä muutetaan.
+
+7. **Käynnistä ajo ja hyväksy sen vaiheet.**
 
    > Tee vuoden 2026 tilinpäätösajo: kone 2 000,00 euroa koneisiin ja
    > kalustoon, ei jaksotuksia eikä oikaisuja.
@@ -248,6 +269,8 @@ aggountant voucher list --posting-from 2026-01-01 --posting-to 2026-12-31
 aggountant report statements --period 2026-12 --company "Esimerkki Oy" \
   --format html --output esimerkki-2026-12.html
 aggountant close-year start --dry-run < tilinpaatos-2026.json
+aggountant close-year document show < tilinpaatos-2026.json
+aggountant close-year document show --run-id cy-…
 aggountant close-year start < tilinpaatos-2026.json
 aggountant close-year seal-correction --run-id cy-… --correction <id>
 aggountant close-year show --run-id cy-…
@@ -271,8 +294,10 @@ aggountant close-year answer --run-id cy-… --gate ApproveStatements --answer a
 
 - Ajo kohdistaa päättyneelle vuodelle vain omat kirjauksensa. Tosite, jonka
   kirjaat itse seuraavan vuoden kaudelle, näkyy seuraavan vuoden tuloksessa.
-- Virallisen tilinpäätösasiakirjan laatiminen ja allekirjoitus, ilmoitus
-  kaupparekisteriin ja yhtiön veroilmoitus tehdään aggountantin ulkopuolella.
+- Luonnoksen voi näyttää, mutta valmiin allekirjoitettavan
+  tilinpäätösasiakirjan laatiminen liitetietoineen, hallituksen ehdotuksineen
+  ja allekirjoituksineen, ilmoitus kaupparekisteriin ja yhtiön veroilmoitus
+  tehdään yhä aggountantin ulkopuolella.
 
 Tarkemmin: [Mitä on valmista ja mitä ei](../reference/status.md#tilinpäätös).
 

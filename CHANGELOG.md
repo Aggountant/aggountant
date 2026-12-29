@@ -25,6 +25,20 @@ While the version is 0.x, a minor version bump may contain breaking changes.
   are unavailable, `balance_sheet.opening_note` says the sign check was not
   made. Guide: "Sulje kuukausi" / "Close the month"; the `capture-receipt`
   skill describes the notices. No store migration.
+- **A read-only year-end draft in plain Finnish.** `close-year document show`
+  renders the Selitys draft from ordinary close input on stdin or from a run
+  with `--run-id`, before anything is sealed or at any gate. It writes only a
+  private HTML file outside the company home and returns its path, year,
+  revision, stable keys, numbered missing points and next action. The draft
+  shows the PMA statement rows with the previous-year comparison, the result
+  and position as rule-generated sentences, and keeps blockers, warnings,
+  maturity reminders and the tax status visible. A missing comparison or an
+  unresolved long-term split is named, never zero-filled or guessed. The notes,
+  board proposal and signatures are not in this slice and the draft says so;
+  it has no signature lines and every printed page says Luonnos. New error code
+  `DOCUMENT_UNSUPPORTED`. The guide, help, error catalogue and `close-year`
+  skill describe the draft.
+
 - **The year close computes the corporate income tax and proposes its entry.**
   On the second chart edition `close-year` computes taxable income from the
   account balances after the other year-end adjustments, accruals and

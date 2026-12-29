@@ -282,9 +282,14 @@ steps are in [Prepare the financial statements](../tasks/year-end.md).
   adjusting entries are approved, and only the run's own entries are
   attributed to the closing year. A voucher you record yourself in a period
   of the next year shows in the next year's result.
-- The official financial statements document with the written part of the
-  notes, the signatures, the filing with the trade register and the tax
-  return are done outside aggountant.
+- A draft of the financial statements can be shown (`close-year document
+  show`) before the run or at a step in it. The draft has the statements with
+  their comparison, the result and position in plain language, and names the
+  missing points, warnings and tax status; the notes, the board's proposal and
+  the signatures are not in it, and the draft says so. The official financial
+  statements document with the written part of the notes, the signatures, the
+  filing with the trade register and the tax return are done outside
+  aggountant.
 
 ## Company home and setup
 

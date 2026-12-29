@@ -7821,3 +7821,662 @@ fn not_computed_after_a_rejected_run_does_not_accept_the_earlier_tax_voucher() {
     assert_eq!(err.error_code(), "CLOSE_YEAR_BLOCKED", "{err}");
     assert!(err.to_string().contains("computed mode"), "{err}");
 }
+
+// --- year-end document draft (slice 1) -------------------------------------
+
+fn seal_signed_table(ledger: &Ledger, date: &str, key: &str, entries: &[(&str, &str)]) {
+    use rust_decimal::Decimal;
+    let mut total = Decimal::ZERO;
+    let mut postings = Vec::new();
+    for (account, signed_text) in entries {
+        let signed = signed_text.parse::<Decimal>().unwrap();
+        total += signed;
+        if signed > Decimal::ZERO {
+            postings.push(posting(
+                account,
+                &aggountant_domain::statement_amount_str(signed),
+                Side::Debit,
+            ));
+        } else if signed < Decimal::ZERO {
+            postings.push(posting(
+                account,
+                &aggountant_domain::statement_amount_str(-signed),
+                Side::Credit,
+            ));
+        }
+    }
+    assert_eq!(total, Decimal::ZERO, "fixture voucher {key} must balance");
+    let d = Date::parse(date).unwrap();
+    let draft = VoucherDraft::new(d, d, format!("Synthetic {key}"), postings, None).unwrap();
+    ledger
+        .seal(
+            &draft,
+            &SealRequest {
+                natural_key: key.to_string(),
+                actor: "test".into(),
+                policy_set: PolicySet::default(),
+            },
+        )
+        .unwrap();
+}
+
+fn stated_asset(id: &str, cost: &str, start: &str, end: &str) -> AssetInput {
+    AssetInput {
+        asset_id: id.into(),
+        asset_class: None,
+        expense_account: None,
+        accumulated_account: None,
+        acquisition_cost: money(cost),
+        book_value_start: money(start),
+        book_value_end: Some(money(end)),
+    }
+}
+
+const SHORT_2025: &[(&str, &str)] = &[
+    ("1700", "6275.00"),
+    ("1910", "24000.00"),
+    ("2000", "-2500.00"),
+    ("2250", "-10000.00"),
+    ("2761", "-3500.00"),
+    ("2700", "-275.00"),
+    ("3020", "-64000.00"),
+    ("4400", "33000.00"),
+    ("7690", "13500.00"),
+    ("8900", "3500.00"),
+];
+
+const SHORT_2026: &[(&str, &str)] = &[
+    ("1700", "3055.00"),
+    ("1910", "45130.00"),
+    ("2761", "500.00"),
+    ("2700", "275.00"),
+    ("3020", "-80000.00"),
+    ("4400", "8000.00"),
+    ("7690", "11640.00"),
+    ("8900", "11400.00"),
+];
+
+const LONG_2025: &[(&str, &str)] = &[
+    ("1030", "6300.00"),
+    ("1100", "18400.00"),
+    ("1120", "150000.00"),
+    ("1130", "-43800.00"),
+    ("1150", "200000.00"),
+    ("1160", "-78075.47"),
+    ("1230", "2000.00"),
+    ("1500", "47695.10"),
+    ("1510", "20980.00"),
+    ("1520", "22046.80"),
+    ("1700", "168236.18"),
+    ("1710", "12000.00"),
+    ("1750", "7902.75"),
+    ("1910", "48915.06"),
+    ("2000", "-8000.00"),
+    ("2050", "-30000.00"),
+    ("2250", "-18437.95"),
+    ("2600", "-36000.00"),
+    ("2500", "-178000.00"),
+    ("2620", "-8600.00"),
+    ("2700", "-171476.40"),
+    ("2740", "-58902.13"),
+    ("2760", "-83179.99"),
+    ("3020", "-1318240.10"),
+    ("4200", "-6512.40"),
+    ("3900", "-3000.00"),
+    ("4000", "441287.66"),
+    ("4110", "-4105.25"),
+    ("4400", "96402.75"),
+    ("5000", "398204.00"),
+    ("5400", "68491.09"),
+    ("5500", "12650.87"),
+    ("6000", "46214.80"),
+    ("7690", "262881.32"),
+    ("8000", "-84.90"),
+    ("8300", "15806.21"),
+];
+
+const LONG_2026_VOUCHER: &[(&str, &str)] = &[
+    ("1030", "-2100.00"),
+    ("1130", "-6200.00"),
+    ("1160", "-25606.13"),
+    ("1500", "-9582.50"),
+    ("1510", "-9640.00"),
+    ("1520", "-4584.45"),
+    ("1700", "-25364.24"),
+    ("1710", "-4000.00"),
+    ("1730", "3148.26"),
+    ("1750", "-1661.25"),
+    ("1910", "-27477.24"),
+    ("2510", "-20000.00"),
+    ("2500", "36000.00"),
+    ("2620", "-3800.00"),
+    ("2700", "12742.12"),
+    ("2740", "-5416.64"),
+    ("2760", "5672.78"),
+    ("3020", "-1124612.75"),
+    ("4200", "14224.45"),
+    ("3900", "-8400.00"),
+    ("4000", "402763.18"),
+    ("4110", "9582.50"),
+    ("4400", "118296.40"),
+    ("5000", "361480.00"),
+    ("5400", "62138.41"),
+    ("5500", "11231.96"),
+    ("6000", "38919.03"),
+    ("7690", "186427.29"),
+    ("8000", "-118.62"),
+    ("8300", "15937.44"),
+];
+
+fn long_assets_2025() -> Vec<AssetInput> {
+    vec![
+        stated_asset("intangible-1", "6300.00", "6300.00", "6300.00"),
+        stated_asset("building-1", "150000.00", "106200.00", "106200.00"),
+        stated_asset("machinery-1", "200000.00", "121924.53", "121924.53"),
+    ]
+}
+
+fn long_assets_2026() -> Vec<AssetInput> {
+    vec![
+        stated_asset("intangible-1", "6300.00", "6300.00", "4200.00"),
+        stated_asset("building-1", "150000.00", "106200.00", "100000.00"),
+        stated_asset("machinery-1", "200000.00", "121924.53", "96318.40"),
+    ]
+}
+
+fn seed_short_example() -> (tempfile::TempDir, CloseYearInput) {
+    let home = init_home();
+    {
+        let ledger = Ledger::open(home.path()).unwrap();
+        seal_signed_table(&ledger, "2025-12-31", "short-2025", SHORT_2025);
+        seal_quarters(&ledger, 2025);
+    }
+    let engine = open_engine(home.path());
+    let mut prior = no_assets_input(2025);
+    prior.comparison = Some(ComparisonInput::FirstFiscalYear);
+    let started = engine
+        .start_close_year(&prior, &PolicySet::default())
+        .unwrap();
+    assert_eq!(
+        approve_all(&engine, &started.run.run_id).status,
+        RunStatus::Completed
+    );
+    {
+        let ledger = Ledger::open(home.path()).unwrap();
+        seal_signed_table(&ledger, "2026-12-31", "short-2026", SHORT_2026);
+        seal_quarters(&ledger, 2026);
+    }
+    let input = CloseYearInput {
+        year: 2026,
+        comparison: None,
+        assets: vec![],
+        removed_assets: vec![],
+        accruals: vec![],
+        corrections: vec![],
+        income_tax: None,
+    };
+    (home, input)
+}
+
+fn seed_long_example() -> (tempfile::TempDir, CloseYearInput) {
+    let home = init_home();
+    {
+        let ledger = Ledger::open(home.path()).unwrap();
+        seal_signed_table(&ledger, "2025-12-31", "long-2025", LONG_2025);
+        seal_quarters(&ledger, 2025);
+    }
+    let engine = open_engine(home.path());
+    let mut prior = no_assets_input(2025);
+    prior.comparison = Some(ComparisonInput::FirstFiscalYear);
+    prior.assets = long_assets_2025();
+    let started = engine
+        .start_close_year(&prior, &PolicySet::default())
+        .unwrap();
+    assert_eq!(
+        approve_all(&engine, &started.run.run_id).status,
+        RunStatus::Completed
+    );
+    {
+        let ledger = Ledger::open(home.path()).unwrap();
+        seal_signed_table(&ledger, "2026-12-31", "long-2026", LONG_2026_VOUCHER);
+        seal_quarters(&ledger, 2026);
+    }
+    let input = CloseYearInput {
+        year: 2026,
+        comparison: None,
+        assets: long_assets_2026(),
+        removed_assets: vec![],
+        accruals: vec![],
+        corrections: vec![],
+        income_tax: Some(aggountant_domain::IncomeTaxInput::not_computed()),
+    };
+    (home, input)
+}
+
+fn document_row<'a>(
+    document: &'a aggountant_domain::YearDocument,
+    key: &str,
+) -> &'a aggountant_domain::DocumentRow {
+    document
+        .income
+        .iter()
+        .chain(document.balance.iter())
+        .find(|row| row.key == key)
+        .unwrap_or_else(|| panic!("no draft row {key}"))
+}
+
+#[test]
+fn document_show_short_matches_prototype_and_changes_nothing_before_start() {
+    let (home, input) = seed_short_example();
+    let engine = open_engine(home.path());
+    let before = snapshot_tree(home.path());
+    let shown = engine
+        .document_show_from_input(&input, &PolicySet::default())
+        .unwrap();
+    assert_eq!(snapshot_tree(home.path()), before);
+
+    assert_eq!(shown.year, 2026);
+    assert_eq!(shown.revision, 0);
+    assert!(!shown.comparison_missing);
+    assert!(shown.statements_available);
+    assert!(!shown.notes_available);
+    assert!(shown.points.is_empty(), "{:?}", shown.points);
+    assert_eq!(shown.stable_keys, Vec::<String>::new());
+    assert!(shown.next_action.contains("Review the draft"));
+
+    let doc = &shown.document;
+    assert_eq!(
+        doc.comparison.kind,
+        aggountant_domain::DocumentComparisonKind::Sealed
+    );
+    assert_eq!(
+        document_row(doc, "IS-1").current.as_deref(),
+        Some("80\u{a0}000,00")
+    );
+    assert_eq!(
+        document_row(doc, "IS-1").previous.as_deref(),
+        Some("64\u{a0}000,00")
+    );
+    assert_eq!(
+        document_row(doc, "IS-5").current.as_deref(),
+        Some("−8\u{a0}000,00")
+    );
+    assert_eq!(
+        document_row(doc, "IS-8").current.as_deref(),
+        Some("−11\u{a0}640,00")
+    );
+    assert_eq!(
+        document_row(doc, "IS-9").current.as_deref(),
+        Some("60\u{a0}360,00")
+    );
+    assert_eq!(
+        document_row(doc, "IS-13").current.as_deref(),
+        Some("−12\u{a0}072,00")
+    );
+    assert_eq!(
+        document_row(doc, "IS-15").current.as_deref(),
+        Some("48\u{a0}288,00")
+    );
+    assert_eq!(
+        document_row(doc, "IS-15").previous.as_deref(),
+        Some("14\u{a0}000,00")
+    );
+    assert_eq!(
+        document_row(doc, "BS-A").current.as_deref(),
+        Some("78\u{a0}460,00")
+    );
+    assert_eq!(
+        document_row(doc, "BS-A-BIV").current.as_deref(),
+        Some("69\u{a0}130,00")
+    );
+    assert_eq!(
+        document_row(doc, "BS-LA").current.as_deref(),
+        Some("74\u{a0}788,00")
+    );
+    assert_eq!(
+        document_row(doc, "BS-LD").current.as_deref(),
+        Some("3\u{a0}672,00")
+    );
+    let summary = doc.summary.as_ref().unwrap();
+    assert_eq!(summary.lead_word, "Tilikauden voitto");
+    let lead = summary.lead_text.replace('\u{a0}', " ");
+    assert!(
+        lead.contains("80 000,00") && lead.contains("19 640,00") && lead.contains("12 072,00"),
+        "{lead}"
+    );
+    let asema = summary.three[1].text.replace('\u{a0}', " ");
+    assert!(
+        asema.contains("78 460,00") && asema.contains("3 672,00") && asema.contains("74 788,00"),
+        "{asema}"
+    );
+
+    assert!(shown.html.contains("Luonnos"));
+    assert!(shown.html.contains("Ei vielä allekirjoitettavissa"));
+    assert!(shown.html.contains("Liitetiedot eivät sisälly"));
+    assert!(!shown.html.contains("<script"));
+    assert!(!shown.html.contains("http://") && !shown.html.contains("https://"));
+    assert!(doc.tax.is_some(), "tax status stays visible");
+}
+
+#[test]
+fn document_show_long_matches_prototype_and_flags_the_unresolved_loan_split() {
+    let (home, input) = seed_long_example();
+    let engine = open_engine(home.path());
+    let before = snapshot_tree(home.path());
+    let shown = engine
+        .document_show_from_input(&input, &PolicySet::default())
+        .unwrap();
+    assert_eq!(snapshot_tree(home.path()), before);
+    assert!(shown.statements_available);
+    let doc = &shown.document;
+    assert_eq!(
+        document_row(doc, "IS-1").current.as_deref(),
+        Some("1\u{a0}124\u{a0}612,75")
+    );
+    assert_eq!(
+        document_row(doc, "IS-1").previous.as_deref(),
+        Some("1\u{a0}318\u{a0}240,10")
+    );
+    assert_eq!(
+        document_row(doc, "IS-5aa").current.as_deref(),
+        Some("−402\u{a0}763,18")
+    );
+    assert_eq!(
+        document_row(doc, "IS-5ab").current.as_deref(),
+        Some("−9\u{a0}582,50")
+    );
+    assert_eq!(
+        document_row(doc, "IS-5ab").previous.as_deref(),
+        Some("4\u{a0}105,25")
+    );
+    assert_eq!(
+        document_row(doc, "IS-15").current.as_deref(),
+        Some("−87\u{a0}869,29")
+    );
+    assert_eq!(
+        document_row(doc, "IS-15").previous.as_deref(),
+        Some("−9\u{a0}996,05")
+    );
+    assert_eq!(
+        document_row(doc, "BS-A").current.as_deref(),
+        Some("469\u{a0}532,87")
+    );
+    assert_eq!(
+        document_row(doc, "BS-LA").current.as_deref(),
+        Some("−41\u{a0}427,39")
+    );
+    assert_eq!(
+        document_row(doc, "BS-LD3:long_term").current.as_deref(),
+        Some("142\u{a0}000,00")
+    );
+    assert_eq!(
+        document_row(doc, "BS-LD3:long_term").previous.as_deref(),
+        Some("178\u{a0}000,00")
+    );
+    assert_eq!(
+        document_row(doc, "BS-LD3:short_term").current.as_deref(),
+        Some("36\u{a0}000,00")
+    );
+    assert_eq!(
+        document_row(doc, "BS-LD3:short_term").previous.as_deref(),
+        Some("36\u{a0}000,00")
+    );
+    assert_eq!(
+        document_row(doc, "BS-A-BII4").current.as_deref(),
+        Some("8\u{a0}000,00")
+    );
+    assert_eq!(
+        document_row(doc, "BS-A-BII4").previous.as_deref(),
+        Some("12\u{a0}000,00")
+    );
+    assert!(
+        shown
+            .points
+            .iter()
+            .any(|point| point.key == "maturity-split:BS-A-BII4"),
+        "{:?}",
+        shown.points
+    );
+    assert!(shown
+        .warnings
+        .iter()
+        .any(|warning| warning.code == WARNING_NEGATIVE_EQUITY));
+    let summary = doc.summary.as_ref().unwrap();
+    assert_eq!(summary.lead_word, "Tilikauden tappio");
+    let lead = summary.lead_text.replace('\u{a0}', " ");
+    assert!(lead.contains("193 627,35"), "{lead}");
+    assert!(lead.contains("Kulut olivat tuottoja suuremmat."), "{lead}");
+    let asema = summary.three[1].text.replace('\u{a0}', " ");
+    assert!(
+        asema.contains("41 427,39") && asema.contains("negatiivinen"),
+        "{asema}"
+    );
+}
+
+#[test]
+fn document_show_writes_nothing_at_a_gate_and_uses_the_saved_snapshot() {
+    let (home, input) = seed_short_example();
+    let engine = open_engine(home.path());
+    let started = engine
+        .start_close_year(&input, &PolicySet::default())
+        .unwrap();
+    let run_id = started.run.run_id.clone();
+
+    // At ApproveAdjustments the snapshot does not exist yet: the draft uses the
+    // saved input and the same projection with pending adjustments.
+    let before = snapshot_tree(home.path());
+    let at_adjustments = engine.document_show_from_run(&run_id).unwrap();
+    assert_eq!(snapshot_tree(home.path()), before);
+    assert_eq!(at_adjustments.run_id.as_deref(), Some(run_id.as_str()));
+    assert_eq!(
+        document_row(&at_adjustments.document, "IS-15")
+            .current
+            .as_deref(),
+        Some("48\u{a0}288,00")
+    );
+
+    approve(&engine, &run_id, "ApproveAdjustments");
+    let before = snapshot_tree(home.path());
+    let at_te = engine.document_show_from_run(&run_id).unwrap();
+    assert_eq!(snapshot_tree(home.path()), before);
+    assert_eq!(
+        document_row(&at_te.document, "IS-13").current.as_deref(),
+        Some("−12\u{a0}072,00")
+    );
+    assert_eq!(
+        document_row(&at_te.document, "IS-15").current.as_deref(),
+        Some("48\u{a0}288,00")
+    );
+    assert!(at_te.statements_available);
+}
+
+#[test]
+fn document_show_missing_and_invalid_comparisons_are_named_not_zero_filled() {
+    let home = init_home();
+    setup_sealed_year(home.path(), 2026);
+    let engine = open_engine(home.path());
+    let input = generated_close_input(2026);
+    let shown = engine
+        .document_show_from_input(&input, &PolicySet::default())
+        .unwrap();
+    assert!(shown.comparison_missing);
+    assert_eq!(
+        shown.document.comparison.kind,
+        aggountant_domain::DocumentComparisonKind::Missing
+    );
+    assert!(
+        shown
+            .points
+            .iter()
+            .any(|point| point.key == "comparison-required"),
+        "{:?}",
+        shown.points
+    );
+    let first_row = shown
+        .document
+        .income
+        .iter()
+        .find(|row| row.row_id == "IS-1")
+        .unwrap();
+    assert!(first_row.previous.is_none(), "no zero previous column");
+    assert!(
+        !shown.html.contains("31.12.2025"),
+        "no previous column in HTML"
+    );
+
+    let mut invalid = generated_close_input(2026);
+    invalid.comparison = Some(ComparisonInput::Entered {
+        fiscal_year: 2025,
+        start: None,
+        end: None,
+        rows: vec![
+            comparison_row("IS-1", "5000.00"),
+            comparison_row("IS-9", "9999.00"),
+            comparison_row("IS-15", "9999.00"),
+            comparison_row("BS-A", "9999.00"),
+            comparison_row("BS-L", "9999.00"),
+        ],
+    });
+    let err = engine
+        .document_show_from_input(&invalid, &PolicySet::default())
+        .unwrap_err();
+    assert_eq!(err.error_code(), "STATEMENTS", "{err}");
+    assert!(
+        err.to_string().contains("IS-9") || err.to_string().contains("comparison"),
+        "{err}"
+    );
+}
+
+fn generated_close_input(year: i32) -> CloseYearInput {
+    CloseYearInput {
+        year,
+        comparison: None,
+        assets: vec![],
+        removed_assets: vec![],
+        accruals: vec![],
+        corrections: vec![],
+        income_tax: Some(aggountant_domain::IncomeTaxInput::not_computed()),
+    }
+}
+
+#[test]
+fn document_show_unavailable_statements_explain_the_missing_opening_position() {
+    let home = init_home();
+    {
+        let ledger = Ledger::open(home.path()).unwrap();
+        seal_voucher(
+            &ledger,
+            "2025-03-01",
+            "1910",
+            "3000",
+            "1000.00",
+            "2025-sale",
+        );
+        seal_quarters(&ledger, 2025);
+        seal_voucher(
+            &ledger,
+            "2026-03-01",
+            "1910",
+            "3000",
+            "1000.00",
+            "2026-sale",
+        );
+        seal_quarters(&ledger, 2026);
+    }
+    let engine = open_engine(home.path());
+    let input = generated_close_input(2026);
+    let before = snapshot_tree(home.path());
+    let shown = engine
+        .document_show_from_input(&input, &PolicySet::default())
+        .unwrap();
+    assert_eq!(snapshot_tree(home.path()), before);
+    assert!(!shown.statements_available);
+    assert!(shown.document.summary.is_none());
+    assert!(
+        shown
+            .points
+            .iter()
+            .any(|point| point.key == "previous-year-not-sealed:2025"),
+        "{:?}",
+        shown.points
+    );
+    assert!(shown.html.contains("Lukuja ei voida vielä laskea"));
+    assert!(shown.html.contains("2025"));
+}
+
+#[test]
+fn document_show_survives_a_rejected_run_and_lists_prior_only_rows_with_zero() {
+    let (home, input) = seed_short_example();
+    let engine = open_engine(home.path());
+    let started = engine
+        .start_close_year(&input, &PolicySet::default())
+        .unwrap();
+    let first = started.run.run_id.clone();
+    approve(&engine, &first, "ApproveAdjustments");
+    engine
+        .answer_close_year(&first, "ApproveTaseErittelyt", "reject")
+        .unwrap();
+    // A rejected run's successor reuses the already sealed adjustment checks,
+    // and the draft still follows the books without changing them.
+    let second = engine
+        .start_close_year(&input, &PolicySet::default())
+        .unwrap();
+    let before = snapshot_tree(home.path());
+    let shown = engine.document_show_from_run(&second.run.run_id).unwrap();
+    assert_eq!(snapshot_tree(home.path()), before);
+    assert_eq!(
+        document_row(&shown.document, "IS-15").current.as_deref(),
+        Some("48\u{a0}288,00")
+    );
+}
+
+#[test]
+fn document_show_prior_only_row_has_explicit_zero_current_value() {
+    let home = init_home();
+    {
+        let ledger = Ledger::open(home.path()).unwrap();
+        seal_signed_table(
+            &ledger,
+            "2025-12-31",
+            "prior-only-2025",
+            &[
+                ("1910", "10000.00"),
+                ("2000", "-2500.00"),
+                ("2250", "-7000.00"),
+                ("5000", "500.00"),
+                ("3020", "-1000.00"),
+            ],
+        );
+        seal_quarters(&ledger, 2025);
+    }
+    let engine = open_engine(home.path());
+    let mut prior = no_assets_input(2025);
+    prior.comparison = Some(ComparisonInput::FirstFiscalYear);
+    let started = engine
+        .start_close_year(&prior, &PolicySet::default())
+        .unwrap();
+    assert_eq!(
+        approve_all(&engine, &started.run.run_id).status,
+        RunStatus::Completed
+    );
+    {
+        let ledger = Ledger::open(home.path()).unwrap();
+        seal_signed_table(
+            &ledger,
+            "2026-12-31",
+            "prior-only-2026",
+            &[("1910", "1500.00"), ("3020", "-1500.00")],
+        );
+        seal_quarters(&ledger, 2026);
+    }
+    let input = generated_close_input(2026);
+    let shown = engine
+        .document_show_from_input(&input, &PolicySet::default())
+        .unwrap();
+    let wages = document_row(&shown.document, "IS-6a");
+    assert_eq!(wages.current.as_deref(), Some("0,00"));
+    assert_eq!(wages.previous.as_deref(), Some("−500,00"));
+    let sale = document_row(&shown.document, "IS-1");
+    assert_eq!(sale.current.as_deref(), Some("1\u{a0}500,00"));
+    assert_eq!(sale.previous.as_deref(), Some("1\u{a0}000,00"));
+}

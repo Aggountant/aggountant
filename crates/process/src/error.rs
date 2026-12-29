@@ -143,6 +143,10 @@ pub enum ProcessError {
     /// A period was closed before its last day had passed.
     #[error("PERIOD_NOT_ENDED: {0}")]
     PeriodNotEnded(String),
+    /// The year-end document draft cannot be rendered from this statement
+    /// layout or presentation without improvising.
+    #[error("DOCUMENT_UNSUPPORTED: {0}")]
+    DocumentUnsupported(String),
     /// Another close-year Run for the same fiscal year is still open.
     #[error("CLOSE_YEAR_ALREADY_OPEN: {0}")]
     CloseYearAlreadyOpen(String),
@@ -210,6 +214,7 @@ impl ProcessError {
             ProcessError::CloseContentChanged(_) => "CLOSE_CONTENT_CHANGED",
             ProcessError::CloseYearBlocked(_) => "CLOSE_YEAR_BLOCKED",
             ProcessError::PeriodNotEnded(_) => "PERIOD_NOT_ENDED",
+            ProcessError::DocumentUnsupported(_) => "DOCUMENT_UNSUPPORTED",
             ProcessError::CloseYearAlreadyOpen(_) => "CLOSE_YEAR_ALREADY_OPEN",
             ProcessError::CloseYearAdjustmentChanged(_) => "CLOSE_YEAR_ADJUSTMENT_CHANGED",
             ProcessError::IncomesRegister { code, .. } => code,

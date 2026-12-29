@@ -32,16 +32,17 @@ use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 
 use aggountant_domain::{
-    accrual_voucher, chart_account_rules, check_entered_comparison_against_opening,
-    compute_depreciation, compute_income_tax, compute_statements,
-    compute_statements_with_comparison, depreciation_policy_version, depreciation_rate_table,
-    depreciation_voucher, entered_statement_comparison, kpa_policy_for_chart, kpa_policy_version,
-    kpa_policy_version_for_chart, legacy_depreciation_lines, not_computed_message, plan_asset_year,
-    retain_approved_zero_rows, statutory_policy_version, tase_erittelyt,
-    validate_income_tax_input_shape, AccrualInput, AssetInput, AssetRegister, AssetSource,
-    ChartIncomeTaxRules, ComparisonFigures, DepreciationLine, IncomeTaxEntry, IncomeTaxInput,
-    IncomeTaxMode, Liitetiedot, PolicySet, StatementComparison, StatementIncomeTax,
-    StatementPeriod, StatementProvenance, Statements, TaseErittelyt,
+    accrual_voucher, build_year_document, chart_account_rules,
+    check_entered_comparison_against_opening, compute_depreciation, compute_income_tax,
+    compute_statements, compute_statements_with_comparison, depreciation_policy_version,
+    depreciation_rate_table, depreciation_voucher, entered_statement_comparison,
+    kpa_policy_for_chart, kpa_policy_version, kpa_policy_version_for_chart,
+    legacy_depreciation_lines, not_computed_message, plan_asset_year, retain_approved_zero_rows,
+    statutory_policy_version, tase_erittelyt, validate_income_tax_input_shape, AccrualInput,
+    AssetInput, AssetRegister, AssetSource, ChartIncomeTaxRules, ComparisonFigures,
+    DepreciationLine, DocumentBlocker, DocumentPoint, DocumentWarning, IncomeTaxEntry,
+    IncomeTaxInput, IncomeTaxMode, Liitetiedot, PolicySet, StatementComparison, StatementIncomeTax,
+    StatementPeriod, StatementProvenance, Statements, TaseErittelyt, YearDocument,
 };
 use aggountant_ledger::{FiscalYearState, Ledger, PeriodState, VoucherView};
 use aggountant_model::{
@@ -350,6 +351,32 @@ pub struct CloseYearPreview {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub maturity_notice: Option<aggountant_domain::PmaMaturityNotice>,
     pub message: String,
+}
+
+/// `close-year document show`: the read-only year-end draft, its metadata and
+/// rendered HTML. Nothing in the books, a run or the archive changes.
+#[derive(Debug, Clone, Serialize)]
+pub struct CloseYearDocument {
+    pub year: i32,
+    /// Revision of the interview input; 0 until the interview slice exists.
+    pub revision: u32,
+    pub comparison_missing: bool,
+    pub statements_available: bool,
+    /// The current blockers in the preview's stable ids (without the preview's own
+    /// open-run blocker).
+    pub blockers: Vec<String>,
+    pub warnings: Vec<CloseYearWarning>,
+    pub points: Vec<DocumentPoint>,
+    pub stable_keys: Vec<String>,
+    pub notes_available: bool,
+    pub notes_message: String,
+    pub next_action: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_id: Option<String>,
+    /// The complete structured draft view behind the HTML.
+    pub document: YearDocument,
+    /// The self-contained HTML draft.
+    pub html: String,
 }
 
 /// `close-year show`: the Run plus the content of its open gate, so an approval is
@@ -1667,6 +1694,128 @@ impl ProcessEngine {
             warnings,
             income_tax: state.income_tax.clone(),
         })
+    }
+
+    /// Read-only year-end draft from ordinary close input (before a Run exists).
+    /// It uses the same dry-run projection as `close-year start --dry-run` and
+    /// writes nothing.
+    pub fn document_show_from_input(
+        &self,
+        input: &CloseYearInput,
+        policy_set: &PolicySet,
+    ) -> Result<CloseYearDocument, ProcessError> {
+        self.document_show_from_input_at(input, policy_set, self.clock.as_ref())
+    }
+
+    /// As [`Self::document_show_from_input`], with an explicit clock.
+    pub fn document_show_from_input_at(
+        &self,
+        input: &CloseYearInput,
+        policy_set: &PolicySet,
+        clock: &dyn Clock,
+    ) -> Result<CloseYearDocument, ProcessError> {
+        let preview = self.preview_close_year_at(input, policy_set, clock)?;
+        let ledger = Ledger::open(&self.home)?;
+        let fiscal_year = ledger.fiscal_year(input.year)?;
+        let blockers = document_blockers(&preview.blockers);
+        let (document, warnings) = finish_document(
+            &fiscal_year,
+            preview.statements.as_ref(),
+            preview.comparison_missing,
+            blockers,
+            &preview.warnings,
+        )?;
+        Ok(document_view(
+            document,
+            preview.blockers,
+            warnings,
+            preview.comparison_missing,
+            None,
+        ))
+    }
+
+    /// Read-only year-end draft for a Run, before or at a gate. Before the
+    /// statements snapshot is saved it uses the Run's saved input and the same
+    /// projection with pending adjustments; afterwards it uses the saved snapshot
+    /// and checks it against the books instead of previewing over approved amounts.
+    pub fn document_show_from_run(&self, run_id: &str) -> Result<CloseYearDocument, ProcessError> {
+        let state = self.read_close_year_state(run_id)?;
+        let ledger = Ledger::open(&self.home)?;
+        let fiscal_year = ledger.fiscal_year(state.year)?;
+        let comparison_blocker =
+            missing_comparison_blocker(&ledger, &fiscal_year, &state.input, &state.policy_set)?;
+        let comparison_missing = comparison_blocker.is_some();
+        let mut raw_blockers = Vec::new();
+        if let Some(blocker) = comparison_blocker {
+            raw_blockers.push(blocker);
+        }
+        let statements = if let Some(snapshot) = &state.statements {
+            match self.project_year_statements(&state, false, false) {
+                Ok(fresh) if fresh.statements_hash() == snapshot.statements_hash() => {
+                    Some(snapshot.clone())
+                }
+                Ok(_) => {
+                    raw_blockers.push(
+                        "statements-stale: the books changed after this Run saved its statements snapshot; the draft shows the saved snapshot and the Run must be rejected and started again"
+                            .to_string(),
+                    );
+                    Some(snapshot.clone())
+                }
+                Err(error) => {
+                    raw_blockers.push(format!(
+                        "statements-stale: the saved statements snapshot could not be checked against the books: {error}"
+                    ));
+                    Some(snapshot.clone())
+                }
+            }
+        } else {
+            match self.project_year_statements(&state, true, comparison_missing) {
+                Ok(statements) => Some(statements),
+                Err(ProcessError::Ledger(aggountant_ledger::LedgerError::PeriodNotSealed(_))) => {
+                    None
+                }
+                Err(
+                    error @ ProcessError::Ledger(aggountant_ledger::LedgerError::Statements(_)),
+                ) => {
+                    raw_blockers.push(format!("statements-refused: {error}"));
+                    None
+                }
+                Err(error) => return Err(error),
+            }
+        };
+        let depreciation = self.depreciation_lines(&state)?;
+        let subperiods = ledger.year_close_periods(state.year)?;
+        let doc_date = parse_date(&state.doc_date)?;
+        let posting_date = parse_date(&state.posting_date)?;
+        let plan = YearPlanInput {
+            fiscal_year: &fiscal_year,
+            input: &state.input,
+            depreciation: &depreciation,
+            doc_date,
+            posting_date,
+        };
+        let warnings = self.close_year_warnings_for(
+            &ledger,
+            &subperiods,
+            &plan,
+            state.asset_register.as_ref(),
+            state.income_tax.as_ref(),
+        )?;
+        let blockers = document_blockers(&raw_blockers);
+        let (document, warnings) = finish_document(
+            &fiscal_year,
+            statements.as_ref(),
+            comparison_missing,
+            blockers,
+            &warnings,
+        )?;
+        Ok(document_view(
+            document,
+            raw_blockers,
+            warnings,
+            comparison_missing,
+            Some(run_id.to_string()),
+        ))
     }
 
     /// `close-year start --dry-run`: compute what a start with `input` would, and
@@ -3610,6 +3759,179 @@ fn build_state(
         liitetiedot: None,
         income_tax,
     })
+}
+
+fn map_document_domain(error: aggountant_domain::DomainError) -> ProcessError {
+    match error {
+        aggountant_domain::DomainError::DocumentUnsupported(message) => {
+            ProcessError::DocumentUnsupported(message)
+        }
+        other => map_domain(other),
+    }
+}
+
+fn document_blockers(raw: &[String]) -> Vec<DocumentBlocker> {
+    raw.iter()
+        .filter(|blocker| !blocker.starts_with("open-run:"))
+        .map(|blocker| blocker_from_text(blocker))
+        .collect()
+}
+
+fn blocker_from_text(blocker: &str) -> DocumentBlocker {
+    let prefix = blocker.split(':').next().unwrap_or(blocker);
+    let make = |key: String, title: String, detail: String| DocumentBlocker { key, title, detail };
+    match prefix {
+        "comparison-required" => make(
+            "comparison-required".to_string(),
+            "Edellisen vuoden vertailu puuttuu".to_string(),
+            "Edellisen vuoden luvut puuttuvat, joten vertailusaraketta ei voi näyttää eikä nolliksi täyttää. Anna edellisen vuoden hyväksytyt rivit tai merkitse ensimmäinen tilikausi.".to_string(),
+        ),
+        "subperiod-not-sealed" => {
+            let period = blocker.strip_prefix("subperiod-not-sealed:").unwrap_or("?");
+            make(
+                blocker.to_string(),
+                format!("Kausi {period} on sulkematta"),
+                format!("Kautta {period} ei ole vielä suljettu, joten vuoden lukuja ei voi laskea."),
+            )
+        }
+        "previous-year-not-sealed" => {
+            let year = blocker.strip_prefix("previous-year-not-sealed:").unwrap_or("?");
+            make(
+                blocker.to_string(),
+                format!("Edellinen tilikausi {year} on sinetöimättä"),
+                format!("Edellistä tilikautta {year} ei ole vielä sinetöity, joten avaavia saldoja ei voi laskea."),
+            )
+        }
+        "year-not-ended" => make(
+            "year-not-ended".to_string(),
+            "Tilikausi ei ole päättynyt".to_string(),
+            "Tilikauden viimeinen päivä ei ole vielä ohitettu, joten tilinpäätöstä ei voi vielä laskea.".to_string(),
+        ),
+        "open-obligation" => {
+            let id = blocker.strip_prefix("open-obligation:").unwrap_or("?");
+            make(
+                blocker.to_string(),
+                format!("Avoin velvoite {id}"),
+                format!("Velvoite {id} on vielä avoin ja estää tilinpäätösajon."),
+            )
+        }
+        "unresolved-intake" => {
+            let id = blocker.strip_prefix("unresolved-intake:").unwrap_or("?");
+            make(
+                blocker.to_string(),
+                format!("Ratkaisematon tosite {id}"),
+                format!("Tosite {id} odottaa ratkaisua tilikaudella."),
+            )
+        }
+        "asset-register-mismatch" => make(
+            "asset-register-mismatch".to_string(),
+            "Hyödykerekisteri ei täsmää".to_string(),
+            format!("Hyödykerekisteri ei vastaa hyödyketilejä. Tarkista hyödykkeet ja poistot. ({blocker})"),
+        ),
+        "income-tax-input-required" => make(
+            "income-tax-input-required".to_string(),
+            "Tuloveron laskenta tarvitsee tiedon".to_string(),
+            format!("Anna puuttuva tieto tuloveron laskentaan tai valitse, ettei ohjelma laske veroa. ({blocker})"),
+        ),
+        "sealed-adjustment-changed" => make(
+            "sealed-adjustment-changed".to_string(),
+            "Sinetöity oikaisu on muuttunut".to_string(),
+            blocker.to_string(),
+        ),
+        "statements-refused" => make(
+            "statements-refused".to_string(),
+            "Laskelmia ei voitu laskea".to_string(),
+            blocker
+                .strip_prefix("statements-refused: ")
+                .unwrap_or(blocker)
+                .to_string(),
+        ),
+        "statements-unbalanced" => make(
+            "statements-unbalanced".to_string(),
+            "Tase ei täsmää".to_string(),
+            blocker.to_string(),
+        ),
+        "statements-stale" => make(
+            "statements-stale".to_string(),
+            "Laskelmien tilannekuva on vanhentunut".to_string(),
+            blocker
+                .strip_prefix("statements-stale: ")
+                .unwrap_or(blocker)
+                .to_string(),
+        ),
+        _ => make(
+            prefix.to_string(),
+            "Puuttuva tieto".to_string(),
+            blocker.to_string(),
+        ),
+    }
+}
+
+fn finish_document(
+    fiscal_year: &aggountant_model::FiscalYear,
+    statements: Option<&Statements>,
+    comparison_missing: bool,
+    blockers: Vec<DocumentBlocker>,
+    warnings: &[CloseYearWarning],
+) -> Result<(YearDocument, Vec<CloseYearWarning>), ProcessError> {
+    let document_warnings: Vec<DocumentWarning> = warnings
+        .iter()
+        .map(|warning| DocumentWarning {
+            code: warning.code.clone(),
+            message: warning.message.clone(),
+        })
+        .collect();
+    let document = build_year_document(
+        fiscal_year,
+        statements,
+        comparison_missing,
+        blockers,
+        document_warnings,
+    )
+    .map_err(map_document_domain)?;
+    Ok((document, warnings.to_vec()))
+}
+
+fn document_view(
+    document: YearDocument,
+    raw_blockers: Vec<String>,
+    warnings: Vec<CloseYearWarning>,
+    comparison_missing: bool,
+    run_id: Option<String>,
+) -> CloseYearDocument {
+    let points = document.points.clone();
+    let stable_keys = points.iter().map(|point| point.key.clone()).collect();
+    let statements_available = document.statements_available;
+    let next_action = if !statements_available {
+        "Fix the blockers in points, then run `aggountant close-year document show` again."
+            .to_string()
+    } else if points.is_empty() {
+        "Review the draft and give it to the owner; the notes and signatures are not yet available."
+            .to_string()
+    } else {
+        "Resolve the numbered points, then run `aggountant close-year document show` again."
+            .to_string()
+    };
+    let html = document.render_html();
+    CloseYearDocument {
+        year: document.year,
+        revision: 0,
+        comparison_missing,
+        statements_available,
+        blockers: raw_blockers
+            .into_iter()
+            .filter(|blocker| !blocker.starts_with("open-run:"))
+            .collect(),
+        warnings,
+        points,
+        stable_keys,
+        notes_available: document.notes_available,
+        notes_message: document.notes_message.clone(),
+        next_action,
+        run_id,
+        document,
+        html,
+    }
 }
 
 /// The message of a start-blocking refusal; any other error is returned as it is.

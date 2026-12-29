@@ -3,9 +3,11 @@
 Once every month of the fiscal year is closed, you gather the material for
 whoever prepares the financial statements (tilinpäätös) and record the
 depreciation, accruals and corrections with the year-end run. The material is
-the monthly reports and the sealed vouchers with their attachments. For now
-the official financial statements document is drawn up outside aggountant,
-with an accounting firm or a bookkeeper, or by yourself.
+the monthly reports and the sealed vouchers with their attachments. You can
+show the owner a draft of the financial statements, but for now the finished
+document to sign, with its notes, the board's proposal and the signatures, is
+drawn up outside aggountant, with an accounting firm or a bookkeeper, or by
+yourself.
 
 ## Before you start
 
@@ -168,7 +170,26 @@ with an accounting firm or a bookkeeper, or by yourself.
    refused by row in the preview too; no statements without a comparison can
    be approved or sealed.
 
-6. **Start the run and approve its steps.**
+6. **Show the owner the draft before the run.**
+
+   > Show the draft of the 2026 financial statements.
+
+   The agent runs `aggountant close-year document show` either with the
+   ordinary year-end input or with an open run's identifier (`--run-id`). The
+   command writes a private HTML file outside the company home and returns its
+   path, the year, revision, stable keys, numbered missing points and the next
+   action. The draft shows the same statement rows and comparison figures as
+   the run, plus the result and position in plain language. It keeps blockers,
+   warnings, maturity reminders and the tax status visible. A missing
+   comparison or an unresolved long-term portion is not filled with zero; it is
+   named in a numbered point. The notes, the board's proposal and the
+   signatures are not part of this draft stage, and the draft says plainly
+   that it is not a complete financial statement and is not ready to sign.
+   Every printed page says Luonnos. The command changes nothing in the books, a
+   run or the archive. Give the file to the owner and run the command again
+   when the input changes.
+
+7. **Start the run and approve its steps.**
 
    > Run the year-end close for 2026: one machine of 2,000.00 euros in
    > machinery and equipment, no accruals and no corrections.
@@ -251,6 +272,8 @@ aggountant voucher list --posting-from 2026-01-01 --posting-to 2026-12-31
 aggountant report statements --period 2026-12 --company "Esimerkki Oy" \
   --format html --output esimerkki-2026-12.html
 aggountant close-year start --dry-run < close-year-2026.json
+aggountant close-year document show < close-year-2026.json
+aggountant close-year document show --run-id cy-…
 aggountant close-year start < close-year-2026.json
 aggountant close-year seal-correction --run-id cy-… --correction <id>
 aggountant close-year show --run-id cy-…
@@ -276,8 +299,9 @@ aggountant close-year answer --run-id cy-… --gate ApproveStatements --answer a
 - The run attributes only its own entries to the year that has ended. A
   voucher you record yourself in a period of the next year shows in the next
   year's result.
-- Drawing up and signing the official financial statements, filing them with
-  the trade register and the company's tax return are done outside
+- A draft of the financial statements can be shown, but the finished document
+  to sign, with its notes, the board's proposal and the signatures, filing it
+  with the trade register and the company's tax return are still done outside
   aggountant.
 
 More detail: [What is ready and what is not](../reference/status.md#year-end-financial-statements).

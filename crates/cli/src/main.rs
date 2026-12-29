@@ -7,6 +7,7 @@
 //! interactive prompts; structured input arrives as JSON on stdin.
 
 use std::ffi::OsStr;
+use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -265,8 +266,9 @@ enum Command {
     },
     /// Year-end close (tilinpäätös) of a fiscal year whose months are all sealed:
     /// depreciation (poistot), accruals (jaksotukset) and corrections, four approval
-    /// gates, and finally sealing the fiscal year. Every command returns `message`
-    /// and `next_command`, which name the open gate and what approving it seals.
+    /// gates, and finally sealing the fiscal year. Run commands return `message`
+    /// and `next_command`, which name the open gate and what approving it seals;
+    /// `document show` returns the read-only draft path and `next_action`.
     CloseYear {
         #[command(subcommand)]
         cmd: CloseYearCmd,
@@ -550,6 +552,31 @@ enum CloseYearCmd {
         /// The run to show (`cy-…`).
         #[arg(long)]
         run_id: String,
+    },
+    /// Show the read-only year-end draft as one self-contained HTML file without
+    /// changing the books, a run or the archive. Give ordinary close input JSON on
+    /// stdin or `--run-id`: before a run starts the draft uses the same projection
+    /// as the dry run, and at a gate it follows the run. Missing comparisons,
+    /// unresolved maturity splits and unavailable figures are named, and the notes
+    /// say plainly that they are not yet available. The draft has no signature or
+    /// audit lines and every printed page says Luonnos.
+    Document {
+        #[command(subcommand)]
+        cmd: DocumentCmd,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+enum DocumentCmd {
+    /// Render the year-end draft from ordinary close input (stdin JSON) or from
+    /// a close-year run (`--run-id`). Writes only a private HTML draft file
+    /// outside the company home and returns its path, year, revision, stable keys,
+    /// numbered points and next action.
+    Show {
+        /// The close-year run whose progress the draft follows (`cy-…`). Omit to
+        /// read ordinary close input JSON from stdin.
+        #[arg(long)]
+        run_id: Option<String>,
     },
 }
 
@@ -1319,6 +1346,7 @@ impl From<aggountant_process::ProcessError> for CliError {
             | PeriodNotEnded(_)
             | CloseYearAlreadyOpen(_)
             | CloseYearAdjustmentChanged(_)
+            | DocumentUnsupported(_)
             | IncomesRegister { .. }
             | TaxPayments { .. } => ErrorClass::CallerActionable,
         };
@@ -2515,7 +2543,29 @@ fn run(cli: &Cli) -> Result<Value, CliError> {
             }
         }
         Command::CloseYear { cmd } => {
-            let engine = ProcessEngine::open(&existing_home(cli)?);
+            let home = existing_home(cli)?;
+            let engine = ProcessEngine::open(&home);
+            if let CloseYearCmd::Document {
+                cmd: DocumentCmd::Show { run_id },
+            } = cmd
+            {
+                let view = match run_id {
+                    Some(run_id) => engine.document_show_from_run(run_id)?,
+                    None => {
+                        let input: CloseYearInput = read_stdin_json()?;
+                        engine.document_show_from_input(&input, &PolicySet::default())?
+                    }
+                };
+                let path = write_document_draft(&home, view.year, view.revision, &view.html)?;
+                let mut value =
+                    serde_json::to_value(&view).expect("close-year document output serializes");
+                let object = value
+                    .as_object_mut()
+                    .expect("close-year document output is an object");
+                object.insert("schema_version".into(), json!(1));
+                object.insert("path".into(), Value::String(path.display().to_string()));
+                return Ok(value);
+            }
             if let CloseYearCmd::Start { dry_run: true } = cmd {
                 let input: CloseYearInput = read_stdin_json()?;
                 let preview = engine.preview_close_year(&input, &PolicySet::default())?;
@@ -2560,6 +2610,9 @@ fn run(cli: &Cli) -> Result<Value, CliError> {
                     run_id.clone(),
                     CloseYearNextFor::Show,
                 ),
+                CloseYearCmd::Document { .. } => {
+                    unreachable!("document show is dispatched before the run commands")
+                }
             };
             // Every close-year command says what to do next and what approving the
             // open gate seals, so the agent need not infer it from the gate list.
@@ -3680,6 +3733,32 @@ fn human_line(command: &Command, value: &Value) -> String {
         // The gate content is what the user approves, so the human output shows it
         // in full rather than only summarising the run.
         Command::CloseYear {
+            cmd:
+                CloseYearCmd::Document {
+                    cmd: DocumentCmd::Show { .. },
+                },
+        } => {
+            let mut out = format!(
+                "year-end draft {} — revision {}\n{}\n{}",
+                value["year"],
+                value["revision"],
+                value["path"].as_str().unwrap_or("?"),
+                value["next_action"].as_str().unwrap_or("")
+            );
+            if let Some(points) = value["points"].as_array() {
+                for point in points {
+                    out.push_str(&format!(
+                        "\n{}. [{}] {} — {}",
+                        point["number"],
+                        point["status"].as_str().unwrap_or("?"),
+                        point["title"].as_str().unwrap_or("?"),
+                        point["detail"].as_str().unwrap_or("")
+                    ));
+                }
+            }
+            out
+        }
+        Command::CloseYear {
             cmd: CloseYearCmd::Show { .. },
         } => {
             let line = format!(
@@ -3836,6 +3915,103 @@ fn with_empty_report(line: String, value: &Value) -> String {
         Some(message) => format!("{line}\nempty report: {message}"),
         None => line,
     }
+}
+
+fn write_document_draft(
+    home: &Path,
+    year: i32,
+    revision: u32,
+    html: &str,
+) -> Result<PathBuf, CliError> {
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::{Hash, Hasher};
+    static NEXT_TEMP: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+    let canonical = fs::canonicalize(home).unwrap_or_else(|_| home.to_path_buf());
+    let mut hasher = DefaultHasher::new();
+    canonical.hash(&mut hasher);
+    year.hash(&mut hasher);
+    revision.hash(&mut hasher);
+    let key = format!("{:016x}", hasher.finish());
+    let dir = std::env::temp_dir().join("aggountant-drafts").join(key);
+    match fs::metadata(&dir) {
+        Ok(meta) if meta.is_dir() => {}
+        Ok(_) => {
+            return Err(CliError::system(
+                "OUTPUT_WRITE_ERROR",
+                format!("{} exists and is not a directory", dir.display()),
+            ))
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            let mut builder = fs::DirBuilder::new();
+            builder.recursive(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::DirBuilderExt;
+                builder.mode(0o700);
+            }
+            builder.create(&dir).map_err(|error| {
+                CliError::system(
+                    "OUTPUT_WRITE_ERROR",
+                    format!(
+                        "could not create draft directory {}: {error}",
+                        dir.display()
+                    ),
+                )
+            })?;
+        }
+        Err(error) => {
+            return Err(CliError::system(
+                "OUTPUT_WRITE_ERROR",
+                format!("could not read draft directory {}: {error}", dir.display()),
+            ))
+        }
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).map_err(|error| {
+            CliError::system(
+                "OUTPUT_WRITE_ERROR",
+                format!(
+                    "could not make draft directory private {}: {error}",
+                    dir.display()
+                ),
+            )
+        })?;
+    }
+    let target = dir.join(format!("draft-{year}-r{revision}.html"));
+    let sequence = NEXT_TEMP.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let temporary = dir.join(format!(
+        ".draft-{year}-{}-{sequence}.tmp",
+        std::process::id()
+    ));
+    let write = || -> std::io::Result<()> {
+        use std::io::Write as _;
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options.open(&temporary)?;
+        file.write_all(html.as_bytes())?;
+        file.sync_all()?;
+        fs::rename(&temporary, &target)?;
+        if let Ok(dir_handle) = fs::File::open(&dir) {
+            let _ = dir_handle.sync_all();
+        }
+        Ok(())
+    };
+    if let Err(error) = write() {
+        let _ = fs::remove_file(&temporary);
+        return Err(CliError::system(
+            "OUTPUT_WRITE_ERROR",
+            format!("could not write draft {}: {error}", target.display()),
+        ));
+    }
+    Ok(target)
 }
 
 fn write_stdout_line(line: &str) -> std::io::Result<()> {

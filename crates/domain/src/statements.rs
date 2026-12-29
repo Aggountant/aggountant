@@ -33,6 +33,26 @@ mod pma;
 pub(crate) use pma::verify_chart_extension;
 pub use pma::{statutory_policy_version, PmaCurrentBalance, PmaMaturityNotice, PmaRowPresentation};
 
+pub(crate) fn pma_row_depth(row_id: &str) -> u8 {
+    pma::row_depth(row_id)
+}
+
+pub(crate) fn pma_row_is_maturity_item(row_id: &str) -> bool {
+    pma::row_is_maturity_item(row_id)
+}
+
+pub(crate) fn pma_row_has_long_term_account(row_id: &str) -> bool {
+    pma::row_has_long_term_account(row_id)
+}
+
+pub(crate) fn pma_row_label(row_id: &str) -> Option<&'static str> {
+    pma::row_label(row_id)
+}
+
+pub(crate) fn pma_row_maturity_needs_schedule(row_id: &str) -> bool {
+    pma::row_maturity_needs_schedule(row_id)
+}
+
 /// Which statement a KPA row belongs to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

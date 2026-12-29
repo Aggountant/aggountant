@@ -281,9 +281,13 @@ tilikauden. Sinetöintiä ei voi perua. Vaiheet ovat sivulla
   hyväksytään, ja vain ajon omat kirjaukset kohdistetaan suljettavalle
   vuodelle. Tosite, jonka kirjaat itse seuraavan vuoden kaudelle, näkyy
   seuraavan vuoden tuloksessa.
-- Virallinen tilinpäätösasiakirja liitetietojen sanallisine osineen,
-  allekirjoitukset, ilmoitus kaupparekisteriin ja veroilmoitus tehdään
-  aggountantin ulkopuolella.
+- Tilinpäätöksestä voi näyttää luonnoksen (`close-year document show`) ennen
+  ajoa tai ajon vaiheessa. Luonnos sisältää laskelmat vertailuineen, tuloksen
+  ja aseman tavallisella kielellä sekä nimeää puuttuvat kohdat, varoitukset ja
+  veron tilan; liitetiedot, hallituksen ehdotus ja allekirjoitukset eivät ole
+  siinä, ja luonnos sanoo sen itse. Virallinen tilinpäätösasiakirja
+  liitetietojen sanallisine osineen, allekirjoituksineen, ilmoitus
+  kaupparekisteriin ja veroilmoitus tehdään aggountantin ulkopuolella.
 
 ## Yrityskoti ja käyttöönotto
 
