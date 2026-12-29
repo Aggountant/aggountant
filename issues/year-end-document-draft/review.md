@@ -1,5 +1,8 @@
 # Review: year-end document draft
 
+Two rounds: the first implementation, and [the second round](#second-round-look-and-words)
+after the issue was reopened.
+
 Finder: `gpt-6-astra` (GPT-6.3 Astra), role `finder`, native call ID
 `10bda988dbde4256ad645b30dd1207a6`, wrapped by
 `review-quality.py call`. No verifier was called: this is a routine
@@ -94,3 +97,94 @@ issue), the domain unit tests, the process adapter tests, the CLI test, and the
 error-catalogue parser tests. Not covered: real browser printing beyond
 Chromium, screen readers, and the interview/notes slice that is explicitly
 outside this slice.
+
+# Second round: look and words
+
+Finder: `gpt-6-astra` (GPT-6.3 Astra), role `finder`, native call ID
+`9b15046363924d41a97523db66267574`. Snapshot reviewed: `9bd001f4..bcbc2606`;
+confirmed findings were fixed in `45998006`. The hashes are those of the working
+branch. No verifier was called: the command only reads the books, and local
+code, policy data and tests settled every candidate.
+
+The risk is a false sentence or figure shown to an owner who cannot check it.
+The finder was asked for sentences that are false for some company, dropped or
+misplaced rows, signs, wrongly counted points and wrong dates.
+
+## Confirmed in the second round
+
+### S2 — Equity sentences leave out the depreciation difference (must-fix)
+
+Location: `crates/domain/src/year_document/explain.rs`, row.
+
+Claim: the equity sentence deducts only debts and provisions although
+accumulated appropriations (`BS-LB`) are their own category, and the position
+sentence calls them provisions.
+
+Evidence and fix: Account 2300 maps to `BS-LB1`. With assets 1,000, debts 500,
+depreciation difference 800 and equity -300 the old sentence was false. The
+three sentences now name it; tests cover both signs and the position sentence.
+
+### S3 — Stock change read from one row (must-fix)
+
+Location: `crates/domain/src/year_document/explain.rs`, row.
+
+Claim: the sentence under `IS-2` says that the stock grew or shrank, but an
+exceptional write-down of the same stock is on `IS-7c`.
+
+Evidence and fix: `pma-rows.json` maps 6120 to `IS-7c` and 4200 to `IS-2`, so
+the two can point in different directions. The sentence is now a general rule
+that holds for either sign; a test requires the same text for both.
+
+### S4 — A carried loss loses its minus sign (must-fix)
+
+Location: `crates/process/src/close_year.rs`, first-year warning.
+
+Claim: the owner's text prints the absolute value of the carried result, so a
+loss looks like a profit.
+
+Evidence and fix: `carried_amounts` holds debit-positive balances and the text
+used `abs()`. It now negates the balance; a test with a carried loss of 500.00
+expects a minus sign and one with a profit expects none.
+
+### S6 — A missing VAT return is called a condition but not counted (should-fix)
+
+Location: `crates/process/src/close_year.rs`, VAT warning.
+
+Claim: the text says the return must be filed before the statements are
+finished, while the headline count leaves it out.
+
+Evidence and fix: The machine message of the same warning says that the close
+can still proceed. The owner's text now asks to settle with the agent whether
+the return still has to be filed.
+
+## Dropped in the second round (2 of 6)
+
+### S1 — `--output` can write inside the company home
+
+Location: `crates/cli/src/main.rs`, DocumentCmd::Show.
+
+The issue asks for the same rules as `report statements --output`, whose
+`write_new` has no such check either. The caller names the path, an existing
+file is never overwritten, and no book, run or archive file changes. A rule
+only for this command would make the two differ.
+
+### S5 — A group with one part shows no total
+
+Location: `crates/domain/src/year_document/layout.rs`, lines.
+
+This is the chosen direction: the prototype shows Sijoitukset, Muut rahastot
+and Poistot ja arvonalentumiset the same way. The figure is on the part's own
+row, and a total that differs in either year is always shown.
+
+## Coverage of the second round
+
+Read: the whole diff, the statement policy data and the report commands' output
+rules. Checked: domain, process and CLI tests, both example drafts at 390 and
+1440 px and on A4 beside the prototype, and a trial with the built program (see
+`result.md`). Not covered: browsers other than Chromium and screen readers.
+
+Simplicity: the command reuses the report commands' file rule and the statement
+projection's own totals. The former temporary-directory writer was removed. Row
+sentences are one plain match without a template language, and there is no
+setting for the wording. The guard for single-part groups and the grouping by
+due date are the only placement rules.
