@@ -560,7 +560,8 @@ impl ProcessEngine {
                 format!(" {message}")
             };
             return Err(ProcessError::InvalidAnswer(format!(
-                "OUTCOME_UNKNOWN: manual filing is refused until remote status resolution                  evidence is supplied.{detail}"
+                "OUTCOME_UNKNOWN: manual filing is refused until remote status resolution \
+                 evidence is supplied.{detail}"
             )));
         }
         // Repeating manual completion with the recorded channel and evidence (plus
@@ -587,8 +588,40 @@ impl ProcessEngine {
         if settlement.is_none() && !pending_slots.is_empty() {
             let (_, _, message) = self.pending_vat_recovery_message(period, &pending)?;
             return Err(ProcessError::InvalidAnswer(format!(
-                "OUTCOME_UNKNOWN: nothing was recorded; this command would record another                  VAT filing while an outbox attempt for {period} in a slot that already has                  a filing is still unsettled. {message}"
+                "OUTCOME_UNKNOWN: nothing was recorded; this command would record another \
+                 VAT filing while an outbox attempt for {period} in a slot that already has \
+                 a filing is still unsettled. {message}"
             )));
+        }
+        // An exact repeat of an already recorded manual filing (for example a
+        // replacement older than the filing now in force) settles nothing and
+        // records nothing. The Ledger's own idempotency only looks at the latest
+        // filing, so a repeated older replacement must stop here.
+        let already_recorded = if settlement.is_none() {
+            filings
+                .iter()
+                .enumerate()
+                .rev()
+                .find_map(|(index, filing)| {
+                    let manual = filing.manual.as_ref()?;
+                    ((replacement || remote_status_evidence_ref.is_some())
+                        && replacement == (index != 0)
+                        && manual.channel == channel
+                        && manual.evidence_ref == evidence_ref)
+                        .then_some(index)
+                })
+        } else {
+            None
+        };
+        if let Some(index) = already_recorded {
+            let manual_filing = filings[index]
+                .manual
+                .clone()
+                .ok_or_else(|| ProcessError::Store("manual VAT filing evidence missing".into()))?;
+            return Ok(ManualVatCompletion {
+                period: ledger.period_view(period)?,
+                manual_filing,
+            });
         }
         let replaces = settlement.unwrap_or(if replacement { filings.len() } else { 0 });
         const MANUAL_ACTOR: &str = "process:file-vat-manual";

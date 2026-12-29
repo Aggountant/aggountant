@@ -141,20 +141,41 @@ pub(super) fn manual_completion_command(
 ) -> String {
     let mut command = format!(
         "aggountant file-vat complete-manual --period {period} --channel {} --evidence-ref {}",
-        manual.channel, manual.evidence_ref
+        manual.channel,
+        shell_argument(&manual.evidence_ref)
     );
     if replacement {
         command.push_str(" --replacement");
     }
     match remote_status_evidence_ref {
         Some(reference) => {
-            command.push_str(&format!(" --remote-status-evidence-ref {reference}"));
+            command.push_str(&format!(
+                " --remote-status-evidence-ref {}",
+                shell_argument(reference)
+            ));
         }
         None => {
             command.push_str(" --remote-status-evidence-ref <evidence-of-authority-status>");
         }
     }
     command
+}
+
+/// Leave an ordinary reference readable and quote any shell-special characters
+/// that the evidence validator permits.
+fn shell_argument(value: &str) -> String {
+    let plain = value.bytes().all(|byte| {
+        byte.is_ascii_alphanumeric()
+            || matches!(
+                byte,
+                b'/' | b'.' | b'_' | b'-' | b':' | b'@' | b'%' | b'+' | b','
+            )
+    });
+    if plain {
+        value.to_string()
+    } else {
+        format!("'{}'", value.replace('\'', "'\\''"))
+    }
 }
 
 pub(super) fn orphaned_filing_message(period: &PeriodId) -> String {
@@ -204,13 +225,22 @@ impl ProcessEngine {
                 );
                 if manual.remote_status_evidence_ref.is_some() {
                     let message = format!(
-                        "A manual VAT filing for {period} is recorded in the books but its                          outbox attempt still needs to be settled. Run `{argument}` with the                          recorded arguments and evidence to finish recording it. Do not send                          it again."
+                        "A manual VAT filing for {period} is recorded in the books but its \
+                         outbox attempt still needs to be settled. Run `{argument}` with the \
+                         recorded arguments and evidence to finish recording it. Do not send \
+                         it again."
                     );
                     return Ok((None, Some(argument), message));
                 }
                 let command = manual_completion_command(period, manual, replacement, None);
                 let message = format!(
-                    "A manual VAT filing for {period} is recorded in the books without remote                      status evidence, and its outbox attempt still needs to be settled. The                      recorded filing alone does not prove whether the earlier send arrived.                      Run `{command}` with a reference to the Tax Administration's status in                      place of the placeholder; it settles the attempt without recording                      another filing and leaves the recorded filing unchanged. Do not send it                      again."
+                    "A manual VAT filing for {period} is recorded in the books without remote \
+                     status evidence, and its outbox attempt still needs to be settled. The \
+                     recorded filing alone does not prove whether the earlier send arrived. \
+                     Run `{command}` with a reference to the Tax Administration's status in \
+                     place of the placeholder; it settles the attempt without recording \
+                     another filing and leaves the recorded filing unchanged. Do not send it \
+                     again."
                 );
                 return Ok((None, Some(command), message));
             }
@@ -223,7 +253,10 @@ impl ProcessEngine {
                     None,
                     None,
                     format!(
-                        "A VAT filing for {period} is recorded in the books but its outbox                          attempt still needs to be settled, and the Run that filed it is                          missing. Restore the original Run from backup if available; do not                          send the filing again and do not record another filing."
+                        "A VAT filing for {period} is recorded in the books but its outbox \
+                         attempt still needs to be settled, and the Run that filed it is \
+                         missing. Restore the original Run from backup if available; do not \
+                         send the filing again and do not record another filing."
                     ),
                 ));
             };
@@ -231,7 +264,9 @@ impl ProcessEngine {
             if pending.iter().any(|entry| entry.effect_key == key) {
                 let command = format!("aggountant file-vat reconcile --run-id {run_id}");
                 let message = format!(
-                    "A VAT filing for {period} is recorded in the books but its outbox attempt                      still needs to be settled. Run `{command}` to finish recording the                      outcome. Do not send it again."
+                    "A VAT filing for {period} is recorded in the books but its outbox attempt \
+                     still needs to be settled. Run `{command}` to finish recording the \
+                     outcome. Do not send it again."
                 );
                 return Ok((Some(run_id.clone()), Some(command), message));
             }
@@ -239,7 +274,10 @@ impl ProcessEngine {
                 None,
                 None,
                 format!(
-                    "A VAT filing for {period} is recorded in the books but its outbox                      attempt still needs to be settled, and it does not match the original                      Run's filing. Restore the original Run from backup if available; do not                      send the filing again and do not record another filing."
+                    "A VAT filing for {period} is recorded in the books but its outbox \
+                     attempt still needs to be settled, and it does not match the original \
+                     Run's filing. Restore the original Run from backup if available; do not \
+                     send the filing again and do not record another filing."
                 ),
             ));
         }
@@ -260,9 +298,15 @@ impl ProcessEngine {
             {
                 let run_id = &run.run_id;
                 let command = format!("aggountant file-vat reconcile --run-id {run_id}");
-                return Ok((Some(run_id.clone()), Some(command.clone()), format!(
-                    "The earlier Run for {period} was closed as not filed without tying its                      checks to an outbox attempt. Run `{command}` to confirm the outcome                      again before filing."
-                )));
+                return Ok((
+                    Some(run_id.clone()),
+                    Some(command.clone()),
+                    format!(
+                        "The earlier Run for {period} was closed as not filed without tying its \
+                     checks to an outbox attempt. Run `{command}` to confirm the outcome \
+                     again before filing."
+                    ),
+                ));
             }
         }
         Ok((None, None, orphaned_filing_message(period)))
@@ -1160,6 +1204,47 @@ mod tests {
             finnish_date: finnish_date(checked_at),
             remote_status: status.into(),
         }
+    }
+
+    #[test]
+    fn manual_completion_command_quotes_shell_special_references() {
+        let manual = aggountant_ledger::ManualVatFilingEvidence {
+            channel: "omavero".into(),
+            evidence_ref: "archive/return(1)'s.pdf".into(),
+            remote_status_evidence_ref: None,
+        };
+        let command = manual_completion_command(
+            &PeriodId::parse("2026-Q1").unwrap(),
+            &manual,
+            false,
+            Some("status(1)'x.pdf"),
+        );
+        assert!(
+            command.contains("--evidence-ref 'archive/return(1)'\\''s.pdf'"),
+            "{command}"
+        );
+        assert!(
+            command.contains("--remote-status-evidence-ref 'status(1)'\\''x.pdf'"),
+            "{command}"
+        );
+        let plain = manual_completion_command(
+            &PeriodId::parse("2026-Q1").unwrap(),
+            &aggountant_ledger::ManualVatFilingEvidence {
+                channel: "omavero".into(),
+                evidence_ref: "archive/vero/2026-q1.pdf".into(),
+                remote_status_evidence_ref: None,
+            },
+            false,
+            Some("archive/status.pdf"),
+        );
+        assert!(
+            plain.contains("--evidence-ref archive/vero/2026-q1.pdf"),
+            "{plain}"
+        );
+        assert!(
+            plain.contains("--remote-status-evidence-ref archive/status.pdf"),
+            "{plain}"
+        );
     }
 
     #[test]
