@@ -334,6 +334,28 @@ Example JSON (input-shape demonstration only, not VAT or classification advice):
 Run it:
   aggountant --home ./accounting --json hunt-receipts start < hunt.json"#;
 
+pub(crate) const CLOSE_YEAR_DOCUMENT_SHOW: &str = r#"INPUT (JSON on stdin when --run-id is not given)
+  The same ordinary close-year input as `close-year start` reads: year,
+  comparison, assets, removed_assets, accruals, corrections and income_tax.
+  Unknown fields are refused. With --run-id the command reads no stdin and
+  follows that run's saved input and statements instead.
+
+  The command writes a private HTML draft outside the company home and returns
+  its path, year, revision, stable_keys, numbered points and next_action. It
+  changes nothing in the books, a run or the archive.
+
+Example JSON (input-shape demonstration only, not accounting advice):
+```json
+{
+  "year": 2026,
+  "comparison": {"kind": "first_fiscal_year"},
+  "income_tax": {"mode": "not_computed"}
+}
+```
+
+    aggountant --home ./accounting --json close-year document show < close-year-2026.json
+    aggountant --home ./accounting --json close-year document show --run-id cy-…"#;
+
 pub(crate) const CLOSE_YEAR_START: &str = r#"INPUT (JSON on stdin)
   Unknown fields are refused.
   year         required. The calendar year the fiscal year ends in.
@@ -1438,6 +1460,10 @@ mod tests {
             ),
             (
                 "close-year start",
+                parses::<aggountant_process::CloseYearInput>,
+            ),
+            (
+                "close-year document show",
                 parses::<aggountant_process::CloseYearInput>,
             ),
             ("employee add", parses::<aggountant_ledger::EmployeeState>),

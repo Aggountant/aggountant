@@ -572,6 +572,7 @@ enum DocumentCmd {
     /// a close-year run (`--run-id`). Writes only a private HTML draft file
     /// outside the company home and returns its path, year, revision, stable keys,
     /// numbered points and next action.
+    #[command(after_help = input_help::CLOSE_YEAR_DOCUMENT_SHOW)]
     Show {
         /// The close-year run whose progress the draft follows (`cy-…`). Omit to
         /// read ordinary close input JSON from stdin.
