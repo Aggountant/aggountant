@@ -1388,7 +1388,7 @@ mod tests {
     use aggountant_model::AccountId;
 
     const CHART_B: &str =
-        "fi-general-2026@212addbd06cac86fc0f7600cd8d43de8317fa14aaf806e8a0544c6520e7e302e";
+        "fi-general-2026@a739233152b83a864b5224b8e2f164d96c49a922bc0805bb400d2433c7ad3a06";
     const CHART_A: &str =
         "fi-general-2026@dd5d3f339cebfbc670f55cbd0942c775904c58523d9b07ad8eb48b589c79b63b";
 
@@ -1894,6 +1894,23 @@ mod tests {
         .unwrap();
         assert_eq!(deductible.taxable_income, "9000.00");
         assert_eq!(deductible.tax, "1800.00");
+    }
+
+    #[test]
+    fn every_financial_income_account_of_chart_b_asks_for_its_tax_free_part() {
+        // 8050 is interest from group companies, taxable like any interest there.
+        let asked: Vec<&str> = chart_account_rules(CHART_B)
+            .unwrap()
+            .general_accounts
+            .iter()
+            .map(|rule| rule.account.as_str())
+            .collect();
+        for account in chart_b() {
+            let id = account.id.as_str();
+            if account.kind == AccountKind::Income && id.starts_with("80") && id != "8050" {
+                assert!(asked.contains(&id), "{id} is not asked about");
+            }
+        }
     }
 
     #[test]
