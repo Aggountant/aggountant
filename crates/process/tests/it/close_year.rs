@@ -6216,6 +6216,7 @@ fn entered_comparison_refuses_a_memo_row_without_or_larger_than_its_parent() {
         accruals: vec![],
         corrections: vec![],
         income_tax: Some(aggountant_domain::IncomeTaxInput::not_computed()),
+        maturity: None,
     };
     // Larger than its parent.
     let mut larger = rows();
@@ -6476,6 +6477,7 @@ fn a_dividend_on_current_assets_uses_the_new_financial_income_account_on_the_sec
         accruals: vec![],
         corrections: vec![],
         income_tax: Some(aggountant_domain::IncomeTaxInput::not_computed()),
+        maturity: None,
     };
     let preview = engine
         .preview_close_year(&input, &PolicySet::default())
