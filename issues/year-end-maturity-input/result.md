@@ -32,3 +32,82 @@ Using the built binary on a synthetic 2025 home (machine clock 29.12.2026, so 20
 - **Explicit `0.00` confirms all current.** Chosen: a schedule row with long_term 0.00 is valid evidence from the owner and removes the unresolved-split point. Alternative: require a separate boolean. One schedule shape with a bounded amount is simpler for the agent and still records its source.
 - **Confirmation is one interview answer.** Chosen: `maturity` with `confirmed: true` closes the derived due-date check; false is refused. Alternative: a schedule entry per row to confirm the classified list. That would repeat every known split; one answer matches the draft's check.
 - **A sealed previous year's split comes from its archived supplement, verified against its sealed hash.** Chosen: recover from the sealing run state if the archive copy is missing, and refuse malformed/unrecoverable evidence rather than showing the prior balance as all current. Alternative: allow the next year's schedule to re-declare the prior period. That would let a new year alter a sealed comparison's presentation without the prior seal's evidence.
+
+## Follow-up: fit the question to the second chart edition's long-term accounts
+
+The second edition's accounts `1711` (loan receivables), `2522` (advances
+received) and `2523` (trade payables) now express those splits themselves, so
+the draft no longer asks for a schedule that would repeat them. A wholly
+short-term balance still appears in the draft's due-date list and notice with
+the instruction to check the dates and reclassify before approval; when every
+balance is current, that list and guidance sit in the rare-cases question. Rows
+whose own chart edition has no long-term account, including first-edition rows
+and rows such as `BS-LD11`, keep the draft question and the evidenced schedule.
+
+- The new accounts feed the existing disclosures: `2522` and `2523` raise the
+  `loans` question and the after-five-years note; `1711` counts in the
+  management-loan disclosure and activity. A move between `1710` and `1711`, as
+  a sealed voucher or pending correction, is a reclassification and no longer
+  counts as a new advance and repayment. `8001` stays other financial income on
+  `IS-10d`, not an expense.
+- An older sealed year without a supplement can be answered with an
+  `entered`-period schedule for a row its prior chart cannot express; the
+  schedule is checked against the prior year's chart and refuses a split those
+  accounts already express. The previous-year cell is classified with the prior
+  year's chart edition, so an edition-A comparison keeps its question under
+  edition B.
+- The long prototype example's loan split moved from `1710` to `1711`
+  (`4,000.00` current / `4,000.00` long now; `4,000.00` / `8,000.00` before) so
+  the page keeps its amounts; both example inputs confirm their remaining
+  unexpressible rows current with `0.00` schedule rows.
+
+### What I compared with the prototype
+
+Before the gate I opened the rendered long and short drafts beside
+`issues/year-end-document/prototypes/round-1/index.html` in headless Chrome at
+1440 px and 390 px. For the long draft I compared the draft banner, result lead
+and summary sentences, the balance-sheet rows and amounts on both sides, and the
+`Lainasaamiset` split (now `4 000,00` long and `4 000,00` current, against
+`8 000,00` and `4 000,00` before), which matches the prototype's
+Pitkäaikaiset/Lyhytaikaiset saamiset rows. For the short draft at 1440 px I
+compared the eight open items, result lead, figures and condensed micro layout.
+No overflow or broken table appeared at either width.
+
+### Verified
+
+- Process tests cover the three wholly short-term new-account balances and
+  their list/notice guidance (both with a long-term item and all-current), the
+  schedule refusal on rows whose accounts express the split, the first-edition
+  question and schedule, an unsupplemented sealed year, an edition-A to
+  edition-B comparison, `2522`/`2523` loans disclosure, and sealed and pending
+  loan reclassifications. Domain tests cover the prototype examples and the
+  maturity-check detail.
+- `scripts/ci-local.sh` passed on stable and MSRV (fmt, clippy, cargo-deny,
+  tests and the user-guide check including the site build and practice month).
+- Focused GPT-6.3 Astra finder calls `7133103fe1ee421bbeedf3da4da43094`,
+  `f91606897003436388f4a5f14eaa0d2d` and
+  `e32860d7617b48b99deff5e7c1e4f0fa` found four issues, all confirmed and fixed
+  in `9770a75f`, `7210ae1e` and `35fe384a`. Report and assessment are
+  `review-maturity-questions.md` and `assessment-maturity-questions.{md,json}`
+  beside this issue; model performance receipt
+  `2027-01-02-llm-review-year-end-draft-maturity-questions`.
+
+### Decisions for later review
+
+- **A row needs a schedule when its own chart edition lacks a long-term
+  account.** Alternative: treat rows without a long-term account as current
+  unless they are `BS-A-BII4`. Chosen because the schedule is the only way to
+  state an evidenced long-term part for any such row and the draft must not
+  silently assume all current; the prototype examples use explicit `0.00`
+  schedule rows so their pages keep the same amounts.
+- **An entered-period schedule also answers an unresolved sealed comparison
+  row.** Alternative: require reopening the sealed year or limiting schedules to
+  `entered` comparisons. Chosen because sealed statements must not change and
+  an older sealed year with no supplement would otherwise have no answer; the
+  row is validated against the prior year's chart so an expressed split cannot
+  be overridden.
+- **Reclassification cancels within a voucher or correction.** Alternative:
+  count gross debits and credits per loan account and require the preparer to
+  isolate reclassifications. Chosen because the draft itself directs moving the
+  balance between `1710` and `1711`, and a single voucher's internal move should
+  not distort the management-loan gross figures.
