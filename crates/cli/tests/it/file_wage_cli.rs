@@ -34,10 +34,9 @@ fn cash_preview_and_start_take_calculation_not_retyped_lines() {
             employee_id: "emp-1".into(),
             name: "Fictional Employee".into(),
             hetu: "010101A123N".into(),
-            iban: "FI2112345600000785".into(),
-            tax_card: TaxCard {
-                withholding_pct: "0".into(),
-            },
+            iban: Some("FI2112345600000785".into()),
+            tax_card: None,
+            payment: None,
         })
         .unwrap();
     std::fs::create_dir_all(h.join(".aggountant")).unwrap();
