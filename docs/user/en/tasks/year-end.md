@@ -294,8 +294,11 @@ yourself.
    already establish, never changes a statement amount, and is bound with the
    approval and archive; a changed balance that makes the split invalid refuses
    the input, and a sealed year's verified supplement is read for the next
-   comparison. Confirm the derived due-date list with one `maturity` answer
-   (`confirmed: true`) once it matches the contracts. The new layout does not change
+   comparison. If an older sealed year has no supplement for a row whose chart
+   cannot express the split, give its dated split as an `entered` row; a split
+   the previous year's accounts already express is refused. Confirm the derived
+   due-date list with one `maturity` answer (`confirmed: true`) once it matches
+   the contracts. The new layout does not change
    previously sealed statements or the company's chart. Check the previous year's comparison on every row and subtotal. The
    comparison is part of the content you approve and is written to the archive
    with the statements. If the comparison was reclassified, check that its

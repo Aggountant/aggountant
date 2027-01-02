@@ -321,7 +321,10 @@ hyväksyntä sen sitoo; näytä se käyttäjälle, älä omaa yhteenvetoasi muis
    tilikartassa tai rivillä, jolta pitkäaikainen tili puuttuu, anna päivätty peruste
    `maturity`-syötteessä (versio 1, `period` `current` tai `entered`, `row_id`,
    `long_term` ja `source`); nolla `0.00` vahvistaa koko saldon lyhytaikaiseksi.
-   Älä anna aikataulua jaolle, jonka tilit jo ilmaisevat. Anna
+   Älä anna aikataulua jaolle, jonka tilit jo ilmaisevat. Jos vanhassa
+   sinetöidyssä vuodessa ei ole täydennystä riville, jonka tilikartta ei pysty
+   ilmaisemaan jakoa, anna sen `entered`-rivi; edellisen vuoden tilien jo
+   ilmaisemaa jakoa ei saa ohittaa. Anna
    tekijän vahvistaa luonnoksen erääntymisluettelo `maturity`-vastauksella
    (`confirmed: true`). Jos ajo antaa
    `STATEMENTS`-virheen eikä tilille löydy perusteltua riviä, selvitä kirjauksen

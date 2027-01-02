@@ -9678,6 +9678,98 @@ fn short_term_accounts_keep_the_draft_due_date_check_and_notice() {
 }
 
 #[test]
+fn all_current_short_term_accounts_keep_due_date_guidance_in_the_draft() {
+    let home = init_home();
+    {
+        let ledger = Ledger::open(home.path()).unwrap();
+        seal_signed_table(
+            &ledger,
+            "2026-01-10",
+            "pääoma",
+            &[("1910", "100000.00"), ("2000", "-100000.00")],
+        );
+        seal_signed_table(
+            &ledger,
+            "2026-02-01",
+            "lainasaaminen",
+            &[("1710", "8000.00"), ("1910", "-8000.00")],
+        );
+        seal_signed_table(
+            &ledger,
+            "2026-02-02",
+            "ostovelka",
+            &[("7690", "4000.00"), ("2700", "-4000.00")],
+        );
+        seal_signed_table(
+            &ledger,
+            "2026-02-03",
+            "saatu ennakko",
+            &[("1910", "3000.00"), ("2620", "-3000.00")],
+        );
+        seal_signed_table(
+            &ledger,
+            "2026-03-31",
+            "myynti",
+            &[("1910", "1000000.00"), ("3020", "-1000000.00")],
+        );
+        seal_quarters(&ledger, 2026);
+    }
+    let engine = march_2027(home.path());
+    let mut input = no_assets_input(2026);
+    input.comparison = Some(ComparisonInput::FirstFiscalYear);
+    let shown = draft_of(&engine, &input);
+    assert!(!shown
+        .stable_keys
+        .iter()
+        .any(|key| key.starts_with("maturity-split:")));
+    assert!(!shown.stable_keys.contains(&"maturity".into()));
+    let special = shown
+        .points
+        .iter()
+        .find(|p| p.key == "special_cases")
+        .expect("special cases");
+    let known = special
+        .interview
+        .as_ref()
+        .and_then(|card| card.known.as_deref())
+        .unwrap_or("")
+        .replace('\u{a0}', " ");
+    for want in [
+        "Vuoden sisällä erääntyvät:",
+        "Lainasaamiset 8 000,00 €",
+        "Ostovelat 4 000,00 €",
+        "Saadut ennakot 3 000,00 €",
+        "kirjaa lyhytaikaisen erän yli vuoden päästä erääntyvä osuus saman luonteiselle pitkäaikaiselle tilille",
+    ] {
+        assert!(known.contains(want), "missing {want}: {known}");
+    }
+    let html = shown.html.replace('\u{a0}', " ");
+    for want in [
+        "Lainasaamiset 8 000,00 €",
+        "Ostovelat 4 000,00 €",
+        "Saadut ennakot 3 000,00 €",
+        "kirjaa lyhytaikaisen erän yli vuoden päästä erääntyvä osuus saman luonteiselle pitkäaikaiselle tilille",
+    ] {
+        assert!(html.contains(want), "missing {want} in draft html");
+    }
+    let notice = shown
+        .document
+        .maturity_notice
+        .as_ref()
+        .expect("the draft keeps the maturity notice");
+    for (account, row_id) in [
+        ("1710", "BS-A-BII4"),
+        ("2700", "BS-LD6"),
+        ("2620", "BS-LD5"),
+    ] {
+        assert!(notice
+            .current_accounts
+            .iter()
+            .any(|a| a.account == account && a.row_id == row_id));
+    }
+}
+
+#[test]
 fn document_show_writes_nothing_at_a_gate_and_uses_the_saved_snapshot() {
     let (home, input) = seed_short_example();
     let engine = open_engine(home.path());
@@ -10825,6 +10917,110 @@ fn first_edition_keeps_the_maturity_question_and_schedule() {
             .current
             .as_deref(),
         Some("4\u{a0}000,00")
+    );
+}
+
+/// A sealed prior year with no maturity supplement can still be answered for
+/// a row its chart cannot express, without changing the sealed statements.
+#[test]
+fn sealed_prior_year_without_supplement_accepts_an_entered_schedule() {
+    let home = init_home();
+    {
+        let ledger = Ledger::open(home.path()).unwrap();
+        seal_signed_table(
+            &ledger,
+            "2025-01-10",
+            "pääoma",
+            &[("1910", "10000.00"), ("2000", "-10000.00")],
+        );
+        seal_signed_table(
+            &ledger,
+            "2025-02-01",
+            "myynti",
+            &[("1700", "5000.00"), ("3020", "-5000.00")],
+        );
+        seal_signed_table(
+            &ledger,
+            "2025-03-01",
+            "kulu",
+            &[("7690", "2000.00"), ("2760", "-2000.00")],
+        );
+        seal_signed_table(
+            &ledger,
+            "2025-03-31",
+            "myynti käteisellä",
+            &[("1910", "1000000.00"), ("3020", "-1000000.00")],
+        );
+        seal_quarters(&ledger, 2025);
+    }
+    let engine = march_2027(home.path());
+    let mut prior = no_assets_input(2025);
+    prior.comparison = Some(ComparisonInput::FirstFiscalYear);
+    let started = engine
+        .start_close_year(&prior, &PolicySet::default())
+        .unwrap();
+    assert_eq!(
+        approve_all(&engine, &started.run.run_id).status,
+        RunStatus::Completed
+    );
+    {
+        let ledger = Ledger::open(home.path()).unwrap();
+        seal_signed_table(
+            &ledger,
+            "2026-02-01",
+            "siirtovelan maksu",
+            &[("2760", "2000.00"), ("1910", "-2000.00")],
+        );
+        seal_quarters(&ledger, 2026);
+    }
+    let mut input = no_assets_input(2026);
+    input.comparison = None;
+    let shown = draft_of(&engine, &input);
+    assert!(
+        shown.stable_keys.contains(&"maturity-split:BS-LD11".into()),
+        "{:?}",
+        shown.stable_keys
+    );
+    let mut scheduled = input.clone();
+    scheduled.maturity = Some(Box::new(aggountant_domain::MaturitySchedule {
+        version: aggountant_domain::MATURITY_SCHEDULE_VERSION,
+        entries: vec![aggountant_domain::MaturityScheduleEntry {
+            period: aggountant_domain::MaturityPeriod::Entered,
+            row_id: "BS-LD11".into(),
+            long_term: money("0.00"),
+            source: "Synthetic accrual ledger, due within one year".into(),
+        }],
+    }));
+    let shown = draft_of(&engine, &scheduled);
+    assert!(!shown
+        .stable_keys
+        .iter()
+        .any(|key| key.starts_with("maturity-split:")));
+    assert_eq!(
+        document_row(&shown.document, "BS-LD11").previous.as_deref(),
+        Some("2\u{a0}000,00")
+    );
+    // A sealed row whose own chart can express the split refuses an override.
+    let mut bad = input.clone();
+    bad.maturity = Some(Box::new(aggountant_domain::MaturitySchedule {
+        version: aggountant_domain::MATURITY_SCHEDULE_VERSION,
+        entries: vec![aggountant_domain::MaturityScheduleEntry {
+            period: aggountant_domain::MaturityPeriod::Entered,
+            row_id: "BS-A-BII1".into(),
+            long_term: money("1000.00"),
+            source: "Synthetic agreement".into(),
+        }],
+    }));
+    let preview = engine
+        .preview_close_year(&bad, &PolicySet::default())
+        .unwrap();
+    assert!(!preview.would_start);
+    assert!(
+        preview.blockers.iter().any(|b| {
+            b.starts_with("statements-refused:") && b.contains("can express its long-term portion")
+        }),
+        "{:?}",
+        preview.blockers
     );
 }
 

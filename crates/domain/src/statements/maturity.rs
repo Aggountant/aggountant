@@ -94,6 +94,7 @@ fn validate_row_entry(
     row_id: &str,
     long: Decimal,
     source: &str,
+    expressible_chart: Option<&str>,
 ) -> Result<(), DomainError> {
     if source.trim().is_empty() || source.trim() != source || source.len() > 128 * 1024 {
         return Err(error(format!(
@@ -156,12 +157,12 @@ fn validate_row_entry(
             "maturity schedule row {row_id} already has a classified long-term portion; the schedule only fills a gap the accounts cannot express"
         )));
     }
-    if period == MaturityPeriod::Current
-        && pma::row_has_long_term_account_for_version(row_id, &statements.provenance.chart_version)
-    {
-        return Err(error(format!(
-            "maturity schedule row {row_id} can express its long-term portion with the chart's accounts; reclassify the balance to the long-term account instead of overriding the classified split"
-        )));
+    if let Some(chart_version) = expressible_chart {
+        if pma::row_has_long_term_account_for_version(row_id, chart_version) {
+            return Err(error(format!(
+                "maturity schedule row {row_id} can express its long-term portion with the chart's accounts; reclassify the balance to the long-term account instead of overriding the classified split"
+            )));
+        }
     }
     Ok(())
 }
@@ -172,6 +173,7 @@ pub fn build_maturity_supplement(
     statements: &Statements,
     schedule: Option<&MaturitySchedule>,
     prior_rows: &[MaturitySupplementRow],
+    prior_chart_version: Option<&str>,
 ) -> Result<Option<MaturitySupplement>, DomainError> {
     let mut rows: BTreeMap<(MaturityPeriod, String), (String, String)> = BTreeMap::new();
     if let Some(schedule) = schedule {
@@ -188,22 +190,30 @@ pub fn build_maturity_supplement(
                     entry.row_id
                 )));
             }
-            if entry.period == MaturityPeriod::Entered
-                && !matches!(
-                    statements.comparison,
-                    Some(super::StatementComparison::Entered(_))
-                )
-            {
-                return Err(error(
-                    "a maturity schedule entered-period row is only for an entered comparison",
-                ));
-            }
+            let expressible_chart = match entry.period {
+                MaturityPeriod::Current => {
+                    Some(statements.provenance.chart_version.as_str())
+                }
+                MaturityPeriod::Entered => match statements.comparison {
+                    Some(
+                        super::StatementComparison::Sealed(_)
+                        | super::StatementComparison::Reclassified(_),
+                    ) => prior_chart_version,
+                    Some(super::StatementComparison::Entered(_)) => None,
+                    _ => {
+                        return Err(error(
+                            "a maturity schedule entered-period row is only for an entered comparison, or for an unresolved row in a sealed comparison",
+                        ))
+                    }
+                },
+            };
             validate_row_entry(
                 statements,
                 entry.period,
                 &entry.row_id,
                 entry.long_term.amount(),
                 &entry.source,
+                expressible_chart,
             )?;
             let key = (entry.period, entry.row_id.clone());
             if rows
@@ -239,6 +249,7 @@ pub fn build_maturity_supplement(
             &row.row_id,
             long,
             &row.source,
+            None,
         )?;
         if rows
             .insert(
@@ -369,6 +380,7 @@ pub fn verify_maturity_supplement(
             &row.row_id,
             long,
             &row.source,
+            Some(statements.provenance.chart_version.as_str()),
         )?;
         if pma::row_is_liability_maturity(&row.row_id) {
             liability_leaf_long += long;

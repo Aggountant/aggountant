@@ -3249,22 +3249,31 @@ impl ProcessEngine {
         )
         .map_err(|error| ProcessError::from(aggountant_ledger::LedgerError::from(error)))?;
         statements.income_tax = state.income_tax.clone();
-        let prior_rows = if let Some(prior_year) =
-            statements
-                .comparison
-                .as_ref()
-                .and_then(|comparison| match comparison {
-                    StatementComparison::Sealed(figures)
-                    | StatementComparison::Reclassified(figures) => Some(figures.fiscal_year),
-                    _ => None,
-                }) {
+        let prior_year = statements
+            .comparison
+            .as_ref()
+            .and_then(|comparison| match comparison {
+                StatementComparison::Sealed(figures)
+                | StatementComparison::Reclassified(figures) => Some(figures.fiscal_year),
+                _ => None,
+            });
+        let prior_rows = if let Some(prior_year) = prior_year {
             prior_maturity_rows(&self.home, &ledger, prior_year, &state.policy_set)?
         } else {
             Vec::new()
         };
-        statements.maturity =
-            build_maturity_supplement(&statements, state.input.maturity.as_deref(), &prior_rows)
-                .map_err(|error| ProcessError::from(aggountant_ledger::LedgerError::from(error)))?;
+        let prior_chart_version = if let Some(prior_year) = prior_year {
+            Some(ledger.fiscal_year_data(prior_year)?.chart_version)
+        } else {
+            None
+        };
+        statements.maturity = build_maturity_supplement(
+            &statements,
+            state.input.maturity.as_deref(),
+            &prior_rows,
+            prior_chart_version.as_deref(),
+        )
+        .map_err(|error| ProcessError::from(aggountant_ledger::LedgerError::from(error)))?;
         Ok(statements)
     }
 

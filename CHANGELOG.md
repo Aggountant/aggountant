@@ -56,7 +56,11 @@ While the version is 0.x, a minor version bump may contain breaking changes.
   question and the schedule. The
   draft shows the split parts on their own rows, stops asking the unresolved
   split, and lets the owner confirm the program's classification with one
-  `maturity` answer. Statements without a schedule keep byte-identical bytes.
+  `maturity` answer. When all balances are current the due-date list and
+  reclassification guidance stay in the draft's rare-cases question; an older
+  sealed year without a supplement can be answered with an `entered` row for a
+  split its chart cannot express. Statements without a schedule keep
+  byte-identical bytes.
 
 - **Year-end interview.** `close-year document update` records one dated
   answer, with evidence, in a private year file and shows the draft note

@@ -290,7 +290,10 @@ tilitoimiston tai kirjanpitäjän kanssa tai itse.
    koskaan jakoa, jonka tilit jo ilmaisevat, eikä muuta laskelmien summaa, ja se
    sidotaan hyväksyntään ja arkistoon; muuttunut saldo, jonka vuoksi jako ei
    enää sovi, evää syötteen, ja sinetöidyn vuoden tarkistettu täydennys luetaan
-   seuraavaan vertailuun. Vahvista luonnoksen erääntymisluettelo yhdellä
+   seuraavaan vertailuun. Jos vanhassa sinetöidyssä vuodessa ei ole täydennystä
+   riville, jonka tilikartta ei pysty ilmaisemaan jakoa, anna sen päivätty jako
+   `entered`-rivinä; jakoa, jonka edellisen vuoden tilit jo ilmaisevat, ei saa
+   ohittaa. Vahvista luonnoksen erääntymisluettelo yhdellä
    `maturity`-vastauksella (`confirmed: true`), kun se vastaa sopimuksia. Uusi kaava ei muuta
    aiemmin sinetöityjä laskelmia eikä yrityksen käytössä olevaa tilikarttaa. Tarkista myös
    edellisen vuoden vertailu jokaiselta riviltä ja välisummalta. Vertailu

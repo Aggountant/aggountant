@@ -599,9 +599,12 @@ pub(crate) const CLOSE_YEAR_START: &str = r#"INPUT (JSON on stdin)
                  the chart can express with a long-term account. The amount
                  must be 0..row balance in EUR; explicit 0.00 confirms the
                  whole balance is current. `current` is the year being closed,
-                 `entered` the previous year when `comparison` is entered; a
-                 sealed previous year's split is read from its verified
-                 archived supplement. The schedule is supplemental display data
+                 `entered` the previous year when `comparison` is entered, or an
+                 unsupplemented row of a sealed comparison whose previous chart
+                 has no long-term account for it; a split the prior chart's
+                 accounts express is refused, and a sealed previous year's
+                 verified supplement is read for the next comparison. The
+                 schedule is supplemental display data
                  bound into the statements hash; it changes no statement figure.
                  A changed balance that makes the split invalid, or a changed
                  schedule, refuses or invalidates the approval.

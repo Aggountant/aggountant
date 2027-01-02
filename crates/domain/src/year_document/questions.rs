@@ -355,6 +355,16 @@ impl InterviewContext<'_> {
                 {
                     card = card.known("Varastoa ei ole eikä poistoja tehty.");
                 }
+                if self.everything_is_current() {
+                    if let Some(check) = self
+                        .doc
+                        .points
+                        .iter()
+                        .find(|point| point.key == "maturity-check")
+                    {
+                        card = card.known(check.detail.clone());
+                    }
+                }
                 card
             }
             Question::Exceptional => Card::new(

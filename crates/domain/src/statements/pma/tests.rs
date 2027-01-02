@@ -815,6 +815,7 @@ fn maturity_schedule_splits_trade_receivables_and_payables_and_refuses_overrides
         &before,
         Some(&schedule(MaturityPeriod::Current, "BS-A-BII1", "6000.00")),
         &[],
+        None,
     )
     .unwrap()
     .unwrap();
@@ -838,6 +839,7 @@ fn maturity_schedule_splits_trade_receivables_and_payables_and_refuses_overrides
         &payable,
         Some(&schedule(MaturityPeriod::Current, "BS-LD6", "4000.00")),
         &[],
+        None,
     )
     .unwrap()
     .unwrap();
@@ -861,7 +863,7 @@ fn maturity_schedule_splits_trade_receivables_and_payables_and_refuses_overrides
     next_payable.comparison = Some(StatementComparison::Entered(
         ComparisonFigures::from_statements(&payable, None),
     ));
-    let next_supplement = build_maturity_supplement(&next_payable, None, &prior_rows)
+    let next_supplement = build_maturity_supplement(&next_payable, None, &prior_rows, None)
         .unwrap()
         .unwrap();
     assert!(next_supplement
@@ -875,6 +877,7 @@ fn maturity_schedule_splits_trade_receivables_and_payables_and_refuses_overrides
         &classified,
         Some(&schedule(MaturityPeriod::Current, "BS-LD3", "1000.00")),
         &[],
+        None,
     )
     .unwrap_err();
     assert!(error
@@ -886,12 +889,14 @@ fn maturity_schedule_splits_trade_receivables_and_payables_and_refuses_overrides
         &before,
         Some(&schedule(MaturityPeriod::Current, "BS-A-BII1", "10000.01")),
         &[],
+        None,
     )
     .is_err());
     let zero = build_maturity_supplement(
         &before,
         Some(&schedule(MaturityPeriod::Current, "BS-A-BII1", "0.00")),
         &[],
+        None,
     )
     .unwrap()
     .unwrap();
@@ -913,6 +918,7 @@ fn maturity_schedule_splits_trade_receivables_and_payables_and_refuses_overrides
         &entered,
         Some(&schedule(MaturityPeriod::Entered, "BS-A-BII1", "5000.00")),
         &[],
+        None,
     )
     .unwrap()
     .unwrap();
@@ -924,6 +930,7 @@ fn maturity_schedule_splits_trade_receivables_and_payables_and_refuses_overrides
         &before,
         Some(&schedule(MaturityPeriod::Entered, "BS-A-BII1", "5000.00")),
         &[],
+        None,
     )
     .unwrap_err();
     assert!(error.to_string().contains("entered comparison"));
