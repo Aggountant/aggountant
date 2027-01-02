@@ -120,41 +120,212 @@ impl PrivateIdentifier {
     }
 }
 
-/// A valid Finnish personal identity code, with lowercase letters and spaces
-/// around the separator accepted. The date and check character must hold, so
+fn is_group_separator(c: char) -> bool {
+    c.is_whitespace() || matches!(c, '-' | '\u{2010}'..='\u{2015}' | '\u{2212}')
+}
+
+fn skip_whitespace(chars: &[char], mut i: usize) -> usize {
+    while i < chars.len() && chars[i].is_whitespace() {
+        i += 1;
+    }
+    i
+}
+
+fn skip_group_separator(chars: &[char], mut i: usize) -> usize {
+    while i < chars.len() && is_group_separator(chars[i]) {
+        i += 1;
+    }
+    i
+}
+
+fn is_hetu_marker(c: char) -> bool {
+    matches!(
+        c.to_ascii_uppercase(),
+        '+' | '-' | 'A'..='F' | 'X' | 'Y' | 'W' | 'V' | 'U'
+    )
+}
+
+fn validate_hetu_at_marker(chars: &[char], date_start: usize, marker_pos: usize) -> bool {
+    if marker_pos >= chars.len() || !is_hetu_marker(chars[marker_pos]) {
+        return false;
+    }
+    let marker = chars[marker_pos].to_ascii_uppercase();
+    let serial_start = skip_group_separator(chars, marker_pos + 1);
+    if serial_start + 3 > chars.len()
+        || !chars[serial_start..serial_start + 3]
+            .iter()
+            .all(|c| c.is_ascii_digit())
+    {
+        return false;
+    }
+    let check_pos = serial_start + 3;
+    if check_pos >= chars.len() || !chars[check_pos].is_ascii_alphanumeric() {
+        return false;
+    }
+    let date: String = chars[date_start..date_start + 6].iter().collect();
+    let serial: String = chars[serial_start..serial_start + 3].iter().collect();
+    let check = chars[check_pos].to_ascii_uppercase();
+    FinnishPersonId::new(format!("{date}{marker}{serial}{check}")).is_ok()
+}
+
+/// A valid Finnish personal identity code, with lowercase letters and grouping
+/// spaces or hyphens accepted. The date and check character must hold, so
 /// ordinary dates, phone numbers and Business IDs are not refused.
 fn contains_personal_identity_code(value: &str) -> bool {
-    let normalized: String = value
-        .chars()
-        .filter(|c| !c.is_whitespace())
-        .map(|c| c.to_ascii_uppercase())
-        .collect();
-    let bytes = normalized.as_bytes();
-    for i in 0..bytes.len() {
-        if i + 11 <= bytes.len()
-            && bytes[i..i + 6].iter().all(u8::is_ascii_digit)
-            && bytes[i..i + 11].iter().all(u8::is_ascii)
-        {
-            if let Ok(candidate) = std::str::from_utf8(&bytes[i..i + 11]) {
-                if FinnishPersonId::new(candidate).is_ok() {
+    let chars: Vec<char> = value.chars().collect();
+    for start in 0..chars.len() {
+        if start + 6 > chars.len() {
+            break;
+        }
+        if !chars[start..start + 6].iter().all(|c| c.is_ascii_digit()) {
+            continue;
+        }
+        let marker_pos = skip_whitespace(&chars, start + 6);
+        if marker_pos < chars.len() {
+            if validate_hetu_at_marker(&chars, start, marker_pos) {
+                return true;
+            }
+            // A hyphen before a letter marker is a grouping separator, not the
+            // century marker itself (010101-A-123N).
+            if chars[marker_pos] == '-' {
+                let next_marker = skip_group_separator(&chars, marker_pos + 1);
+                if next_marker < chars.len() && validate_hetu_at_marker(&chars, start, next_marker)
+                {
                     return true;
                 }
             }
         }
         // A code typed without its separator (for example 010190900P).
-        if i + 10 <= bytes.len()
-            && bytes[i..i + 9].iter().all(u8::is_ascii_digit)
-            && bytes[i + 9].is_ascii_uppercase()
+        if start + 10 <= chars.len()
+            && chars[start..start + 9].iter().all(|c| c.is_ascii_digit())
+            && chars[start + 9].is_ascii_alphabetic()
+            && (start + 10 == chars.len() || !chars[start + 10].is_ascii_alphanumeric())
         {
-            if let Ok(digits) = std::str::from_utf8(&bytes[i..i + 10]) {
-                let candidate = format!("{}-{}", &digits[..6], &digits[6..]);
-                if FinnishPersonId::new(candidate).is_ok() {
-                    return true;
-                }
+            let date: String = chars[start..start + 6].iter().collect();
+            let serial: String = chars[start + 6..start + 9].iter().collect();
+            let check = chars[start + 9].to_ascii_uppercase();
+            if FinnishPersonId::new(format!("{date}-{serial}{check}")).is_ok() {
+                return true;
             }
         }
     }
     false
+}
+
+fn iban_country_length(country: &str) -> Option<usize> {
+    Some(match country {
+        "AD" => 24,
+        "AE" => 23,
+        "AL" => 28,
+        "AT" => 20,
+        "AZ" => 28,
+        "BA" => 20,
+        "BE" => 16,
+        "BG" => 22,
+        "BH" => 22,
+        "BR" => 29,
+        "BY" => 28,
+        "CH" => 21,
+        "CR" => 22,
+        "CY" => 28,
+        "CZ" => 24,
+        "DE" => 22,
+        "DK" => 18,
+        "DO" => 28,
+        "EE" => 20,
+        "EG" => 29,
+        "ES" => 24,
+        "FI" => 18,
+        "FO" => 18,
+        "FR" => 27,
+        "GB" => 22,
+        "GE" => 22,
+        "GI" => 23,
+        "GL" => 18,
+        "GR" => 27,
+        "GT" => 28,
+        "HR" => 21,
+        "HU" => 28,
+        "IE" => 22,
+        "IL" => 23,
+        "IQ" => 23,
+        "IS" => 26,
+        "IT" => 27,
+        "JO" => 30,
+        "KW" => 30,
+        "KZ" => 20,
+        "LB" => 28,
+        "LC" => 32,
+        "LI" => 21,
+        "LT" => 20,
+        "LU" => 20,
+        "LV" => 21,
+        "LY" => 25,
+        "MC" => 27,
+        "MD" => 24,
+        "ME" => 22,
+        "MK" => 19,
+        "MR" => 27,
+        "MT" => 31,
+        "MU" => 30,
+        "NL" => 18,
+        "NO" => 15,
+        "PK" => 24,
+        "PL" => 28,
+        "PS" => 29,
+        "PT" => 25,
+        "QA" => 29,
+        "RO" => 24,
+        "RS" => 22,
+        "SA" => 24,
+        "SC" => 31,
+        "SE" => 24,
+        "SI" => 19,
+        "SK" => 24,
+        "SM" => 27,
+        "ST" => 25,
+        "SV" => 28,
+        "TL" => 23,
+        "TN" => 24,
+        "TR" => 26,
+        "UA" => 29,
+        "VA" => 22,
+        "VG" => 24,
+        "XK" => 20,
+        _ => return None,
+    })
+}
+
+fn is_iban_candidate(compact: &str) -> bool {
+    if compact.len() < 15 {
+        return false;
+    }
+    if let Some(length) = iban_country_length(&compact[..2]) {
+        if compact.len() >= length && Iban::new(&compact[..length]).is_ok() {
+            return true;
+        }
+    }
+    compact.len() <= 34 && Iban::new(compact).is_ok()
+}
+
+fn iban_header_at(chars: &[char], start: usize) -> bool {
+    let mut header = String::with_capacity(4);
+    let mut j = start;
+    while j < chars.len() && header.len() < 4 {
+        let c = chars[j];
+        if c.is_ascii_alphanumeric() {
+            header.push(c.to_ascii_uppercase());
+        } else if !is_group_separator(c) {
+            return false;
+        }
+        j += 1;
+    }
+    let bytes = header.as_bytes();
+    header.len() == 4
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1].is_ascii_alphabetic()
+        && bytes[2].is_ascii_digit()
+        && bytes[3].is_ascii_digit()
 }
 
 /// A bank account number as a valid IBAN (mod-97 check digits), contiguous or
@@ -163,18 +334,11 @@ fn contains_personal_identity_code(value: &str) -> bool {
 fn contains_bank_account_number(value: &str) -> bool {
     let chars: Vec<char> = value.chars().collect();
     for i in 0..chars.len() {
-        if !(chars[i].is_ascii_alphabetic()
-            && i + 3 < chars.len()
-            && chars[i + 1].is_ascii_alphabetic()
-            && chars[i + 2].is_ascii_digit()
-            && chars[i + 3].is_ascii_digit())
-        {
+        if !chars[i].is_ascii_alphabetic() || !iban_header_at(&chars, i) {
             continue;
         }
         let mut compact = String::new();
         let mut j = i;
-        let valid_at_boundary =
-            |compact: &str| (15..=34).contains(&compact.len()) && Iban::new(compact).is_ok();
         while j < chars.len() {
             let c = chars[j];
             if c.is_ascii_alphanumeric() {
@@ -184,17 +348,17 @@ fn contains_bank_account_number(value: &str) -> bool {
                 compact.push(c.to_ascii_uppercase());
                 j += 1;
             } else {
-                if valid_at_boundary(&compact) {
+                if is_iban_candidate(&compact) {
                     return true;
                 }
-                if c.is_whitespace() || matches!(c, '-' | '\u{2010}'..='\u{2015}' | '\u{2212}') {
+                if is_group_separator(c) {
                     j += 1;
                 } else {
                     break;
                 }
             }
         }
-        if valid_at_boundary(&compact) {
+        if is_iban_candidate(&compact) {
             return true;
         }
     }
@@ -1155,6 +1319,8 @@ mod tests {
         for value in [
             "131052-308T",
             "010101A123N",
+            "010101-A-123N",
+            "010101 - A - 123N",
             "010190-900P",
             "010190-900p",
             "010190900P",
@@ -1172,9 +1338,12 @@ mod tests {
         for value in [
             "FI2112345600000785",
             "FI21 1234 5600 0007 85",
+            "FI 21 1234 5600 0007 85",
+            "FI-21-1234-5600-0007-85",
             "FI21-1234-5600-0007-85",
             "tili fi21 1234 5600 0007 85",
             "tili fi21-1234-5600-0007-85",
+            "FI2112345600000785202701",
             "GB82WEST12345698765432",
         ] {
             assert!(
@@ -1195,6 +1364,8 @@ mod tests {
             "+358 40 1234567",
             "040-123 4567",
             "040123-4567",
+            "010 190 900 palkka-asiat",
+            "010190900 palkka-asiat",
             "Aino Mallikas",
         ] {
             assert!(

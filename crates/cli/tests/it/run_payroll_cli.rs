@@ -1295,24 +1295,26 @@ fn payslip_accepts_a_pay_reference_that_is_not_a_valid_account_number() {
     let html = std::fs::read_to_string(path).unwrap();
     assert!(html.contains("PR20270108AINO01"));
 
-    // A reference that really is a valid IBAN is still refused, with the
-    // reason and what to do, without echoing the value.
-    input["pay_reference"] = json!("FI2112345600000785");
-    let out = run(
-        home,
-        &["payroll", "compute", "--payslip"],
-        &input.to_string(),
-        true,
-    );
-    assert_eq!(out.status.code(), Some(1));
-    let stderr = String::from_utf8_lossy(&out.stderr).to_string();
-    let error: Value = serde_json::from_str(stderr.trim()).unwrap();
-    assert_eq!(error["error_code"], "PAYSLIP_INPUT_INVALID");
-    let message = error["message"].as_str().unwrap();
-    assert!(message.contains("pay_reference"), "{message}");
-    assert!(message.contains("bank account number"), "{message}");
-    assert!(message.contains("use a payment reference"), "{message}");
-    assert!(!stderr.contains("FI2112345600000785"), "{stderr}");
+    // A reference that really is a valid IBAN, even with a month appended, is
+    // still refused, with the reason and what to do, without echoing the value.
+    for refused in ["FI2112345600000785", "FI2112345600000785202701"] {
+        input["pay_reference"] = json!(refused);
+        let out = run(
+            home,
+            &["payroll", "compute", "--payslip"],
+            &input.to_string(),
+            true,
+        );
+        assert_eq!(out.status.code(), Some(1));
+        let stderr = String::from_utf8_lossy(&out.stderr).to_string();
+        let error: Value = serde_json::from_str(stderr.trim()).unwrap();
+        assert_eq!(error["error_code"], "PAYSLIP_INPUT_INVALID", "{refused}");
+        let message = error["message"].as_str().unwrap();
+        assert!(message.contains("pay_reference"), "{message}");
+        assert!(message.contains("bank account number"), "{message}");
+        assert!(message.contains("use a payment reference"), "{message}");
+        assert!(!stderr.contains(refused), "{refused}: {stderr}");
+    }
 }
 
 fn prototype_example_three() -> Value {
@@ -1546,6 +1548,9 @@ fn payslip_refuses_missing_facts_and_sensitive_values_by_name() {
         ("/payslip/employer/contact", "FI21 1234 5600 0007 85"),
         ("/payslip/employer/contact", "tili fi21 1234 5600 0007 85"),
         ("/payslip/employer/contact", "FI21-1234-5600-0007-85"),
+        ("/payslip/employer/contact", "FI 21 1234 5600 0007 85"),
+        ("/payslip/employer/contact", "FI-21-1234-5600-0007-85"),
+        ("/payslip/employee/name", "Aino 010101-A-123N"),
         ("/payslip/employee/name", "FI2112345600000785"),
         ("/payslip/employee/name", "Aino 010190-900p"),
         ("/payslip/employee/name", "Aino 010190900P"),
@@ -1640,7 +1645,7 @@ fn payslip_accepts_ordinary_text_with_dates_phone_numbers_and_business_ids() {
     let home = dir.path();
     let mut ordinary: Value = serde_json::from_str(EXAMPLE).unwrap();
     ordinary["payslip"]["employee"]["name"] = json!("Aino 2026-12-01");
-    ordinary["payslip"]["employer"]["contact"] = json!("+358 40 1234567");
+    ordinary["payslip"]["employer"]["contact"] = json!("+358 40 1234567, 010 190 900 palkka-asiat");
     ordinary["employee_label"] = json!("Employee 1234567-1");
     ordinary["pay_reference"] = json!("PR20270108AINO01");
     let ordinary_out = ok(run(
@@ -1652,7 +1657,7 @@ fn payslip_accepts_ordinary_text_with_dates_phone_numbers_and_business_ids() {
     let ordinary_html =
         std::fs::read_to_string(ordinary_out["payslip"]["path"].as_str().unwrap()).unwrap();
     assert!(ordinary_html.contains("Aino 2026-12-01"));
-    assert!(ordinary_html.contains("+358 40 1234567"));
+    assert!(ordinary_html.contains("+358 40 1234567, 010 190 900 palkka-asiat"));
     assert!(ordinary_html.contains("1234567-1"));
     assert!(ordinary_html.contains("PR20270108AINO01"));
 }
