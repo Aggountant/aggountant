@@ -701,6 +701,12 @@ enum FileVatCmd {
         period: PeriodId,
     },
     /// Record evidence after the operator has filed manually. Does not file or pay.
+    /// Read `outcome` in the answer: `recorded` added a filing, `settled` tied an
+    /// uncertain send to an existing one, and `already_recorded` changed nothing.
+    /// Each replacement needs its own evidence reference; repeating one with an
+    /// earlier replacement's reference records nothing. A repeat with a different
+    /// `--remote-status-evidence-ref` reports in `notice` that the new reference
+    /// was not stored.
     CompleteManual {
         #[arg(long)]
         period: PeriodId,
@@ -3344,19 +3350,25 @@ fn human_line(command: &Command, value: &Value) -> String {
                 }
                 line
             }
-            FileVatCmd::CompleteManual { .. } => format!(
-                "{} for {} via {} (evidence {})",
-                match value["outcome"].as_str() {
-                    Some("settled") =>
-                        "Uncertain send settled; the VAT filing was already in the books",
-                    Some("already_recorded") =>
-                        "Nothing recorded; this VAT filing was already in the books",
-                    _ => "VAT filing recorded",
-                },
-                value["period"],
-                value["manual_filing"]["channel"],
-                value["manual_filing"]["evidence_ref"]
-            ),
+            FileVatCmd::CompleteManual { .. } => {
+                let mut line = format!(
+                    "{} for {} via {} (evidence {})",
+                    match value["outcome"].as_str() {
+                        Some("settled") =>
+                            "Uncertain send settled; the VAT filing was already in the books",
+                        Some("already_recorded") =>
+                            "Nothing recorded; this VAT filing was already in the books",
+                        _ => "VAT filing recorded",
+                    },
+                    value["period"],
+                    value["manual_filing"]["channel"],
+                    value["manual_filing"]["evidence_ref"]
+                );
+                if let Some(notice) = value["notice"].as_str() {
+                    line.push_str(&format!("\n{notice}"));
+                }
+                line
+            }
             FileVatCmd::Status { .. } => format!(
                 "VAT {} — {}: {}",
                 value["period"],

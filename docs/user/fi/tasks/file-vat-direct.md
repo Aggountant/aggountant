@@ -138,16 +138,20 @@ tila että voimassa oleva ilmoitus vastaavat yhä esikatselua. Jos jompikumpi
 on muuttunut, hylkää ajo valinnalla `--answer reject` ja tarkista tilanne
 OmaVerosta. Ota käsittelyviive huomioon ja selvitä aiempien lähetysten tulos
 ennen uutta esikatselua. Tee uusi esikatselu vain, jos korvaava ilmoitus
-vielä tarvitaan. Jos kauden tila kertoo, että ensimmäinen ilmoitus on jo annettu, hylkää ajo
-ja tarkista tilanne OmaVerosta.
+vielä tarvitaan. Jos kauden tila kertoo, että ensimmäinen ilmoitus on jo
+annettu tai kautta ei tarjota, hylkää ajo, tarkista tilanne OmaVerosta ja
+kirjaa ilmoitus komennolla `file-vat complete-manual`, jos se on annettu
+siellä.
 
-Jos luku epäonnistuu, mitään ei lähetetä. `run show`, `run list` ja
-`run resume` näyttävät tilan `needs_attention` ja kentässä `next_command`
-komennon, jolla saman ajon voi hyväksyä uudelleen tai hylätä. Sama pätee
-keskeytyksen jälkeen, jos hyväksyntä kirjattiin mutta `submit-filing` on yhä
-tilassa `planned`. `run resume` ei lähetä ilmoitusta. Jos esikatselu on yhä
-ajan tasalla, käytä `approve-filing`-komentoa uudelleen samalla
-ajotunnuksella. Jos et halua jatkaa, hylkää ajo.
+Jos luku epäonnistuu, mitään ei lähetetä. `run show` ja `run list` näyttävät
+tilan `needs_attention` ja yhden `next_command`-komennon: epäonnistuneen
+luvun jälkeen komento hyväksyy saman ajon uudelleen, kun tilan luku on
+saatavilla, ja Verohallinnon evätessä ilmoituksen komento hylkää ajon. Sama
+pätee keskeytyksen jälkeen, jos hyväksyntä kirjattiin mutta `submit-filing`
+on yhä tilassa `planned`. `run resume` ei lähetä ilmoitusta. Jos esikatselu
+on yhä ajan tasalla ja kieltäytyminen johtui vain epäonnistuneesta luvusta,
+käytä `approve-filing`-komentoa uudelleen samalla ajotunnuksella. Jos
+Verohallinto hylkäsi ilmoituksen tai et halua jatkaa, hylkää ajo.
 
 Tarkistus ei takaa, ettei ilmoitusta voi lähettää kahdesti. Verohallinnon
 käsittely vie aikaa: ilmoitus näkyy OmaVerossa yleensä noin puolen
@@ -232,7 +236,10 @@ kaikki ilmoitukset kuittauksineen.
 </details>
 
 Jos olet jo tehnyt korvaavan ilmoituksen OmaVerossa, pyydä agenttia kirjaamaan
-se kuitteineen (`file-vat complete-manual --replacement`).
+se kuitteineen (`file-vat complete-manual --replacement`). Vastauksen
+`outcome` kertoo, kirjattiinko se; jokaisella korvaavalla on oma
+näyttötunnisteensa, koska aiemman korvaavan tunnisteen toistaminen ei kirjaa
+mitään.
 
 ## Rajoitukset
 

@@ -487,9 +487,25 @@ fn approving_a_restored_open_gate_does_not_send_an_already_filed_return() {
     }
     assert_first_return_not_attempted(restored.path(), &run_id);
 
-    let mut reject = approve;
-    reject[5] = "reject";
-    let (code, stdout, err) = run(restored.path(), None, &reject, "");
+    let (code, stdout, err) = run(
+        restored.path(),
+        None,
+        &["run", "show", "--run-id", &run_id],
+        "",
+    );
+    assert_eq!(code, 0, "{err}");
+    let view: Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(view["status"], "needs_attention");
+    let message = view["message"].as_str().unwrap();
+    assert!(message.contains("Reject this run"), "{message}");
+    assert!(message.contains("nothing was sent"), "{message}");
+    let next = view["next_command"].as_str().unwrap();
+    assert_eq!(
+        next,
+        format!("aggountant file-vat approve-filing --run-id {run_id} --answer reject")
+    );
+    let next_args: Vec<&str> = next.split_whitespace().skip(1).collect();
+    let (code, stdout, err) = run(restored.path(), None, &next_args, "");
     assert_eq!(code, 0, "{err}");
     assert_eq!(
         serde_json::from_str::<Value>(&stdout).unwrap()["status"],
@@ -588,8 +604,7 @@ fn an_unreadable_period_status_can_retry_the_same_approval() {
     );
     assert_first_return_not_attempted(home, &run_id);
 
-    let next =
-        format!("aggountant file-vat approve-filing --run-id {run_id} --answer '<approve|reject>'");
+    let next = format!("aggountant file-vat approve-filing --run-id {run_id} --answer approve");
     let before = file_snapshot(&home.join("process"));
     for verb in ["show", "resume", "list"] {
         let mut args = vec!["run", verb];
@@ -609,7 +624,9 @@ fn an_unreadable_period_status_can_retry_the_same_approval() {
         assert_eq!(entry["run_id"], run_id);
         assert_eq!(entry["status"], "needs_attention");
         assert_eq!(entry["next_command"], next);
-        assert!(entry["message"].as_str().unwrap().contains("check OmaVero"));
+        let message = entry["message"].as_str().unwrap();
+        assert!(message.contains("status read failed"), "{message}");
+        assert!(message.contains("restored copy"), "{message}");
         let text = bin().arg("--home").arg(home).args(&args).output().unwrap();
         assert!(text.status.success(), "{verb}: {:?}", text.stderr);
         let stdout = String::from_utf8(text.stdout).unwrap();
@@ -1172,6 +1189,13 @@ fn an_approved_replacement_stops_if_the_authority_no_longer_confirms_the_preview
         for text in [detail, guidance, "nothing was sent", "--answer reject"] {
             assert!(message.contains(text), "missing {text}: {err}");
         }
+        if detail == "changed from" {
+            assert!(
+                message.contains("changed from Processed to Being Processed since preview"),
+                "{err}"
+            );
+            assert!(!message.contains("\"Processed\""), "{err}");
+        }
         assert_eq!(file_snapshot(&outbox), before);
         let (code, stdout, err) = run(home, None, &["run", "show", "--run-id", run_id], "");
         assert_eq!(code, 0, "{err}");
@@ -1183,7 +1207,160 @@ fn an_approved_replacement_stops_if_the_authority_no_longer_confirms_the_preview
             .find(|effect| effect["key"] == "submit-filing")
             .unwrap();
         assert_eq!(filing["status"], "planned");
+        let message = view["message"].as_str().unwrap();
+        if exit == 2 {
+            assert_eq!(
+                view["next_command"],
+                format!("aggountant file-vat approve-filing --run-id {run_id} --answer approve")
+            );
+            assert!(message.contains("status read failed"), "{message}");
+        } else {
+            assert_eq!(
+                view["next_command"],
+                format!("aggountant file-vat approve-filing --run-id {run_id} --answer reject")
+            );
+            assert!(message.contains("Reject this run"), "{message}");
+        }
+        assert!(message.contains("nothing was sent"), "{message}");
     }
+}
+
+fn start_q1_replacement(home: &std::path::Path, script: &std::path::Path) -> String {
+    let (code, _, err) = run(home, None, &["voucher", "seal"], Q1_CORRECTION);
+    assert_eq!(code, 0, "{err}");
+    std::fs::write(script, replacement_script()).unwrap();
+    let (code, stdout, err) = run(
+        home,
+        Some(script),
+        &["file-vat", "replace"],
+        REPLACEMENT_INPUT,
+    );
+    assert_eq!(code, 0, "{err}");
+    serde_json::from_str::<Value>(&stdout).unwrap()["run_id"]
+        .as_str()
+        .unwrap()
+        .to_string()
+}
+
+fn drifted_replacement_script() -> Value {
+    let mut drifted: Value = serde_json::from_str(&replacement_script()).unwrap();
+    drifted["vero-vat-periods"][0]["body"]["FilingPeriod"][0]["Status"] = json!("Being Processed");
+    drifted
+}
+
+#[test]
+fn a_drift_refused_replacement_can_be_approved_again_when_the_status_matches() {
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    file_q1(home);
+    let script = home.join("replacement.json");
+    let run_id = start_q1_replacement(home, &script);
+
+    std::fs::write(&script, drifted_replacement_script().to_string()).unwrap();
+    let approve = ["file-vat", "approve-filing", "--run-id", &run_id];
+    let (code, _, err) = run(home, Some(&script), &approve, "");
+    assert_eq!(code, 1, "{err}");
+    assert_eq!(
+        serde_json::from_str::<Value>(&err).unwrap()["error_code"],
+        "VAT_FILING_NOT_FILEABLE"
+    );
+    let (code, stdout, err) = run(home, None, &["run", "show", "--run-id", &run_id], "");
+    assert_eq!(code, 0, "{err}");
+    let view: Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(view["status"], "needs_attention");
+    assert_eq!(
+        view["next_command"],
+        format!("aggountant file-vat approve-filing --run-id {run_id} --answer reject")
+    );
+    assert!(view["message"]
+        .as_str()
+        .unwrap()
+        .contains("Reject this run"));
+
+    std::fs::write(&script, replacement_script()).unwrap();
+    let (code, stdout, err) = run(home, Some(&script), &approve, "");
+    assert_eq!(code, 0, "{err}");
+    let done: Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(done["status"], "completed");
+    let filing = done["effects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|effect| effect["key"] == "submit-filing")
+        .unwrap();
+    assert_eq!(filing["outcome"]["receipt"]["unique_identifier"], "VERO-R2");
+}
+
+#[test]
+fn a_drift_refused_replacement_can_be_rejected_and_replaced_again() {
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    file_q1(home);
+    let script = home.join("replacement.json");
+    let run_id = start_q1_replacement(home, &script);
+
+    std::fs::write(&script, drifted_replacement_script().to_string()).unwrap();
+    let (code, _, err) = run(
+        home,
+        Some(&script),
+        &["file-vat", "approve-filing", "--run-id", &run_id],
+        "",
+    );
+    assert_eq!(code, 1, "{err}");
+    let (code, stdout, err) = run(home, None, &["run", "show", "--run-id", &run_id], "");
+    assert_eq!(code, 0, "{err}");
+    let view: Value = serde_json::from_str(&stdout).unwrap();
+    let next = view["next_command"].as_str().unwrap().to_string();
+    assert_eq!(
+        next,
+        format!("aggountant file-vat approve-filing --run-id {run_id} --answer reject")
+    );
+    let (code, stdout, err) = run(
+        home,
+        None,
+        &[
+            "file-vat",
+            "approve-filing",
+            "--run-id",
+            &run_id,
+            "--answer",
+            "reject",
+        ],
+        "",
+    );
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(
+        serde_json::from_str::<Value>(&stdout).unwrap()["status"],
+        "rejected"
+    );
+
+    std::fs::write(&script, replacement_script()).unwrap();
+    let (code, stdout, err) = run(
+        home,
+        Some(&script),
+        &["file-vat", "replace"],
+        REPLACEMENT_INPUT,
+    );
+    assert_eq!(code, 0, "{err}");
+    let started: Value = serde_json::from_str(&stdout).unwrap();
+    let second_run = started["run_id"].as_str().unwrap();
+    assert_ne!(second_run, run_id);
+    let (code, stdout, err) = run(
+        home,
+        Some(&script),
+        &["file-vat", "approve-filing", "--run-id", second_run],
+        "",
+    );
+    assert_eq!(code, 0, "{err}");
+    let done: Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(done["status"], "completed");
+    let filing = done["effects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|effect| effect["key"] == "submit-filing")
+        .unwrap();
+    assert_eq!(filing["outcome"]["receipt"]["unique_identifier"], "VERO-R2");
 }
 
 #[test]
@@ -1237,6 +1414,40 @@ fn replace_and_manual_replacement_refuse_what_they_cannot_record() {
     assert_eq!(code, 0, "{err}");
     let recorded: Value = serde_json::from_str(&stdout).unwrap();
     assert_eq!(recorded["vat_filed"], true);
+    let repeated: Vec<&str> = with_flag
+        .iter()
+        .copied()
+        .chain([
+            "--remote-status-evidence-ref",
+            "archive/vero/2026-Q1-status.pdf",
+        ])
+        .collect();
+    let (code, stdout, err) = run(home, None, &repeated, "");
+    assert_eq!(code, 0, "{err}");
+    let repeat: Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(repeat["outcome"], "already_recorded");
+    assert!(repeat["notice"]
+        .as_str()
+        .unwrap()
+        .contains("was not stored"));
+    assert!(repeat["notice"]
+        .as_str()
+        .unwrap()
+        .contains("archive/vero/2026-Q1-status.pdf"));
+    assert!(repeat["manual_filing"]["remote_status_evidence_ref"].is_null());
+    let human = bin()
+        .arg("--home")
+        .arg(home)
+        .args(&repeated)
+        .output()
+        .unwrap();
+    assert!(human.status.success(), "{:?}", human.stderr);
+    assert!(
+        String::from_utf8(human.stdout)
+            .unwrap()
+            .contains("not stored"),
+        "human output names the unstored reference"
+    );
     let (_, stdout, _) = run(
         home,
         None,

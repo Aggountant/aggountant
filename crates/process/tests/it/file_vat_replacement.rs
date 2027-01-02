@@ -1298,6 +1298,53 @@ fn a_replacement_made_in_omavero_is_recorded_with_its_evidence() {
 }
 
 #[test]
+fn repeating_a_recorded_replacement_with_different_remote_evidence_reports_it_was_not_stored() {
+    for first_remote in [None, Some("archive/vero/2026-10-status-a.pdf")] {
+        let (home, engine, _first, _correction) = corrected_home();
+        let home = home.path();
+        engine
+            .complete_manual_vat_replacement(
+                &october(),
+                "omavero",
+                "archive/vero/2026-10-r.pdf",
+                first_remote,
+            )
+            .unwrap();
+        let before = filings(home);
+        let repeated = engine
+            .complete_manual_vat_replacement(
+                &october(),
+                "omavero",
+                "archive/vero/2026-10-r.pdf",
+                Some("archive/vero/2026-10-status-b.pdf"),
+            )
+            .unwrap();
+        let value = serde_json::to_value(&repeated).unwrap();
+        assert_eq!(value["outcome"], "already_recorded");
+        let notice = value["notice"]
+            .as_str()
+            .expect("notice names the dropped reference");
+        assert!(notice.contains("was not stored"), "{notice}");
+        assert!(
+            notice.contains("archive/vero/2026-10-status-b.pdf"),
+            "{notice}"
+        );
+        match first_remote {
+            Some(recorded) => assert!(notice.contains(recorded), "{notice}"),
+            None => assert!(
+                notice.contains("no remote-status evidence reference"),
+                "{notice}"
+            ),
+        }
+        assert_eq!(
+            value["manual_filing"]["remote_status_evidence_ref"].as_str(),
+            first_remote
+        );
+        assert_eq!(filings(home), before);
+    }
+}
+
+#[test]
 fn a_manual_replacement_is_refused_for_a_period_that_is_not_filed() {
     let home = sealed_october();
     let engine = ProcessEngine::open(home.path());

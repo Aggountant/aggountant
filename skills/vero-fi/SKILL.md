@@ -60,7 +60,11 @@ lähetysvaihe on ehtinyt alkaa, komento kieltäytyy ja ohjaa komentoon `file-vat
 Näytä käyttäjälle se, minkä hän hyväksyy: yritys, kausi ja eräpäivä, kentät tunnuksineen ja OmaVeron nimineen
 euroina, nettosumma ja maksettava määrä. Hyväksyntä koskee juuri tätä ehdotusta, ja
 `aggountant file-vat approve-filing` lähettää sen. Hylkäys päättää ajon; jos luvut
-muuttuvat, uusi kierros alkaa esikatselusta.
+muuttuvat, uusi kierros alkaa esikatselusta. Jos lähetystä edeltävä tarkistus
+kieltäytyy, mitään ei lähetetä: `run show` antaa yhden `next_command`-komennon,
+joka joko hyväksyy saman ajon uudelleen tilan lukuun palatessa tai hylkää ajon.
+Epävarmaa lähetystä ei koskaan kehoteta lähettämään uudelleen; sen selvittää
+`file-vat reconcile` tai `file-vat status` -vastauksen `next_command`.
 
 Onnistuneen lähetyksen vastauksessa on Verohallinnon kuittaus, ja `run show` näyttää
 sen myöhemmin ilman verkkoa. Kerro se ja maksettava määrä käyttäjälle. Kuittaus todistaa, että Verohallinto vastaanotti
@@ -126,8 +130,14 @@ käsitellyt voimassa olevan ilmoituksen; odota ja yritä uudelleen.
 
 Jos käyttäjä on jo tehnyt korvaavan ilmoituksen OmaVerossa, se kirjataan näyttöineen
 komennolla `aggountant file-vat complete-manual` valitsimella `--replacement`.
-Aiemmat kuittaukset säilyvät; `aggountant file-vat status` näyttää kauden kaikki
-ilmoitukset ja sen, mikä on voimassa.
+Lue vastauksen `outcome`: `recorded` tarkoittaa, että uusi ilmoitus kirjattiin,
+`settled` sitä, että epävarma lähetys liitettiin jo kirjattuun ilmoitukseen, ja
+`already_recorded` sitä, ettei mitään kirjattu. Jokaisella korvaavalla on oma
+näyttötunnisteensa: aiemman korvaavan tunnisteen toistaminen ei kirjaa mitään.
+Jos toistossa annetaan eri `--remote-status-evidence-ref`, vastauksen `notice`
+sanoo, ettei uutta tunnistetta tallennettu. Aiemmat kuittaukset säilyvät;
+`aggountant file-vat status` näyttää kauden kaikki ilmoitukset ja sen, mikä on
+voimassa.
 
 ## Käsin annettu ilmoitus
 
@@ -138,9 +148,11 @@ antaa ne OmaVerossa tai Ilmoitin.fi-tiedostona ja maksaa erikseen. Jos hän pyyt
 lomakkeen, [e-services](../e-services/SKILL.md) kertoo rajan ja
 [omavero.md](../e-services/omavero.md) sen, miten sivu toimii; lähetys ja sen vahvistus
 ovat hänen. Arkistoi hänen toimittamansa kuitti tai muu yksilöity näyttö ja kirjaa
-ilmoitus komennolla `aggountant file-vat complete-manual`. Kaudelle, jolla on
-selvittämätön suora lähetys, ei anneta ilmoitusta käsin ennen kuin Verohallinnon tila
-on selvitetty, koska siitä voisi tulla kaksoisilmoitus.
+ilmoitus komennolla `aggountant file-vat complete-manual`. Lue vastauksen
+`outcome`: `recorded` kertoo kirjatusta ilmoituksesta, `settled` epävarman
+lähetyksen selvittämisestä ja `already_recorded` siitä, ettei mitään kirjattu.
+Kaudelle, jolla on selvittämätön suora lähetys, ei anneta ilmoitusta käsin ennen
+kuin Verohallinnon tila on selvitetty, koska siitä voisi tulla kaksoisilmoitus.
 
 ## Käyttöönotto ja varmenne
 

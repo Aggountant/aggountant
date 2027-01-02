@@ -144,14 +144,19 @@ return in force must still match the preview. If either has changed, reject
 this run with `--answer reject` and check OmaVero. Allow for processing and
 resolve any earlier filing before starting a new replacement preview, and
 only start one if a replacement is still needed. If the status shows that a
-first return has already been filed, reject the run and check OmaVero.
+first return has already been filed or does not offer the period, reject the
+run, check OmaVero, and record the return with `file-vat complete-manual` if
+it was filed there.
 
-If a read fails, nothing is sent. `run show`, `run list` and `run resume`
-show `needs_attention` and give `next_command` for approving again or
-rejecting the same run. This also applies after an interruption if approval
-was recorded but `submit-filing` is still `planned`. `run resume` does not
-send the return. If the preview is still current, use `approve-filing` again
-with the same run ID; if you do not want to continue, reject it.
+If a read fails, nothing is sent. `run show` and `run list` show
+`needs_attention` with one `next_command`: after a failed read it is
+approving the same run again when the status read is available, and after the
+Tax Administration refused the filing it is rejecting the run. This also
+applies after an interruption if approval was recorded but `submit-filing` is
+still `planned`. `run resume` does not send the return. If the preview is
+still current and the refusal was only a failed read, use `approve-filing`
+again with the same run ID; if the Tax Administration refused the filing or
+you do not want to continue, reject it.
 
 This check does not guarantee that a filing cannot be sent twice. The Tax
 Administration takes time to process returns: they usually show in OmaVero
@@ -239,7 +244,10 @@ with its acknowledgement in the field `filings`.
 </details>
 
 If you have already made the replacement return in OmaVero, ask the agent to
-record it with its receipt (`file-vat complete-manual --replacement`).
+record it with its receipt (`file-vat complete-manual --replacement`). The
+answer's `outcome` tells whether it was recorded; each replacement needs its
+own evidence reference, because repeating one with an earlier replacement's
+reference records nothing.
 
 ## Limitations
 

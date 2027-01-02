@@ -1,14 +1,16 @@
 ---
 created: 2026-12-28
-updated: 2026-12-29
+updated: 2027-01-02
 type: bug
 reporter: akonan
-status: open
+status: fixed
 priority: normal
 lane: vat-filing
 lane_seq: 20
 collision: [crates/process/src/file_vat.rs]
 preparation: ready
+closed: 2027-01-02
+closed_by: agent
 ---
 
 # run show does not tell a definitive pre-send VAT refusal from a failed status read
@@ -55,6 +57,6 @@ The review names two paths that work when driven by hand and have no test:
 
 ## Acceptance criteria
 
-- [ ] `run show` after a definitive refusal says the run must be rejected and gives the reject command; after a failed read it says to retry.
-- [ ] A test covers reject, new `replace`, approve after a drift refusal.
-- [ ] A test covers approving the same run again once the status matches the preview.
+- [x] `run show` after a definitive refusal says the run must be rejected and gives the reject command; after a failed read it says to retry.
+- [x] A test covers reject, new `replace`, approve after a drift refusal.
+- [x] A test covers approving the same run again once the status matches the preview.

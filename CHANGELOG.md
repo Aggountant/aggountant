@@ -558,6 +558,24 @@ While the version is 0.x, a minor version bump may contain breaking changes.
   After a failed read or an interruption before any dispatch attempt, the CLI
   shows `needs_attention` and points to approving again or rejecting, rather
   than sending from `run resume`.
+- **VAT pre-send refusals say what to do, and `run show` keeps the reason.**
+  A first-return refusal now leads to OmaVero and `file-vat complete-manual`,
+  saying that `file-vat status` reads only local records; the error catalogue
+  covers the first-return and replacement cases in Finnish and English. A
+  replacement's changed status is printed without JSON quotes. The pre-send
+  refusal is journalled as a new `filing_refused_before_send` event, so
+  `run show` and `run list` give one `next_command`: retry the approval after
+  a failed status read, or reject the run after a definitive refusal. Journals
+  written earlier read as before through the old generic next step; an older
+  binary reading the new event fails with `JOURNAL_CORRUPT` and cannot report
+  the filing as sent.
+- **`file-vat complete-manual` reports a reference it did not store.** When an
+  already recorded filing is repeated with a different
+  `--remote-status-evidence-ref`, `outcome` is `already_recorded` and `notice`
+  (and the text line) says the new remote-status evidence reference was not
+  stored. The guide in Finnish and English, `--help` and the `vero-fi` skill
+  tell the agent to read `outcome` and give each replacement its own evidence
+  reference.
 - **Breaking: VAT return fields are shown by the Tax Administration's codes.**
   The numbers aggountant showed for the VAT return fields from 310 upwards
   were not the Tax Administration's: it showed sales of goods to other EU

@@ -91,7 +91,16 @@ tase-erä, kuten saatu ennakko, käyttöomaisuus, ostovelka tai oma pääoma,
 ohjelma ei pidä vientiä maksuna vaan tarkistaa sen.
 
 `file-vat complete-manual` ei lähetä eikä maksa mitään. Kanava on `omavero`
-tai `ilmoitin`. Jos samalle kuukaudelle on jäänyt epävarma suora lähetys,
+tai `ilmoitin`. Lue vastauksen `outcome`: `recorded` tarkoittaa, että uusi
+ilmoitus kirjattiin, `settled` sitä, että epävarma suora lähetys liitettiin
+jo kirjattuun ilmoitukseen, ja `already_recorded` sitä, ettei mitään
+kirjattu. Jokaisella korvaavalla ilmoituksella on oma näyttötunnisteensa:
+aiemman korvaavan tunnisteen toistaminen ei kirjaa mitään ja voimassa oleva
+ilmoitus säilyy ennallaan. Jos toistossa annetaan eri
+`--remote-status-evidence-ref`, vastaus sanoo kentässä `notice`, ettei uutta
+tunnistetta tallennettu.
+
+Jos samalle kuukaudelle on jäänyt epävarma suora lähetys,
 komento vaatii lisäksi valitsimen `--remote-status-evidence-ref` ja sille
 näytön Verohallinnon tilasta. Jos ilmoitus kirjattiin käsin jo ennen päivitystä
 ja tila näyttää nyt `outcome_unknown`, toista komento kirjanpidon kanavalla ja
