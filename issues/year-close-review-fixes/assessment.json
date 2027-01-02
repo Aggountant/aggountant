@@ -1,0 +1,66 @@
+{
+  "schema_version": 1,
+  "source_review": "issues/year-close-review-fixes/review.md",
+  "head_sha": "a7a81eea",
+  "generated_at": "2027-01-02T05:23:19Z",
+  "findings": [
+    {
+      "id": "F1",
+      "cluster_key": "sha1:f2a15d198d20a404b5961ad4be551da3109f06ad",
+      "title": "First-day transactions were mistaken for opening balances",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/year-close-review-fixes/review.md",
+          "line": 18,
+          "section": null,
+          "model": "gpt-6-astra"
+        }
+      ],
+      "target_file": "crates/ledger/src/lib.rs",
+      "target_symbol": "opening_voucher_inside_year",
+      "claim": "Selecting every balance-sheet-only voucher dated the fiscal year's first day includes ordinary same-day payments or investments beside the opening voucher.",
+      "suggested_fix": "Select only the documented opening voucher (the first voucher of the fiscal year, dated first day and balance-sheet only), not every first-day balance-sheet-only voucher.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "OCCASIONAL",
+      "readability": "IMPROVES",
+      "architecture": "MINOR",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "clean",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "Confirmed locally against opening_vouchers_inside_year; fixed in e207a16f with same-day payment regression test entered_comparison_ignores_same_day_transactions_after_the_opening_voucher."
+    },
+    {
+      "id": "F2",
+      "cluster_key": "sha1:f0217696691887afe3530b8d98ae8d48c084fc07",
+      "title": "Magnitude check rejected supported signed financial disclosures",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/year-close-review-fixes/review.md",
+          "line": 33,
+          "section": null,
+          "model": "gpt-6-astra"
+        }
+      ],
+      "target_file": "crates/domain/src/statements/pma.rs",
+      "target_symbol": "entered_statements",
+      "claim": "The unconditional abs(memo) > abs(parent) refusal rejects a supported offsetting financial of which disclosure such as IS-10d 0.00 with IS-10d-group 50.00.",
+      "suggested_fix": "Keep the parent-presence check for all memo rows, but apply the magnitude bound only to non-financial disclosures; add a round-trip regression for offsetting financial memo balances.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "OCCASIONAL",
+      "readability": "IMPROVES",
+      "architecture": "MINOR",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "clean",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "Confirmed against b_memo_parent_stays_visible_when_its_balances_offset; fixed in e207a16f with regression test entered_comparison_accepts_an_offsetting_financial_memo_disclosure."
+    }
+  ]
+}
