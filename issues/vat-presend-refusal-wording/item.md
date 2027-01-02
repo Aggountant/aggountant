@@ -3,12 +3,14 @@ created: 2026-12-28
 updated: 2027-01-02
 type: bug
 reporter: akonan
-status: in-progress
+status: fixed
 priority: normal
 lane: vat-filing
 lane_seq: 10
 collision: [crates/process/src/file_vat.rs]
 preparation: ready
+closed: 2027-01-02
+closed_by: agent
 ---
 
 # Pre-send VAT refusal: misleading next step, replacement-only hint, JSON quotes
@@ -56,6 +58,6 @@ Reword the first-return refusal to lead with OmaVero and `complete-manual`, and 
 
 ## Acceptance criteria
 
-- [ ] The first-return refusal no longer sends the user to a command that answers `not_filed`.
-- [ ] `VAT_FILING_NOT_FILEABLE` in `error-codes.md` (en and fi) covers the first return and the replacement.
-- [ ] The status-change detail prints the statuses without quotes, and a test asserts it.
+- [x] The first-return refusal no longer sends the user to a command that answers `not_filed`.
+- [x] `VAT_FILING_NOT_FILEABLE` in `error-codes.md` (en and fi) covers the first return and the replacement.
+- [x] The status-change detail prints the statuses without quotes, and a test asserts it.

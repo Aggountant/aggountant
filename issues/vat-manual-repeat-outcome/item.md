@@ -2,12 +2,14 @@
 created: 2026-12-29
 updated: 2027-01-02
 type: bug
-status: in-progress
+status: fixed
 priority: normal
 collision: [crates/process/src/file_vat.rs]
 preparation: ready
 lane: vat-filing
 lane_seq: 30
+closed: 2027-01-02
+closed_by: agent
 ---
 
 # complete-manual says too quietly that it recorded nothing
@@ -21,6 +23,6 @@ From the review of PR #48. `file-vat complete-manual` answers with `outcome` (`r
 
 ## Acceptance criteria
 
-- [ ] The guide (en and fi) and the `vero-fi` skill tell the agent to read `outcome`, and that each replacement needs its own evidence reference.
-- [ ] A repeat whose remote status evidence differs from the recorded one says that the new reference was not stored.
-- [ ] A test covers the differing reference.
+- [x] The guide (en and fi) and the `vero-fi` skill tell the agent to read `outcome`, and that each replacement needs its own evidence reference.
+- [x] A repeat whose remote status evidence differs from the recorded one says that the new reference was not stored.
+- [x] A test covers the differing reference.
