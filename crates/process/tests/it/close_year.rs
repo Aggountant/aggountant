@@ -10647,9 +10647,10 @@ fn share_schedule(
 #[test]
 fn maturity_schedule_splits_an_unresolved_balance_and_binds_the_year() {
     use serde_json::json;
-    // The second edition still has no long-term account for other current
-    // receivables (BII5), so the draft keeps the question and the evidenced
-    // schedule fills the split.
+    // The second edition has no long-term account for other receivables (BII5).
+    // They are nearly always current, so the draft lists them in the due dates
+    // the owner confirms once and does not ask for a split; the evidenced
+    // schedule can still give one.
     let home = init_home();
     {
         let ledger = Ledger::open(home.path()).unwrap();
@@ -10677,9 +10678,14 @@ fn maturity_schedule_splits_an_unresolved_balance_and_binds_the_year() {
     let mut input = no_assets_input(2026);
     input.comparison = Some(ComparisonInput::FirstFiscalYear);
     let shown = draft_of(&engine, &input);
-    assert!(shown
+    assert!(!shown
         .stable_keys
-        .contains(&"maturity-split:BS-A-BII5".into()));
+        .iter()
+        .any(|key| key.starts_with("maturity-split:")));
+    assert!(shown
+        .html
+        .replace('\u{a0}', " ")
+        .contains("Muut saamiset 8 000,00 €"));
     assert!(!shown
         .document
         .balance
@@ -10928,8 +10934,9 @@ fn maturity_schedule_splits_an_unresolved_balance_and_binds_the_year() {
         .is_err());
 }
 
-/// On the first chart edition the rows whose long-term accounts were added
-/// later keep the question and the evidenced schedule.
+/// On the first chart edition the draft asks for the split of loan receivables,
+/// which often run over a year and have no long-term account there. The evidenced
+/// schedule takes it, and one for a row that is not asked about.
 #[test]
 fn first_edition_keeps_the_maturity_question_and_schedule() {
     let home = init_legacy_a_home();
@@ -10965,13 +10972,12 @@ fn first_edition_keeps_the_maturity_question_and_schedule() {
     let mut input = no_assets_input(2026);
     input.comparison = Some(ComparisonInput::FirstFiscalYear);
     let shown = draft_of(&engine, &input);
-    for key in ["maturity-split:BS-A-BII4", "maturity-split:BS-LD6"] {
-        assert!(
-            shown.stable_keys.contains(&key.into()),
-            "{key}: {:?}",
-            shown.stable_keys
-        );
-    }
+    let asked: Vec<_> = shown
+        .stable_keys
+        .iter()
+        .filter(|key| key.starts_with("maturity-split:"))
+        .collect();
+    assert_eq!(asked, ["maturity-split:BS-A-BII4"]);
     let mut scheduled = input.clone();
     scheduled.maturity = Some(Box::new(aggountant_domain::MaturitySchedule {
         version: aggountant_domain::MATURITY_SCHEDULE_VERSION,
@@ -11062,7 +11068,10 @@ fn sealed_prior_year_without_supplement_accepts_an_entered_schedule() {
     input.comparison = None;
     let shown = draft_of(&engine, &input);
     assert!(
-        shown.stable_keys.contains(&"maturity-split:BS-LD11".into()),
+        !shown
+            .stable_keys
+            .iter()
+            .any(|key| key.starts_with("maturity-split:")),
         "{:?}",
         shown.stable_keys
     );
@@ -11072,8 +11081,8 @@ fn sealed_prior_year_without_supplement_accepts_an_entered_schedule() {
         entries: vec![aggountant_domain::MaturityScheduleEntry {
             period: aggountant_domain::MaturityPeriod::Entered,
             row_id: "BS-LD11".into(),
-            long_term: money("0.00"),
-            source: "Synthetic accrual ledger, due within one year".into(),
+            long_term: money("500.00"),
+            source: "Synthetic accrual ledger, a part due in two years".into(),
         }],
     }));
     let shown = draft_of(&engine, &scheduled);
@@ -11082,8 +11091,10 @@ fn sealed_prior_year_without_supplement_accepts_an_entered_schedule() {
         .iter()
         .any(|key| key.starts_with("maturity-split:")));
     assert_eq!(
-        document_row(&shown.document, "BS-LD11").previous.as_deref(),
-        Some("2\u{a0}000,00")
+        document_row(&shown.document, "BS-LD11:long_term")
+            .previous
+            .as_deref(),
+        Some("500,00")
     );
     // A sealed row whose own chart can express the split refuses an override.
     let mut bad = input.clone();

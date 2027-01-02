@@ -317,8 +317,8 @@ hyväksyntä sen sitoo; näytä se käyttäjälle, älä omaa yhteenvetoasi muis
    pitkäaikainen tili, tilit ilmaisevat jaon eikä luonnos kysy jakoa; jos koko
    saldo on lyhytaikaisella tilillä, luonnoksen erääntymisluettelo ja huomautus
    kertovat tarkistamaan eräpäivät ja siirtämään pitkäaikaisen osuuden omalle
-   tililleen. Kun tili ei pysty ilmaisemaan jakoa, esimerkiksi ensimmäisessä
-   tilikartassa tai rivillä, jolta pitkäaikainen tili puuttuu, anna päivätty peruste
+   tililleen. Jos riviltä puuttuu pitkäaikainen tili ja osa siitä erääntyy yli
+   vuoden päästä, anna päivätty peruste
    `maturity`-syötteessä (versio 1, `period` `current` tai `entered`, `row_id`,
    `long_term` ja `source`); nolla `0.00` vahvistaa koko saldon lyhytaikaiseksi.
    Älä anna aikataulua jaolle, jonka tilit jo ilmaisevat. Jos vanhassa

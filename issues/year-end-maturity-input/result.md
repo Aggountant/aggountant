@@ -111,3 +111,7 @@ No overflow or broken table appeared at either width.
   isolate reclassifications. Chosen because the draft itself directs moving the
   balance between `1710` and `1711`, and a single voucher's internal move should
   not distort the management-loan gross figures.
+
+## Which rows the draft asks about (conductor, 2 January 2027)
+
+Trying the draft on an ordinary made-up company showed three questions nearly every company would get: which part of other receivables (the VAT receivable), accrued income and accrued expenses falls due within a year. Those are nearly always current, and the draft already asks the owner to confirm the whole due-date list once. The question is therefore limited again to loan receivables on a chart edition without a long-term account for them. The schedule still accepts a split for every row whose chart has no long-term account.

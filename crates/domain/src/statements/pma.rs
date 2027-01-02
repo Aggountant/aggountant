@@ -645,11 +645,14 @@ pub(super) fn row_has_long_term_account_for_version(row_id: &str, chart_version:
         })
 }
 
-/// A maturity item whose own chart edition has no long-term account on that
-/// row. Its accounts cannot say how much is long-term, so the draft asks for the
-/// evidenced split; a schedule explicit 0.00 confirms the whole balance current.
+/// A row whose split the draft asks for, because its balance is often due later
+/// than a year and this chart edition has no long-term account to say so: loan
+/// receivables on the first edition. Other rows without such an account (other
+/// receivables, accruals) are nearly always current, so they are shown as due
+/// within a year in the list the owner confirms once; the maturity schedule
+/// still takes a split for them.
 pub(super) fn row_maturity_needs_schedule_for_version(row_id: &str, chart_version: &str) -> bool {
-    row_is_maturity_item(row_id) && !row_has_long_term_account_for_version(row_id, chart_version)
+    row_id == "BS-A-BII4" && !row_has_long_term_account_for_version(row_id, chart_version)
 }
 
 pub(super) fn row_is_liability_maturity(row_id: &str) -> bool {

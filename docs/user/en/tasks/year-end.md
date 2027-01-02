@@ -282,11 +282,12 @@ yourself.
    a schedule. Even when the whole balance is on the short-term account, the
    draft's due-date list and notice remind you to check the dates and move the
    portion due after a year to the suitable long-term account before approval.
-   When the accounts cannot express the split, for example on the first chart
-   edition, which has no long-term account for loan, trade and group
-   receivables, advances received or trade payables, or on a row that still has
-   no long-term account, the draft asks which part of the balance falls due
-   within a year; record the dated evidence in the
+   Other rows without a long-term account, such as other receivables and
+   accruals, are shown as due within a year in the same list. Only for loan
+   receivables on the first chart edition, which has no long-term account for
+   them, does the draft ask which part of the balance falls due within a year.
+   For that row, and for any other row without a long-term account where a part
+   falls due later, record the dated evidence in the
    `maturity` schedule of the close input (`version` 1, `period` `current` or
    `entered`, `row_id`, `long_term` and `source`). The draft then shows the two
    parts on their own rows and stops asking. An explicit `0.00` confirms the

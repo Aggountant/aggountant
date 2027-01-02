@@ -51,9 +51,10 @@ While the version is 0.x, a minor version bump may contain breaking changes.
   `1711`, `2522` and `2523` for loan receivables, advances received and trade
   payables), the accounts establish the split and the draft does not ask for a
   schedule; the due-date list and maturity notice still tell the owner to check
-  the dates and reclassify a wholly short-term balance. Rows whose chart
-  edition has no long-term account, and first-edition rows, keep the draft
-  question and the schedule. The
+  the dates and reclassify a wholly short-term balance. The draft
+  asks for a split only for loan receivables on the first edition; other rows
+  without a long-term account are listed as due within a year, and the schedule
+  can split them. The
   draft shows the split parts on their own rows, stops asking the unresolved
   split, and lets the owner confirm the program's classification with one
   `maturity` answer. When all balances are current the due-date list and

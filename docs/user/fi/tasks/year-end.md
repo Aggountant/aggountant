@@ -277,12 +277,12 @@ tilitoimiston tai kirjanpitäjän kanssa tai itse.
    suoraan eikä kysy eräpäiväjakoa. Vaikka koko saldo olisi lyhytaikaisella
    tilillä, luonnoksen erääntymisluettelo ja huomautus muistuttavat
    tarkistamaan eräpäivät ja siirtämään yli vuoden päästä erääntyvän osuuden
-   saman luonteiselle pitkäaikaiselle tilille ennen hyväksyntää. Kun tilit
-   eivät pysty ilmaisemaan jakoa, esimerkiksi ensimmäisessä tilikartassa,
-   jossa laina-, myynti- ja konsernisaamisilta sekä saaduilta ennakoilta ja
-   ostoveloilta puuttuu pitkäaikainen tili, tai rivillä, jolta pitkäaikainen
-   tili yhä puuttuu, luonnos kysyy, mikä osa saldosta
-   erääntyy vuoden sisällä; kirjaa päivätty peruste
+   saman luonteiselle pitkäaikaiselle tilille ennen hyväksyntää. Muut rivit,
+   joilla ei ole pitkäaikaista tiliä, kuten muut saamiset ja siirtoerät,
+   näkyvät samassa luettelossa vuoden kuluessa erääntyvinä. Vain ensimmäisen
+   tilikartan lainasaamisista, joilla ei ole siinä pitkäaikaista tiliä, luonnos
+   kysyy, mikä osa saldosta erääntyy vuoden sisällä. Kirjaa siitä, ja muustakin
+   rivistä ilman pitkäaikaista tiliä, jos osa erääntyy myöhemmin, päivätty peruste
    tilinpäätösajon syötteen `maturity`-aikatauluun (`version` 1, `period`
    `current` tai `entered`, `row_id`, `long_term` ja `source`). Silloin luonnos
    näyttää kaksi osaa omilla riveillään eikä enää kysy jakoa. Nolla `0.00`
