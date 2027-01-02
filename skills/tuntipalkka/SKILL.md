@@ -56,11 +56,18 @@ syötteen `payslip`-osassa työnantajan nimi, osoite ja eläkevakuuttaja sekä
 työntekijän nimi, työntekijänumero ja työsuhteen alkupäivä (ja loppupäivä, jos
 työsuhde on päättynyt). Y-tunnus ja kysymysten yhteystieto luetaan kodin
 profiileista, jos niitä ei anneta. Anna `year_totals_before` ja
-`daily_allowance_applies`, muuten palkkalaskelma hylätään. Älä anna
-henkilötunnusta tai tilinumeroa; ne hylätään eivätkä ne näy laskelmassa.
-Lomakorvauksen palkkalaskelmaa ei tehdä, koska laskenta hylkää sen
-(`HOLIDAY_PAY_UNSUPPORTED`). Tiedosto syntyy kodin `payslips/`-kansioon vain
-omistajan luettavaksi ja sen oma `.gitignore` pitää sen poissa gitistä. Ohjelma
-ei lähetä tiedostoa: kerro käyttäjälle tiedoston polku ja että hän toimittaa sen
-työntekijälle itse. Korjatusta palkasta syntyy oma tiedosto uudella laskelman
-tunnisteella samalla viitteellä.
+`daily_allowance_applies`, muuten palkkalaskelma hylätään. Korjatussa
+maksussa jätä korvattu maksu pois `year_totals_before`-kentästä, jotta vuoden
+kertymät ovat oikein. Älä anna henkilötunnusta tai tilinumeroa: ne hylätään
+myös pienin kirjaimin ja välilyönnein tai yhdysviivoin ryhmiteltyinä eikä niitä
+näytetä laskelmassa. Tilinumero tunnistetaan IBANin tarkistusnumerosta, joten
+pelkältä tilinumerolta näyttävä viite hyväksytään; tavallisia päivämääriä,
+puhelinnumeroita ja Y-tunnuksia ei hylätä. Jos kodiprofiili on lukukelvoton,
+virhe nimeää tiedoston. Lomakorvauksen palkkalaskelmaa ei tehdä, koska laskenta
+hylkää sen (`HOLIDAY_PAY_UNSUPPORTED`). Tiedosto syntyy kodin
+`payslips/`-kansioon nimellä `<viite>-<laskelman tunniste>-<tietojen
+tunniste>.html`, vain omistajan luettavaksi, ja sen oma `.gitignore` pitää sen
+poissa gitistä. Tietojen tunniste lasketaan näytettävistä tiedoista, joten
+muuttuneet tiedot säilyttävät aiemman tiedoston ja kirjoittavat uuden sen
+rinnalle; sama syöte antaa saman tiedoston. Ohjelma ei lähetä tiedostoa: kerro
+käyttäjälle tiedoston polku ja että hän toimittaa sen työntekijälle itse.

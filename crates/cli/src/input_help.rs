@@ -630,20 +630,28 @@ pub(crate) const PAYROLL_COMPUTE: &str = concat!(
   fact is stated).
   Use explicit zero year_totals_before for the year's confirmed first payment;
   omit the object if totals are unknown. They are separate from the card counter.
+  For a corrected payment, leave the replaced payment out of year_totals_before
+  so the year's totals on the payslip are right.
 
   payslip (only needed with --payslip): {employer, employee}. Employer:
     name, address and pension_insurer are given in the input. business_id and
     contact are read from .aggountant/tulorekisteri.json or vero-filing.json
     when omitted; give business_id or contact only when the home lacks it. If
-    the profiles give different Business IDs the command refuses.
+    the profiles give different Business IDs the command refuses; if a profile
+    file exists but is unreadable or invalid, the command refuses naming the
+    file.
   Employee: {name, number, employment_start, employment_end?} uses YYYY-MM-DD
     and names the employer's own employee number. These facts go to the
     template, not into a stored employee record. A personal identity code or
-    bank account number in any payslip text is refused; the page never shows
-    one. Period and payment date come from the wage input, and the tax card,
-    insurer and year's totals from the calculation. A payslip needs
-    year_totals_before and daily_allowance_applies, and refuses a holiday_pay
-    case (HOLIDAY_PAY_UNSUPPORTED) instead of approximating holiday compensation.
+    bank account number in any payslip text is refused, also in lowercase or
+    with spaces or hyphens between groups; a bank account is recognized by its
+    IBAN check digits, so a pay reference that only looks like one is accepted,
+    while ordinary dates, phone numbers and Business IDs are not refused. The
+    page never shows a refused value. Period and payment date come from the wage
+    input, and the tax card, insurer and year's totals from the calculation. A
+    payslip needs year_totals_before and daily_allowance_applies, and refuses a
+    holiday_pay case (HOLIDAY_PAY_UNSUPPORTED) instead of approximating holiday
+    compensation.
 
 OUTPUT
   Review the resolved account ids and names. If voucher_blocker is set, the
@@ -656,12 +664,15 @@ OUTPUT
 
   With --payslip the command also writes the employee's payslip as one
   self-contained Finnish HTML file in the Maksu layout:
-  <home>/payslips/<pay_reference>-<calculation_id>.html. The directory is
-  owner-only (0700) with its own .gitignore and the file is owner-only (0600),
-  so the personal document stays out of git and world-readable files. The
-  payload says path and calculation_id; the page and its file name both name
-  the calculation, so a corrected wage gets its own payslip instead of another
-  one with the same reference. The command sends nothing; give the file to the
+  <home>/payslips/<pay_reference>-<calculation_id>-<facts_id>.html. The
+  directory is owner-only (0700) with its own .gitignore and the file is
+  owner-only (0600), so the personal document stays out of git and
+  world-readable files. The payload says path and calculation_id; the page and
+  its file name both name the calculation, so a corrected wage gets its own
+  payslip instead of another one with the same reference. The facts id is
+  calculated from the facts shown, so a changed employee or other shown fact
+  keeps the earlier payslip and writes the new one beside it; the same input
+  gives the same file. The command sends nothing; give the file to the
   employee.
 
 Example JSON (Esimerkki Oy):

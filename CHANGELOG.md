@@ -94,11 +94,16 @@ While the version is 0.x, a minor version bump may contain breaking changes.
   their own wording. Employer name, address and pension insurer and employee
   name, number and employment dates come from the input; the Business ID and
   contact fall back to the home's existing profiles. Missing facts are refused
-  by name; a personal identity code or bank account number is refused and never
-  shown, and holiday compensation is refused rather than approximated. The file
-  goes to `<home>/payslips/<reference>-<calculation id>.html` with owner-only
+  by name; a personal identity code or bank account number is refused in any
+  letter case and with spaces or hyphens between groups and never shown, while
+  a pay reference is refused as an account number only when its IBAN check
+  digits hold and ordinary dates, phone numbers and Business IDs are accepted;
+  an unreadable home profile is refused by file name, and holiday compensation
+  is refused rather than approximated. The file goes to
+  `<home>/payslips/<reference>-<calculation id>-<facts id>.html` with owner-only
   permissions and its own `.gitignore`; the calculation id in the name and
-  footer gives a corrected wage its own payslip. The program sends nothing.
+  footer gives a corrected wage its own payslip, and the facts id keeps an
+  earlier payslip when only the shown facts change. The program sends nothing.
   Guide: calculate an hourly or weekly wage (fi, en), `tuntipalkka` skill.
 - **A bank import can rule out an account marked by a mistaken import.**
   An account counts as an imported bank account once the import has sealed
