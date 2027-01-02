@@ -193,6 +193,7 @@ pub fn project_draft(
         // is threaded here (the domain's AVL 72 b § gate only fires on sales-eu-*).
         buyer_vat_id: None,
         corrects_vat_period: None,
+        opening_balance: false,
     })
 }
 

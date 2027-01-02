@@ -32,6 +32,7 @@ pub mod statements;
 pub mod travel;
 pub mod vat;
 pub mod workplace;
+pub mod year_document;
 
 pub use chart_edition::{verify_additive_edition, verify_equivalent_edition_roles};
 pub use closeyear::{
@@ -62,15 +63,24 @@ pub use payroll::{
     EmployeeIntent, PayrollIntent, Payslip, ResolvedRates, TaxCard, TulorekisteriReport,
 };
 pub use statements::{
-    check_entered_comparison_against_opening, check_entered_comparison_result, compute_statements,
-    compute_statements_with_comparison, entered_statement_comparison, kpa_policy,
-    kpa_policy_for_chart, kpa_policy_version, kpa_policy_version_for_chart,
-    retain_approved_zero_rows, statement_amount_str, statutory_policy_version, tase_erittelyt,
-    ComparisonFigures, KpaPolicy, KpaRow, Liitetiedot, MicroStatementRows, PmaCurrentBalance,
+    build_maturity_supplement, check_entered_comparison_against_opening,
+    check_entered_comparison_result, compute_statements, compute_statements_with_comparison,
+    entered_statement_comparison, kpa_policy, kpa_policy_for_chart, kpa_policy_version,
+    kpa_policy_version_for_chart, retain_approved_zero_rows, statement_amount_str,
+    statutory_policy_version, tase_erittelyt, verify_maturity_supplement, ComparisonFigures,
+    KpaPolicy, KpaRow, Liitetiedot, MaturityPeriod, MaturitySchedule, MaturityScheduleEntry,
+    MaturitySupplement, MaturitySupplementRow, MicroStatementRows, PmaCurrentBalance,
     PmaMaturityNotice, PmaRowPresentation, RowNature, StatementComparison, StatementKind,
     StatementPeriod, StatementProvenance, StatementRow, StatementSourceRef, Statements,
-    TaseErittelyLine, TaseErittelyt,
+    TaseErittelyLine, TaseErittelyt, MATURITY_SCHEDULE_VERSION,
 };
+pub use year_document::{
+    build_year_document, display_amount, format_eur, format_eur_unit, join_fi, render_draft,
+    DocumentBlocker, DocumentComparison, DocumentComparisonKind, DocumentMaturityAccount,
+    DocumentMaturityNotice, DocumentParagraph, DocumentPoint, DocumentPointStatus, DocumentRow,
+    DocumentSummary, DocumentTaxStatus, DocumentWarning, MaturityPart, YearDocument,
+};
+
 pub use vat::{
     check_eu_sale_buyer_vat_id, check_no_eu_acquisition_code, check_vat_rate_class_mistag,
     check_vat_rate_class_mistag_with_role_table, check_voucher_vat_structure,
@@ -169,6 +179,10 @@ pub enum DomainError {
     /// KPA row / is not in the chart, a foreign currency, or an invalid policy).
     #[error("STATEMENTS: {0}")]
     Statements(String),
+    /// A year-end document draft cannot be rendered from a statement layout that
+    /// lacks the PMA presentation, or from an older layout, without improvising.
+    #[error("DOCUMENT_UNSUPPORTED: {0}")]
+    DocumentUnsupported(String),
     /// A tax year has no confirmed corporate income tax rate in the bundled data.
     #[error("INCOME_TAX_RATE_UNCONFIRMED: {0}")]
     IncomeTaxRateUnconfirmed(String),
@@ -216,6 +230,7 @@ impl DomainError {
                 "ASSET_DEPRECIATION_ACCOUNTS_REQUIRED"
             }
             DomainError::Statements(_) => "STATEMENTS",
+            DomainError::DocumentUnsupported(_) => "DOCUMENT_UNSUPPORTED",
             DomainError::IncomeTaxRateUnconfirmed(_) => "INCOME_TAX_RATE_UNCONFIRMED",
             DomainError::IncomeTaxRuleUnconfirmed(_) => "INCOME_TAX_RULE_UNCONFIRMED",
             DomainError::IncomeTaxInputRequired(_) => "INCOME_TAX_INPUT_REQUIRED",
@@ -252,6 +267,10 @@ pub struct DraftInput {
     /// corrected in the current period's return.
     #[serde(default)]
     pub corrects_vat_period: Option<aggountant_model::PeriodId>,
+    /// True when the voucher records opening balances brought from another
+    /// system rather than an event of the fiscal year.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub opening_balance: bool,
 }
 
 /// Assemble a validated `VoucherDraft` from structured input. Local invariants
@@ -287,10 +306,11 @@ pub fn build_draft(input: DraftInput) -> Result<VoucherDraft, DomainError> {
         Some(buyer_vat_id) => draft.with_buyer_vat_id(buyer_vat_id)?,
         None => draft,
     };
-    Ok(match input.corrects_vat_period {
+    let draft = match input.corrects_vat_period {
         Some(period) => draft.with_corrects_vat_period(period)?,
         None => draft,
-    })
+    };
+    Ok(draft.with_opening_balance(input.opening_balance))
 }
 
 /// S1 policy stub (F6). A real `PolicySet` (candidate.md §7) is a map of

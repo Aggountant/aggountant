@@ -1,0 +1,153 @@
+{
+  "schema_version": 1,
+  "source_review": "issues/year-end-document/review.md",
+  "head_sha": "a90a29b4fb6e7c97d8227bc8912d0349b179478b",
+  "generated_at": "2026-12-29T06:18:05Z",
+  "findings": [
+    {
+      "id": "F1",
+      "cluster_key": "sha1:27c39ff0f21619839e9ebe85e13a4a4cd6d2853a",
+      "title": "Entered maturity",
+      "kind": "DESIGN",
+      "sources": [
+        {
+          "file": "issues/year-end-document/review.md",
+          "line": 5,
+          "section": null,
+          "model": "claude-fable-5-2"
+        }
+      ],
+      "target_file": "issues/year-end-document/plan.md",
+      "target_symbol": "One source of figures",
+      "claim": "Entered comparisons have no maturity fields.",
+      "suggested_fix": "Check opening detail or require a schedule.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "REGULAR",
+      "readability": "IMPROVES",
+      "architecture": "MODERATE",
+      "confidence": "HIGH",
+      "recommendation": "FIX_WITH_CARE",
+      "drop_rule": null,
+      "applicability": "manual",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "Plan lines 9–11, 87. `crates/process/src/close_year.rs::resolve_entered_comparison` checks opening amounts when available but returns entered rows. `crates/domain/src/statements/pma.rs:712–713` sets both maturity fields to None. A prior 178,000 long and 36,000 current loan cannot be recovered from its total. Use verified opening detail or require evidence and bind the split."
+    },
+    {
+      "id": "F2",
+      "cluster_key": "sha1:61c12da4a248166ab53a5142daf487395a879eac",
+      "title": "Display rows",
+      "kind": "DESIGN",
+      "sources": [
+        {
+          "file": "issues/year-end-document/review.md",
+          "line": 9,
+          "section": null,
+          "model": "claude-fable-5-2"
+        }
+      ],
+      "target_file": "issues/year-end-document/plan.md",
+      "target_symbol": "One source of figures",
+      "claim": "Only aggregate current debt is stored.",
+      "suggested_fix": "Project maturity and signs once in domain; preserve sealed bytes.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "REGULAR",
+      "readability": "IMPROVES",
+      "architecture": "MINOR",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "manual",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "Plan lines 11, 87, 91. `pma.rs:894–898` stores current debt only at the aggregate. Rendering individual current parts needs one domain conversion, not HTML subtraction or a silent layout change (`crates/domain/AGENTS.md`). Also checked `crates/domain/data/pma-rows.json`: the mapped loan receivable cannot express the example's long portion. Carry evidenced missing splits through the close and archive."
+    },
+    {
+      "id": "F3",
+      "cluster_key": "sha1:fd1e2553a872490851592b2be118466d2b3ea69b",
+      "title": "Revised approval",
+      "kind": "DESIGN",
+      "sources": [
+        {
+          "file": "issues/year-end-document/review.md",
+          "line": 13,
+          "section": null,
+          "model": "claude-fable-5-2"
+        }
+      ],
+      "target_file": "issues/year-end-document/plan.md",
+      "target_symbol": "Approval, archive and printing",
+      "claim": "The sealed run cannot approve subsequent corrections.",
+      "suggested_fix": "Name the approval command, frozen record and export ID.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "OCCASIONAL",
+      "readability": "IMPROVES",
+      "architecture": "MODERATE",
+      "confidence": "HIGH",
+      "recommendation": "FIX_WITH_CARE",
+      "drop_rule": null,
+      "applicability": "manual",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "Plan lines 18–33, 74. `answer_close_year` uses open gates; `run_seal_year` completes the last effect. No gate remains to approve a changed signer. Specify a separate approval record for this option and refuse export by run ID alone."
+    },
+    {
+      "id": "F4",
+      "cluster_key": "sha1:4f64bf760b329ea78ed22da0b9a1e6dcb1237c9e",
+      "title": "Prior note values",
+      "kind": "DESIGN",
+      "sources": [
+        {
+          "file": "issues/year-end-document/review.md",
+          "line": 17,
+          "section": null,
+          "model": "claude-fable-5-2"
+        }
+      ],
+      "target_file": "issues/year-end-document/plan.md",
+      "target_symbol": "Question catalogue",
+      "claim": "Statement comparisons cannot supply staff or collateral.",
+      "suggested_fix": "Pin the prior package or omit optional columns.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "REGULAR",
+      "readability": "IMPROVES",
+      "architecture": "NONE",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "clean",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "Plan lines 43, 95. `ComparisonFigures` in `crates/domain/src/statements.rs` contains neither prior staff nor collateral. Specify a verified prior package or omit optional columns, and reuse one staff figure for eligibility."
+    },
+    {
+      "id": "F5",
+      "cluster_key": "sha1:c73138eb403fe1b279b48542f10e481f922ee5ba",
+      "title": "Equity bridge",
+      "kind": "DESIGN",
+      "sources": [
+        {
+          "file": "issues/year-end-document/review.md",
+          "line": 21,
+          "section": null,
+          "model": "claude-fable-5-2"
+        }
+      ],
+      "target_file": "issues/year-end-document/plan.md",
+      "target_symbol": "Question catalogue",
+      "claim": "The long example has no explicit public disclosure decision.",
+      "suggested_fix": "Require a reasoned choice and pin the example.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "OCCASIONAL",
+      "readability": "IMPROVES",
+      "architecture": "NONE",
+      "confidence": "MED",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "clean",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "Plan lines 62, 91. The long prototype publishes adjusted equity. [OYL 20:23 and 8:5](https://www.finlex.fi/fi/lainsaadanto/2006/624), [PMA 1:2–3](https://www.finlex.fi/fi/lainsaadanto/2015/1753) and [KPL 8:5](https://www.finlex.fi/fi/lainsaadanto/1997/1336) distinguish the board's action from the Oy disclosure obligation. Specify the preparer's decision and the fixture expectation."
+    }
+  ]
+}

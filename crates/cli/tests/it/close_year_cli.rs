@@ -864,3 +864,297 @@ fn start_help_explains_income_tax_and_its_limits() {
         );
     }
 }
+
+#[test]
+fn document_show_writes_a_new_private_file_and_leaves_the_home_unchanged() {
+    let home_dir = tempfile::tempdir().unwrap();
+    let home = home_dir.path().to_str().unwrap();
+    assert_eq!(invoke(&["--home", home, "init"]).status.code(), Some(0));
+    let ledger = Ledger::open(home_dir.path()).unwrap();
+    let eur = Currency::new("EUR").unwrap();
+    let money = |amount: &str| Money::parse(amount, eur.clone()).unwrap();
+    let seal = |date: &str, debit: &str, credit: &str, amount: &str, key: &str| {
+        let date = Date::parse(date).unwrap();
+        let draft = VoucherDraft::new(
+            date,
+            date,
+            "test voucher".into(),
+            vec![
+                Posting {
+                    account: AccountId::new(debit).unwrap(),
+                    amount: money(amount),
+                    side: Side::Debit,
+                    vat_code: None,
+                },
+                Posting {
+                    account: AccountId::new(credit).unwrap(),
+                    amount: money(amount),
+                    side: Side::Credit,
+                    vat_code: None,
+                },
+            ],
+            None,
+        )
+        .unwrap();
+        ledger
+            .seal(
+                &draft,
+                &SealRequest {
+                    natural_key: key.into(),
+                    actor: "test".into(),
+                    policy_set: PolicySet::default(),
+                },
+            )
+            .unwrap();
+    };
+    seal("2025-01-02", "1910", "2000", "10000.00", "cap");
+    seal("2025-03-31", "1910", "3020", "5000.00", "sale");
+    for period in ledger.year_close_periods(2025).unwrap() {
+        let auth = ledger
+            .begin_close(&period, &format!("cp-{period}"), "test")
+            .unwrap();
+        ledger.seal_period(&period, &auth, "test").unwrap();
+    }
+    drop(ledger);
+
+    let snapshot = |root: &std::path::Path| {
+        fn walk(
+            root: &std::path::Path,
+            dir: &std::path::Path,
+            files: &mut std::collections::BTreeMap<String, Vec<u8>>,
+        ) {
+            let mut entries: Vec<_> = std::fs::read_dir(dir)
+                .unwrap()
+                .map(|e| e.unwrap())
+                .collect();
+            entries.sort_by_key(|e| e.file_name());
+            for entry in entries {
+                let path = entry.path();
+                if path.is_dir() {
+                    walk(root, &path, files);
+                } else {
+                    files.insert(
+                        path.strip_prefix(root)
+                            .unwrap()
+                            .to_string_lossy()
+                            .to_string(),
+                        std::fs::read(&path).unwrap(),
+                    );
+                }
+            }
+        }
+        let mut files = std::collections::BTreeMap::new();
+        walk(root, root, &mut files);
+        files
+    };
+
+    let input = r#"{"year": 2025, "comparison": {"kind": "first_fiscal_year"}, "income_tax": {"mode": "not_computed"}}"#;
+    let before = snapshot(home_dir.path());
+    let drafts = tempfile::tempdir().unwrap();
+    let path = drafts.path().join("luonnos.html");
+    let target = path.to_str().unwrap();
+    let show = [
+        "--home",
+        home,
+        "--json",
+        "close-year",
+        "document",
+        "show",
+        "--output",
+        target,
+    ];
+    let output = invoke_with_stdin(&show, input);
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(value["schema_version"], 1);
+    assert_eq!(value["year"], 2025);
+    assert_eq!(value["revision"], 0);
+    assert!(value["stable_keys"].is_array());
+    assert!(value["points"].is_array());
+    assert!(value["next_action"].as_str().is_some_and(|s| !s.is_empty()));
+    assert_eq!(value["notes_available"], false);
+    assert_eq!(value["statements_available"], true);
+    assert_eq!(value["output"], target);
+    assert!(value.get("content").is_none() && value.get("html").is_none());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600, "only the owner can read the draft");
+    }
+    let html = std::fs::read_to_string(&path).unwrap();
+    assert!(html.contains("Luonnos"));
+    assert!(html.contains("1.1.–31.12.2025"));
+    assert!(html.contains("5\u{a0}000,00"));
+    assert!(html.contains("Avoimet kysymykset ovat luonnoksen alussa"));
+    assert!(html.contains("Miksi kysytään"));
+    assert!(html.contains("Esimerkiksi"));
+    assert!(!html.contains("<script"));
+    assert_eq!(
+        snapshot(home_dir.path()),
+        before,
+        "showing the draft changed no home file"
+    );
+
+    // A second draft never replaces the first.
+    let again = invoke_with_stdin(&show, input);
+    assert_eq!(again.status.code(), Some(1));
+    let error: serde_json::Value = serde_json::from_slice(&again.stderr).unwrap();
+    assert_eq!(error["error_code"], "OUTPUT_EXISTS");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), html);
+
+    // Without --output the draft itself is the output, as in `report statements`.
+    let piped = invoke_with_stdin(&["--home", home, "close-year", "document", "show"], input);
+    assert_eq!(piped.status.code(), Some(0));
+    assert_eq!(String::from_utf8_lossy(&piped.stdout), html);
+    let piped = invoke_with_stdin(
+        &[
+            "--home",
+            home,
+            "--json",
+            "close-year",
+            "document",
+            "show",
+            "--output",
+            "-",
+        ],
+        input,
+    );
+    let piped: serde_json::Value = serde_json::from_slice(&piped.stdout).unwrap();
+    assert_eq!(piped["output"], "-");
+    assert_eq!(piped["content"], html);
+
+    // Human output names the file, the next action and every point.
+    let second = drafts.path().join("toinen.html");
+    let human = invoke_with_stdin(
+        &[
+            "--home",
+            home,
+            "close-year",
+            "document",
+            "show",
+            "--output",
+            second.to_str().unwrap(),
+        ],
+        input,
+    );
+    assert_eq!(human.status.code(), Some(0));
+    let human = String::from_utf8_lossy(&human.stdout);
+    assert!(human.contains("year-end draft 2025"), "{human}");
+    assert!(human.contains(second.to_str().unwrap()), "{human}");
+    assert!(
+        human.contains("[Vastaa] Mikä on yhtiön virallinen nimi"),
+        "{human}"
+    );
+
+    // The same command follows a run by --run-id.
+    let started = invoke_with_stdin(&["--home", home, "--json", "close-year", "start"], input);
+    assert_eq!(
+        started.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&started.stderr)
+    );
+    let run_id = serde_json::from_slice::<serde_json::Value>(&started.stdout).unwrap()["run_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let before = snapshot(home_dir.path());
+    let output = invoke(&[
+        "--home",
+        home,
+        "--json",
+        "close-year",
+        "document",
+        "show",
+        "--run-id",
+        &run_id,
+    ]);
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(value["run_id"], run_id);
+    assert_eq!(value["year"], 2025);
+    assert_eq!(snapshot(home_dir.path()), before);
+
+    let request = serde_json::json!({"year":2025,"revision":value["revision"],"binding":value["binding"],
+        "context":{"kind":"run","run_id":run_id},"answer":{"key":"staff","value":{"current":"0","previous":null}},
+        "respondent":"Board chair","source":"Made-up payroll register","source_date":"2025-12-31",
+        "evidence":"Synthetic private confirmation."});
+    let update = ["--home", home, "--json", "close-year", "document", "update"];
+    let mut dry_run = update.to_vec();
+    dry_run.push("--dry-run");
+    let checked = invoke_with_stdin(&dry_run, &request.to_string());
+    assert_eq!(
+        checked.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&checked.stderr)
+    );
+    assert_eq!(snapshot(home_dir.path()), before);
+    let saved = invoke_with_stdin(&update, &request.to_string());
+    assert_eq!(
+        saved.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&saved.stderr)
+    );
+    let returned: serde_json::Value = serde_json::from_slice(&saved.stdout).unwrap();
+    assert_eq!(returned["revision"], 1);
+    assert_eq!(
+        returned["notes"][1]["text"],
+        "Henkilöstön keskimääräinen lukumäärä tilikauden aikana: 0."
+    );
+    assert!(!String::from_utf8_lossy(&saved.stderr).contains("Synthetic private confirmation"));
+    assert!(!String::from_utf8_lossy(&saved.stdout).contains("Synthetic private confirmation"));
+    let malformed = invoke_with_stdin(
+        &update,
+        &request
+            .to_string()
+            .replace("2025-12-31", "Private invalid date"),
+    );
+    assert_eq!(malformed.status.code(), Some(1));
+    assert!(!String::from_utf8_lossy(&malformed.stderr).contains("Private invalid date"));
+
+    let help =
+        String::from_utf8_lossy(&invoke(&["close-year", "document", "--help"]).stdout).to_string();
+    for needle in [
+        "show",
+        "update",
+        "stdin",
+        "--run-id",
+        "Luonnos",
+        "interview",
+    ] {
+        assert!(
+            help.contains(needle),
+            "document help lacks {needle}:\n{help}"
+        );
+    }
+    let show_help =
+        String::from_utf8_lossy(&invoke(&["close-year", "document", "show", "--help"]).stdout)
+            .to_string();
+    for needle in [
+        "--run-id",
+        "--output",
+        "OUTPUT_EXISTS",
+        "year",
+        "revision",
+        "stable keys",
+        "numbered points",
+    ] {
+        assert!(
+            show_help.contains(needle),
+            "document show help lacks {needle}:\n{show_help}"
+        );
+    }
+}

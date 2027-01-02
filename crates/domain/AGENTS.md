@@ -98,6 +98,20 @@ sealed voucher and can only be undone by a correction voucher.
   `kpa-rows.json` is selected by exact chart version so a third-party chart
   sharing an account number keeps the legacy mapping.
 
+## Year-end interview (`year_document`)
+
+- **The reader is an owner on a phone who wants to answer everything in a few
+  minutes.** The heading is the question and asks one concrete thing. What
+  rarely happens goes on the one list of rare cases, and a named case opens its
+  own question. The list is short but complete: leaving out a disclosure the
+  decree requires makes "none of these" a false statement.
+- **What the books hold is derived or checked, never asked.** Otherwise the
+  note is the preparer's wording and the board answers for it; do not add a
+  reconciliation for a rare disclosure.
+- **An answer's dependencies are the facts it rests on, no more.** Too few and
+  a stale answer reaches the notes; too many and unrelated postings make the
+  owner answer again.
+
 ## Fixed-asset register (`closeyear`)
 
 - **The register holds every fixed asset in the books, and the year close

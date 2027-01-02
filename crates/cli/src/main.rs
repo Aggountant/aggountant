@@ -265,8 +265,9 @@ enum Command {
     },
     /// Year-end close (tilinpäätös) of a fiscal year whose months are all sealed:
     /// depreciation (poistot), accruals (jaksotukset) and corrections, four approval
-    /// gates, and finally sealing the fiscal year. Every command returns `message`
-    /// and `next_command`, which name the open gate and what approving it seals.
+    /// gates, and finally sealing the fiscal year. Run commands return `message`
+    /// and `next_command`, which name the open gate and what approving it seals;
+    /// `document show` returns the read-only draft path and `next_action`.
     CloseYear {
         #[command(subcommand)]
         cmd: CloseYearCmd,
@@ -550,6 +551,44 @@ enum CloseYearCmd {
         /// The run to show (`cy-…`).
         #[arg(long)]
         run_id: String,
+    },
+    /// Show the read-only year-end draft as one self-contained HTML file without
+    /// changing the books, a run or the archive. Give ordinary close input JSON on
+    /// stdin or `--run-id`: before a run starts the draft uses the same projection
+    /// as the dry run, and at a gate it follows the run. Missing comparisons,
+    /// unresolved maturity splits and unavailable figures are named, and so are the
+    /// numbered interview questions still open. Record an answer with `update`.
+    /// It has no signature or audit lines and every printed page says
+    /// Luonnos.
+    Document {
+        #[command(subcommand)]
+        cmd: DocumentCmd,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+enum DocumentCmd {
+    /// Render the year-end draft from ordinary close input (stdin JSON) or from
+    /// a close-year run (`--run-id`). With `--output FILE` it writes a new private
+    /// HTML file and returns its path, year, revision, stable keys, numbered points
+    /// and next action; without it the draft goes to stdout.
+    #[command(after_help = input_help::CLOSE_YEAR_DOCUMENT_SHOW)]
+    Show {
+        /// The close-year run whose progress the draft follows (`cy-…`). Omit to
+        /// read ordinary close input JSON from stdin.
+        #[arg(long)]
+        run_id: Option<String>,
+        /// New HTML file, or `-` for stdout (the default). Existing files are
+        /// never overwritten.
+        #[arg(long)]
+        output: Option<PathBuf>,
+    },
+    /// Record one dated interview answer from stdin JSON, not a gate answer.
+    #[command(after_help = input_help::CLOSE_YEAR_DOCUMENT_UPDATE)]
+    Update {
+        /// Validate and preview the note wording without saving the answer.
+        #[arg(long)]
+        dry_run: bool,
     },
 }
 
@@ -1319,6 +1358,9 @@ impl From<aggountant_process::ProcessError> for CliError {
             | PeriodNotEnded(_)
             | CloseYearAlreadyOpen(_)
             | CloseYearAdjustmentChanged(_)
+            | DocumentUnsupported(_)
+            | DocumentStale(_)
+            | DocumentAnswer(_)
             | IncomesRegister { .. }
             | TaxPayments { .. } => ErrorClass::CallerActionable,
         };
@@ -2515,7 +2557,52 @@ fn run(cli: &Cli) -> Result<Value, CliError> {
             }
         }
         Command::CloseYear { cmd } => {
-            let engine = ProcessEngine::open(&existing_home(cli)?);
+            let home = existing_home(cli)?;
+            let engine = ProcessEngine::open(&home);
+            if let CloseYearCmd::Document {
+                cmd: DocumentCmd::Show { run_id, output },
+            } = cmd
+            {
+                let view = match run_id {
+                    Some(run_id) => engine.document_show_from_run(run_id)?,
+                    None => {
+                        let input: CloseYearInput = read_stdin_json()?;
+                        engine.document_show_from_input(&input, &PolicySet::default())?
+                    }
+                };
+                let output = output.as_deref().filter(|path| *path != Path::new("-"));
+                if let Some(path) = output {
+                    reports::write_new_private(path, view.html.as_bytes())?;
+                }
+                let mut value =
+                    serde_json::to_value(&view).expect("close-year document output serializes");
+                value["schema_version"] = json!(1);
+                value["output"] = match output {
+                    Some(path) => json!(path.display().to_string()),
+                    None => json!("-"),
+                };
+                if output.is_none() {
+                    value["content"] = json!(view.html);
+                }
+                return Ok(value);
+            }
+            if let CloseYearCmd::Document {
+                cmd: DocumentCmd::Update { dry_run },
+            } = cmd
+            {
+                // Typed date/string decoder errors can contain private values.
+                let update: aggountant_process::DocumentUpdate =
+                    read_stdin_json().map_err(|_| {
+                        aggountant_process::ProcessError::DocumentAnswer(
+                            "invalid interview JSON; see `close-year document update --help`"
+                                .into(),
+                        )
+                    })?;
+                let updated = engine.document_update(update, *dry_run)?;
+                let mut value = serde_json::to_value(updated).expect("interview update serializes");
+                value["schema_version"] = json!(1);
+                return Ok(value);
+            }
             if let CloseYearCmd::Start { dry_run: true } = cmd {
                 let input: CloseYearInput = read_stdin_json()?;
                 let preview = engine.preview_close_year(&input, &PolicySet::default())?;
@@ -2560,6 +2647,9 @@ fn run(cli: &Cli) -> Result<Value, CliError> {
                     run_id.clone(),
                     CloseYearNextFor::Show,
                 ),
+                CloseYearCmd::Document { .. } => {
+                    unreachable!("document show is dispatched before the run commands")
+                }
             };
             // Every close-year command says what to do next and what approving the
             // open gate seals, so the agent need not infer it from the gate list.
@@ -3680,6 +3770,59 @@ fn human_line(command: &Command, value: &Value) -> String {
         // The gate content is what the user approves, so the human output shows it
         // in full rather than only summarising the run.
         Command::CloseYear {
+            cmd:
+                CloseYearCmd::Document {
+                    cmd: DocumentCmd::Show { .. },
+                },
+        } => {
+            let mut out = format!(
+                "year-end draft {} — revision {}\nbinding: {}\n{}\n{}",
+                value["year"],
+                value["revision"],
+                value["binding"].as_str().unwrap_or("?"),
+                value["output"].as_str().unwrap_or("?"),
+                value["next_action"].as_str().unwrap_or("")
+            );
+            if let Some(points) = value["points"].as_array() {
+                for point in points {
+                    out.push_str(&format!(
+                        "\n{}. [{}] {} — {}",
+                        point["number"],
+                        point["status"].as_str().unwrap_or("?"),
+                        point["title"].as_str().unwrap_or("?"),
+                        point["detail"].as_str().unwrap_or("")
+                    ));
+                    if let Some(card) = point.get("interview") {
+                        out.push_str(&format!("\n   Kirjanpidosta: {}\n   Miksi kysytään: {}\n   Esimerkiksi: {} (kuvitteellinen vastaus)", card["known"].as_str().unwrap_or(""), card["why"].as_str().unwrap_or(""), card["example"].as_str().unwrap_or("")));
+                    }
+                }
+            }
+            out
+        }
+        Command::CloseYear {
+            cmd:
+                CloseYearCmd::Document {
+                    cmd: DocumentCmd::Update { .. },
+                },
+        } => {
+            let mut out = format!(
+                "year-end interview {} — revision {}\n{}",
+                value["year"],
+                value["revision"],
+                value["next_action"].as_str().unwrap_or("")
+            );
+            if let Some(notes) = value["notes"].as_array() {
+                for note in notes {
+                    out.push_str(&format!(
+                        "\n{}: {}",
+                        note["title"].as_str().unwrap_or(""),
+                        note["text"].as_str().unwrap_or("")
+                    ));
+                }
+            }
+            out
+        }
+        Command::CloseYear {
             cmd: CloseYearCmd::Show { .. },
         } => {
             let line = format!(
@@ -3922,6 +4065,9 @@ fn main() -> ExitCode {
             let report_document = match &cli.command {
                 Command::Report { .. } if !cli.json => reports::stdout_content(&value),
                 Command::Export { .. } if !cli.json => export::stdout_content(&value),
+                Command::CloseYear {
+                    cmd: CloseYearCmd::Document { .. },
+                } if !cli.json => reports::stdout_content(&value),
                 _ => None,
             };
             let write_result = if raw_skill {

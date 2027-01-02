@@ -281,9 +281,23 @@ tilikauden. Sinetöintiä ei voi perua. Vaiheet ovat sivulla
   hyväksytään, ja vain ajon omat kirjaukset kohdistetaan suljettavalle
   vuodelle. Tosite, jonka kirjaat itse seuraavan vuoden kaudelle, näkyy
   seuraavan vuoden tuloksessa.
-- Virallinen tilinpäätösasiakirja liitetietojen sanallisine osineen,
-  allekirjoitukset, ilmoitus kaupparekisteriin ja veroilmoitus tehdään
-  aggountantin ulkopuolella.
+- Tilinpäätöksestä saa luonnoksen (`close-year document show`) ennen ajoa tai
+  sen aikana. Siinä ovat laskelmat edellisen vuoden lukuineen ja selityksineen
+  sekä luettelo kaikesta, mitä puuttuu ennen allekirjoitusta.
+  `close-year document update` tallentaa haastatteluvastauksen luonnokseen:
+  se ei muuta hyväksyntöjä eikä tee allekirjoitettavaa tilinpäätöstä.
+  Haastattelu tukee pieniä ja mikroyrityksiä, jotka ovat yksityisiä
+  suomalaisia osakeyhtiöitä ja joiden tilikausi alkoi aikaisintaan 1.1.2025.
+  Ohjelma päättelee kokoluokan luvuista. Jos tilikausi ei ole 12 kuukautta ja
+  kokoluokka riippuu siitä, miten liikevaihtoa verrataan vuosirajaan, ohjelma
+  ei valitse luokkaa puolestasi.
+  Konsernitilinpäätöstä, pakollista toimintakertomusta, käypään arvoon
+  arvostamista, johdannaisia ja pakollisia digitaalisen tilinpäätöksen
+  liitetietoja ei tueta. Epäselvä jako lyhyt- ja pitkäaikaisiin eriin näkyy
+  luonnoksessa, mutta sitä ei täydennetä haastattelussa. Ohjelma vertaa
+  vastauksen lukuja kirjanpitoon silloin, kun ne ovat siellä. Muuten liitetieto
+  on sinun sanamuotosi ja lähteesi varassa. Virallinen tilinpäätös,
+  kaupparekisteri-ilmoitus ja veroilmoitus tehdään aggountantin ulkopuolella.
 
 ## Yrityskoti ja käyttöönotto
 

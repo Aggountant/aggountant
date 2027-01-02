@@ -283,6 +283,16 @@ fn find_row<'a>(policy: &'a Policy, account: &str) -> Option<&'a Row> {
         .find(|row| row.accounts.iter().any(|id| id == account))
 }
 
+/// The ordinary row for an account whose movements can matter even when its
+/// closing balance is zero. This is not a classification of a closing balance.
+pub(crate) fn account_in_row(account: &str, row_id: &str) -> bool {
+    row_of_account(account) == Some(row_id)
+}
+
+pub(crate) fn row_of_account(account: &str) -> Option<&'static str> {
+    find_row(policy(), account).map(|row| row.id.as_str())
+}
+
 fn validate_pma_shape(policy: &Policy) -> Result<(), DomainError> {
     let mut ids = BTreeSet::new();
     let mut row_positions = BTreeMap::new();
@@ -577,12 +587,94 @@ pub(super) fn row_ids_in_order() -> Vec<&'static str> {
     policy().rows.iter().map(|row| row.id.as_str()).collect()
 }
 
+#[cfg(test)]
+pub(super) fn row_ids() -> Vec<(&'static str, Option<&'static str>)> {
+    policy()
+        .rows
+        .iter()
+        .map(|row| (row.id.as_str(), row.parent.as_deref()))
+        .collect()
+}
+
 pub(super) fn row_label(id: &str) -> Option<&'static str> {
     policy()
         .rows
         .iter()
         .find(|row| row.id == id)
         .map(|row| row.label.as_str())
+}
+
+/// The equity rows in the layout's order, as `(row_id, label)`.
+pub(crate) fn equity_rows() -> impl Iterator<Item = (&'static str, &'static str)> {
+    policy()
+        .rows
+        .iter()
+        .filter(|row| row.id.starts_with("BS-LA"))
+        .map(|row| (row.id.as_str(), row.label.as_str()))
+}
+
+/// Whether `row_id` sits under receivables (B II) or liabilities (D), the
+/// balance-sheet items whose maturity Annex V splits into long-term and current.
+pub(super) fn row_is_maturity_item(row_id: &str) -> bool {
+    let policy = policy();
+    is_under(policy, row_id, "BS-A-BII") || is_under(policy, row_id, LIABILITIES)
+}
+
+/// Whether this chart edition's own accounts can express a long-term portion
+/// on `row_id`. The merged policy lists edition B accounts; edition A has no
+/// long-term account for loan, trade and group receivables or advances and trade
+/// payables, so those rows need evidenced input there.
+pub(super) fn row_has_long_term_account_for_version(row_id: &str, chart_version: &str) -> bool {
+    let policy = if legacy_policy()
+        .charts
+        .iter()
+        .any(|chart| chart == chart_version)
+    {
+        legacy_policy()
+    } else {
+        policy()
+    };
+    policy
+        .rows
+        .iter()
+        .find(|row| row.id == row_id)
+        .is_some_and(|row| {
+            row.accounts
+                .iter()
+                .any(|account| policy.long_term.contains(account))
+        })
+}
+
+/// A row whose split the draft asks for, because its balance is often due later
+/// than a year and this chart edition has no long-term account to say so: loan
+/// receivables on the first edition. Other rows without such an account (other
+/// receivables, accruals) are nearly always current, so they are shown as due
+/// within a year in the list the owner confirms once; the maturity schedule
+/// still takes a split for them.
+pub(super) fn row_maturity_needs_schedule_for_version(row_id: &str, chart_version: &str) -> bool {
+    row_id == "BS-A-BII4" && !row_has_long_term_account_for_version(row_id, chart_version)
+}
+
+pub(super) fn row_is_liability_maturity(row_id: &str) -> bool {
+    row_is_maturity_item(row_id) && is_under(policy(), row_id, LIABILITIES)
+}
+
+pub(super) fn row_depth(row_id: &str) -> u8 {
+    let policy = policy();
+    let mut depth = 0u8;
+    let mut current = Some(row_id);
+    while let Some(id) = current {
+        let Some(row) = policy.rows.iter().find(|row| row.id == id) else {
+            break;
+        };
+        if let Some(parent) = row.parent.as_deref() {
+            depth = depth.saturating_add(1);
+            current = Some(parent);
+        } else {
+            break;
+        }
+    }
+    depth
 }
 
 /// Build the current-layout comparison from rows entered for an adopted prior
@@ -965,6 +1057,7 @@ pub(super) fn project(
         provenance,
         comparison: None,
         income_tax: None,
+        maturity: None,
         maturity_notice: (!current.is_empty() || !long_accounts.is_empty()).then(|| {
             // Edition A's statement bytes are frozen: its notice stays verbatim.
             // Charts that carry the long-term accounts added by edition B get

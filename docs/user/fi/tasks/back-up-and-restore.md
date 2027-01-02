@@ -31,7 +31,10 @@ selvitetty ja [ennen jokaista päivitystä](upgrade.md).
      saatiin, jos sellainen tuli.
    - `artifacts/` (arkistoidut kuitit, laskut ja tiliotteet), `intake/`
      (kohdistusehdokkaat ja kululaskuluonnokset) ja `archive/` (suljetun
-     tilikauden arkisto).
+     tilikauden arkisto sekä haastattelu ja sen todisteet tiedostossa
+     `archive/<vuosi>/document-input.json` jo ennen sulkua). Pidä haastattelu
+     yksityisenä, poissa gitistä ja tilinpäätöksen mukana vähintään kymmenen
+     vuotta tilikauden päättymisestä.
    - `process/` kokonaisena (ajojen tapahtumalokit ja tila, velvoitteet) ja
      muu `integration/` (esimerkiksi tieto siitä, mihin asti tapahtumia on
      haettu). Pelkkä lähetyshistoria ei korvaa ajon tietoja.

@@ -195,6 +195,7 @@ fn seal_invoice(
         attachment_ref: None,
         buyer_vat_id: None,
         corrects_vat_period: corrects,
+        opening_balance: false,
     })
     .unwrap();
     let request = SealRequest {

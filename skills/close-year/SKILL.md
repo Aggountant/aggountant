@@ -16,10 +16,99 @@ mikä tässä työssä on pysyvää ja miten työkalua luetaan.
 
 Tilinpäätösajo (`aggountant close-year`) tekee kaksi asiaa: se vie tilinpäätöksen
 kirjaukset päättyneelle vuodelle, jonka kuukaudet on jo suljettu, ja sinetöi
-tilikauden. Virallinen tilinpäätösasiakirja sanallisine liitetietoineen,
-allekirjoitukset, kaupparekisteri-ilmoitus ja veroilmoitus tehdään ohjelman
+tilikauden. Luonnoksen tilinpäätöksestä voi näyttää komennolla
+`close-year document show`. Valmis allekirjoitettava tilinpäätösasiakirja
+sanallisine liitetietoineen, hallituksen ehdotuksineen ja allekirjoituksineen,
+kaupparekisteri-ilmoitus ja veroilmoitus tehdään toistaiseksi ohjelman
 ulkopuolella. Hyvä lopputulos on sinetöity vuosi, jonka tuloslaskelma ja tase ovat
 samat kuin siinä tilinpäätöksessä, jonka käyttäjä allekirjoittaa.
+
+## Tilinpäätösluonnos
+
+Kun tilikauden kuukaudet on suljettu ja tilinpäätösajon syöte on tiedossa, voit
+näyttää omistajalle luonnoksen:
+
+```sh
+aggountant --json close-year document show --output <kansio>/luonnos-2026-1.html < tilinpaatos-2026.json
+aggountant --json close-year document show --run-id cy-… --output <kansio>/luonnos-2026-2.html
+```
+
+Valitse kansio, josta voit antaa tiedoston omistajalle, ja jokaiselle luonnokselle uusi
+nimi: olemassa olevaa tiedostoa ei korvata (`OUTPUT_EXISTS`). Älä käytä väliaikaiskansiota,
+koska se voi näkyä vain sinulle ja tyhjenee. Tiedostossa on yhtiön luvut, joten älä laita
+sitä yrityskodin versionhallintaan äläkä jaettuun kansioon. Ilman `--output`-valitsinta
+luonnos tulostuu.
+
+Anna tiedosto omistajalle ja käy sen numeroidut kohdat läpi hänen kanssaan. Omistajan
+sanat ovat kentissä `points` ja `document.warnings[].text`. Samat asiat koodeineen,
+tunnisteineen ja tilinumeroineen ovat sinua varten kentissä `blockers` ja
+`warnings[].message`: kun kohta sanoo, että agentti kertoo tai selvittää, katso syy
+niistä. `stable_keys` pysyy samana luonnoksesta toiseen, numero ei.
+
+Luonnoksen `interview`-kohdat ovat kysymyksiä omistajalle. Hän lukee ne luonnoksesta
+ja vastaa usein kaikkiin yhdellä viestillä, esimerkiksi "1 Esimerkki Oy …, 3 kyllä,
+4 ei mikään". Muotoile vastaukset itse kenttien arvoiksi ja kysy tarkennusta vain,
+kun vastaus ei riitä arvoon. Käytä omistajan sanoja ja päivättyä lähdettä; esimerkki,
+hiljaisuus ja tilin nollasaldo eivät ole vastaus.
+Suullinen vahvistus voi olla lähde: säilytä siitä tarvittava ote `evidence`-kentässä.
+Älä lisää vastauksen tietoja lokeihin, julkisiin tiedostoihin, komentoriville tai gitiin.
+
+Tallenna yksi vastaus kerrallaan komennolla `aggountant --json close-year document
+update < vastaus.json`. Katso syöte `--help`-tekstistä. Tulkitse kaikki omistajan
+lähettämän viestin numerot sen luonnoksen `points`-kohtien tunnisteiksi (`key`),
+jonka hän näki. Älä tulkitse niitä uudelleen, kun numerointi muuttuu. Käytä joka
+päivityksessä viimeksi näytetyn luonnoksen `year`, `revision` ja `binding` sekä
+samaa `close`-syötettä tai `run_id`-tunnusta. Jos kysymyksen peruste muuttui,
+varmista vastaus omistajalta uudestaan ennen päivitystä.
+`answer.value` on alla kuvattu olio. Vahvistamattomalle kohdalle ei tehdä päivitystä.
+Kun ei ole liitetietoa, käytä soveltuvaa selkeää kielteistä arvoa; liitetiedon
+puuttuminen ei tarkoita kielteistä vastausta. Käytä `--dry-run` ennen kirjausta,
+jos omistaja haluaa tarkistaa sanamuodon ennen tallennusta. Lue `notes[].text`
+takaisin omistajalle, ja tee uusi luonnos. Korjaukselle annetaan `reason`, ja
+`DOCUMENT_STALE` tarkoittaa, että on näytettävä uusi luonnos ennen päivitystä.
+
+Kenttien nimet ja sallitut arvot ovat `close-year document update --help` -tekstissä.
+Näissä kohdissa vastauksen tulkinta on sinun työtäsi:
+
+- `special_cases`: `apply` luettelee vain ne tapaukset, jotka omistaja nimesi. Tunnisteet
+  ovat kohdan `interview.items`-luettelossa. "Ei mitään näistä" on tyhjä luettelo.
+  Nimetty tapaus avaa seuraavaan luonnokseen oman kysymyksensä, tai ohjelma kertoo,
+  ettei se tue tapausta.
+- `staff`: "Kyllä" kysymykseen, ettei työntekijöitä ollut, on `"0"` molemmille vuosille.
+- `people`: nimeä kaikki, jotka ovat olleet tehtävässä tilikauden alun jälkeen. Anna
+  `since` ja `until` vain vaihtuneille. Kysy yhtiöjärjestyksen vaatimuksesta vain, jos
+  tilintarkastajaa ei ole.
+- `commitments`: `collateral_given` on tosi, jos yhtiö on antanut vakuuden tai takauksen;
+  erittely kysytään sitten omana kohtanaan. Kun kaikki on "ei", `payments` on tyhjä.
+- `equity_movements`: selitä jokainen luettelon muutos. `opening_balance` tarkoittaa saldoa,
+  jolla kirjanpito siirrettiin tähän ohjelmaan. Selvitä kirjanpidosta, mitä omistaja ei muista.
+  Jos muutos on tapahtunut ennen kirjanpidon siirtoa, syy on kerrottava tavallisena
+  muutoksena (esimerkiksi osinko tai sijoitus): ohjelma ei tiedä siirtoa edeltäneestä kaudesta
+  muuta kuin nettomuutoksen. Jos samassa erässä oli sekä lisäyksiä että vähennyksiä, anna ne
+  kohdassa `before_move`; niiden eron pitää täsmätä luettelossa näkyvään muutokseen.
+- `opening_balances`: luettele sen tilikauden tositenumerot, jotka ovat avaavia saldoja
+  toisesta järjestelmästä, myös uudelleen kirjattu avaus; tyhjä lista tarkoittaa, ettei
+  avaavia saldoja ole. Kysymys tulee vain, jos kirjanpito ei itse kerro avausta
+  (`opening_balance: true` tositteessa). Älä päättele avausta tositteen selitteestä.
+- `maturity`: vahvista yhdellä vastauksella, että luonnoksen erääntymisluettelo on oikein; jos se ei ole, korjaa tilit tai anna puuttuva eräpäiväjako `maturity`-syötteessä ennen vahvistusta.
+- `after_period`: vasta kun tilikausi on päättynyt; luonnos sanoo sen ennen vuoden loppua.
+- `proposal`: varmista maksukyky ja jaon rajoitukset, ennen kuin merkitset osingon.
+- `capital_loss`: ohjelma ei ilmoita mitään kaupparekisteriin. Hallitus tekee ilmoituksen itse.
+
+Liitetiedon teksti (`text`) painetaan tilinpäätökseen sellaisenaan. Kirjoita omistajan
+vastauksesta täysi virke, ja mainitse määrä ja aika, kun ne tiedetään.
+
+Luonnos näyttää kaikki avoimet kaudet yhtenä kohtana (esimerkiksi `Kaudet 1–6/2026 ja
+12/2026`). Ennen ensimmäistä tositetta olevat tyhjät kaudet kuuluvat aiempaan järjestelmään,
+ja ne vain suljetaan komennolla `aggountant run start close-period --period <kausi>` ja
+hyväksytään: ohjelma ei merkitse niitä suljetuiksi ilman sulkua, koska kauden tila on
+kirjanpidon tila ja ALV-ilmoitusten perusta. Samat kaudet erottuvat ALV-varoituksessa
+aiempaan järjestelmään kuuluvina, eikä niitä sanota ilmoittamatta jääneiksi.
+
+Säilytä haastattelutiedosto osana yrityskodin
+varmuuskopiota. Keskeneräisiä eräpäiväjakoja ei täytetä haastattelussa; ne annetaan ajon `maturity`-syötteessä.
+Luonnos ei ole hyväksyntä eikä muuta kirjanpitoa tai ajoa. Päiväys ja
+allekirjoitukset viimeistellään erikseen.
 
 ## Milloin vuosi sinetöidään
 
@@ -224,8 +313,20 @@ hyväksyntä sen sitoo; näytä se käyttäjälle, älä omaa yhteenvetoasi muis
    lyhennys lyhytaikaiselle tilille. Pitkäaikaisille myyntisaamisille on oma
    tili `1701`, lainasaamisille `1711`, saaduille ennakoille `2522` ja
    ostoveloille `2523`, ja pitkäaikaisille saamisille omistusyhteys- ja
-   konserniyhtiöiltä `1721`, `1723` ja `1240`; jollei sopivaa tiliä ole, sovi erittelystä tekijän
-   kanssa, älä siirrä saldoa eri luonteiselle tilille. Jos ajo antaa
+   konserniyhtiöiltä `1721`, `1723` ja `1240`. Kun tilikartassa on riville oma
+   pitkäaikainen tili, tilit ilmaisevat jaon eikä luonnos kysy jakoa; jos koko
+   saldo on lyhytaikaisella tilillä, luonnoksen erääntymisluettelo ja huomautus
+   kertovat tarkistamaan eräpäivät ja siirtämään pitkäaikaisen osuuden omalle
+   tililleen. Jos riviltä puuttuu pitkäaikainen tili ja osa siitä erääntyy yli
+   vuoden päästä, anna päivätty peruste
+   `maturity`-syötteessä (versio 1, `period` `current` tai `entered`, `row_id`,
+   `long_term` ja `source`); nolla `0.00` vahvistaa koko saldon lyhytaikaiseksi.
+   Älä anna aikataulua jaolle, jonka tilit jo ilmaisevat. Jos vanhassa
+   sinetöidyssä vuodessa ei ole täydennystä riville, jonka tilikartta ei pysty
+   ilmaisemaan jakoa, anna sen `entered`-rivi; edellisen vuoden tilien jo
+   ilmaisemaa jakoa ei saa ohittaa. Anna
+   tekijän vahvistaa luonnoksen erääntymisluettelo `maturity`-vastauksella
+   (`confirmed: true`). Jos ajo antaa
    `STATEMENTS`-virheen eikä tilille löydy perusteltua riviä, selvitä kirjauksen
    luonne tekijän kanssa. Yleiset tilit `4100` (varaston muutos), `8010`
    (osinkotuotot) ja `6100` (arvonalentumiset) evätään edelleen, ja evätessään

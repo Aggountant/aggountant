@@ -1,0 +1,124 @@
+{
+  "schema_version": 1,
+  "source_review": "issues/year-end-maturity-input/review-maturity-questions.md",
+  "head_sha": "35fe384aafd38303d2e9c792464edb4cec0d3164",
+  "generated_at": "2027-01-02T06:24:34Z",
+  "findings": [
+    {
+      "id": "F1",
+      "cluster_key": "sha1:341426ba72976c82f79b07bab187c62f62b43b36",
+      "title": "All-current companies lose the due-date list",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/year-end-maturity-input/review-maturity-questions.md",
+          "line": null,
+          "section": "F1 \u2014 All-current companies lose the due-date list",
+          "model": "gpt-6-astra"
+        }
+      ],
+      "target_file": "crates/process/tests/it/close_year.rs",
+      "target_symbol": "all_current_short_term_accounts_keep_due_date_guidance_in_the_draft",
+      "claim": "When every balance is current the adapter removes maturity-check and suppresses the maturity question, so a wholly short-term loan, payable or advance gets no named due-date list or correction guidance in the HTML draft.",
+      "suggested_fix": "Preserve the maturity-check detail and correction guidance in the special-cases card when everything is current.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "OCCASIONAL",
+      "readability": "NEUTRAL",
+      "architecture": "NONE",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "clean",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "The all-current short-term fixture now shows the due-date list and reclassification guidance in the draft's rare-cases card and fails without the fix."
+    },
+    {
+      "id": "F2",
+      "cluster_key": "sha1:8b3b4d25bdbd45c4d8a85931041fae979c88e840",
+      "title": "Newly unresolved sealed comparisons cannot be answered",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/year-end-maturity-input/review-maturity-questions.md",
+          "line": null,
+          "section": "F2 \u2014 Newly unresolved sealed comparisons cannot be answered",
+          "model": "gpt-6-astra"
+        }
+      ],
+      "target_file": "crates/domain/src/statements/maturity.rs",
+      "target_symbol": "build_maturity_supplement",
+      "claim": "An older sealed comparison without a supplement can have a row whose chart has no long-term account, but an entered-period schedule was refused unless the comparison was entered.",
+      "suggested_fix": "Accept an entered-period schedule for an unresolved sealed comparison row, checking it against the prior year's chart version so a classified split cannot be overridden.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "OCCASIONAL",
+      "readability": "NEUTRAL",
+      "architecture": "NONE",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "clean",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "The unsupplemented sealed-2025 fixture resolves BS-LD11 with an entered 0.00 row and refuses an entered BS-A-BII1 split because the prior chart can express it."
+    },
+    {
+      "id": "F3",
+      "cluster_key": "sha1:42880e24576c50078f0fd04f64756a355c2c1f0c",
+      "title": "Prior chart edition was not used for the comparison",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/year-end-maturity-input/review-maturity-questions.md",
+          "line": null,
+          "section": "F3 \u2014 Prior chart edition was not used for the comparison",
+          "model": "gpt-6-astra"
+        }
+      ],
+      "target_file": "crates/domain/src/year_document.rs",
+      "target_symbol": "build_rows",
+      "claim": "The closing year's chart capability was used for previous-year cells, so an edition-A comparison with 1710 stayed classified as current after upgrade to edition B instead of asking for the split.",
+      "suggested_fix": "Pass the prior year's chart version into the draft and classify previous cells with it.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "OCCASIONAL",
+      "readability": "NEUTRAL",
+      "architecture": "NONE",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "clean",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "The edition-A to edition-B fixture asks for the previous-year BS-A-BII4 split and resolves it with an entered 4,000/4,000 split."
+    },
+    {
+      "id": "F4",
+      "cluster_key": "sha1:4484dba6357e0ee822d200f4e8a6e0ffecb8b088",
+      "title": "Maturity reclassification counted as new loan and repayment",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/year-end-maturity-input/review-maturity-questions.md",
+          "line": null,
+          "section": "F4 \u2014 Maturity reclassification counted as new loan and repayment",
+          "model": "gpt-6-astra"
+        }
+      ],
+      "target_file": "crates/process/src/close_year/document.rs",
+      "target_symbol": "Projection::rebuild_analysis",
+      "claim": "A move between 1710 and 1711 was counted as both a new advance and a repayment, so a truthful management-loan answer was rejected or forced to disclose false gross movements.",
+      "suggested_fix": "Cancel internal loan-account transfers within one sealed voucher or pending correction before computing advances and repayments.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "REGULAR",
+      "readability": "NEUTRAL",
+      "architecture": "NONE",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "clean",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "Sealed and pending-correction reclassification fixtures now keep loan advances at 8,000.00 and repayments at 0.00 and accept the truthful management answer."
+    }
+  ]
+}

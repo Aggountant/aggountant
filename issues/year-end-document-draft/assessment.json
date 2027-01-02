@@ -1,0 +1,298 @@
+{
+  "schema_version": 1,
+  "source_review": "issues/year-end-document-draft/review.md",
+  "head_sha": "bcbc2606",
+  "generated_at": "2026-12-29T09:30:00Z",
+  "findings": [
+    {
+      "id": "F1",
+      "cluster_key": "sha1:a281463438a163ef624b2e5e0957f82991efe2ae",
+      "title": "Uncomputed tax as zero tax",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/year-end-document-draft/review.md",
+          "line": 18,
+          "section": null,
+          "model": "gpt-6-astra"
+        }
+      ],
+      "target_file": "crates/domain/src/year_document.rs",
+      "target_symbol": "build_summary",
+      "claim": "a profitable draft with no tax row and income_tax NotComputed said eikä tuloveroa ollut",
+      "suggested_fix": "Fixed in b400ee85 with a focused test.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "REGULAR",
+      "readability": "IMPROVES",
+      "architecture": "MODERATE",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "clean",
+      "write_up": "Fixed in b400ee85.",
+      "user_override": false,
+      "evidence": "Local evidence checked against the reviewed snapshot; see the review report."
+    },
+    {
+      "id": "F2",
+      "cluster_key": "sha1:cc2f942573cd2a56b4978b80233188777900a48f",
+      "title": "Appropriations counted as debt",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/year-end-document-draft/review.md",
+          "line": 32,
+          "section": null,
+          "model": "gpt-6-astra"
+        }
+      ],
+      "target_file": "crates/domain/src/year_document.rs",
+      "target_symbol": "build_summary",
+      "claim": "liabilities were total funding minus equity and called velkaa, counting appropriations and provisions as debt",
+      "suggested_fix": "Fixed in b400ee85 with a focused test.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "REGULAR",
+      "readability": "IMPROVES",
+      "architecture": "MINOR",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "clean",
+      "write_up": "Fixed in b400ee85.",
+      "user_override": false,
+      "evidence": "Local evidence checked against the reviewed snapshot; see the review report."
+    },
+    {
+      "id": "F3",
+      "cluster_key": "sha1:f5e5ff7af481b56216b74e460c097d79f427bd1e",
+      "title": "Run draft misses new blockers",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/year-end-document-draft/review.md",
+          "line": 46,
+          "section": null,
+          "model": "gpt-6-astra"
+        }
+      ],
+      "target_file": "crates/process/src/close_year.rs",
+      "target_symbol": "document_show_from_run",
+      "claim": "document_show_from_run omitted newly arising close blockers such as pending intake and obligations",
+      "suggested_fix": "Fixed in b400ee85 with a focused test.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "OCCASIONAL",
+      "readability": "IMPROVES",
+      "architecture": "MODERATE",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "clean",
+      "write_up": "Fixed in b400ee85.",
+      "user_override": false,
+      "evidence": "Local evidence checked against the reviewed snapshot; see the review report."
+    },
+    {
+      "id": "F4",
+      "cluster_key": "sha1:7ebf346ddfb7f47da1716425719ff30f0aabde4d",
+      "title": "Summary links without targets",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/year-end-document-draft/review.md",
+          "line": 61,
+          "section": null,
+          "model": "gpt-6-astra"
+        }
+      ],
+      "target_file": "crates/domain/src/year_document/render.rs",
+      "target_symbol": "statement_table",
+      "claim": "summary links target #tulos and #tase but no element had those ids",
+      "suggested_fix": "Fixed in b400ee85 with a focused test.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "REGULAR",
+      "readability": "IMPROVES",
+      "architecture": "NONE",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "clean",
+      "write_up": "Fixed in b400ee85.",
+      "user_override": false,
+      "evidence": "Local evidence checked against the reviewed snapshot; see the review report."
+    },
+    {
+      "id": "S1",
+      "cluster_key": "sha1:b5b8f41f8adb6ae03eb97b53749fcd27f8d8e16d",
+      "title": "`--output` can write inside the company home",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/year-end-document-draft/review.md",
+          "line": 162,
+          "section": null,
+          "model": "gpt-6-astra"
+        }
+      ],
+      "target_file": "crates/cli/src/main.rs",
+      "target_symbol": "DocumentCmd::Show",
+      "claim": "the path is not checked against the company home, so a draft can be created inside it",
+      "suggested_fix": "Reject paths inside the home.",
+      "confirmation": "INCORRECT",
+      "likelihood": null,
+      "readability": null,
+      "architecture": null,
+      "confidence": "HIGH",
+      "recommendation": "DROP",
+      "drop_rule": "1a",
+      "applicability": null,
+      "write_up": null,
+      "user_override": false,
+      "evidence": "The issue asks for the same rules as `report statements --output`, whose `write_new` has no such check either. The caller names the path, an existing file is never overwritten, and no book, run or archive file changes. A rule only for this command would make the two differ."
+    },
+    {
+      "id": "S2",
+      "cluster_key": "sha1:f10f5f8103bc72b3d91d5a2223c246a77c3cecf4",
+      "title": "Equity sentences leave out the depreciation difference",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/year-end-document-draft/review.md",
+          "line": 115,
+          "section": null,
+          "model": "gpt-6-astra"
+        }
+      ],
+      "target_file": "crates/domain/src/year_document/explain.rs",
+      "target_symbol": "row",
+      "claim": "the equity sentence deducts only debts and provisions although accumulated appropriations (`BS-LB`) are their own category, and the position sentence calls them provisions",
+      "suggested_fix": "Name the depreciation difference in the equity, funding and position sentences.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "REGULAR",
+      "readability": "NEUTRAL",
+      "architecture": "NONE",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "clean",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "Account 2300 maps to `BS-LB1`. With assets 1,000, debts 500, depreciation difference 800 and equity -300 the old sentence was false. The three sentences now name it; tests cover both signs and the position sentence."
+    },
+    {
+      "id": "S3",
+      "cluster_key": "sha1:a2ef9ed12f1e45d04c8ae726c53b6e860423e501",
+      "title": "Stock change read from one row",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/year-end-document-draft/review.md",
+          "line": 127,
+          "section": null,
+          "model": "gpt-6-astra"
+        }
+      ],
+      "target_file": "crates/domain/src/year_document/explain.rs",
+      "target_symbol": "row",
+      "claim": "the sentence under `IS-2` says that the stock grew or shrank, but an exceptional write-down of the same stock is on `IS-7c`",
+      "suggested_fix": "Describe what the row does to the result instead of the whole change of the stock.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "OCCASIONAL",
+      "readability": "NEUTRAL",
+      "architecture": "NONE",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "clean",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "`pma-rows.json` maps 6120 to `IS-7c` and 4200 to `IS-2`, so the two can point in different directions. The sentence is now a general rule that holds for either sign; a test requires the same text for both."
+    },
+    {
+      "id": "S4",
+      "cluster_key": "sha1:8fb84c0babf2f634f961e23508960dd251426878",
+      "title": "A carried loss loses its minus sign",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/year-end-document-draft/review.md",
+          "line": 138,
+          "section": null,
+          "model": "gpt-6-astra"
+        }
+      ],
+      "target_file": "crates/process/src/close_year.rs",
+      "target_symbol": "first-year warning",
+      "claim": "the owner's text prints the absolute value of the carried result, so a loss looks like a profit",
+      "suggested_fix": "Print the amount with the sign it has in equity.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "OCCASIONAL",
+      "readability": "NEUTRAL",
+      "architecture": "NONE",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "clean",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "`carried_amounts` holds debit-positive balances and the text used `abs()`. It now negates the balance; a test with a carried loss of 500.00 expects a minus sign and one with a profit expects none."
+    },
+    {
+      "id": "S5",
+      "cluster_key": "sha1:9d22160bce13e3f1a883b87efaf0559fa6426225",
+      "title": "A group with one part shows no total",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/year-end-document-draft/review.md",
+          "line": 171,
+          "section": null,
+          "model": "gpt-6-astra"
+        }
+      ],
+      "target_file": "crates/domain/src/year_document/layout.rs",
+      "target_symbol": "lines",
+      "claim": "a group with a single part of the same figure has no \"... yhteensä\" row",
+      "suggested_fix": "Always show the total row.",
+      "confirmation": "INCORRECT",
+      "likelihood": null,
+      "readability": null,
+      "architecture": null,
+      "confidence": "HIGH",
+      "recommendation": "DROP",
+      "drop_rule": "1a",
+      "applicability": null,
+      "write_up": null,
+      "user_override": false,
+      "evidence": "This is the chosen direction: the prototype shows Sijoitukset, Muut rahastot and Poistot ja arvonalentumiset the same way. The figure is on the part's own row, and a total that differs in either year is always shown."
+    },
+    {
+      "id": "S6",
+      "cluster_key": "sha1:61c8f1aa3b07c34db18f0c014f6be5146a378082",
+      "title": "A missing VAT return is called a condition but not counted",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/year-end-document-draft/review.md",
+          "line": 149,
+          "section": null,
+          "model": "gpt-6-astra"
+        }
+      ],
+      "target_file": "crates/process/src/close_year.rs",
+      "target_symbol": "VAT warning",
+      "claim": "the text says the return must be filed before the statements are finished, while the headline count leaves it out",
+      "suggested_fix": "Align the wording with the close, which does not require it.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "REGULAR",
+      "readability": "NEUTRAL",
+      "architecture": "NONE",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "clean",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "The machine message of the same warning says that the close can still proceed. The owner's text now asks to settle with the agent whether the return still has to be filed."
+    }
+  ]
+}

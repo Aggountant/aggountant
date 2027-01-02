@@ -32,7 +32,10 @@ and [before every upgrade](upgrade.md).
      answers it received.
    - `artifacts/` (archived receipts, invoices and bank statements),
      `intake/` (proposed matches and expense claim drafts), and `archive/`
-     (closed-year archive).
+     (closed-year archive and `archive/<year>/document-input.json`, the
+     private year-end interview and its evidence, even before the year is
+     closed). Keep the interview file private, out of Git, and with the
+     financial statements for at least ten years from year-end.
    - All of `process/` (run journals, run state and obligations) and the
      rest of `integration/` (such as the last transaction fetched). The
      delivery history is not a substitute for the run records.

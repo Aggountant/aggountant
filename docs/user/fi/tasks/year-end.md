@@ -2,8 +2,10 @@
 
 Kun tilikauden kaikki kuukaudet on suljettu, kokoat aineiston tilinpäätöksen
 tekijälle ja kirjaat poistot, jaksotukset ja oikaisut tilinpäätösajolla.
-Aineisto on kuukausiraportit ja sinetöidyt tositteet liitteineen. Virallinen
-tilinpäätösasiakirja tehdään toistaiseksi aggountantin ulkopuolella,
+Aineisto on kuukausiraportit ja sinetöidyt tositteet liitteineen. Voit
+näyttää omistajalle tilinpäätöksen luonnoksen, mutta valmis allekirjoitettava
+tilinpäätösasiakirja liitetietoineen, hallituksen ehdotuksineen ja
+allekirjoituksineen tehdään toistaiseksi aggountantin ulkopuolella,
 tilitoimiston tai kirjanpitäjän kanssa tai itse.
 
 ## Ennen kuin aloitat
@@ -167,7 +169,57 @@ tilitoimiston tai kirjanpitäjän kanssa tai itse.
    evätään rivittäin myös esikatselussa; laskelmia ilman vertailua ei voi
    hyväksyä eikä sinetöidä.
 
-6. **Käynnistä ajo ja hyväksy sen vaiheet.**
+6. **Näytä luonnos omistajalle ennen ajoa.**
+
+   > Näytä tilikauden 2026 tilinpäätöksen luonnos.
+
+   Agentti tekee luonnoksesta HTML-tiedoston ja antaa sen sinulle. Voit avata
+   sen puhelimella tai tietokoneella tai tulostaa sen. Tiedosto tulee
+   kansioon, jonka agentti valitsee, ja vain sinun käyttäjätunnuksesi voi
+   lukea sen. Jokainen luonnos on uusi tiedosto: aiempaa ei korvata.
+
+   Alussa on luettelo kaikesta, mitä on vielä hoidettava ennen
+   allekirjoitusta. Sitten tulevat tulos ja asema muutamalla lauseella sekä
+   tuloslaskelma ja tase. Niissä ryhmän osat ovat otsikon alla ja summa osien
+   jälkeen, ja päärivien alla lukee, mitä rivi tarkoittaa. Luvut ovat samat
+   kuin tilinpäätösajossa.
+
+   Kaikki avoimet kaudet ovat yksi kohta, esimerkiksi ”Kaudet 1–6/2026 ja
+   12/2026”. Ennen ensimmäistä tositetta tässä ohjelmassa olevat kuukaudet
+   kuuluvat aiempaan järjestelmään: niiden ALV-ilmoituksia ei sanota
+   puuttuviksi, ja tyhjä sellainen kuukausi vain suljetaan komennolla
+   `aggountant run start close-period --period <kausi>` ja hyväksytään.
+   Ohjelma ei merkitse tyhjää kuukautta suljetuksi itsestään, koska kauden tila
+   on kirjanpidon tila ja ALV-ilmoituksen perusta. Jos kirjanpito siirrettiin
+   kesken tilikauden toisesta järjestelmästä eikä avaavia tositteita ole
+   merkitty, luonnos kysyy kerran, mitkä tositteet ovat avaavia saldoja.
+   Avaavat saldot ovat avaus eivätkä tilikauden tapahtumia, ja oman pääoman ja
+   johdon lainojen kysymykset kysyvät silti, mitä ennen siirtoa tapahtui,
+   koska ohjelma ei tiedä sitä. Tilikauden jälkeisiä tapahtumia koskeva
+   kysymys sanoo, että siihen voi vastata vasta tilikauden päätyttyä.
+
+   Lue ensin alun luettelo. Vastaa kysymyksiin omin sanoin numeron mukaan,
+   esimerkiksi ”2 Maija Malli yksin, 3 kyllä, 4 ei mikään näistä”. Harvinaiset
+   asiat ovat yhdessä kysymyksessä: jos jokin niistä koskee yhtiötä, seuraava
+   luonnos kysyy siitä tarkemmin. Muissa kohdissa *Puuttuu* tarkoittaa
+   puuttuvaa tietoa, *Tarkista* varmistettavaa asiaa ja *Tee* tehtävää.
+   Agentti kirjaa vastaukset yksi kerrallaan ja lukee takaisin, mitä niistä
+   tulisi liitetietoihin. Kokoluokan, ohjelman laskemien poistojen menetelmät
+   ja oman pääoman muutokset ohjelma ottaa kirjanpidosta. Uudessa luonnoksessa näet
+   yhtiön tiedot, annetut liitetiedot ja hallituksen ehdotuksen. Jos korjaat
+   vastauksen, aiempi jää talteen. Jos vastauksen perusteena ollut luku
+   muuttuu, luonnos kysyy asian uudelleen. Puuttuvaa vertailua tai eräpäivää
+   ei arvata.
+
+   Päiväys ja allekirjoitukset viimeistellään erikseen. Luonnoksen vastaukset
+   eivät siirry nykyiseen tilinpäätösajoon tai muutu hyväksynnöiksi.
+
+   Luonnosta ei voi allekirjoittaa: siinä ei ole allekirjoituspaikkoja, ja
+   jokaisella tulostetulla sivulla lukee Luonnos. Luonnoksen tekeminen ei
+   muuta kirjanpitoa eikä tilinpäätösajoa. Kun jokin tieto muuttuu, pyydä uusi
+   luonnos.
+
+7. **Käynnistä ajo ja hyväksy sen vaiheet.**
 
    > Tee vuoden 2026 tilinpäätösajo: kone 2 000,00 euroa koneisiin ja
    > kalustoon, ei jaksotuksia eikä oikaisuja.
@@ -220,8 +272,29 @@ tilitoimiston tai kirjanpitäjän kanssa tai itse.
    `1800` ja `1810` eivät ole saamisia. Pitkäaikaisille myyntisaamisille on oma
    tili `1701`, lainasaamisille `1711`, saaduille ennakoille `2522` ja
    ostoveloille `2523`, ja pitkäaikaisille saamisille omistusyhteys- ja
-   konserniyhtiöiltä `1721`, `1723` ja `1240`; jos sopivaa tiliä ei ole, sovi erittelystä
-   tilinpäätöksen tekijän kanssa. Älä siirrä saldoa eri luonteiselle tilille. Uusi kaava ei muuta
+   konserniyhtiöiltä `1721`, `1723` ja `1240`. Kun tilikartassa on riville
+   oma pitkäaikainen tili, tilit ilmaisevat jaon ja luonnos näyttää osat
+   suoraan eikä kysy eräpäiväjakoa. Vaikka koko saldo olisi lyhytaikaisella
+   tilillä, luonnoksen erääntymisluettelo ja huomautus muistuttavat
+   tarkistamaan eräpäivät ja siirtämään yli vuoden päästä erääntyvän osuuden
+   saman luonteiselle pitkäaikaiselle tilille ennen hyväksyntää. Muut rivit,
+   joilla ei ole pitkäaikaista tiliä, kuten muut saamiset ja siirtoerät,
+   näkyvät samassa luettelossa vuoden kuluessa erääntyvinä. Vain ensimmäisen
+   tilikartan lainasaamisista, joilla ei ole siinä pitkäaikaista tiliä, luonnos
+   kysyy, mikä osa saldosta erääntyy vuoden sisällä. Kirjaa siitä, ja muustakin
+   rivistä ilman pitkäaikaista tiliä, jos osa erääntyy myöhemmin, päivätty peruste
+   tilinpäätösajon syötteen `maturity`-aikatauluun (`version` 1, `period`
+   `current` tai `entered`, `row_id`, `long_term` ja `source`). Silloin luonnos
+   näyttää kaksi osaa omilla riveillään eikä enää kysy jakoa. Nolla `0.00`
+   vahvistaa, että koko saldo erääntyy vuoden sisällä. Aikataulu ei muuta
+   koskaan jakoa, jonka tilit jo ilmaisevat, eikä muuta laskelmien summaa, ja se
+   sidotaan hyväksyntään ja arkistoon; muuttunut saldo, jonka vuoksi jako ei
+   enää sovi, evää syötteen, ja sinetöidyn vuoden tarkistettu täydennys luetaan
+   seuraavaan vertailuun. Jos vanhassa sinetöidyssä vuodessa ei ole täydennystä
+   riville, jonka tilikartta ei pysty ilmaisemaan jakoa, anna sen päivätty jako
+   `entered`-rivinä; jakoa, jonka edellisen vuoden tilit jo ilmaisevat, ei saa
+   ohittaa. Vahvista luonnoksen erääntymisluettelo yhdellä
+   `maturity`-vastauksella (`confirmed: true`), kun se vastaa sopimuksia. Uusi kaava ei muuta
    aiemmin sinetöityjä laskelmia eikä yrityksen käytössä olevaa tilikarttaa. Tarkista myös
    edellisen vuoden vertailu jokaiselta riviltä ja välisummalta. Vertailu
    kuuluu hyväksymääsi sisältöön, ja se tallentuu arkistoon laskelmien
@@ -248,6 +321,11 @@ aggountant voucher list --posting-from 2026-01-01 --posting-to 2026-12-31
 aggountant report statements --period 2026-12 --company "Esimerkki Oy" \
   --format html --output esimerkki-2026-12.html
 aggountant close-year start --dry-run < tilinpaatos-2026.json
+aggountant close-year document show --output luonnos-2026-1.html \
+  < tilinpaatos-2026.json
+aggountant close-year document show --run-id cy-… \
+  --output luonnos-2026-2.html
+aggountant close-year document update < vastaus.json
 aggountant close-year start < tilinpaatos-2026.json
 aggountant close-year seal-correction --run-id cy-… --correction <id>
 aggountant close-year show --run-id cy-…
@@ -271,8 +349,10 @@ aggountant close-year answer --run-id cy-… --gate ApproveStatements --answer a
 
 - Ajo kohdistaa päättyneelle vuodelle vain omat kirjauksensa. Tosite, jonka
   kirjaat itse seuraavan vuoden kaudelle, näkyy seuraavan vuoden tuloksessa.
-- Virallisen tilinpäätösasiakirjan laatiminen ja allekirjoitus, ilmoitus
-  kaupparekisteriin ja yhtiön veroilmoitus tehdään aggountantin ulkopuolella.
+- Luonnoksen voi näyttää, mutta valmiin allekirjoitettavan
+  tilinpäätösasiakirjan laatiminen liitetietoineen, hallituksen ehdotuksineen
+  ja allekirjoituksineen, ilmoitus kaupparekisteriin ja yhtiön veroilmoitus
+  tehdään yhä aggountantin ulkopuolella.
 
 Tarkemmin: [Mitä on valmista ja mitä ei](../reference/status.md#tilinpäätös).
 
@@ -280,6 +360,8 @@ Tarkemmin: [Mitä on valmista ja mitä ei](../reference/status.md#tilinpäätös
 
 - Jos ajo keskeytyy, agentti voi näyttää avoimen vaiheen myöhemmin
   uudelleen.
+- `OUTPUT_EXISTS` luonnosta tehdessä: samanniminen tiedosto on jo olemassa,
+  eikä sitä korvata. Anna uudelle luonnokselle uusi nimi.
 - Jos tilikausi ei ole vielä päättynyt, ajo evätään esteellä
   `year-not-ended`, joka nimeää ensimmäisen mahdollisen päivän.
 - `CLOSE_YEAR_BLOCKED` ja este `asset-register-mismatch`: hyödykerekisteri
@@ -314,10 +396,13 @@ Tarkemmin: [Mitä on valmista ja mitä ei](../reference/status.md#tilinpäätös
   `CLOSE_YEAR_FIRST_YEAR_PRIOR_RESULT` ja
   `CLOSE_YEAR_FIRST_YEAR_PRIOR_ACTIVITY` ovat varoituksia: ne näkyvät kuivassa
   ajossa ja hyväksynnöissä eivätkä estä sinetöintiä, jos luvut ovat oikein.
-  Negatiivinen oma pääoma, ilmoittamattomat ALV-kaudet, poistamatta jäänyt
-  siirtynyt hyödyke, rekisterin ulkopuolisten hyödyketilien saldot, ensimmäisen
-  tilikauden ilmoitus, jonka avaavissa saldoissa on aiempien tilikausien tulos
-  tai voitto, ja aiemmalla tilikaudella päivätty avaustosite kannattaa silti
+  `CLOSE_YEAR_VAT_UNFILED` erottaa ennen yhtiön ensimmäistä tositetta olevat
+  kaudet aiempaan järjestelmään kuuluviksi; ne eivät ole tämän ohjelman
+  ilmoittamatta jääneitä ilmoituksia. Negatiivinen oma pääoma, ilmoittamattomat
+  ALV-kaudet, poistamatta jäänyt siirtynyt hyödyke, rekisterin ulkopuolisten
+  hyödyketilien saldot, ensimmäisen tilikauden ilmoitus, jonka avaavissa
+  saldoissa on aiempien tilikausien tulos tai voitto, ja aiemmalla tilikaudella
+  päivätty avaustosite kannattaa silti
   tarkistaa ennen viimeistä hyväksyntää.
 - Samalle tilikaudelle saa olla vain yksi avoin tilinpäätösajo. Uuden
   aloittaminen evätään koodilla `CLOSE_YEAR_ALREADY_OPEN`, ja viesti nimeää

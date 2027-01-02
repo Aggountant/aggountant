@@ -3,9 +3,11 @@
 Once every month of the fiscal year is closed, you gather the material for
 whoever prepares the financial statements (tilinpäätös) and record the
 depreciation, accruals and corrections with the year-end run. The material is
-the monthly reports and the sealed vouchers with their attachments. For now
-the official financial statements document is drawn up outside aggountant,
-with an accounting firm or a bookkeeper, or by yourself.
+the monthly reports and the sealed vouchers with their attachments. You can
+show the owner a draft of the financial statements, but for now the finished
+document to sign, with its notes, the board's proposal and the signatures, is
+drawn up outside aggountant, with an accounting firm or a bookkeeper, or by
+yourself.
 
 ## Before you start
 
@@ -168,7 +170,58 @@ with an accounting firm or a bookkeeper, or by yourself.
    refused by row in the preview too; no statements without a comparison can
    be approved or sealed.
 
-6. **Start the run and approve its steps.**
+6. **Show the owner the draft before the run.**
+
+   > Show the draft of the 2026 financial statements.
+
+   The agent makes the draft as an HTML file and gives it to you. You can open
+   it on a phone or a computer, or print it. The file goes to a folder the
+   agent chooses, and only your user account can read it. Every draft is a new
+   file: an earlier one is never replaced.
+
+   The draft is in Finnish. It starts with a list of everything still to be
+   settled before signing. Then come the result and the position in a few
+   sentences, and the income statement and the balance sheet. In them the parts
+   of a group are under its heading and the total follows the parts, and a
+   sentence under each main row says what the row means. The figures are the
+   same as in the year-end run.
+
+   All open periods are one point, for example “Kaudet 1–6/2026 ja
+   12/2026”. Months before the company's first voucher in this program belong
+   to the earlier system: their VAT returns are not reported as missing, and an
+   empty such month only has to be closed with `aggountant run start
+   close-period --period <period>` and approved. The program does not mark
+   empty months closed by itself, because a period's state is the bookkeeping
+   state and the basis of its VAT return. If the books were moved from another
+   program during the year and the opening vouchers are not marked, the draft
+   asks once which vouchers are opening balances; opening balances are the
+   opening position, not events of the year, and the questions about equity
+   and loans to management still ask what happened before the move because the
+   program does not know it. The question about events after the year sets
+   out that it can be answered only after the year has ended.
+
+   Read the list at the start first. Answer the questions in your own words by
+   number, for example “2 Maija Malli alone, 3 yes, 4 none of these”. What
+   rarely happens is in one question: if something in it concerns the company,
+   the next draft asks about it in more detail. In the other points *Puuttuu*
+   is missing information, *Tarkista* is something to check, and *Tee* is an
+   action to take. The agent records the answers one at a time and reads back
+   what would go into the notes. The program takes the size class, the methods
+   of the depreciation it computed and the changes in equity from the books.
+   The new draft shows the company
+   details, the notes you have answered and the board's proposal. If you
+   correct an answer, the earlier one is kept. If a figure the answer relied
+   on changes, the draft asks again. It never guesses a missing comparison
+   or due date.
+
+   The date and signatures are completed separately. Draft answers do not
+   change the year-end run or count as approvals.
+
+   The draft cannot be signed: it has no signature lines, and every printed
+   page says Luonnos (draft). Making it changes nothing in the books or the
+   year-end run. When something changes, ask for a new draft.
+
+7. **Start the run and approve its steps.**
 
    > Run the year-end close for 2026: one machine of 2,000.00 euros in
    > machinery and equipment, no accruals and no corrections.
@@ -224,8 +277,29 @@ with an accounting firm or a bookkeeper, or by yourself.
    Long-term trade receivables have their own account `1701`, loan receivables
    `1711`, advances received `2522` and trade payables `2523`, and long-term
    receivables from associated and group companies have `1721`, `1723` and
-   `1240`; if there is no suitable account, arrange the separate disclosure
-   with the preparer; do not move the balance to an unrelated account. The new layout does not change
+   `1240`. When the chart has a long-term account for the row, the accounts
+   establish the split and the draft shows the parts directly without asking for
+   a schedule. Even when the whole balance is on the short-term account, the
+   draft's due-date list and notice remind you to check the dates and move the
+   portion due after a year to the suitable long-term account before approval.
+   Other rows without a long-term account, such as other receivables and
+   accruals, are shown as due within a year in the same list. Only for loan
+   receivables on the first chart edition, which has no long-term account for
+   them, does the draft ask which part of the balance falls due within a year.
+   For that row, and for any other row without a long-term account where a part
+   falls due later, record the dated evidence in the
+   `maturity` schedule of the close input (`version` 1, `period` `current` or
+   `entered`, `row_id`, `long_term` and `source`). The draft then shows the two
+   parts on their own rows and stops asking. An explicit `0.00` confirms the
+   whole balance is current. The schedule never overrides a split the accounts
+   already establish, never changes a statement amount, and is bound with the
+   approval and archive; a changed balance that makes the split invalid refuses
+   the input, and a sealed year's verified supplement is read for the next
+   comparison. If an older sealed year has no supplement for a row whose chart
+   cannot express the split, give its dated split as an `entered` row; a split
+   the previous year's accounts already express is refused. Confirm the derived
+   due-date list with one `maturity` answer (`confirmed: true`) once it matches
+   the contracts. The new layout does not change
    previously sealed statements or the company's chart. Check the previous year's comparison on every row and subtotal. The
    comparison is part of the content you approve and is written to the archive
    with the statements. If the comparison was reclassified, check that its
@@ -251,6 +325,11 @@ aggountant voucher list --posting-from 2026-01-01 --posting-to 2026-12-31
 aggountant report statements --period 2026-12 --company "Esimerkki Oy" \
   --format html --output esimerkki-2026-12.html
 aggountant close-year start --dry-run < close-year-2026.json
+aggountant close-year document show --output luonnos-2026-1.html \
+  < close-year-2026.json
+aggountant close-year document show --run-id cy-… \
+  --output luonnos-2026-2.html
+aggountant close-year document update < answer.json
 aggountant close-year start < close-year-2026.json
 aggountant close-year seal-correction --run-id cy-… --correction <id>
 aggountant close-year show --run-id cy-…
@@ -276,8 +355,9 @@ aggountant close-year answer --run-id cy-… --gate ApproveStatements --answer a
 - The run attributes only its own entries to the year that has ended. A
   voucher you record yourself in a period of the next year shows in the next
   year's result.
-- Drawing up and signing the official financial statements, filing them with
-  the trade register and the company's tax return are done outside
+- A draft of the financial statements can be shown, but the finished document
+  to sign, with its notes, the board's proposal and the signatures, filing it
+  with the trade register and the company's tax return are still done outside
   aggountant.
 
 More detail: [What is ready and what is not](../reference/status.md#year-end-financial-statements).
@@ -285,6 +365,8 @@ More detail: [What is ready and what is not](../reference/status.md#year-end-fin
 ## If something goes wrong
 
 - If the run is interrupted, the agent can show the open step again later.
+- `OUTPUT_EXISTS` when making a draft: a file with the same name already
+  exists and is not replaced. Give the new draft a new name.
 - If the fiscal year has not ended yet, the run is refused with the blocker
   `year-not-ended`, which names the first possible day.
 - `CLOSE_YEAR_BLOCKED` with blocker `asset-register-mismatch`: the asset
@@ -322,11 +404,13 @@ More detail: [What is ready and what is not](../reference/status.md#year-end-fin
   `CLOSE_YEAR_FIRST_YEAR_PRIOR_RESULT` and
   `CLOSE_YEAR_FIRST_YEAR_PRIOR_ACTIVITY` are warnings: they appear in the dry
   run and at the gates and do not stop the seal when the figures are correct.
-  Check the negative equity, the unfiled VAT periods, an undepreciated carried
-  asset, balances on fixed-asset accounts outside the register and a
-  first-fiscal-year declaration whose opening balances name an earlier result
-  or an opening voucher dated in an earlier fiscal year before the final
-  approval anyway.
+  `CLOSE_YEAR_VAT_UNFILED` tells periods before the company's first voucher
+  apart as belonging to the earlier system; those are not unfiled returns of
+  this program. Check the negative equity, the unfiled VAT periods, an
+  undepreciated carried asset, balances on fixed-asset accounts outside the
+  register and a first-fiscal-year declaration whose opening balances name an
+  earlier result or an opening voucher dated in an earlier fiscal year before
+  the final approval anyway.
 - Only one close-year run may be open for a fiscal year. Starting another is
   refused with `CLOSE_YEAR_ALREADY_OPEN`, and the message names the existing
   run and the commands to continue or reject it.

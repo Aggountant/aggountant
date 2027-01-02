@@ -64,8 +64,11 @@ already done and does not ask for it again.
 5. **Check and approve the opening balances.** A new company has no opening
    balances, and its first transaction is usually the share capital payment,
    as in the practice month. For a company that comes from another system,
-   the agent records the old system's balances as one ordinary voucher and
-   attaches the balance list to it. The books use aggountant's default chart
+   the agent records the old system's balances as one ordinary voucher, looks
+   after reversing or recording it again that the final opening voucher is
+   marked `opening_balance: true` in its draft, and attaches the balance list
+   to it. The year-end draft then treats it as the opening position rather than
+   an event; for an older opening voucher without the mark it asks once. The books use aggountant's default chart
    of accounts, so the agent maps the old system's accounts onto it and saves
    the mapping in the home. Several old accounts may merge into one. The
    agent tells you which distinctions are lost that way, and the mapping file

@@ -210,6 +210,7 @@ fn base_input(year: i32) -> CloseYearInput {
         corrections: vec![],
 
         income_tax: Some(aggountant_domain::IncomeTaxInput::not_computed()),
+        maturity: None,
     }
 }
 
@@ -356,6 +357,7 @@ fn a_dry_run_leaves_books_run_state_and_archive_unchanged() {
         corrections: vec![],
 
         income_tax: Some(aggountant_domain::IncomeTaxInput::not_computed()),
+        maturity: None,
     };
     let preview = engine
         .preview_close_year(&input, &PolicySet::default())
@@ -382,6 +384,7 @@ fn a_dry_run_leaves_books_run_state_and_archive_unchanged() {
         corrections: vec![],
 
         income_tax: Some(aggountant_domain::IncomeTaxInput::not_computed()),
+        maturity: None,
     };
     let preview = engine
         .preview_close_year(&open_year, &PolicySet::default())
@@ -503,6 +506,7 @@ fn a_statement_refusal_leaves_the_adjustments_gate_open_and_seals_nothing() {
         corrections: vec![],
 
         income_tax: Some(aggountant_domain::IncomeTaxInput::not_computed()),
+        maturity: None,
     };
     let run = engine
         .start_close_year(&input, &PolicySet::default())
@@ -1150,6 +1154,7 @@ fn depreciation_in_a_short_fiscal_year_is_refused() {
         }],
 
         income_tax: Some(aggountant_domain::IncomeTaxInput::not_computed()),
+        maturity: None,
     };
     let started = engine
         .start_close_year(&input, &PolicySet::default())
@@ -1239,6 +1244,7 @@ fn the_sealed_result_includes_depreciation_and_the_next_year_does_not_count_it_a
         corrections: vec![],
 
         income_tax: Some(aggountant_domain::IncomeTaxInput::not_computed()),
+        maturity: None,
     };
     let started = engine
         .start_close_year(&input, &PolicySet::default())
@@ -1903,6 +1909,7 @@ fn only_asset_input(year: i32) -> CloseYearInput {
         corrections: vec![],
 
         income_tax: Some(aggountant_domain::IncomeTaxInput::not_computed()),
+        maturity: None,
     }
 }
 
@@ -2472,6 +2479,7 @@ fn no_assets_input(year: i32) -> CloseYearInput {
         corrections: vec![],
 
         income_tax: Some(aggountant_domain::IncomeTaxInput::not_computed()),
+        maturity: None,
     }
 }
 
@@ -2836,6 +2844,7 @@ fn a_disposal_not_named_as_removed_is_refused_before_anything_is_sealed() {
         corrections: vec![],
 
         income_tax: Some(aggountant_domain::IncomeTaxInput::not_computed()),
+        maturity: None,
     };
     let started_2025 = engine_2025
         .start_close_year(&input_2025, &PolicySet::default())
@@ -2860,6 +2869,7 @@ fn a_disposal_not_named_as_removed_is_refused_before_anything_is_sealed() {
         corrections: vec![],
 
         income_tax: Some(aggountant_domain::IncomeTaxInput::not_computed()),
+        maturity: None,
     };
     let runs_path = home.path().join("process/runs");
     let runs_before = fs::read_dir(&runs_path).unwrap().count();
@@ -2934,6 +2944,7 @@ fn fixed_asset_balances_without_a_register_are_refused_with_guidance() {
         corrections: vec![],
 
         income_tax: Some(aggountant_domain::IncomeTaxInput::not_computed()),
+        maturity: None,
     };
     let preview = engine
         .preview_close_year(&input, &PolicySet::default())
@@ -2971,6 +2982,7 @@ fn negative_equity_and_unfiled_vat_periods_are_warnings_not_blockers() {
         corrections: vec![],
 
         income_tax: Some(aggountant_domain::IncomeTaxInput::not_computed()),
+        maturity: None,
     };
     let preview = engine
         .preview_close_year(&input, &PolicySet::default())
@@ -3349,6 +3361,7 @@ fn non_depreciable_fixed_assets_do_not_block_the_year_close() {
         corrections: vec![],
 
         income_tax: Some(aggountant_domain::IncomeTaxInput::not_computed()),
+        maturity: None,
     };
     let preview = engine
         .preview_close_year(&input, &PolicySet::default())
@@ -3455,6 +3468,7 @@ fn an_already_sealed_straight_line_last_year_without_remainder_is_replayed() {
         corrections: vec![],
 
         income_tax: Some(aggountant_domain::IncomeTaxInput::not_computed()),
+        maturity: None,
     };
     let preview = engine
         .preview_close_year(&input, &PolicySet::default())
@@ -3525,6 +3539,7 @@ fn a_legacy_zero_depreciation_can_be_replayed_with_a_stated_closing_value() {
             corrections: vec![],
 
             income_tax: Some(aggountant_domain::IncomeTaxInput::not_computed()),
+            maturity: None,
         };
         if reverse {
             input.corrections = vec![correction("peru", "1160", "6000", "0.01")];
@@ -3590,6 +3605,7 @@ fn an_already_sealed_old_rounding_depreciation_is_replayed_unchanged() {
         corrections: vec![],
 
         income_tax: Some(aggountant_domain::IncomeTaxInput::not_computed()),
+        maturity: None,
     };
     let started = engine
         .start_close_year(&input, &PolicySet::default())
@@ -3645,6 +3661,7 @@ fn an_old_rounding_depreciation_that_now_truncates_to_zero_is_replayed() {
         corrections: vec![],
 
         income_tax: Some(aggountant_domain::IncomeTaxInput::not_computed()),
+        maturity: None,
     };
     let started = engine
         .start_close_year(&input, &PolicySet::default())
@@ -4641,6 +4658,7 @@ fn entered_input(rows: Vec<ComparisonRowInput>) -> CloseYearInput {
         corrections: vec![],
 
         income_tax: Some(aggountant_domain::IncomeTaxInput::not_computed()),
+        maturity: None,
     }
 }
 
@@ -5012,6 +5030,7 @@ fn entered_comparison_accepts_a_memo_disclosure_row() {
         corrections: vec![],
 
         income_tax: Some(aggountant_domain::IncomeTaxInput::not_computed()),
+        maturity: None,
     };
     let preview = engine
         .preview_close_year(&input, &PolicySet::default())
@@ -5273,6 +5292,7 @@ fn entered_comparison_refuses_by_row_when_it_disagrees() {
         corrections: vec![],
 
         income_tax: Some(aggountant_domain::IncomeTaxInput::not_computed()),
+        maturity: None,
     };
     for err in [
         engine
@@ -5301,6 +5321,7 @@ fn entered_comparison_refuses_by_row_when_it_disagrees() {
         corrections: vec![],
 
         income_tax: Some(aggountant_domain::IncomeTaxInput::not_computed()),
+        maturity: None,
     };
     assert!(
         engine
@@ -5332,6 +5353,7 @@ fn missing_comparison_is_not_taken_as_a_first_fiscal_year() {
         corrections: vec![],
 
         income_tax: Some(aggountant_domain::IncomeTaxInput::not_computed()),
+        maturity: None,
     };
     // The dry run shows every blocker, the warnings and the current year's draft
     // statements without the comparison column, marked as missing it.
@@ -5447,6 +5469,7 @@ fn a_previous_year_sealed_with_the_earlier_layout_is_reclassified_and_still_veri
         corrections: vec![],
 
         income_tax: Some(aggountant_domain::IncomeTaxInput::not_computed()),
+        maturity: None,
     };
     let preview = engine
         .preview_close_year(&input, &PolicySet::default())
@@ -5511,6 +5534,7 @@ fn a_previous_year_of_another_length_keeps_its_dates_in_the_comparison() {
         corrections: vec![],
 
         income_tax: Some(aggountant_domain::IncomeTaxInput::not_computed()),
+        maturity: None,
     };
     let first = engine
         .start_close_year(&first_input, &PolicySet::default())
@@ -5535,6 +5559,7 @@ fn a_previous_year_of_another_length_keeps_its_dates_in_the_comparison() {
         corrections: vec![],
 
         income_tax: Some(aggountant_domain::IncomeTaxInput::not_computed()),
+        maturity: None,
     };
     let preview = engine
         .preview_close_year(&second_input, &PolicySet::default())
@@ -5599,6 +5624,7 @@ fn entered_comparison_dates_must_match_the_defined_previous_year() {
         corrections: vec![],
 
         income_tax: Some(aggountant_domain::IncomeTaxInput::not_computed()),
+        maturity: None,
     };
     let err = engine
         .preview_close_year(&wrong, &PolicySet::default())
@@ -5621,6 +5647,7 @@ fn entered_comparison_dates_must_match_the_defined_previous_year() {
         corrections: vec![],
 
         income_tax: Some(aggountant_domain::IncomeTaxInput::not_computed()),
+        maturity: None,
     };
     let preview = engine
         .preview_close_year(&right, &PolicySet::default())
@@ -5731,6 +5758,7 @@ fn simple_close_input(year: i32, comparison: Option<ComparisonInput>) -> CloseYe
         corrections: vec![],
 
         income_tax: Some(aggountant_domain::IncomeTaxInput::not_computed()),
+        maturity: None,
     }
 }
 
@@ -6188,6 +6216,7 @@ fn entered_comparison_refuses_a_memo_row_without_or_larger_than_its_parent() {
         accruals: vec![],
         corrections: vec![],
         income_tax: Some(aggountant_domain::IncomeTaxInput::not_computed()),
+        maturity: None,
     };
     // Larger than its parent.
     let mut larger = rows();
@@ -6348,6 +6377,40 @@ fn first_fiscal_year_with_earlier_retained_earnings_warns_without_blocking() {
         .unwrap_or_else(|| panic!("no warning after distribution: {:?}", preview.warnings));
     assert!(warning.message.contains("2250"), "{}", warning.message);
     assert!(warning.message.contains("7500.00"), "{}", warning.message);
+    let owner = warning.owner_text.replace('\u{a0}', " ");
+    assert!(owner.contains(" 7 500,00 €"), "{owner}");
+
+    // A carried loss keeps its minus sign in the owner's text, as in equity.
+    let loss = init_home();
+    let ledger = Ledger::open(loss.path()).unwrap();
+    seal_voucher(
+        &ledger,
+        "2025-12-31",
+        "1910",
+        "2000",
+        "2500.00",
+        "loss-capital",
+    );
+    seal_voucher(
+        &ledger,
+        "2025-12-31",
+        "2250",
+        "1910",
+        "500.00",
+        "loss-retained",
+    );
+    seal_quarters(&ledger, 2026);
+    let preview = open_engine(loss.path())
+        .preview_close_year(&input, &PolicySet::default())
+        .unwrap();
+    let owner = preview
+        .warnings
+        .iter()
+        .find(|w| w.code == WARNING_FIRST_YEAR_PRIOR_RESULT)
+        .unwrap_or_else(|| panic!("no warning for a loss: {:?}", preview.warnings))
+        .owner_text
+        .replace('\u{a0}', " ");
+    assert!(owner.contains("−500,00 €"), "{owner}");
 }
 
 #[test]
@@ -6414,6 +6477,7 @@ fn a_dividend_on_current_assets_uses_the_new_financial_income_account_on_the_sec
         accruals: vec![],
         corrections: vec![],
         income_tax: Some(aggountant_domain::IncomeTaxInput::not_computed()),
+        maturity: None,
     };
     let preview = engine
         .preview_close_year(&input, &PolicySet::default())
@@ -7820,4 +7884,3430 @@ fn not_computed_after_a_rejected_run_does_not_accept_the_earlier_tax_voucher() {
         .unwrap_err();
     assert_eq!(err.error_code(), "CLOSE_YEAR_BLOCKED", "{err}");
     assert!(err.to_string().contains("computed mode"), "{err}");
+}
+
+// --- year-end document draft (slice 1) -------------------------------------
+
+fn seal_signed_table(ledger: &Ledger, date: &str, key: &str, entries: &[(&str, &str)]) {
+    use rust_decimal::Decimal;
+    let mut total = Decimal::ZERO;
+    let mut postings = Vec::new();
+    for (account, signed_text) in entries {
+        let signed = signed_text.parse::<Decimal>().unwrap();
+        total += signed;
+        if signed > Decimal::ZERO {
+            postings.push(posting(
+                account,
+                &aggountant_domain::statement_amount_str(signed),
+                Side::Debit,
+            ));
+        } else if signed < Decimal::ZERO {
+            postings.push(posting(
+                account,
+                &aggountant_domain::statement_amount_str(-signed),
+                Side::Credit,
+            ));
+        }
+    }
+    assert_eq!(total, Decimal::ZERO, "fixture voucher {key} must balance");
+    let d = Date::parse(date).unwrap();
+    let draft = VoucherDraft::new(d, d, key.to_string(), postings, None).unwrap();
+    ledger
+        .seal(
+            &draft,
+            &SealRequest {
+                natural_key: key.to_string(),
+                actor: "test".into(),
+                policy_set: PolicySet::default(),
+            },
+        )
+        .unwrap();
+}
+
+fn seal_signed_table_flag(
+    ledger: &Ledger,
+    date: &str,
+    key: &str,
+    entries: &[(&str, &str)],
+    opening_balance: bool,
+) {
+    use rust_decimal::Decimal;
+    let mut total = Decimal::ZERO;
+    let mut postings = Vec::new();
+    for (account, signed_text) in entries {
+        let signed = signed_text.parse::<Decimal>().unwrap();
+        total += signed;
+        if signed > Decimal::ZERO {
+            postings.push(posting(
+                account,
+                &aggountant_domain::statement_amount_str(signed),
+                Side::Debit,
+            ));
+        } else if signed < Decimal::ZERO {
+            postings.push(posting(
+                account,
+                &aggountant_domain::statement_amount_str(-signed),
+                Side::Credit,
+            ));
+        }
+    }
+    assert_eq!(total, Decimal::ZERO, "fixture voucher {key} must balance");
+    let d = Date::parse(date).unwrap();
+    let draft = VoucherDraft::new(d, d, key.to_string(), postings, None)
+        .unwrap()
+        .with_opening_balance(opening_balance);
+    ledger
+        .seal(
+            &draft,
+            &SealRequest {
+                natural_key: key.to_string(),
+                actor: "test".into(),
+                policy_set: PolicySet::default(),
+            },
+        )
+        .unwrap();
+}
+
+fn stated_asset(id: &str, cost: &str, start: &str, end: &str) -> AssetInput {
+    AssetInput {
+        asset_id: id.into(),
+        asset_class: None,
+        expense_account: None,
+        accumulated_account: None,
+        acquisition_cost: money(cost),
+        book_value_start: money(start),
+        book_value_end: Some(money(end)),
+    }
+}
+
+/// What each company carried over from 2024, when its books were kept elsewhere.
+const SHORT_OPENING: &[(&str, &str)] = &[
+    ("1910", "12500.00"),
+    ("2000", "-2500.00"),
+    ("2250", "-10000.00"),
+];
+
+const LONG_OPENING: &[(&str, &str)] = &[
+    ("1910", "56437.95"),
+    ("2000", "-8000.00"),
+    ("2050", "-30000.00"),
+    ("2250", "-18437.95"),
+];
+
+fn opening_comparison(cash: &str, components: &[(&str, &str)]) -> ComparisonInput {
+    let mut rows = vec![
+        comparison_row("IS-15", "0.00"),
+        comparison_row("BS-A", cash),
+        comparison_row("BS-A-B", cash),
+        comparison_row("BS-A-BIV", cash),
+        comparison_row("BS-L", cash),
+        comparison_row("BS-LA", cash),
+    ];
+    rows.extend(components.iter().map(|(row, v)| comparison_row(row, v)));
+    ComparisonInput::Entered {
+        fiscal_year: 2024,
+        start: None,
+        end: None,
+        rows,
+    }
+}
+
+/// The year's ordinary other expenses, one voucher a month from January.
+fn seal_monthly_costs(ledger: &Ledger, amounts: &[&str]) {
+    for (i, amount) in amounts.iter().enumerate() {
+        let month = i + 1;
+        seal_signed_table(
+            ledger,
+            &format!("2026-{month:02}-28"),
+            &format!("Muut kulut {month}/2026"),
+            &[("7690", amount), ("1910", &format!("-{amount}"))],
+        );
+    }
+}
+
+const SHORT_2025: &[(&str, &str)] = &[
+    ("1700", "6275.00"),
+    ("1910", "11500.00"),
+    ("2761", "-3500.00"),
+    ("2700", "-275.00"),
+    ("3020", "-64000.00"),
+    ("4400", "33000.00"),
+    ("7690", "13500.00"),
+    ("8900", "3500.00"),
+];
+
+const SHORT_2026: &[(&str, &str)] = &[
+    ("1700", "3055.00"),
+    ("1910", "56770.00"),
+    ("2761", "500.00"),
+    ("2700", "275.00"),
+    ("3020", "-80000.00"),
+    ("4400", "8000.00"),
+    ("8900", "11400.00"),
+];
+
+const LONG_2025: &[(&str, &str)] = &[
+    ("1030", "6300.00"),
+    ("1100", "18400.00"),
+    ("1120", "150000.00"),
+    ("1130", "-43800.00"),
+    ("1150", "200000.00"),
+    ("1160", "-78075.47"),
+    ("1230", "2000.00"),
+    ("1500", "47695.10"),
+    ("1510", "20980.00"),
+    ("1520", "22046.80"),
+    ("1700", "168236.18"),
+    ("1710", "4000.00"),
+    ("1711", "8000.00"),
+    ("1750", "7902.75"),
+    ("1910", "-7522.89"),
+    ("2600", "-36000.00"),
+    ("2500", "-178000.00"),
+    ("2620", "-8600.00"),
+    ("2700", "-171476.40"),
+    ("2740", "-58902.13"),
+    ("2760", "-83179.99"),
+    ("3020", "-1318240.10"),
+    ("4200", "-6512.40"),
+    ("3900", "-3000.00"),
+    ("4000", "441287.66"),
+    ("4110", "-4105.25"),
+    ("4400", "96402.75"),
+    ("5000", "398204.00"),
+    ("5400", "68491.09"),
+    ("5500", "12650.87"),
+    ("6000", "46214.80"),
+    ("7690", "262881.32"),
+    ("8000", "-84.90"),
+    ("8300", "15806.21"),
+];
+
+const LONG_2026_VOUCHER: &[(&str, &str)] = &[
+    ("1030", "-2100.00"),
+    ("1130", "-6200.00"),
+    ("1160", "-25606.13"),
+    ("1500", "-9582.50"),
+    ("1510", "-9640.00"),
+    ("1520", "-4584.45"),
+    ("1700", "-4064.24"),
+    ("1711", "-4000.00"),
+    ("1730", "3148.26"),
+    ("1750", "-1661.25"),
+    ("1910", "117650.05"),
+    ("2500", "36000.00"),
+    ("2620", "-3800.00"),
+    ("2700", "12742.12"),
+    ("2740", "-5416.64"),
+    ("2760", "5672.78"),
+    ("3020", "-1124612.75"),
+    ("4200", "14224.45"),
+    ("3900", "-8400.00"),
+    ("4000", "402763.18"),
+    ("4110", "9582.50"),
+    ("4400", "118296.40"),
+    ("5000", "361480.00"),
+    ("5400", "62138.41"),
+    ("5500", "11231.96"),
+    ("6000", "38919.03"),
+    ("8000", "-118.62"),
+    ("8300", "15937.44"),
+];
+
+fn long_assets_2025() -> Vec<AssetInput> {
+    vec![
+        stated_asset("intangible-1", "6300.00", "6300.00", "6300.00"),
+        stated_asset("building-1", "150000.00", "106200.00", "106200.00"),
+        stated_asset("machinery-1", "200000.00", "121924.53", "121924.53"),
+    ]
+}
+
+fn long_assets_2026() -> Vec<AssetInput> {
+    vec![
+        stated_asset("intangible-1", "6300.00", "6300.00", "4200.00"),
+        stated_asset("building-1", "150000.00", "106200.00", "100000.00"),
+        stated_asset("machinery-1", "200000.00", "121924.53", "96318.40"),
+    ]
+}
+
+fn seed_short_example() -> (tempfile::TempDir, CloseYearInput) {
+    let home = init_home();
+    {
+        let ledger = Ledger::open(home.path()).unwrap();
+        seal_signed_table(&ledger, "2024-12-31", "Avaava tase", SHORT_OPENING);
+        seal_signed_table(&ledger, "2025-12-31", "Vuosi 2025", SHORT_2025);
+        seal_quarters(&ledger, 2025);
+    }
+    let engine = open_engine(home.path());
+    let mut prior = no_assets_input(2025);
+    prior.comparison = Some(opening_comparison(
+        "12500.00",
+        &[("BS-LAI", "2500.00"), ("BS-LAV", "10000.00")],
+    ));
+    prior.maturity = all_current_schedule(&["BS-LD11"]);
+    let started = engine
+        .start_close_year(&prior, &PolicySet::default())
+        .unwrap();
+    assert_eq!(
+        approve_all(&engine, &started.run.run_id).status,
+        RunStatus::Completed
+    );
+    {
+        let ledger = Ledger::open(home.path()).unwrap();
+        seal_signed_table(
+            &ledger,
+            "2026-05-12",
+            "Ohjelmiston vuosimaksu",
+            &[("7690", "2150.00"), ("1910", "-2150.00")],
+        );
+        seal_monthly_costs(&ledger, &["1898.00"; 5]);
+        seal_signed_table(&ledger, "2026-12-31", "Vuosi 2026", SHORT_2026);
+        seal_quarters(&ledger, 2026);
+    }
+    let input = CloseYearInput {
+        year: 2026,
+        comparison: None,
+        assets: vec![],
+        removed_assets: vec![],
+        accruals: vec![],
+        corrections: vec![],
+        income_tax: None,
+        maturity: all_current_schedule(&["BS-LD11"]),
+    };
+    (home, input)
+}
+
+fn seed_long_example() -> (tempfile::TempDir, CloseYearInput) {
+    let home = init_home();
+    {
+        let ledger = Ledger::open(home.path()).unwrap();
+        seal_signed_table(&ledger, "2024-12-31", "Avaava tase", LONG_OPENING);
+        seal_signed_table(&ledger, "2025-12-31", "Vuosi 2025", LONG_2025);
+        seal_quarters(&ledger, 2025);
+    }
+    let engine = open_engine(home.path());
+    let mut prior = no_assets_input(2025);
+    prior.comparison = Some(opening_comparison(
+        "56437.95",
+        &[
+            ("BS-LAI", "8000.00"),
+            ("BS-LAIV", "30000.00"),
+            ("BS-LAIV1", "30000.00"),
+            ("BS-LAV", "18437.95"),
+        ],
+    ));
+    prior.assets = long_assets_2025();
+    prior.maturity = all_current_schedule(&["BS-A-BII7", "BS-LD11"]);
+    let started = engine
+        .start_close_year(&prior, &PolicySet::default())
+        .unwrap();
+    assert_eq!(
+        approve_all(&engine, &started.run.run_id).status,
+        RunStatus::Completed
+    );
+    {
+        let ledger = Ledger::open(home.path()).unwrap();
+        seal_signed_table(
+            &ledger,
+            "2026-09-30",
+            "Luottotappio, asiakkaan konkurssi",
+            &[("7690", "21300.00"), ("1700", "-21300.00")],
+        );
+        seal_signed_table(
+            &ledger,
+            "2026-11-02",
+            "Pääomalaina",
+            &[("1910", "20000.00"), ("2510", "-20000.00")],
+        );
+        let mut costs = ["13760.60"; 12];
+        costs[11] = "13760.69";
+        seal_monthly_costs(&ledger, &costs);
+        seal_signed_table(&ledger, "2026-12-31", "Vuosi 2026", LONG_2026_VOUCHER);
+        seal_quarters(&ledger, 2026);
+    }
+    let input = CloseYearInput {
+        year: 2026,
+        comparison: None,
+        assets: long_assets_2026(),
+        removed_assets: vec![],
+        accruals: vec![],
+        corrections: vec![],
+        income_tax: Some(aggountant_domain::IncomeTaxInput::not_computed()),
+        maturity: all_current_schedule(&["BS-A-BII5", "BS-A-BII7", "BS-LD11"]),
+    };
+    (home, input)
+}
+
+fn document_row<'a>(
+    document: &'a aggountant_domain::YearDocument,
+    key: &str,
+) -> &'a aggountant_domain::DocumentRow {
+    document
+        .income
+        .iter()
+        .chain(document.balance.iter())
+        .find(|row| row.key == key)
+        .unwrap_or_else(|| panic!("no draft row {key}"))
+}
+
+#[test]
+fn document_show_short_matches_prototype_and_changes_nothing_before_start() {
+    let (home, input) = seed_short_example();
+    let engine = open_engine(home.path());
+    let before = snapshot_tree(home.path());
+    let shown = engine
+        .document_show_from_input(&input, &PolicySet::default())
+        .unwrap();
+    assert_eq!(snapshot_tree(home.path()), before);
+
+    assert_eq!(shown.year, 2026);
+    assert_eq!(shown.revision, 0);
+    assert!(!shown.comparison_missing);
+    assert!(shown.statements_available);
+    assert!(!shown.notes_available);
+    assert_eq!(
+        shown.stable_keys,
+        [
+            "company",
+            "people",
+            "staff",
+            "special_cases",
+            "commitments",
+            "after_period",
+            "proposal",
+            "place-and-date"
+        ]
+    );
+    assert!(shown.next_action.contains("document update"));
+
+    let doc = &shown.document;
+    assert_eq!(
+        doc.comparison.kind,
+        aggountant_domain::DocumentComparisonKind::Sealed
+    );
+    assert_eq!(
+        document_row(doc, "IS-1").current.as_deref(),
+        Some("80\u{a0}000,00")
+    );
+    assert_eq!(
+        document_row(doc, "IS-1").previous.as_deref(),
+        Some("64\u{a0}000,00")
+    );
+    assert_eq!(
+        document_row(doc, "IS-5").current.as_deref(),
+        Some("−8\u{a0}000,00")
+    );
+    assert_eq!(
+        document_row(doc, "IS-8").current.as_deref(),
+        Some("−11\u{a0}640,00")
+    );
+    assert_eq!(
+        document_row(doc, "IS-9").current.as_deref(),
+        Some("60\u{a0}360,00")
+    );
+    assert_eq!(
+        document_row(doc, "IS-13").current.as_deref(),
+        Some("−12\u{a0}072,00")
+    );
+    assert_eq!(
+        document_row(doc, "IS-15").current.as_deref(),
+        Some("48\u{a0}288,00")
+    );
+    assert_eq!(
+        document_row(doc, "IS-15").previous.as_deref(),
+        Some("14\u{a0}000,00")
+    );
+    assert_eq!(
+        document_row(doc, "BS-A").current.as_deref(),
+        Some("78\u{a0}460,00")
+    );
+    assert_eq!(
+        document_row(doc, "BS-A-BIV").current.as_deref(),
+        Some("69\u{a0}130,00")
+    );
+    assert_eq!(
+        document_row(doc, "BS-LA").current.as_deref(),
+        Some("74\u{a0}788,00")
+    );
+    assert_eq!(
+        document_row(doc, "BS-LD").current.as_deref(),
+        Some("3\u{a0}672,00")
+    );
+    let summary = doc.summary.as_ref().unwrap();
+    assert_eq!(summary.lead_word, "Tilikauden voitto");
+    let lead = summary.lead_text.replace('\u{a0}', " ");
+    assert!(
+        lead.contains("80 000,00") && lead.contains("19 640,00") && lead.contains("12 072,00"),
+        "{lead}"
+    );
+    let asema = summary.three[1].text.replace('\u{a0}', " ");
+    assert!(
+        asema.contains("78 460,00") && asema.contains("3 672,00") && asema.contains("74 788,00"),
+        "{asema}"
+    );
+
+    assert!(shown.html.contains("Luonnos"));
+    assert!(shown.html.contains("Ei vielä allekirjoitettavissa"));
+    assert!(shown
+        .html
+        .contains("Avoimet kysymykset ovat luonnoksen alussa"));
+    assert!(!shown.html.contains("<script"));
+    assert!(!shown.html.contains("http://") && !shown.html.contains("https://"));
+    assert!(doc.tax.is_some(), "tax status stays visible");
+}
+
+fn answer(key: &str, value: serde_json::Value) -> serde_json::Value {
+    serde_json::json!({"key": key, "value": value})
+}
+
+fn disclose(text: &str) -> serde_json::Value {
+    serde_json::json!({"kind": "disclose", "text": text})
+}
+
+fn company_answer() -> serde_json::Value {
+    answer(
+        "company",
+        serde_json::json!({"name":"Esimerkki Oy","business_id":"1234567-1","domicile":"Helsinki","private_oy":true}),
+    )
+}
+
+fn people_answer(auditor: serde_json::Value) -> serde_json::Value {
+    answer(
+        "people",
+        serde_json::json!({"board":[{"name":"Maija Malli"}],"deputies":[{"name":"Matti Meikäläinen"}],
+            "managing_directors":[],"auditor":auditor,"articles_require_audit":false}),
+    )
+}
+
+/// Every question of the example in the order the draft asks them.
+fn interview_answers(long: bool) -> Vec<serde_json::Value> {
+    use serde_json::json;
+    let none = json!({"kind":"none"});
+    if !long {
+        return vec![
+            company_answer(),
+            people_answer(none.clone()),
+            answer("staff", json!({"current":"0","previous":"0"})),
+            answer("special_cases", json!({"apply":[]})),
+            answer(
+                "commitments",
+                json!({"payments":[],"arrangements":none,"uninsured_pensions":none,"collateral_given":false}),
+            ),
+            answer(
+                "after_period",
+                json!({"through":"2027-03-22","events":none}),
+            ),
+            answer(
+                "proposal",
+                json!({"kind":"dividend","amount":"30000.00","shares":100,"restrictions":"0.00","solvent_after":true}),
+            ),
+        ];
+    }
+    vec![
+        company_answer(),
+        people_answer(json!({"kind":"firm","name":"Esimerkin Tilintarkastus Oy"})),
+        answer("staff", json!({"current":"9","previous":"10"})),
+        answer("special_cases", json!({"apply":["exceptional"]})),
+        answer(
+            "exceptional",
+            json!({"text":"Liiketoiminnan muihin kuluihin sisältyy yhden asiakkaan konkurssista johtuva luottotappio 21 300,00 €."}),
+        ),
+        answer(
+            "accounting",
+            json!({"own_depreciation":disclose("Suunnitelman mukaiset poistot ovat tasapoistoja: rakennukset 25 vuotta, koneet ja kalusto 3–8 vuotta ja aineettomat oikeudet 5 vuotta."),"deviations":none}),
+        ),
+        answer(
+            "management",
+            json!({"loans":[{"body":"board","opening":"12000.00","increases":"0.00","repayments":"4000.00","closing":"8000.00",
+                "terms":"Lainan korko on 4 %, ja laina maksetaan takaisin vuosina 2027 ja 2028."}],
+                "other_borrowers":false,"guarantees_and_pensions":none}),
+        ),
+        answer(
+            "interested_parties",
+            disclose("Hallituksen jäsen antoi yhtiölle 20 000,00 euron korottoman ja vakuudettoman pääomalainan."),
+        ),
+        answer(
+            "commitments",
+            json!({"payments":[{"description":"Leasingsopimukset","remaining":"24000.00"}],"arrangements":none,
+                "uninsured_pensions":none,"collateral_given":true}),
+        ),
+        answer(
+            "collateral",
+            json!({"items":[
+                {"kind":"property_mortgage","value":"100000.00","obligation":"100000.00","basis":"Mortgage certificate and allocated bank debt","for_party":"own"},
+                {"kind":"business_mortgage","value":"100000.00","obligation":"78000.00","basis":"Mortgage certificate and allocated bank debt","for_party":"own"}
+            ]}),
+        ),
+        answer(
+            "loans",
+            json!({"repayments":[{"due":"2031-12-31","amount":"102000.00"},{"due":"2032-01-01","amount":"60000.00"}]}),
+        ),
+        answer("maturity", json!({"confirmed":true})),
+        answer(
+            "going_concern",
+            json!({"continues":true,"grounds":"Oma pääoma on negatiivinen. Arvio toiminnan jatkumisesta perustuu uuteen tilaukseen, kulusäästöihin ja lyhennysvapaaseen."}),
+        ),
+        answer(
+            "after_period",
+            json!({"through":"2027-03-22","events":disclose("Yhtiö sai helmikuussa tilauksen, jonka arvo on noin 180 000,00 €. Rahoittajan myöntämä lyhennysvapaa siirtää lyhennyksiä 18 000,00 €.")}),
+        ),
+        answer(
+            "capital_loss",
+            json!({"qualifying_capital_loans":"20000.00","prudent_excess_value":"0.00",
+                "explanation":"Recorded terms meet chapter 12; not already in book equity.","notice_date":"2027-03-15",
+                "public_reason":"Material to understanding the going-concern assessment."}),
+        ),
+        answer("proposal", json!({"kind":"retain"})),
+    ]
+}
+
+fn march_2027(home: &std::path::Path) -> ProcessEngine {
+    ProcessEngine::open_at(
+        home,
+        FixedClock::on_date(Date::parse("2027-03-22").unwrap()),
+    )
+}
+
+fn draft_of(
+    engine: &ProcessEngine,
+    input: &CloseYearInput,
+) -> aggountant_process::CloseYearDocument {
+    engine
+        .document_show_from_input(input, &PolicySet::default())
+        .unwrap()
+}
+
+/// Record the answer against a fresh draft, as an agent does.
+fn try_answer(
+    engine: &ProcessEngine,
+    input: &CloseYearInput,
+    answer: serde_json::Value,
+) -> Result<aggountant_process::DocumentUpdated, aggountant_process::ProcessError> {
+    let mut request = document_request(&draft_of(engine, input), input, answer);
+    request["reason"] = serde_json::json!("Synthetic correction");
+    engine.document_update(serde_json::from_value(request).unwrap(), false)
+}
+
+fn note_text(updated: &aggountant_process::DocumentUpdated) -> String {
+    serde_json::to_string(&updated.notes)
+        .unwrap()
+        .replace('\u{a0}', " ")
+}
+
+fn document_request(
+    shown: &aggountant_process::CloseYearDocument,
+    close: &CloseYearInput,
+    answer: serde_json::Value,
+) -> serde_json::Value {
+    serde_json::json!({"year":shown.year,"revision":shown.revision,"binding":shown.binding,
+        "context":{"kind":"input","close":close},"answer":answer,"respondent":"Board chair",
+        "source":"Synthetic signed source records","source_date":"2027-03-22","evidence":"Retained private source excerpt."})
+}
+
+#[test]
+fn document_interview_both_examples_and_private_correction() {
+    use std::os::unix::fs::PermissionsExt;
+    for (long, (home, input)) in [(false, seed_short_example()), (true, seed_long_example())] {
+        let engine = ProcessEngine::open_at(
+            home.path(),
+            FixedClock::on_date(Date::parse("2027-03-22").unwrap()),
+        );
+        let show = |input: &CloseYearInput| {
+            engine
+                .document_show_from_input(input, &PolicySet::default())
+                .unwrap()
+        };
+        let mut shown = show(&input);
+        assert_eq!(
+            shown
+                .points
+                .iter()
+                .filter(|p| p.interview.is_some())
+                .count(),
+            if long { 15 } else { 7 }
+        );
+        let before = fs::read(home.path().join("fiscal.sqlite")).unwrap();
+        let year_file = home.path().join("archive/2026/document-input.json");
+        let answers = interview_answers(long);
+        for (index, answer) in answers.into_iter().enumerate() {
+            let request = document_request(&shown, &input, answer);
+            let decode = || serde_json::from_value(request.clone()).unwrap();
+            let preview = engine.document_update(decode(), true).unwrap();
+            assert_eq!(preview.revision, index as u64 + 1);
+            if index == 0 {
+                assert!(!year_file.exists());
+            }
+            let saved = engine.document_update(decode(), false).unwrap();
+            assert_eq!(saved.notes, preview.notes);
+            assert_eq!(
+                engine.document_update(decode(), false).unwrap().revision,
+                saved.revision
+            );
+            shown = show(&input);
+            assert_eq!(shown.revision, saved.revision);
+        }
+        assert!(shown.notes_available, "pending: {:?}", shown.stable_keys);
+        assert!(shown.points.iter().all(|p| p.interview.is_none()));
+        assert!(!shown.html.contains("Retained private source excerpt"));
+        assert_eq!(
+            fs::metadata(&year_file).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert_eq!(fs::read(home.path().join("fiscal.sqlite")).unwrap(), before);
+        let tomorrow = ProcessEngine::open_at(
+            home.path(),
+            FixedClock::on_date(Date::parse("2027-03-23").unwrap()),
+        );
+        let fresh = tomorrow
+            .document_show_from_input(&input, &PolicySet::default())
+            .unwrap();
+        assert!(!fresh.notes_available);
+        assert!(fresh
+            .points
+            .iter()
+            .any(|p| p.key == "after_period" && p.detail.contains("viimeksi 22.3.2027")));
+        let mut old = document_request(
+            &fresh,
+            &input,
+            interview_answers(long)
+                .into_iter()
+                .find(|a| a["key"] == "after_period")
+                .unwrap(),
+        );
+        old["reason"] = serde_json::json!("Confirmation from yesterday");
+        assert_eq!(
+            tomorrow
+                .document_update(serde_json::from_value(old).unwrap(), true)
+                .unwrap_err()
+                .error_code(),
+            "DOCUMENT_ANSWER"
+        );
+        let text = shown.html.replace('\u{a0}', " ");
+        if long {
+            let mut answer = interview_answers(true)
+                .into_iter()
+                .find(|a| a["key"] == "capital_loss")
+                .unwrap();
+            answer["value"]["prudent_excess_value"] = serde_json::json!("1000.00");
+            let mut extra = document_request(&shown, &input, answer);
+            extra["reason"] =
+                serde_json::json!("Synthetic valuation report supports a 1,000-euro addition");
+            let bridge = engine
+                .document_update(serde_json::from_value(extra).unwrap(), true)
+                .unwrap()
+                .notes
+                .iter()
+                .map(|note| serde_json::to_string(note).unwrap().replace('\u{a0}', " "))
+                .collect::<String>();
+            assert!(bridge.contains("todennäköinen luovutushinta"));
+            assert!(bridge.contains("1 000,00"));
+            assert!(bridge.contains("−20 427,39"));
+            for want in [
+                "60 000,00",
+                "178 000,00",
+                "24 000,00",
+                "8 000,00",
+                "−21 427,39",
+                "15.3.2027",
+            ] {
+                assert!(text.contains(want), "missing {want}");
+            }
+            assert!(!shown
+                .stable_keys
+                .iter()
+                .any(|key| key.starts_with("maturity-split:")));
+        } else {
+            for want in [
+                "72 288,00",
+                "30 000,00",
+                "42 288,00",
+                "mikroyrityssäännösten",
+                "Edellisten tilikausien voitto (tappio), tilikauden alussa",
+                // 2026 opens with 2025's 10,000 + 14,000 as retained earnings.
+                "24 000,00",
+                "Lyhytaikainen vieras pääoma",
+            ] {
+                assert!(text.contains(want), "missing {want}");
+            }
+        }
+        if !long {
+            let mut repaid = input.clone();
+            repaid.corrections = [
+                ("loan-paid", "1710", "1910"),
+                ("loan-repaid", "1910", "1710"),
+            ]
+            .map(|(key, debit, credit)| CorrectionInput {
+                correction_id: key.into(),
+                description: "Synthetic management loan movement".into(),
+                debit_account: acct(debit),
+                credit_account: acct(credit),
+                amount: money("5000.00"),
+            })
+            .into();
+            let refreshed = show(&repaid);
+            assert!(refreshed.stable_keys.contains(&"management".into()));
+            assert_ne!(shown.binding, refreshed.binding);
+            let none = serde_json::json!({"key":"management","value":{"loans":[],"other_borrowers":false,
+                "guarantees_and_pensions":{"kind":"none"}}});
+            assert_eq!(
+                engine
+                    .document_update(
+                        serde_json::from_value(document_request(&refreshed, &repaid, none))
+                            .unwrap(),
+                        true
+                    )
+                    .unwrap_err()
+                    .error_code(),
+                "DOCUMENT_ANSWER"
+            );
+
+            let mut changed = input.clone();
+            // A 150-euro additional expense saves 30 euros of 20% corporate
+            // tax, so result falls 120 euros. Staff does not depend on either.
+            changed.accruals.push(AccrualInput {
+                accrual_id: "example-cost".into(),
+                description: "Synthetic year-end cost".into(),
+                debit_account: acct("7690"),
+                credit_account: acct("2760"),
+                amount: money("150.00"),
+            });
+            let refreshed = show(&changed);
+            let point = refreshed
+                .points
+                .iter()
+                .find(|p| p.key == "proposal")
+                .unwrap();
+            assert!(point.detail.contains("Aiemman vastauksen peruste muuttui"));
+            assert!(!refreshed.stable_keys.contains(&"staff".into()));
+            assert_eq!(
+                document_row(&refreshed.document, "IS-15")
+                    .current
+                    .as_deref(),
+                Some("48\u{a0}168,00")
+            );
+            let stale = engine
+                .document_update(
+                    serde_json::from_value(document_request(
+                        &shown,
+                        &changed,
+                        interview_answers(false)[0].clone(),
+                    ))
+                    .unwrap(),
+                    false,
+                )
+                .unwrap_err();
+            assert_eq!(stale.error_code(), "DOCUMENT_STALE");
+        }
+        let mut impossible = document_request(
+            &shown,
+            &input,
+            serde_json::json!({"key":"staff","value":{"current":"-1","previous":"0"}}),
+        );
+        impossible["reason"] = serde_json::json!("Synthetic impossible answer");
+        let rejected = engine
+            .document_update(serde_json::from_value(impossible).unwrap(), false)
+            .unwrap_err();
+        assert_eq!(rejected.error_code(), "DOCUMENT_ANSWER");
+        let mut correction = document_request(
+            &shown,
+            &input,
+            serde_json::json!({"key":"staff","value":{"current":if long {"8"} else {"1"},"previous":if long {"10"} else {"0"}}}),
+        );
+        correction["reason"] =
+            serde_json::json!("Count corrected after checking the synthetic register");
+        let saved = engine
+            .document_update(serde_json::from_value(correction).unwrap(), false)
+            .unwrap();
+        assert_eq!(saved.revision, shown.revision + 1);
+        let history: serde_json::Value =
+            serde_json::from_slice(&fs::read(year_file).unwrap()).unwrap();
+        assert_eq!(
+            history["answers"][2]["answer"]["value"]["current"],
+            if long { "9" } else { "0" }
+        );
+        assert_eq!(
+            history["answers"][saved.revision as usize - 1]["supersedes"],
+            3
+        );
+    }
+}
+
+/// One accepted and one contradicting answer for every question that the two
+/// examples do not already settle.
+#[test]
+fn document_interview_rare_cases_are_worded_or_refused() {
+    use serde_json::json;
+    let none = || json!({"kind":"none"});
+    let (home, input) = seed_short_example();
+    let engine = march_2027(home.path());
+    let refused = |value: serde_json::Value, code: &str| {
+        let error = try_answer(&engine, &input, value.clone()).unwrap_err();
+        assert_eq!(error.error_code(), code, "{value}: {error}");
+    };
+    let accepted = |value: serde_json::Value| {
+        note_text(
+            &try_answer(&engine, &input, value.clone()).unwrap_or_else(|e| panic!("{value}: {e}")),
+        )
+    };
+    let company = |field: &str, value: serde_json::Value| {
+        let mut a = company_answer();
+        a["value"][field] = value;
+        a
+    };
+    refused(company("private_oy", json!(false)), "DOCUMENT_UNSUPPORTED");
+    refused(
+        company("business_id", json!("1234567-2")),
+        "DOCUMENT_ANSWER",
+    );
+    let mut nobody = people_answer(none());
+    nobody["value"]["board"] = json!([]);
+    refused(nobody, "DOCUMENT_ANSWER");
+    let mut articles = people_answer(none());
+    articles["value"]["articles_require_audit"] = json!(true);
+    refused(articles, "DOCUMENT_ANSWER");
+    refused(
+        answer("staff", json!({"current":"0","previous":null})),
+        "DOCUMENT_ANSWER",
+    );
+    for case in ["derivatives", "due_after_year"] {
+        refused(
+            answer("special_cases", json!({"apply":[case]})),
+            "DOCUMENT_UNSUPPORTED",
+        );
+    }
+    // A micro company from its figures alone is not asked about these two.
+    let listed = draft_of(&engine, &input);
+    let keys: Vec<_> = listed
+        .points
+        .iter()
+        .find(|p| p.key == "special_cases")
+        .and_then(|p| p.interview.as_ref())
+        .unwrap()
+        .items
+        .iter()
+        .map(|i| i.key.clone())
+        .collect();
+    assert!(!keys.contains(&"other_framework".to_string()), "{keys:?}");
+
+    // A named case opens exactly its own question.
+    accepted(answer(
+        "special_cases",
+        json!({"apply":["exceptional","management","interested_parties","own_shares","group","unusual_method","continuity"]}),
+    ));
+    let opened = draft_of(&engine, &input).stable_keys;
+    for key in [
+        "exceptional",
+        "management",
+        "interested_parties",
+        "own_shares",
+        "group",
+        "accounting",
+        "going_concern",
+    ] {
+        assert!(
+            opened.contains(&key.to_string()),
+            "{key} missing: {opened:?}"
+        );
+    }
+    for key in ["exceptional", "own_shares"] {
+        refused(answer(key, json!({"text":""})), "DOCUMENT_ANSWER");
+    }
+    assert!(accepted(answer(
+        "exceptional",
+        json!({"text":"Vakuutuskorvaus 9 000,00 €."})
+    ))
+    .contains("Poikkeukselliset erät"));
+    assert!(accepted(answer(
+        "own_shares",
+        json!({"text":"Yhtiö hankki 10 omaa osaketta 500,00 eurolla."})
+    ))
+    .contains("Omat osakkeet"));
+    let management = |guarantees| {
+        answer(
+            "management",
+            json!({"loans":[],"other_borrowers":false,"guarantees_and_pensions":guarantees}),
+        )
+    };
+    refused(management(none()), "DOCUMENT_ANSWER");
+    assert!(accepted(management(disclose(
+        "Yhtiö on taannut hallituksen jäsenen lainan 10 000,00 €."
+    )))
+    .contains("10 000,00 €"));
+    // Naming the case and then denying it is a contradiction.
+    refused(answer("interested_parties", none()), "DOCUMENT_ANSWER");
+    accepted(answer(
+        "interested_parties",
+        disclose("Omistaja vuokraa toimitilan yhtiölle ilman korvausta."),
+    ));
+    let group = |consolidated| {
+        answer(
+            "group",
+            json!({"parent":{"name":"Esimerkkikonserni Oy","domicile":"Helsinki"},
+            "consolidated_statements":consolidated,"securities_holding_company":false}),
+        )
+    };
+    refused(group(true), "DOCUMENT_UNSUPPORTED");
+    assert!(accepted(group(false)).contains("Esimerkkikonserni Oy"));
+    let accounting = |own, deviations| {
+        answer(
+            "accounting",
+            json!({"own_depreciation":own,"deviations":deviations}),
+        )
+    };
+    refused(accounting(none(), none()), "DOCUMENT_ANSWER");
+    // The short example has no depreciation at all.
+    refused(
+        accounting(disclose("Tasapoisto."), disclose("Tuloutus.")),
+        "DOCUMENT_ANSWER",
+    );
+    assert!(accepted(accounting(
+        none(),
+        disclose("Pitkä urakka tuloutetaan valmiusasteen mukaan.")
+    ))
+    .contains("valmiusasteen"));
+    let going = |continues| {
+        answer(
+            "going_concern",
+            json!({"continues":continues,"grounds":"Uudet sopimukset kattavat kulut."}),
+        )
+    };
+    refused(going(false), "DOCUMENT_UNSUPPORTED");
+    accepted(going(true));
+
+    let commitments = |remaining: &str, collateral| {
+        answer(
+            "commitments",
+            json!({"payments":[{"description":"Leasingsopimukset","remaining":remaining}],
+            "arrangements":none(),"uninsured_pensions":none(),"collateral_given":collateral}),
+        )
+    };
+    refused(commitments("0.00", false), "DOCUMENT_ANSWER");
+    assert!(accepted(commitments("480.00", true)).contains("480,00 €"));
+    refused(answer("collateral", json!({"items":[]})), "DOCUMENT_ANSWER");
+    // The collateral counts up to the obligation it covers: min(9,000, 5,000).
+    assert!(accepted(answer(
+        "collateral",
+        json!({"items":[{"kind":"pledge","value":"9000.00",
+        "obligation":"5000.00","basis":"Rental agreement","for_party":"own"}]})
+    ))
+    .contains("Pantit omasta puolesta: 5 000,00 €"));
+    refused(
+        answer(
+            "after_period",
+            json!({"through":"2027-03-21","events":none()}),
+        ),
+        "DOCUMENT_ANSWER",
+    );
+    let dividend = |amount: &str, solvent| {
+        answer(
+            "proposal",
+            json!({"kind":"dividend","amount":amount,"restrictions":"0.00","solvent_after":solvent}),
+        )
+    };
+    // Free equity is 24,000.00 + 48,288.00 = 72,288.00.
+    refused(dividend("72288.01", true), "DOCUMENT_ANSWER");
+    refused(dividend("30000.00", false), "DOCUMENT_ANSWER");
+    assert!(accepted(dividend("72288.00", true)).contains("72 288,00 €"));
+    // Nothing the short example's books hold raises these.
+    for value in [
+        answer("loans", json!({"repayments":[]})),
+        answer("equity_movements", json!({"explanations":[]})),
+        answer("revaluation", json!({"text":"Ei ole."})),
+    ] {
+        refused(value, "DOCUMENT_ANSWER");
+    }
+}
+
+#[test]
+fn document_interview_long_example_refuses_what_contradicts_the_books() {
+    use serde_json::json;
+    let (home, input) = seed_long_example();
+    let engine = march_2027(home.path());
+    let refused = |value: serde_json::Value, code: &str| {
+        let error = try_answer(&engine, &input, value.clone()).unwrap_err();
+        assert_eq!(error.error_code(), code, "{value}: {error}");
+    };
+    let changed = |key: &str, field: &str, value: serde_json::Value| {
+        let mut a = interview_answers(true)
+            .into_iter()
+            .find(|a| a["key"] == key)
+            .unwrap();
+        a["value"][field] = value;
+        a
+    };
+    // Turnover and assets each exceed the audit limits in both years.
+    refused(people_answer(json!({"kind":"none"})), "DOCUMENT_ANSWER");
+    refused(
+        changed("accounting", "own_depreciation", json!({"kind":"none"})),
+        "DOCUMENT_ANSWER",
+    );
+    refused(
+        changed("management", "other_borrowers", json!(true)),
+        "DOCUMENT_ANSWER",
+    );
+    refused(changed("management", "loans", json!([])), "DOCUMENT_ANSWER");
+    // One cent less than the 162,000.00 of long-term liabilities.
+    refused(
+        changed(
+            "loans",
+            "repayments",
+            json!([{"due":"2031-12-31","amount":"161999.99"}]),
+        ),
+        "DOCUMENT_ANSWER",
+    );
+    // −41,427.39 + 20,000.00 stays negative, so the register must be notified.
+    refused(
+        changed("capital_loss", "notice_date", json!(null)),
+        "DOCUMENT_ANSWER",
+    );
+    refused(
+        answer(
+            "proposal",
+            json!({"kind":"dividend","amount":"1.00","restrictions":"0.00","solvent_after":true}),
+        ),
+        "DOCUMENT_ANSWER",
+    );
+    refused(
+        answer("special_cases", json!({"apply":["other_framework"]})),
+        "DOCUMENT_UNSUPPORTED",
+    );
+    try_answer(
+        &engine,
+        &input,
+        answer("special_cases", json!({"apply":["other_information"]})),
+    )
+    .unwrap();
+    refused(
+        answer("other_information", json!({"text":" "})),
+        "DOCUMENT_ANSWER",
+    );
+    let saved = try_answer(
+        &engine,
+        &input,
+        answer(
+            "other_information",
+            json!({"text":"Yhtiö siirtyi valmistuksesta maahantuontiin."}),
+        ),
+    )
+    .unwrap();
+    assert!(note_text(&saved).contains("maahantuontiin"));
+}
+
+/// A dividend, an investment and a revaluation: each movement is asked about by
+/// date and amount, and the table leads from one balance sheet to the next.
+#[test]
+fn document_equity_table_follows_the_postings_by_component() {
+    use serde_json::json;
+    let (home, input) = seed_short_example();
+    let engine = march_2027(home.path());
+    let mut input = input;
+    input.corrections = [
+        ("osinko", "Osinko vuodelta 2025", "2250", "1910", "5000.00"),
+        (
+            "sijoitus",
+            "Sijoitus SVOP-rahastoon",
+            "1910",
+            "2050",
+            "3000.00",
+        ),
+        ("korotus", "Arvonkorotus", "1910", "2020", "1000.00"),
+    ]
+    .map(|(id, text, debit, credit, amount)| CorrectionInput {
+        correction_id: id.into(),
+        description: text.into(),
+        debit_account: acct(debit),
+        credit_account: acct(credit),
+        amount: money(amount),
+    })
+    .into();
+    let shown = draft_of(&engine, &input);
+    let point = shown
+        .points
+        .iter()
+        .find(|p| p.key == "equity_movements")
+        .unwrap();
+    let items = &point.interview.as_ref().unwrap().items;
+    let id = |needle: &str| {
+        items
+            .iter()
+            .find(|i| i.text.contains(needle))
+            .unwrap_or_else(|| panic!("{needle} missing: {items:?}"))
+            .key
+            .clone()
+    };
+    assert_eq!(items.len(), 3);
+    let first = items[0].text.replace('\u{a0}', " ");
+    assert!(
+        first.contains("31.12.2026") && first.contains("5 000,00 €"),
+        "{first}"
+    );
+    assert!(
+        !shown.html.contains("id=\"liite-equity\""),
+        "no table before the reasons"
+    );
+    let explain = |dividend: &str| {
+        answer(
+            "equity_movements",
+            json!({"explanations":[
+                {"movement":id("Osinko"),"reason":{"kind":dividend}},
+                {"movement":id("SVOP"),"reason":{"kind":"investment"}},
+                {"movement":id("Arvonkorotus"),"reason":{"kind":"other","text":"Arvonkorotus."}},
+            ]}),
+        )
+    };
+    // A decrease cannot be an investment, and none may be left out.
+    for wrong in [
+        explain("investment"),
+        answer("equity_movements", json!({"explanations":[]})),
+    ] {
+        assert_eq!(
+            try_answer(&engine, &input, wrong).unwrap_err().error_code(),
+            "DOCUMENT_ANSWER"
+        );
+    }
+    let saved = try_answer(&engine, &input, explain("dividend")).unwrap();
+    let table = saved.notes[0].table.as_ref().unwrap();
+    let row = |label: &str| -> Vec<Option<String>> {
+        table
+            .rows
+            .iter()
+            .find(|r| r.label.starts_with(label))
+            .unwrap_or_else(|| panic!("{label}: {:?}", table.rows))
+            .values
+            .iter()
+            .map(|v| v.as_ref().map(|v| v.replace('\u{a0}', " ")))
+            .collect()
+    };
+    let cells = |now: &str, before: &str| vec![Some(now.to_string()), Some(before.to_string())];
+    // Share capital 2,500.00 did not move in either year.
+    assert_eq!(row("Osake-, osuus-"), cells("2 500,00", "2 500,00"));
+    // 10,000.00 + 2025's 14,000.00 = 24,000.00; less the 5,000.00 dividend.
+    let retained: Vec<_> = table
+        .rows
+        .iter()
+        .skip_while(|r| !r.label.starts_with("Edellisten tilikausien"))
+        .take(3)
+        .map(|r| r.values[0].clone().unwrap().replace('\u{a0}', " "))
+        .collect();
+    assert_eq!(retained, ["24 000,00", "−5 000,00", "19 000,00"]);
+    assert_eq!(row("Tilikauden voitto"), cells("48 288,00", "14 000,00"));
+    // 74,788.00 − 5,000.00 + 3,000.00 + 1,000.00; 2025: 2,500 + 10,000 + 14,000.
+    assert_eq!(row("Oma pääoma yhteensä"), cells("73 788,00", "26 500,00"));
+
+    let empty = try_answer(&engine, &input, answer("revaluation", json!({"text":""})));
+    assert_eq!(empty.unwrap_err().error_code(), "DOCUMENT_ANSWER");
+    let saved = try_answer(
+        &engine,
+        &input,
+        answer(
+            "revaluation",
+            json!({"text":"Tontin arvoa korotettiin 1 000,00 €."}),
+        ),
+    )
+    .unwrap();
+    assert!(note_text(&saved).contains("Arvonkorotusrahasto"));
+}
+
+/// 10,000.00 paid into the invested-equity fund and returned in the same year:
+/// the balance sheet never shows the fund, the table of changes does.
+#[test]
+fn document_equity_table_keeps_a_fund_that_opened_and_closed_at_zero() {
+    use serde_json::json;
+    let (home, mut input) = seed_short_example();
+    let engine = march_2027(home.path());
+    input.corrections = [
+        ("sijoitus", "Sijoitus", "1910", "2050"),
+        ("palautus", "Palautus", "2050", "1910"),
+    ]
+    .map(|(id, text, debit, credit)| CorrectionInput {
+        correction_id: id.into(),
+        description: text.into(),
+        debit_account: acct(debit),
+        credit_account: acct(credit),
+        amount: money("10000.00"),
+    })
+    .into();
+    let shown = draft_of(&engine, &input);
+    let items = shown
+        .points
+        .iter()
+        .find(|p| p.key == "equity_movements")
+        .and_then(|p| p.interview.as_ref())
+        .unwrap()
+        .items
+        .clone();
+    let reason = |item: &aggountant_domain::year_document::InterviewItem| {
+        let kind = if item.text.contains("Sijoitus") {
+            "investment"
+        } else {
+            "capital_return"
+        };
+        json!({"movement":item.key,"reason":{"kind":kind}})
+    };
+    let explanations: Vec<_> = items.iter().map(reason).collect();
+    let saved = try_answer(
+        &engine,
+        &input,
+        answer("equity_movements", json!({ "explanations": explanations })),
+    )
+    .unwrap();
+    let values: Vec<_> = saved.notes[0]
+        .table
+        .as_ref()
+        .unwrap()
+        .rows
+        .iter()
+        .skip_while(|r| !r.label.starts_with("Sijoitetun vapaan"))
+        .take(4)
+        .map(|r| r.values[0].clone().unwrap().replace('\u{a0}', " "))
+        .collect();
+    assert_eq!(values, ["0,00", "10 000,00", "−10 000,00", "0,00"]);
+}
+
+/// Solvency is judged with what is known at signing, so a disclosed event asks
+/// about the dividend again, and a daily "nothing happened" does not.
+#[test]
+fn document_interview_reopens_the_dividend_after_a_disclosed_event() {
+    let (home, input) = seed_short_example();
+    let engine = march_2027(home.path());
+    for value in interview_answers(false) {
+        try_answer(&engine, &input, value).unwrap();
+    }
+    let open = |engine: &ProcessEngine| {
+        draft_of(engine, &input)
+            .stable_keys
+            .contains(&"proposal".to_string())
+    };
+    assert!(!open(&engine));
+    let tomorrow = ProcessEngine::open_at(
+        home.path(),
+        FixedClock::on_date(Date::parse("2027-03-23").unwrap()),
+    );
+    assert!(!open(&tomorrow));
+    let event = serde_json::json!({"through":"2027-03-22","events":disclose("Yhtiö menetti suurimman asiakkaansa.")});
+    try_answer(&engine, &input, answer("after_period", event)).unwrap();
+    assert!(open(&engine));
+}
+
+/// The books begin with a July–June year and the previous one is entered from
+/// the adopted statements, so the ledger has no fiscal year for it.
+#[test]
+fn document_show_accepts_a_comparison_from_before_the_first_defined_year() {
+    let home = init_home();
+    setup_sealed_july_year(home.path());
+    let engine = open_engine(home.path());
+    let mut input = no_assets_input(2027);
+    let ComparisonInput::Entered { rows, .. } =
+        opening_comparison("2500.00", &[("BS-LAI", "2500.00")])
+    else {
+        unreachable!()
+    };
+    input.comparison = Some(ComparisonInput::Entered {
+        fiscal_year: 2026,
+        start: Some(Date::parse("2025-07-01").unwrap()),
+        end: Some(Date::parse("2026-06-30").unwrap()),
+        rows,
+    });
+    let shown = draft_of(&engine, &input);
+    assert_eq!(
+        shown.document.comparison.kind,
+        aggountant_domain::DocumentComparisonKind::Entered
+    );
+}
+
+/// A company's first year: no previous figures are asked for, the class comes
+/// from one year, and no auditor is needed below the limits.
+#[test]
+fn document_interview_first_fiscal_year() {
+    use serde_json::json;
+    let home = init_home();
+    {
+        let ledger = Ledger::open(home.path()).unwrap();
+        seal_signed_table(
+            &ledger,
+            "2026-01-15",
+            "Osakepääoma",
+            &[("1910", "2500.00"), ("2000", "-2500.00")],
+        );
+        seal_signed_table(
+            &ledger,
+            "2026-06-30",
+            "Myynti",
+            &[("1910", "10000.00"), ("3020", "-10000.00")],
+        );
+        seal_quarters(&ledger, 2026);
+    }
+    let mut input = no_assets_input(2026);
+    input.comparison = Some(ComparisonInput::FirstFiscalYear);
+    let engine = march_2027(home.path());
+    try_answer(
+        &engine,
+        &input,
+        answer("opening_balances", json!({"vouchers":[]})),
+    )
+    .unwrap();
+    let shown = draft_of(&engine, &input);
+    assert!(shown.stable_keys.contains(&"equity_movements".to_string()));
+    let refused = try_answer(
+        &engine,
+        &input,
+        answer("staff", json!({"current":"0","previous":"0"})),
+    );
+    assert_eq!(refused.unwrap_err().error_code(), "DOCUMENT_ANSWER");
+    let staff = try_answer(
+        &engine,
+        &input,
+        answer("staff", json!({"current":"0","previous":null})),
+    )
+    .unwrap();
+    assert!(note_text(&staff).contains("mikroyrityssäännösten"));
+    try_answer(&engine, &input, people_answer(json!({"kind":"none"}))).unwrap();
+    let movement = shown
+        .points
+        .iter()
+        .find(|p| p.key == "equity_movements")
+        .and_then(|p| p.interview.as_ref())
+        .unwrap()
+        .items[0]
+        .key
+        .clone();
+    let explained = |kind: &str| {
+        answer(
+            "equity_movements",
+            json!({"explanations":[{"movement":movement,"reason":{"kind":kind}}]}),
+        )
+    };
+    // Books that begin with the company have no earlier balance to bring in.
+    assert_eq!(
+        try_answer(&engine, &input, explained("opening_balance"))
+            .unwrap_err()
+            .error_code(),
+        "DOCUMENT_ANSWER"
+    );
+    let saved = try_answer(&engine, &input, explained("investment")).unwrap();
+    let table = saved.notes[0].table.as_ref().unwrap();
+    assert_eq!(table.columns.len(), 1);
+    assert_eq!(
+        table
+            .rows
+            .iter()
+            .find(|r| r.label == "Lisäykset")
+            .unwrap()
+            .values,
+        [Some("2\u{a0}500,00".to_string())]
+    );
+}
+
+/// An 18-month first year with 1,000,000 of turnover: over the yearly limit as
+/// such and under it when scaled to a year (about 666,000). The assets are over
+/// theirs, so the headcount would leave the class to that comparison, and the
+/// program says it cannot decide instead of choosing one.
+#[test]
+fn document_interview_does_not_guess_the_class_of_a_long_period() {
+    let home = init_home();
+    let period = (
+        Date::parse("2025-07-01").unwrap(),
+        Date::parse("2026-12-31").unwrap(),
+    );
+    {
+        let ledger = Ledger::open(home.path()).unwrap();
+        ledger
+            .define_fiscal_year(period.0, period.1, "test")
+            .unwrap();
+        seal_signed_table(
+            &ledger,
+            "2025-07-15",
+            "Osakepääoma",
+            &[("1910", "2500.00"), ("2000", "-2500.00")],
+        );
+        seal_signed_table(
+            &ledger,
+            "2026-06-30",
+            "Myynti",
+            &[("1910", "1000000.00"), ("3020", "-1000000.00")],
+        );
+        for period in ledger.year_close_periods(2026).unwrap() {
+            let auth = ledger
+                .begin_close(&period, &format!("cp-{period}"), "test")
+                .unwrap();
+            ledger.seal_period(&period, &auth, "test").unwrap();
+        }
+    }
+    let mut input = no_assets_input(2026);
+    input.comparison = Some(ComparisonInput::FirstFiscalYear);
+    let engine = march_2027(home.path());
+    let shown = draft_of(&engine, &input);
+    assert!(!shown.html.contains("id=\"liite-framework\""));
+    let refused = try_answer(
+        &engine,
+        &input,
+        answer("staff", serde_json::json!({"current":"0","previous":null})),
+    )
+    .unwrap_err();
+    assert_eq!(refused.error_code(), "DOCUMENT_UNSUPPORTED");
+    assert!(refused.to_string().contains("12 kuukautta"), "{refused}");
+}
+
+#[test]
+fn document_interview_concurrent_answers_do_not_overwrite() {
+    let (home, input) = seed_short_example();
+    let shown = open_engine(home.path())
+        .document_show_from_input(&input, &PolicySet::default())
+        .unwrap();
+    let answers = interview_answers(false);
+    let first = document_request(&shown, &input, answers[0].clone());
+    let mut second = first.clone();
+    second["respondent"] = serde_json::json!("Deputy board member");
+    let home_path = home.path();
+    let (left, right) = std::thread::scope(|scope| {
+        let a = scope.spawn(|| {
+            open_engine(home_path).document_update(serde_json::from_value(first).unwrap(), false)
+        });
+        let b = scope.spawn(|| {
+            open_engine(home_path).document_update(serde_json::from_value(second).unwrap(), false)
+        });
+        (a.join().unwrap(), b.join().unwrap())
+    });
+    let rejected = match (left, right) {
+        (Ok(applied), Err(refused)) | (Err(refused), Ok(applied)) => {
+            assert_eq!(applied.revision, 1);
+            refused
+        }
+        other => panic!("expected one winner and one stale request: {other:?}"),
+    };
+    assert_eq!(rejected.error_code(), "DOCUMENT_STALE");
+    let shown = open_engine(home_path)
+        .document_show_from_input(&input, &PolicySet::default())
+        .unwrap();
+    assert_eq!(shown.revision, 1);
+}
+
+#[test]
+fn document_show_long_matches_prototype_with_the_classified_loan_split() {
+    let (home, input) = seed_long_example();
+    let engine = open_engine(home.path());
+    let before = snapshot_tree(home.path());
+    let shown = engine
+        .document_show_from_input(&input, &PolicySet::default())
+        .unwrap();
+    assert_eq!(snapshot_tree(home.path()), before);
+    assert!(shown.statements_available);
+    let doc = &shown.document;
+    assert_eq!(
+        document_row(doc, "IS-1").current.as_deref(),
+        Some("1\u{a0}124\u{a0}612,75")
+    );
+    assert_eq!(
+        document_row(doc, "IS-1").previous.as_deref(),
+        Some("1\u{a0}318\u{a0}240,10")
+    );
+    assert_eq!(
+        document_row(doc, "IS-5aa").current.as_deref(),
+        Some("−402\u{a0}763,18")
+    );
+    assert_eq!(
+        document_row(doc, "IS-5ab").current.as_deref(),
+        Some("−9\u{a0}582,50")
+    );
+    assert_eq!(
+        document_row(doc, "IS-5ab").previous.as_deref(),
+        Some("4\u{a0}105,25")
+    );
+    assert_eq!(
+        document_row(doc, "IS-15").current.as_deref(),
+        Some("−87\u{a0}869,29")
+    );
+    assert_eq!(
+        document_row(doc, "IS-15").previous.as_deref(),
+        Some("−9\u{a0}996,05")
+    );
+    assert_eq!(
+        document_row(doc, "BS-A").current.as_deref(),
+        Some("469\u{a0}532,87")
+    );
+    assert_eq!(
+        document_row(doc, "BS-LA").current.as_deref(),
+        Some("−41\u{a0}427,39")
+    );
+    assert_eq!(
+        document_row(doc, "BS-LD3:long_term").current.as_deref(),
+        Some("142\u{a0}000,00")
+    );
+    assert_eq!(
+        document_row(doc, "BS-LD3:long_term").previous.as_deref(),
+        Some("178\u{a0}000,00")
+    );
+    assert_eq!(
+        document_row(doc, "BS-LD3:short_term").current.as_deref(),
+        Some("36\u{a0}000,00")
+    );
+    assert_eq!(
+        document_row(doc, "BS-LD3:short_term").previous.as_deref(),
+        Some("36\u{a0}000,00")
+    );
+    assert_eq!(
+        document_row(doc, "BS-A-BII4:long_term").current.as_deref(),
+        Some("4\u{a0}000,00")
+    );
+    assert_eq!(
+        document_row(doc, "BS-A-BII4:long_term").previous.as_deref(),
+        Some("8\u{a0}000,00")
+    );
+    assert_eq!(
+        document_row(doc, "BS-A-BII4:short_term").current.as_deref(),
+        Some("4\u{a0}000,00")
+    );
+    assert_eq!(
+        document_row(doc, "BS-A-BII4:short_term")
+            .previous
+            .as_deref(),
+        Some("4\u{a0}000,00")
+    );
+    assert!(
+        !shown
+            .points
+            .iter()
+            .any(|point| point.key.starts_with("maturity-split:")),
+        "{:?}",
+        shown.points
+    );
+    let notice = doc
+        .maturity_notice
+        .as_ref()
+        .expect("the draft keeps the maturity notice");
+    assert!(notice
+        .long_term_accounts
+        .iter()
+        .any(|a| a.account == "1711" && a.row_id == "BS-A-BII4" && a.amount == "4000.00"));
+    assert!(notice
+        .current_accounts
+        .iter()
+        .any(|a| a.account == "1710" && a.row_id == "BS-A-BII4" && a.amount == "4000.00"));
+    // The management-loan disclosure reads both loan-receivable accounts.
+    let management = shown
+        .points
+        .iter()
+        .find(|point| point.key == "management")
+        .expect("1711 is a loan receivable too");
+    let known = management
+        .interview
+        .as_ref()
+        .and_then(|card| card.known.as_deref())
+        .unwrap_or("")
+        .replace('\u{a0}', " ");
+    assert!(known.contains("maksettiin takaisin 4 000,00 €"), "{known}");
+    assert!(shown
+        .warnings
+        .iter()
+        .any(|warning| warning.code == WARNING_NEGATIVE_EQUITY));
+    let summary = doc.summary.as_ref().unwrap();
+    assert_eq!(summary.lead_word, "Tilikauden tappio");
+    let lead = summary.lead_text.replace('\u{a0}', " ");
+    assert!(lead.contains("193 627,35"), "{lead}");
+    assert!(lead.contains("Kulut olivat tuottoja suuremmat."), "{lead}");
+    let asema = summary.three[1].text.replace('\u{a0}', " ");
+    assert!(
+        asema.contains("41 427,39") && asema.contains("miinuksella"),
+        "{asema}"
+    );
+    // The owner reads names and Finnish amounts; codes stay in the agent's view.
+    let owner = |code: &str| {
+        doc.warnings
+            .iter()
+            .find(|warning| warning.code == code)
+            .map(|warning| warning.text.replace('\u{a0}', " ").replace('\u{2060}', ""))
+            .unwrap()
+    };
+    assert!(owner(WARNING_VAT_UNFILED)
+        .starts_with("ALV-ilmoitus puuttuu kausilta 1–3/2026, 4–6/2026, 7–9/2026 ja 10–12/2026."));
+    assert!(owner(WARNING_NEGATIVE_EQUITY).contains("−41 427,39 €"));
+    let outside = owner("CLOSE_YEAR_ASSET_OUTSIDE_REGISTER");
+    assert!(
+        outside.contains("Maa- ja vesialueet 18 400,00 € ja Muut osakkeet ja osuudet 2 000,00 €"),
+        "{outside}"
+    );
+}
+
+#[test]
+fn short_term_accounts_keep_the_draft_due_date_check_and_notice() {
+    let home = init_home();
+    {
+        let ledger = Ledger::open(home.path()).unwrap();
+        seal_signed_table(
+            &ledger,
+            "2026-01-10",
+            "pääoma",
+            &[("1910", "100000.00"), ("2000", "-100000.00")],
+        );
+        // Whole balances on the short-term accounts whose rows now have their
+        // own long-term accounts.
+        seal_signed_table(
+            &ledger,
+            "2026-02-01",
+            "lainasaaminen",
+            &[("1710", "8000.00"), ("1910", "-8000.00")],
+        );
+        seal_signed_table(
+            &ledger,
+            "2026-02-02",
+            "ostovelka",
+            &[("7690", "4000.00"), ("2700", "-4000.00")],
+        );
+        seal_signed_table(
+            &ledger,
+            "2026-02-03",
+            "saatu ennakko",
+            &[("1910", "3000.00"), ("2620", "-3000.00")],
+        );
+        // Enough turnover and assets to stay on the full small-company layout;
+        // one older long-term loan keeps the due-date list in the draft.
+        seal_signed_table(
+            &ledger,
+            "2026-02-04",
+            "pankkilaina",
+            &[("1910", "50000.00"), ("2500", "-50000.00")],
+        );
+        seal_signed_table(
+            &ledger,
+            "2026-03-31",
+            "myynti",
+            &[("1910", "1000000.00"), ("3020", "-1000000.00")],
+        );
+        seal_quarters(&ledger, 2026);
+    }
+    let engine = march_2027(home.path());
+    let mut input = no_assets_input(2026);
+    input.comparison = Some(ComparisonInput::FirstFiscalYear);
+    let shown = draft_of(&engine, &input);
+    assert!(!shown
+        .stable_keys
+        .iter()
+        .any(|key| key.starts_with("maturity-split:")));
+    for (key, amount) in [
+        ("BS-A-BII4", "8\u{a0}000,00"),
+        ("BS-LD6", "4\u{a0}000,00"),
+        ("BS-LD5", "3\u{a0}000,00"),
+    ] {
+        assert_eq!(
+            document_row(&shown.document, key).current.as_deref(),
+            Some(amount),
+            "{key}"
+        );
+    }
+    let check = shown
+        .points
+        .iter()
+        .find(|p| p.key == "maturity")
+        .unwrap_or_else(|| panic!("no due-date check: {:?}", shown.stable_keys));
+    let detail = check
+        .interview
+        .as_ref()
+        .and_then(|card| card.known.as_deref())
+        .unwrap_or("")
+        .replace('\u{a0}', " ");
+    for want in [
+        "Vuoden sisällä erääntyvät:",
+        "Lainasaamiset 8 000,00 €",
+        "Ostovelat 4 000,00 €",
+        "Saadut ennakot 3 000,00 €",
+        "Myöhemmin erääntyvät: Lainat rahoituslaitoksilta 50 000,00 €",
+        "Jos jokin niistä maksetaan eri aikaan, kerro siitä agentille.",
+    ] {
+        assert!(detail.contains(want), "missing {want}: {detail}");
+    }
+    let html = shown.html.replace('\u{a0}', " ");
+    for want in [
+        "Lainasaamiset 8 000,00 €",
+        "Ostovelat 4 000,00 €",
+        "Saadut ennakot 3 000,00 €",
+        "Jos jokin niistä maksetaan eri aikaan, kerro siitä agentille.",
+    ] {
+        assert!(html.contains(want), "missing {want} in draft html");
+    }
+    let notice = shown
+        .document
+        .maturity_notice
+        .as_ref()
+        .expect("the draft keeps the maturity notice");
+    for (account, row_id) in [
+        ("1710", "BS-A-BII4"),
+        ("2700", "BS-LD6"),
+        ("2620", "BS-LD5"),
+    ] {
+        assert!(
+            notice
+                .current_accounts
+                .iter()
+                .any(|a| a.account == account && a.row_id == row_id),
+            "{account} missing from {:?}",
+            notice.current_accounts
+        );
+    }
+    assert!(notice
+        .long_term_accounts
+        .iter()
+        .any(|a| a.account == "2500" && a.row_id == "BS-LD3"));
+    for account in ["1711", "2522", "2523"] {
+        assert!(
+            notice.message.contains(account),
+            "{account} missing from {}",
+            notice.message
+        );
+    }
+    // A schedule cannot repeat a split these accounts already express.
+    for row_id in ["BS-A-BII4", "BS-LD6", "BS-LD5"] {
+        let mut scheduled = input.clone();
+        scheduled.maturity = Some(Box::new(share_schedule(
+            row_id,
+            "1000.00",
+            "Synthetic agreement",
+        )));
+        let preview = engine
+            .preview_close_year(&scheduled, &PolicySet::default())
+            .unwrap();
+        assert!(!preview.would_start, "{row_id}");
+        assert!(
+            preview.blockers.iter().any(|b| {
+                b.starts_with("statements-refused:")
+                    && b.contains("can express its long-term portion")
+            }),
+            "{row_id}: {:?}",
+            preview.blockers
+        );
+    }
+}
+
+#[test]
+fn loan_reclassification_does_not_count_as_advances_or_repayments() {
+    use serde_json::json;
+    for pending_correction in [false, true] {
+        let home = init_home();
+        {
+            let ledger = Ledger::open(home.path()).unwrap();
+            seal_signed_table(
+                &ledger,
+                "2026-01-10",
+                "pääoma",
+                &[("1910", "10000.00"), ("2000", "-10000.00")],
+            );
+            seal_signed_table(
+                &ledger,
+                "2026-02-01",
+                "lainasaaminen",
+                &[("1710", "8000.00"), ("1910", "-8000.00")],
+            );
+            if !pending_correction {
+                seal_signed_table(
+                    &ledger,
+                    "2026-03-01",
+                    "uudelleenluokittelu",
+                    &[("1711", "4000.00"), ("1710", "-4000.00")],
+                );
+            }
+            seal_quarters(&ledger, 2026);
+        }
+        let engine = march_2027(home.path());
+        let mut input = no_assets_input(2026);
+        input.comparison = Some(ComparisonInput::FirstFiscalYear);
+        if pending_correction {
+            input.corrections.push(CorrectionInput {
+                correction_id: "reclass".into(),
+                description: "Synthetic maturity reclassification".into(),
+                debit_account: acct("1711"),
+                credit_account: acct("1710"),
+                amount: money("4000.00"),
+            });
+        }
+        try_answer(
+            &engine,
+            &input,
+            answer("opening_balances", json!({"vouchers":[]})),
+        )
+        .unwrap();
+        let shown = draft_of(&engine, &input);
+        let management = shown
+            .points
+            .iter()
+            .find(|p| p.key == "management")
+            .expect("loan receivable opens management");
+        let known = management
+            .interview
+            .as_ref()
+            .and_then(|c| c.known.as_deref())
+            .unwrap_or("")
+            .replace('\u{a0}', " ");
+        assert!(
+            known.contains("lainaa annettiin 8 000,00 €"),
+            "pending={pending_correction}: {known}"
+        );
+        assert!(
+            known.contains("maksettiin takaisin 0,00 €"),
+            "pending={pending_correction}: {known}"
+        );
+        let saved = try_answer(
+            &engine,
+            &input,
+            answer(
+                "management",
+                json!({"loans":[{"body":"board","opening":"0.00","increases":"8000.00",
+                    "repayments":"0.00","closing":"8000.00","terms":"Korkoton laina."}],
+                    "other_borrowers":false,"guarantees_and_pensions":{"kind":"none"}}),
+            ),
+        )
+        .unwrap();
+        let note = note_text(&saved);
+        assert!(note.contains("lisäykset 8 000,00 €"), "{note}");
+        assert!(note.contains("vähennykset 0,00 €"), "{note}");
+        assert!(note.contains("tilikauden lopussa 8 000,00 €"), "{note}");
+    }
+}
+
+#[test]
+fn all_current_short_term_accounts_keep_due_date_guidance_in_the_draft() {
+    let home = init_home();
+    {
+        let ledger = Ledger::open(home.path()).unwrap();
+        seal_signed_table(
+            &ledger,
+            "2026-01-10",
+            "pääoma",
+            &[("1910", "100000.00"), ("2000", "-100000.00")],
+        );
+        seal_signed_table(
+            &ledger,
+            "2026-02-01",
+            "lainasaaminen",
+            &[("1710", "8000.00"), ("1910", "-8000.00")],
+        );
+        seal_signed_table(
+            &ledger,
+            "2026-02-02",
+            "ostovelka",
+            &[("7690", "4000.00"), ("2700", "-4000.00")],
+        );
+        seal_signed_table(
+            &ledger,
+            "2026-02-03",
+            "saatu ennakko",
+            &[("1910", "3000.00"), ("2620", "-3000.00")],
+        );
+        seal_signed_table(
+            &ledger,
+            "2026-03-31",
+            "myynti",
+            &[("1910", "1000000.00"), ("3020", "-1000000.00")],
+        );
+        seal_quarters(&ledger, 2026);
+    }
+    let engine = march_2027(home.path());
+    let mut input = no_assets_input(2026);
+    input.comparison = Some(ComparisonInput::FirstFiscalYear);
+    let shown = draft_of(&engine, &input);
+    assert!(!shown
+        .stable_keys
+        .iter()
+        .any(|key| key.starts_with("maturity-split:")));
+    assert!(!shown.stable_keys.contains(&"maturity".into()));
+    let special = shown
+        .points
+        .iter()
+        .find(|p| p.key == "special_cases")
+        .expect("special cases");
+    let known = special
+        .interview
+        .as_ref()
+        .and_then(|card| card.known.as_deref())
+        .unwrap_or("")
+        .replace('\u{a0}', " ");
+    for want in [
+        "Vuoden sisällä erääntyvät:",
+        "Lainasaamiset 8 000,00 €",
+        "Ostovelat 4 000,00 €",
+        "Saadut ennakot 3 000,00 €",
+        "Jos jokin niistä maksetaan eri aikaan, kerro siitä agentille.",
+    ] {
+        assert!(known.contains(want), "missing {want}: {known}");
+    }
+    let html = shown.html.replace('\u{a0}', " ");
+    for want in [
+        "Lainasaamiset 8 000,00 €",
+        "Ostovelat 4 000,00 €",
+        "Saadut ennakot 3 000,00 €",
+        "Jos jokin niistä maksetaan eri aikaan, kerro siitä agentille.",
+    ] {
+        assert!(html.contains(want), "missing {want} in draft html");
+    }
+    let notice = shown
+        .document
+        .maturity_notice
+        .as_ref()
+        .expect("the draft keeps the maturity notice");
+    for (account, row_id) in [
+        ("1710", "BS-A-BII4"),
+        ("2700", "BS-LD6"),
+        ("2620", "BS-LD5"),
+    ] {
+        assert!(notice
+            .current_accounts
+            .iter()
+            .any(|a| a.account == account && a.row_id == row_id));
+    }
+}
+
+#[test]
+fn document_show_writes_nothing_at_a_gate_and_uses_the_saved_snapshot() {
+    let (home, input) = seed_short_example();
+    let engine = open_engine(home.path());
+    let started = engine
+        .start_close_year(&input, &PolicySet::default())
+        .unwrap();
+    let run_id = started.run.run_id.clone();
+
+    // At ApproveAdjustments the snapshot does not exist yet: the draft uses the
+    // saved input and the same projection with pending adjustments.
+    let before = snapshot_tree(home.path());
+    let at_adjustments = engine.document_show_from_run(&run_id).unwrap();
+    assert_eq!(snapshot_tree(home.path()), before);
+    assert_eq!(at_adjustments.run_id.as_deref(), Some(run_id.as_str()));
+    assert_eq!(
+        document_row(&at_adjustments.document, "IS-15")
+            .current
+            .as_deref(),
+        Some("48\u{a0}288,00")
+    );
+
+    approve(&engine, &run_id, "ApproveAdjustments");
+    let before = snapshot_tree(home.path());
+    let at_te = engine.document_show_from_run(&run_id).unwrap();
+    assert_eq!(snapshot_tree(home.path()), before);
+    assert_eq!(
+        document_row(&at_te.document, "IS-13").current.as_deref(),
+        Some("−12\u{a0}072,00")
+    );
+    assert_eq!(
+        document_row(&at_te.document, "IS-15").current.as_deref(),
+        Some("48\u{a0}288,00")
+    );
+    assert!(at_te.statements_available);
+}
+
+#[test]
+fn document_show_missing_and_invalid_comparisons_are_named_not_zero_filled() {
+    let home = init_home();
+    setup_sealed_year(home.path(), 2026);
+    let engine = open_engine(home.path());
+    let input = generated_close_input(2026);
+    let shown = engine
+        .document_show_from_input(&input, &PolicySet::default())
+        .unwrap();
+    assert!(shown.comparison_missing);
+    assert_eq!(
+        shown.document.comparison.kind,
+        aggountant_domain::DocumentComparisonKind::Missing
+    );
+    assert!(
+        shown
+            .points
+            .iter()
+            .any(|point| point.key == "comparison-required"),
+        "{:?}",
+        shown.points
+    );
+    let first_row = shown
+        .document
+        .income
+        .iter()
+        .find(|row| row.row_id == "IS-1")
+        .unwrap();
+    assert!(first_row.previous.is_none(), "no zero previous column");
+    assert!(
+        !shown.html.contains("31.12.2025"),
+        "no previous column in HTML"
+    );
+
+    let mut invalid = generated_close_input(2026);
+    invalid.comparison = Some(ComparisonInput::Entered {
+        fiscal_year: 2025,
+        start: None,
+        end: None,
+        rows: vec![
+            comparison_row("IS-1", "5000.00"),
+            comparison_row("IS-9", "9999.00"),
+            comparison_row("IS-15", "9999.00"),
+            comparison_row("BS-A", "9999.00"),
+            comparison_row("BS-L", "9999.00"),
+        ],
+    });
+    let err = engine
+        .document_show_from_input(&invalid, &PolicySet::default())
+        .unwrap_err();
+    assert_eq!(err.error_code(), "STATEMENTS", "{err}");
+    assert!(
+        err.to_string().contains("IS-9") || err.to_string().contains("comparison"),
+        "{err}"
+    );
+}
+
+fn generated_close_input(year: i32) -> CloseYearInput {
+    CloseYearInput {
+        year,
+        comparison: None,
+        assets: vec![],
+        removed_assets: vec![],
+        accruals: vec![],
+        corrections: vec![],
+        income_tax: Some(aggountant_domain::IncomeTaxInput::not_computed()),
+        maturity: None,
+    }
+}
+
+#[test]
+fn document_show_unavailable_statements_explain_the_missing_opening_position() {
+    let home = init_home();
+    {
+        let ledger = Ledger::open(home.path()).unwrap();
+        seal_voucher(
+            &ledger,
+            "2025-03-01",
+            "1910",
+            "3000",
+            "1000.00",
+            "2025-sale",
+        );
+        seal_quarters(&ledger, 2025);
+        seal_voucher(
+            &ledger,
+            "2026-03-01",
+            "1910",
+            "3000",
+            "1000.00",
+            "2026-sale",
+        );
+        seal_quarters(&ledger, 2026);
+    }
+    let engine = open_engine(home.path());
+    let input = generated_close_input(2026);
+    let before = snapshot_tree(home.path());
+    let shown = engine
+        .document_show_from_input(&input, &PolicySet::default())
+        .unwrap();
+    assert_eq!(snapshot_tree(home.path()), before);
+    assert!(!shown.statements_available);
+    assert!(shown.document.summary.is_none());
+    assert!(
+        shown
+            .points
+            .iter()
+            .any(|point| point.key == "previous-year-not-sealed:2025"),
+        "{:?}",
+        shown.points
+    );
+    assert!(shown.html.contains("Lukuja ei voida vielä laskea"));
+    assert!(shown.html.contains("2025"));
+}
+
+#[test]
+fn document_show_survives_a_rejected_run_and_lists_prior_only_rows_with_zero() {
+    let (home, input) = seed_short_example();
+    let engine = open_engine(home.path());
+    let started = engine
+        .start_close_year(&input, &PolicySet::default())
+        .unwrap();
+    let first = started.run.run_id.clone();
+    approve(&engine, &first, "ApproveAdjustments");
+    engine
+        .answer_close_year(&first, "ApproveTaseErittelyt", "reject")
+        .unwrap();
+    // A rejected run's successor reuses the already sealed adjustment checks,
+    // and the draft still follows the books without changing them.
+    let second = engine
+        .start_close_year(&input, &PolicySet::default())
+        .unwrap();
+    let before = snapshot_tree(home.path());
+    let shown = engine.document_show_from_run(&second.run.run_id).unwrap();
+    assert_eq!(snapshot_tree(home.path()), before);
+    assert_eq!(
+        document_row(&shown.document, "IS-15").current.as_deref(),
+        Some("48\u{a0}288,00")
+    );
+}
+
+#[test]
+fn document_show_prior_only_row_has_explicit_zero_current_value() {
+    let home = init_home();
+    {
+        let ledger = Ledger::open(home.path()).unwrap();
+        seal_signed_table(
+            &ledger,
+            "2025-12-31",
+            "prior-only-2025",
+            &[
+                ("1910", "10000.00"),
+                ("2000", "-2500.00"),
+                ("2250", "-7000.00"),
+                ("5000", "500.00"),
+                ("3020", "-1000.00"),
+            ],
+        );
+        seal_quarters(&ledger, 2025);
+    }
+    let engine = open_engine(home.path());
+    let mut prior = no_assets_input(2025);
+    prior.comparison = Some(ComparisonInput::FirstFiscalYear);
+    let started = engine
+        .start_close_year(&prior, &PolicySet::default())
+        .unwrap();
+    assert_eq!(
+        approve_all(&engine, &started.run.run_id).status,
+        RunStatus::Completed
+    );
+    {
+        let ledger = Ledger::open(home.path()).unwrap();
+        seal_signed_table(
+            &ledger,
+            "2026-12-31",
+            "prior-only-2026",
+            &[("1910", "1500.00"), ("3020", "-1500.00")],
+        );
+        seal_quarters(&ledger, 2026);
+    }
+    let input = generated_close_input(2026);
+    let shown = engine
+        .document_show_from_input(&input, &PolicySet::default())
+        .unwrap();
+    // The figures alone make this a micro company, whose layout shows personnel
+    // costs as one row (PMA chapter 4).
+    let wages = document_row(&shown.document, "IS-6");
+    assert_eq!(wages.current.as_deref(), Some("0,00"));
+    assert_eq!(wages.previous.as_deref(), Some("−500,00"));
+    let sale = document_row(&shown.document, "IS-1");
+    assert_eq!(sale.current.as_deref(), Some("1\u{a0}500,00"));
+    assert_eq!(sale.previous.as_deref(), Some("1\u{a0}000,00"));
+}
+
+#[test]
+fn document_show_from_run_names_a_pending_intake_that_arises_after_start() {
+    let (home, input) = seed_short_example();
+    let engine = open_engine(home.path());
+    let started = engine
+        .start_close_year(&input, &PolicySet::default())
+        .unwrap();
+    let candidate = aggountant_process::Intake::open(home.path())
+        .upsert(
+            "hunt-doc",
+            "1910",
+            "txn-doc",
+            "Fictional supplier",
+            "100.00",
+            "2026-06-15",
+            "email",
+            "fictional-artifact",
+        )
+        .unwrap();
+    let before = snapshot_tree(home.path());
+    let shown = engine.document_show_from_run(&started.run.run_id).unwrap();
+    assert_eq!(snapshot_tree(home.path()), before);
+    let expected_key = format!("unresolved-intake:{}", candidate.id);
+    assert!(
+        shown.points.iter().any(|point| point.key == expected_key),
+        "{:?}",
+        shown.points
+    );
+    assert!(shown
+        .blockers
+        .iter()
+        .any(|b| b.starts_with("unresolved-intake:")));
+}
+
+/// A company that used another program until 30 June recorded its opening
+/// balances here, reversed the first attempt and recorded them again, then kept
+/// its books through December. The draft asks only what the books cannot know,
+/// and the same input goes on to a sealed year.
+#[test]
+fn midyear_move_draft_to_sealed_year_and_interview_uses_opening() {
+    use serde_json::json;
+    let home = init_home();
+    let opening: &[(&str, &str)] = &[
+        ("1910", "10050.00"),
+        ("1710", "1550.00"),
+        ("7690", "900.00"),
+        ("2000", "-2500.00"),
+        ("2250", "-7000.00"),
+        ("3020", "-3000.00"),
+    ];
+    let reversal: &[(&str, &str)] = &[
+        ("1910", "-10050.00"),
+        ("1710", "-1550.00"),
+        ("7690", "-900.00"),
+        ("2000", "2500.00"),
+        ("2250", "7000.00"),
+        ("3020", "3000.00"),
+    ];
+    {
+        let ledger = Ledger::open(home.path()).unwrap();
+        seal_signed_table_flag(&ledger, "2026-06-30", "avaus-1", opening, true);
+        seal_signed_table_flag(&ledger, "2026-06-30", "avaus-1-peruutus", reversal, false);
+        seal_signed_table_flag(&ledger, "2026-07-01", "avaus-2", opening, true);
+        seal_signed_table_flag(
+            &ledger,
+            "2026-08-20",
+            "myynti",
+            &[("1910", "2000.00"), ("3020", "-2000.00")],
+            false,
+        );
+        seal_signed_table_flag(
+            &ledger,
+            "2026-09-15",
+            "vuokra",
+            &[("7690", "300.00"), ("1910", "-300.00")],
+            false,
+        );
+        // One closed month selects monthly periods for 2026 while the rest stay open.
+        let june = PeriodId::new_month(2026, 6).unwrap();
+        let authority = ledger.begin_close(&june, "cp-2026-06", "test").unwrap();
+        ledger.seal_period(&june, &authority, "test").unwrap();
+    }
+    let rows = vec![
+        comparison_row("IS-15", "0.00"),
+        comparison_row("BS-A", "10000.00"),
+        comparison_row("BS-A-B", "10000.00"),
+        comparison_row("BS-A-BII", "1550.00"),
+        comparison_row("BS-A-BII4", "1550.00"),
+        comparison_row("BS-A-BIV", "8450.00"),
+        comparison_row("BS-L", "10000.00"),
+        comparison_row("BS-LA", "10000.00"),
+        comparison_row("BS-LAI", "2500.00"),
+        comparison_row("BS-LAV", "7500.00"),
+    ];
+    let mut input = no_assets_input(2026);
+    input.comparison = Some(ComparisonInput::Entered {
+        fiscal_year: 2025,
+        start: None,
+        end: None,
+        rows,
+    });
+    let engine = march_2027(home.path());
+
+    // Before the months are closed: one point lists all open periods, the months
+    // before the move only have to be closed, and VAT belongs to the old system.
+    let shown = draft_of(&engine, &input);
+    let open = shown
+        .points
+        .iter()
+        .find(|p| p.key == "subperiod-not-sealed")
+        .unwrap_or_else(|| panic!("no grouped open-period point: {:?}", shown.stable_keys));
+    assert!(open.title.starts_with("Kaudet "), "{}", open.title);
+    assert!(open
+        .detail
+        .contains("aggountant run start close-period --period"));
+    assert!(
+        open.detail.contains("Tyhjät kaudet 1–5/2026"),
+        "{}",
+        open.detail
+    );
+    assert!(!shown
+        .points
+        .iter()
+        .any(|p| p.key.starts_with("subperiod-not-sealed:")));
+    let warning = shown
+        .warnings
+        .iter()
+        .find(|w| w.code == WARNING_VAT_UNFILED)
+        .unwrap();
+    assert!(
+        warning.message.contains("earlier system"),
+        "{}",
+        warning.message
+    );
+    assert!(warning.owner_text.contains("aiempaan järjestelmään"));
+    assert!(
+        warning.owner_text.contains("1–6/2026"),
+        "{}",
+        warning.owner_text
+    );
+    // The three opening-related vouchers are not events of 2026.
+    assert!(
+        !shown.stable_keys.contains(&"opening_balances".to_string()),
+        "{:?}",
+        shown.stable_keys
+    );
+    let largest = shown
+        .points
+        .iter()
+        .find(|p| p.key == "special_cases")
+        .and_then(|p| p.interview.as_ref())
+        .and_then(|c| c.known.as_deref())
+        .unwrap_or("")
+        .replace('\u{a0}', " ");
+    assert!(largest.contains("300,00 €"), "{largest}");
+    assert!(!largest.contains("900,00 €"), "{largest}");
+    let equity = shown
+        .points
+        .iter()
+        .find(|p| p.key == "equity_movements")
+        .unwrap();
+    assert!(
+        equity.detail.contains("ennen kirjanpidon siirtoa"),
+        "{}",
+        equity.detail
+    );
+    let item = equity.interview.as_ref().unwrap().items[0].clone();
+    assert!(
+        item.text.contains("Ennen kirjanpidon siirtoa"),
+        "{}",
+        item.text
+    );
+    assert!(item.text.contains("500,00"), "{}", item.text);
+
+    // Wrong answers are refused by name; true answers explain what happened
+    // before the move and reconcile the management loan without inventing gross
+    // changes from the opening vouchers.
+    let before_equity = document_request(
+        &shown,
+        &input,
+        answer(
+            "equity_movements",
+            json!({"explanations":[{"movement":item.key,"reason":{"kind":"investment"}}]}),
+        ),
+    );
+    let bad_equity = engine
+        .document_update(serde_json::from_value(before_equity).unwrap(), true)
+        .unwrap_err();
+    assert_eq!(bad_equity.error_code(), "DOCUMENT_ANSWER", "{bad_equity}");
+    let wrong_management = answer(
+        "management",
+        json!({"loans":[{"body":"board","opening":"1550.00","increases":"100.00",
+            "repayments":"0.00","closing":"1650.00","terms":"Korko 4 %."}],
+            "other_borrowers":false,"guarantees_and_pensions":{"kind":"none"}}),
+    );
+    let bad_loan = engine
+        .document_update(
+            serde_json::from_value(document_request(&shown, &input, wrong_management)).unwrap(),
+            true,
+        )
+        .unwrap_err();
+    assert_eq!(bad_loan.error_code(), "DOCUMENT_ANSWER", "{bad_loan}");
+    let good_equity = try_answer(
+        &engine,
+        &input,
+        answer(
+            "equity_movements",
+            json!({"explanations":[],"before_move":[{"movement":item.key,
+                "increases":"0.00","decreases":"500.00","reason":{"kind":"dividend"}}]}),
+        ),
+    )
+    .unwrap();
+    assert!(note_text(&good_equity).contains("Osinkoa on jaettu 500,00 €"));
+    let good_management = try_answer(
+        &engine,
+        &input,
+        answer(
+            "management",
+            json!({"loans":[{"body":"board","opening":"1550.00","increases":"0.00",
+                "repayments":"0.00","closing":"1550.00","terms":"Korko 4 %."}],
+                "other_borrowers":false,"guarantees_and_pensions":{"kind":"none"}}),
+        ),
+    )
+    .unwrap();
+    assert!(note_text(&good_management).contains("1 550,00 €"));
+    let after_loans = draft_of(&engine, &input);
+    assert!(!after_loans.stable_keys.contains(&"equity_movements".into()));
+    assert!(!after_loans.stable_keys.contains(&"management".into()));
+
+    // Follow the draft to a sealed year.
+    {
+        let ledger = Ledger::open(home.path()).unwrap();
+        for month in (1..=12).filter(|month| *month != 6) {
+            let period = PeriodId::new_month(2026, month).unwrap();
+            let auth = ledger
+                .begin_close(&period, &format!("cp-2026-{month}"), "test")
+                .unwrap();
+            ledger.seal_period(&period, &auth, "test").unwrap();
+        }
+    }
+    let started = engine
+        .start_close_year(&input, &PolicySet::default())
+        .unwrap();
+    assert_eq!(started.warnings.len(), 1, "{:?}", started.warnings);
+    assert_eq!(started.warnings[0].code, WARNING_VAT_UNFILED);
+    assert!(started.warnings[0]
+        .message
+        .contains("belong to the earlier system"));
+    assert_eq!(
+        approve_all(&engine, &started.run.run_id).status,
+        RunStatus::Completed
+    );
+    let archive: serde_json::Value = serde_json::from_slice(
+        &fs::read(home.path().join("archive/2026/tilinpaatos.json")).unwrap(),
+    )
+    .unwrap();
+    // 5,000.00 revenue − 1,200.00 expenses = 3,800.00 result; assets 13,300.00.
+    assert_eq!(archive["statements"]["result"], "3800.00");
+    assert_eq!(archive["statements"]["assets_total"], "13300.00");
+    assert_eq!(
+        archive["statements"]["equity_liabilities_total"],
+        "13300.00"
+    );
+}
+
+/// The first draft of a company that moved in at mid-year, before the previous
+/// year's figures are given: an opening recorded, reversed and recorded again
+/// must not be told as loans and equity changes of the year.
+#[test]
+fn unmarked_openings_are_asked_about_in_the_first_draft() {
+    use serde_json::json;
+    let home = init_home();
+    {
+        let ledger = Ledger::open(home.path()).unwrap();
+        let entries = [
+            ("1910", "8450.00"),
+            ("1710", "1550.00"),
+            ("7690", "900.00"),
+            ("2000", "-2500.00"),
+            ("2250", "-8400.00"),
+        ];
+        let reversed = entries.map(|(account, amount)| {
+            let amount = amount
+                .strip_prefix('-')
+                .map_or_else(|| format!("-{amount}"), str::to_string);
+            (account, amount)
+        });
+        let reversed: Vec<(&str, &str)> = reversed.iter().map(|(a, b)| (*a, b.as_str())).collect();
+        seal_signed_table(&ledger, "2026-07-01", "avaus-1", &entries);
+        seal_signed_table(&ledger, "2026-07-01", "avaus-1-peruutus", &reversed);
+        seal_signed_table(&ledger, "2026-06-30", "avaus-2", &entries);
+        seal_signed_table(
+            &ledger,
+            "2026-08-10",
+            "vuokra",
+            &[("7690", "300.00"), ("1910", "-300.00")],
+        );
+    }
+    let input = no_assets_input(2026);
+    assert!(input.comparison.is_none());
+    let engine = march_2027(home.path());
+    let known = |doc: &aggountant_process::CloseYearDocument, key: &str| {
+        doc.points
+            .iter()
+            .find(|p| p.key == key)
+            .and_then(|p| p.interview.as_ref())
+            .and_then(|i| i.known.clone())
+            .unwrap_or_default()
+    };
+    let first = draft_of(&engine, &input);
+    assert!(first.stable_keys.contains(&"opening_balances".into()));
+    assert!(!first.stable_keys.contains(&"equity_movements".into()));
+    assert_eq!(
+        known(&first, "management"),
+        "Lainasaamisia on 1\u{a0}550,00\u{a0}€."
+    );
+    assert!(!known(&first, "special_cases").contains("Suurin"));
+    try_answer(
+        &engine,
+        &input,
+        answer("opening_balances", json!({"vouchers":[1, 3]})),
+    )
+    .unwrap();
+    let then = draft_of(&engine, &input);
+    assert!(!then.stable_keys.contains(&"opening_balances".into()));
+    // Without the previous year's figures an opening is not told as a change.
+    assert_eq!(
+        known(&then, "management"),
+        "Lainasaamisia on 1\u{a0}550,00\u{a0}€."
+    );
+    assert!(!then.stable_keys.contains(&"equity_movements".into()));
+    let too_early = try_answer(
+        &engine,
+        &input,
+        answer(
+            "management",
+            json!({"loans":[{"body":"board","opening":"1550.00","increases":"0.00",
+                "repayments":"0.00","closing":"1550.00","terms":"Korko 4 %."}],
+                "other_borrowers":false,"guarantees_and_pensions":{"kind":"none"}}),
+        ),
+    )
+    .unwrap_err();
+    assert!(
+        too_early.to_string().contains("edellisen tilikauden luvut"),
+        "{too_early}"
+    );
+    assert!(known(&then, "special_cases").contains("300,00\u{a0}€"));
+}
+
+/// Words in a description never make a voucher an opening balance: the books do
+/// not say it, so the draft asks once and stores the answer.
+#[test]
+fn opening_question_is_asked_once_and_description_words_are_not_evidence() {
+    use serde_json::json;
+    let home = init_home();
+    {
+        let ledger = Ledger::open(home.path()).unwrap();
+        let date = Date::parse("2026-01-15").unwrap();
+        let draft = VoucherDraft::new(
+            date,
+            date,
+            "Avaavat saldot".into(),
+            vec![
+                posting("1910", "10000.00", Side::Debit),
+                posting("2000", "10000.00", Side::Credit),
+            ],
+            None,
+        )
+        .unwrap();
+        ledger
+            .seal(
+                &draft,
+                &SealRequest {
+                    natural_key: "ordinary-capital".into(),
+                    actor: "test".into(),
+                    policy_set: PolicySet::default(),
+                },
+            )
+            .unwrap();
+    }
+    let mut input = no_assets_input(2026);
+    input.comparison = Some(ComparisonInput::FirstFiscalYear);
+    let engine = march_2027(home.path());
+    let shown = draft_of(&engine, &input);
+    assert!(shown.stable_keys.contains(&"opening_balances".into()));
+    // Until it is known, no question presents the voucher as an event.
+    assert!(!shown.stable_keys.contains(&"equity_movements".into()));
+    let opening = shown
+        .points
+        .iter()
+        .find(|p| p.key == "opening_balances")
+        .unwrap();
+    assert_eq!(
+        opening.interview.as_ref().unwrap().items[0].text,
+        "tosite 1, 15.1.2026: ”Avaavat saldot”"
+    );
+    let unknown_opening = shown;
+    // A voucher number not in the year is refused.
+    let unknown = engine
+        .document_update(
+            serde_json::from_value(document_request(
+                &unknown_opening,
+                &input,
+                answer("opening_balances", json!({"vouchers":[99]})),
+            ))
+            .unwrap(),
+            true,
+        )
+        .unwrap_err();
+    assert_eq!(unknown.error_code(), "DOCUMENT_ANSWER", "{unknown}");
+    try_answer(
+        &engine,
+        &input,
+        answer("opening_balances", json!({"vouchers":[]})),
+    )
+    .unwrap();
+    let after = draft_of(&engine, &input);
+    assert!(!after.stable_keys.contains(&"opening_balances".into()));
+    let equity = after
+        .points
+        .iter()
+        .find(|p| p.key == "equity_movements")
+        .unwrap();
+    let item = equity.interview.as_ref().unwrap().items[0].clone();
+    assert!(item.text.contains("Tositteella lukee"), "{}", item.text);
+    assert!(!item.text.contains("Ennen kirjanpidon siirtoa"));
+
+    // Before the year has ended the after-period question says so and refuses an
+    // answer with that reason, not with a wrong date.
+    let before_end = ProcessEngine::open_at(
+        home.path(),
+        FixedClock::on_date(Date::parse("2026-06-30").unwrap()),
+    );
+    let early = draft_of(&before_end, &input);
+    let after_period = early
+        .points
+        .iter()
+        .find(|p| p.key == "after_period")
+        .unwrap();
+    let known = after_period
+        .interview
+        .as_ref()
+        .and_then(|c| c.known.as_deref())
+        .unwrap_or("");
+    assert!(known.contains("vasta, kun tilikausi on päättynyt 31.12.2026"));
+    let mut request = document_request(
+        &early,
+        &input,
+        answer(
+            "after_period",
+            json!({"through":"2026-06-30","events":{"kind":"none"}}),
+        ),
+    );
+    request["source_date"] = json!("2026-06-30");
+    let refused = before_end
+        .document_update(serde_json::from_value(request).unwrap(), true)
+        .unwrap_err();
+    assert_eq!(refused.error_code(), "DOCUMENT_ANSWER", "{refused}");
+    assert!(refused
+        .to_string()
+        .contains("tilikausi on päättynyt 31.12.2026"));
+}
+
+/// A loan paid out and an equal repayment are two ordinary events, not a voucher
+/// and its reversal: the gross movements stay in the management question.
+#[test]
+fn equal_loan_advance_and_repayment_are_not_cancelled_as_a_reversal() {
+    use serde_json::json;
+    let home = init_home();
+    {
+        let ledger = Ledger::open(home.path()).unwrap();
+        for (date, key, entries) in [
+            (
+                "2026-01-10",
+                "pääoma",
+                vec![("1910", "10000.00"), ("2000", "-10000.00")],
+            ),
+            (
+                "2026-02-01",
+                "lainasaaminen",
+                vec![("1710", "1000.00"), ("1910", "-1000.00")],
+            ),
+            (
+                "2026-03-01",
+                "takaisinmaksu",
+                vec![("1910", "1000.00"), ("1710", "-1000.00")],
+            ),
+        ] {
+            seal_signed_table(&ledger, date, key, &entries);
+        }
+    }
+    let mut input = no_assets_input(2026);
+    input.comparison = Some(ComparisonInput::FirstFiscalYear);
+    let engine = march_2027(home.path());
+    try_answer(
+        &engine,
+        &input,
+        answer("opening_balances", json!({"vouchers":[]})),
+    )
+    .unwrap();
+    let shown = draft_of(&engine, &input);
+    let management = shown.points.iter().find(|p| p.key == "management").unwrap();
+    let known = management
+        .interview
+        .as_ref()
+        .and_then(|c| c.known.as_deref())
+        .unwrap_or("")
+        .replace('\u{a0}', " ");
+    assert!(known.contains("lainaa annettiin 1 000,00 €"), "{known}");
+    assert!(known.contains("maksettiin takaisin 1 000,00 €"), "{known}");
+    let saved = try_answer(
+        &engine,
+        &input,
+        answer(
+            "management",
+            json!({"loans":[{"body":"board","opening":"0.00","increases":"1000.00",
+                "repayments":"1000.00","closing":"0.00","terms":"Korkoton laina."}],
+                "other_borrowers":false,"guarantees_and_pensions":{"kind":"none"}}),
+        ),
+    )
+    .unwrap();
+    assert!(note_text(&saved).contains("lisäykset 1 000,00 €"));
+}
+
+fn all_current_schedule(rows: &[&str]) -> Option<Box<aggountant_domain::MaturitySchedule>> {
+    Some(Box::new(aggountant_domain::MaturitySchedule {
+        version: aggountant_domain::MATURITY_SCHEDULE_VERSION,
+        entries: rows
+            .iter()
+            .map(|row_id| aggountant_domain::MaturityScheduleEntry {
+                period: aggountant_domain::MaturityPeriod::Current,
+                row_id: (*row_id).to_string(),
+                long_term: money("0.00"),
+                source: "Synthetic agreement: the whole balance is due within one year".into(),
+            })
+            .collect(),
+    }))
+}
+
+fn share_schedule(
+    row_id: &str,
+    long_term: &str,
+    source: &str,
+) -> aggountant_domain::MaturitySchedule {
+    aggountant_domain::MaturitySchedule {
+        version: aggountant_domain::MATURITY_SCHEDULE_VERSION,
+        entries: vec![aggountant_domain::MaturityScheduleEntry {
+            period: aggountant_domain::MaturityPeriod::Current,
+            row_id: row_id.to_string(),
+            long_term: money(long_term),
+            source: source.to_string(),
+        }],
+    }
+}
+
+/// A closing balance whose accounts cannot establish maturity is split only by
+/// the evidenced schedule; a changed balance invalidates a split that no longer
+/// fits, confirming the derived classification closes the point with one answer,
+/// and the next sealed year reads the verified supplement.
+#[test]
+fn maturity_schedule_splits_an_unresolved_balance_and_binds_the_year() {
+    use serde_json::json;
+    // The second edition has no long-term account for other receivables (BII5).
+    // They are nearly always current, so the draft lists them in the due dates
+    // the owner confirms once and does not ask for a split; the evidenced
+    // schedule can still give one.
+    let home = init_home();
+    {
+        let ledger = Ledger::open(home.path()).unwrap();
+        seal_signed_table(
+            &ledger,
+            "2026-01-10",
+            "pääoma",
+            &[("1910", "10000.00"), ("2000", "-10000.00")],
+        );
+        seal_signed_table(
+            &ledger,
+            "2026-02-01",
+            "muu saaminen",
+            &[("1730", "8000.00"), ("1910", "-8000.00")],
+        );
+        seal_signed_table(
+            &ledger,
+            "2026-03-01",
+            "myynti",
+            &[("1910", "1000000.00"), ("3020", "-1000000.00")],
+        );
+        seal_quarters(&ledger, 2026);
+    }
+    let engine = march_2027(home.path());
+    let mut input = no_assets_input(2026);
+    input.comparison = Some(ComparisonInput::FirstFiscalYear);
+    let shown = draft_of(&engine, &input);
+    assert!(!shown
+        .stable_keys
+        .iter()
+        .any(|key| key.starts_with("maturity-split:")));
+    assert!(shown
+        .html
+        .replace('\u{a0}', " ")
+        .contains("Muut saamiset 8 000,00 €"));
+    assert!(!shown
+        .document
+        .balance
+        .iter()
+        .any(|row| row.key.contains(":long_term")));
+
+    // The schedule splits the display rows without changing the statement figure.
+    let mut scheduled = input.clone();
+    scheduled.maturity = Some(Box::new(share_schedule(
+        "BS-A-BII5",
+        "4000.00",
+        "Lainasopimus 2026, erääntyy 2028",
+    )));
+    let shown = draft_of(&engine, &scheduled);
+    assert!(!shown
+        .stable_keys
+        .contains(&"maturity-split:BS-A-BII5".into()));
+    assert_eq!(
+        document_row(&shown.document, "BS-A-BII5:long_term")
+            .current
+            .as_deref(),
+        Some("4\u{a0}000,00")
+    );
+    assert_eq!(
+        document_row(&shown.document, "BS-A-BII5:short_term")
+            .current
+            .as_deref(),
+        Some("4\u{a0}000,00")
+    );
+    let preview = engine
+        .preview_close_year(&scheduled, &PolicySet::default())
+        .unwrap();
+    let statements = preview
+        .statements
+        .as_ref()
+        .unwrap()
+        .balance
+        .iter()
+        .find(|row| row.row_id == "BS-A-BII5")
+        .unwrap();
+    assert_eq!(statements.amount, "8000.00");
+    let base_hash = preview.statements.as_ref().unwrap().statements_hash();
+    let mut other_split = scheduled.clone();
+    other_split.maturity = Some(Box::new(share_schedule(
+        "BS-A-BII5",
+        "3000.00",
+        "Lainasopimus 2026, erääntyy 2028",
+    )));
+    let other_preview = engine
+        .preview_close_year(&other_split, &PolicySet::default())
+        .unwrap();
+    assert_ne!(
+        base_hash,
+        other_preview.statements.as_ref().unwrap().statements_hash(),
+        "a changed schedule alone must change the bound statements hash"
+    );
+    // A projected adjustment that reduces the balance below the split refuses it.
+    let mut reduced = scheduled.clone();
+    reduced.corrections = vec![CorrectionInput {
+        correction_id: "loan-writeoff".into(),
+        description: "Synthetic loan write-off".into(),
+        debit_account: acct("7690"),
+        credit_account: acct("1730"),
+        amount: money("5000.00"),
+    }];
+    let reduced_preview = engine
+        .preview_close_year(&reduced, &PolicySet::default())
+        .unwrap();
+    assert!(!reduced_preview.would_start);
+    assert!(
+        reduced_preview
+            .blockers
+            .iter()
+            .any(|b| b.starts_with("statements-refused:") && b.contains("outside the balance")),
+        "{:?}",
+        reduced_preview.blockers
+    );
+
+    // Confirming the derived classification closes the check with one answer.
+    let check = shown
+        .points
+        .iter()
+        .find(|p| p.key == "maturity")
+        .unwrap_or_else(|| panic!("no maturity question: {:?}", shown.stable_keys));
+    assert_eq!(
+        check.status,
+        aggountant_domain::DocumentPointStatus::Tarkista
+    );
+    let confirmed = try_answer(
+        &engine,
+        &scheduled,
+        answer("maturity", json!({"confirmed":true})),
+    )
+    .unwrap();
+    assert!(confirmed.notes.is_empty());
+    let after_confirm = draft_of(&engine, &scheduled);
+    assert!(!after_confirm.stable_keys.contains(&"maturity".into()));
+    assert!(!after_confirm.stable_keys.contains(&"maturity-check".into()));
+    // Confirming without a schedule leaves the unresolved split open.
+    let refused_false = engine
+        .document_update(
+            serde_json::from_value(document_request(
+                &after_confirm,
+                &scheduled,
+                answer("maturity", json!({"confirmed":false})),
+            ))
+            .unwrap(),
+            true,
+        )
+        .unwrap_err();
+    assert_eq!(refused_false.error_code(), "DOCUMENT_ANSWER");
+
+    // Explicit zero confirms all current and also removes the split question.
+    let mut all_current = input.clone();
+    all_current.maturity = Some(Box::new(share_schedule(
+        "BS-A-BII5",
+        "0.00",
+        "Lainasopimus 2026, koko laina erääntyy 2027",
+    )));
+    let zero = draft_of(&engine, &all_current);
+    assert!(!zero
+        .stable_keys
+        .contains(&"maturity-split:BS-A-BII5".into()));
+    assert!(!zero
+        .document
+        .balance
+        .iter()
+        .any(|row| row.key == "BS-A-BII5:long_term"));
+    assert_eq!(
+        document_row(&zero.document, "BS-A-BII5").current.as_deref(),
+        Some("8\u{a0}000,00")
+    );
+
+    // A split larger than the balance, an unknown row and a duplicate are refused.
+    let mut excessive = scheduled.clone();
+    excessive.maturity = Some(Box::new(share_schedule(
+        "BS-A-BII5",
+        "9000.00",
+        "Virheellinen",
+    )));
+    let preview = engine
+        .preview_close_year(&excessive, &PolicySet::default())
+        .unwrap();
+    assert!(!preview.would_start);
+    assert!(
+        preview
+            .blockers
+            .iter()
+            .any(|b| b.starts_with("statements-refused:") && b.contains("outside the balance")),
+        "{:?}",
+        preview.blockers
+    );
+    assert_eq!(
+        engine
+            .start_close_year(&excessive, &PolicySet::default())
+            .unwrap_err()
+            .error_code(),
+        "STATEMENTS"
+    );
+    let mut blank_source = scheduled.clone();
+    blank_source.maturity = Some(Box::new(share_schedule("BS-A-BII5", "4000.00", " ")));
+    assert!(engine
+        .preview_close_year(&blank_source, &PolicySet::default())
+        .unwrap()
+        .blockers
+        .iter()
+        .any(|b| b.starts_with("statements-refused:") && b.contains("evidence reference")));
+    let mut duplicate = scheduled.clone();
+    if let Some(schedule) = &mut duplicate.maturity {
+        schedule.entries.push(schedule.entries[0].clone());
+    }
+    assert!(engine
+        .preview_close_year(&duplicate, &PolicySet::default())
+        .unwrap()
+        .blockers
+        .iter()
+        .any(|b| b.starts_with("statements-refused:") && b.contains("twice")));
+
+    // The approved run binds the schedule; changed schedule changes the statement hash.
+    let started = engine
+        .start_close_year(&scheduled, &PolicySet::default())
+        .unwrap();
+    let run_id = started.run.run_id.clone();
+    assert_eq!(approve_all(&engine, &run_id).status, RunStatus::Completed);
+    let archive: serde_json::Value = serde_json::from_slice(
+        &fs::read(home.path().join("archive/2026/tilinpaatos.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        archive["statements"]["maturity"]["rows"][0]["row_id"],
+        "BS-A-BII5"
+    );
+    assert_eq!(
+        archive["statements"]["maturity"]["rows"][0]["long_term"],
+        "4000.00"
+    );
+    assert_eq!(
+        archive["statements"]["balance"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["row_id"] == "BS-A-BII5")
+            .unwrap()["amount"],
+        "8000.00"
+    );
+
+    // Next year reads the verified prior supplement for its sealed comparison,
+    // recovering it from the sealing run state if the archive copy is missing.
+    fs::remove_file(home.path().join("archive/2026/tilinpaatos.json")).unwrap();
+    {
+        let ledger = Ledger::open(home.path()).unwrap();
+        seal_quarters(&ledger, 2027);
+    }
+    let mut next = no_assets_input(2027);
+    next.comparison = None;
+    next.maturity = Some(Box::new(share_schedule(
+        "BS-A-BII5",
+        "4000.00",
+        "Lainasopimus 2026, erääntyy 2028",
+    )));
+    let draft = draft_of(&engine, &next);
+    assert!(!draft
+        .stable_keys
+        .contains(&"maturity-split:BS-A-BII5".into()));
+    assert_eq!(
+        document_row(&draft.document, "BS-A-BII5:long_term")
+            .previous
+            .as_deref(),
+        Some("4\u{a0}000,00")
+    );
+    assert_eq!(
+        document_row(&draft.document, "BS-A-BII5:short_term")
+            .previous
+            .as_deref(),
+        Some("4\u{a0}000,00")
+    );
+    // A malformed archive is refused rather than trusted as no supplement.
+    fs::create_dir_all(home.path().join("archive/2026")).unwrap();
+    fs::write(
+        home.path().join("archive/2026/tilinpaatos.json"),
+        b"not json",
+    )
+    .unwrap();
+    assert!(engine
+        .preview_close_year(&next, &PolicySet::default())
+        .is_err());
+}
+
+/// On the first chart edition the draft asks for the split of loan receivables,
+/// which often run over a year and have no long-term account there. The evidenced
+/// schedule takes it, and one for a row that is not asked about.
+#[test]
+fn first_edition_keeps_the_maturity_question_and_schedule() {
+    let home = init_legacy_a_home();
+    {
+        let ledger = Ledger::open(home.path()).unwrap();
+        seal_signed_table(
+            &ledger,
+            "2026-01-10",
+            "pääoma",
+            &[("1910", "10000.00"), ("2000", "-10000.00")],
+        );
+        seal_signed_table(
+            &ledger,
+            "2026-02-01",
+            "lainasaaminen",
+            &[("1710", "8000.00"), ("1910", "-8000.00")],
+        );
+        seal_signed_table(
+            &ledger,
+            "2026-03-01",
+            "ostovelka",
+            &[("7690", "4000.00"), ("2700", "-4000.00")],
+        );
+        seal_signed_table(
+            &ledger,
+            "2026-03-31",
+            "myynti",
+            &[("1910", "1000000.00"), ("3020", "-1000000.00")],
+        );
+        seal_quarters(&ledger, 2026);
+    }
+    let engine = march_2027(home.path());
+    let mut input = no_assets_input(2026);
+    input.comparison = Some(ComparisonInput::FirstFiscalYear);
+    let shown = draft_of(&engine, &input);
+    let asked: Vec<_> = shown
+        .stable_keys
+        .iter()
+        .filter(|key| key.starts_with("maturity-split:"))
+        .collect();
+    assert_eq!(asked, ["maturity-split:BS-A-BII4"]);
+    let mut scheduled = input.clone();
+    scheduled.maturity = Some(Box::new(aggountant_domain::MaturitySchedule {
+        version: aggountant_domain::MATURITY_SCHEDULE_VERSION,
+        entries: [("BS-A-BII4", "4000.00"), ("BS-LD6", "4000.00")]
+            .map(
+                |(row_id, long_term)| aggountant_domain::MaturityScheduleEntry {
+                    period: aggountant_domain::MaturityPeriod::Current,
+                    row_id: row_id.into(),
+                    long_term: money(long_term),
+                    source: "Synthetic agreement, due in two years".into(),
+                },
+            )
+            .into(),
+    }));
+    let shown = draft_of(&engine, &scheduled);
+    assert!(!shown
+        .stable_keys
+        .iter()
+        .any(|key| key.starts_with("maturity-split:")));
+    assert_eq!(
+        document_row(&shown.document, "BS-A-BII4:long_term")
+            .current
+            .as_deref(),
+        Some("4\u{a0}000,00")
+    );
+    assert_eq!(
+        document_row(&shown.document, "BS-LD6:long_term")
+            .current
+            .as_deref(),
+        Some("4\u{a0}000,00")
+    );
+}
+
+/// A sealed prior year with no maturity supplement can still be answered for
+/// a row its chart cannot express, without changing the sealed statements.
+#[test]
+fn sealed_prior_year_without_supplement_accepts_an_entered_schedule() {
+    let home = init_home();
+    {
+        let ledger = Ledger::open(home.path()).unwrap();
+        seal_signed_table(
+            &ledger,
+            "2025-01-10",
+            "pääoma",
+            &[("1910", "10000.00"), ("2000", "-10000.00")],
+        );
+        seal_signed_table(
+            &ledger,
+            "2025-02-01",
+            "myynti",
+            &[("1700", "5000.00"), ("3020", "-5000.00")],
+        );
+        seal_signed_table(
+            &ledger,
+            "2025-03-01",
+            "kulu",
+            &[("7690", "2000.00"), ("2760", "-2000.00")],
+        );
+        seal_signed_table(
+            &ledger,
+            "2025-03-31",
+            "myynti käteisellä",
+            &[("1910", "1000000.00"), ("3020", "-1000000.00")],
+        );
+        seal_quarters(&ledger, 2025);
+    }
+    let engine = march_2027(home.path());
+    let mut prior = no_assets_input(2025);
+    prior.comparison = Some(ComparisonInput::FirstFiscalYear);
+    let started = engine
+        .start_close_year(&prior, &PolicySet::default())
+        .unwrap();
+    assert_eq!(
+        approve_all(&engine, &started.run.run_id).status,
+        RunStatus::Completed
+    );
+    {
+        let ledger = Ledger::open(home.path()).unwrap();
+        seal_signed_table(
+            &ledger,
+            "2026-02-01",
+            "siirtovelan maksu",
+            &[("2760", "2000.00"), ("1910", "-2000.00")],
+        );
+        seal_quarters(&ledger, 2026);
+    }
+    let mut input = no_assets_input(2026);
+    input.comparison = None;
+    let shown = draft_of(&engine, &input);
+    assert!(
+        !shown
+            .stable_keys
+            .iter()
+            .any(|key| key.starts_with("maturity-split:")),
+        "{:?}",
+        shown.stable_keys
+    );
+    let mut scheduled = input.clone();
+    scheduled.maturity = Some(Box::new(aggountant_domain::MaturitySchedule {
+        version: aggountant_domain::MATURITY_SCHEDULE_VERSION,
+        entries: vec![aggountant_domain::MaturityScheduleEntry {
+            period: aggountant_domain::MaturityPeriod::Entered,
+            row_id: "BS-LD11".into(),
+            long_term: money("500.00"),
+            source: "Synthetic accrual ledger, a part due in two years".into(),
+        }],
+    }));
+    let shown = draft_of(&engine, &scheduled);
+    assert!(!shown
+        .stable_keys
+        .iter()
+        .any(|key| key.starts_with("maturity-split:")));
+    assert_eq!(
+        document_row(&shown.document, "BS-LD11:long_term")
+            .previous
+            .as_deref(),
+        Some("500,00")
+    );
+    // A sealed row whose own chart can express the split refuses an override.
+    let mut bad = input.clone();
+    bad.maturity = Some(Box::new(aggountant_domain::MaturitySchedule {
+        version: aggountant_domain::MATURITY_SCHEDULE_VERSION,
+        entries: vec![aggountant_domain::MaturityScheduleEntry {
+            period: aggountant_domain::MaturityPeriod::Entered,
+            row_id: "BS-A-BII1".into(),
+            long_term: money("1000.00"),
+            source: "Synthetic agreement".into(),
+        }],
+    }));
+    let preview = engine
+        .preview_close_year(&bad, &PolicySet::default())
+        .unwrap();
+    assert!(!preview.would_start);
+    assert!(
+        preview.blockers.iter().any(|b| {
+            b.starts_with("statements-refused:") && b.contains("can express its long-term portion")
+        }),
+        "{:?}",
+        preview.blockers
+    );
+}
+
+/// An edition-A sealed year compared under edition B still asks the
+/// previous-year split that edition A's chart cannot express.
+#[test]
+fn chart_upgrade_keeps_the_first_edition_maturity_question_for_the_comparison() {
+    let home = init_legacy_a_home();
+    {
+        let ledger = Ledger::open(home.path()).unwrap();
+        seal_signed_table(
+            &ledger,
+            "2025-01-10",
+            "pääoma",
+            &[("1910", "10000.00"), ("2000", "-10000.00")],
+        );
+        seal_signed_table(
+            &ledger,
+            "2025-02-01",
+            "lainasaaminen",
+            &[("1710", "8000.00"), ("1910", "-8000.00")],
+        );
+        seal_signed_table(
+            &ledger,
+            "2025-03-31",
+            "myynti",
+            &[("1910", "1000000.00"), ("3020", "-1000000.00")],
+        );
+        seal_quarters(&ledger, 2025);
+    }
+    let engine = march_2027(home.path());
+    let mut prior = no_assets_input(2025);
+    prior.comparison = Some(ComparisonInput::FirstFiscalYear);
+    let started = engine
+        .start_close_year(&prior, &PolicySet::default())
+        .unwrap();
+    assert_eq!(
+        approve_all(&engine, &started.run.run_id).status,
+        RunStatus::Completed
+    );
+    write_edition_schedule(home.path(), &[(2026, "2026-01-01", EDITION_B)]);
+    {
+        let ledger = Ledger::open(home.path()).unwrap();
+        seal_signed_table(
+            &ledger,
+            "2026-02-01",
+            "takaisinmaksu",
+            &[("1910", "8000.00"), ("1710", "-8000.00")],
+        );
+        seal_quarters(&ledger, 2026);
+    }
+    let mut input = no_assets_input(2026);
+    input.comparison = None;
+    let shown = draft_of(&engine, &input);
+    assert!(
+        shown
+            .stable_keys
+            .contains(&"maturity-split:BS-A-BII4".into()),
+        "{:?}",
+        shown.stable_keys
+    );
+    let split = shown
+        .points
+        .iter()
+        .find(|p| p.key == "maturity-split:BS-A-BII4")
+        .unwrap();
+    assert!(
+        split.detail.contains("8\u{a0}000,00") && split.detail.contains("(31.12.2025)"),
+        "{}",
+        split.detail
+    );
+    assert!(!split.detail.contains("(31.12.2026)"), "{}", split.detail);
+    let mut scheduled = input.clone();
+    scheduled.maturity = Some(Box::new(aggountant_domain::MaturitySchedule {
+        version: aggountant_domain::MATURITY_SCHEDULE_VERSION,
+        entries: vec![aggountant_domain::MaturityScheduleEntry {
+            period: aggountant_domain::MaturityPeriod::Entered,
+            row_id: "BS-A-BII4".into(),
+            long_term: money("4000.00"),
+            source: "Synthetic edition-A loan agreement".into(),
+        }],
+    }));
+    let shown = draft_of(&engine, &scheduled);
+    assert!(!shown
+        .stable_keys
+        .iter()
+        .any(|key| key.starts_with("maturity-split:")));
+    assert_eq!(
+        document_row(&shown.document, "BS-A-BII4:long_term")
+            .previous
+            .as_deref(),
+        Some("4\u{a0}000,00")
+    );
+    assert_eq!(
+        document_row(&shown.document, "BS-A-BII4:short_term")
+            .previous
+            .as_deref(),
+        Some("4\u{a0}000,00")
+    );
+}
+
+/// A scheduled long-term payable enters the loans question and its repayment
+/// schedule, even though the chart classified no long-term debt.
+#[test]
+fn new_long_term_payable_and_advance_accounts_drive_the_loans_question() {
+    use serde_json::json;
+    for (account, row_id, label, first, second) in [
+        (
+            "2523",
+            "BS-LD6",
+            "Ostovelat",
+            ("7690", "4000.00"),
+            ("2523", "-4000.00"),
+        ),
+        (
+            "2522",
+            "BS-LD5",
+            "Saadut ennakot",
+            ("1910", "4000.00"),
+            ("2522", "-4000.00"),
+        ),
+    ] {
+        let home = init_home();
+        {
+            let ledger = Ledger::open(home.path()).unwrap();
+            seal_signed_table(
+                &ledger,
+                "2026-01-10",
+                "pääoma",
+                &[("1910", "10000.00"), ("2000", "-10000.00")],
+            );
+            seal_signed_table(&ledger, "2026-02-01", "erä", &[first, second]);
+            seal_quarters(&ledger, 2026);
+        }
+        let engine = march_2027(home.path());
+        let mut input = no_assets_input(2026);
+        input.comparison = Some(ComparisonInput::FirstFiscalYear);
+        let shown = draft_of(&engine, &input);
+        assert!(
+            shown.stable_keys.contains(&"loans".into()),
+            "{account}: {:?}",
+            shown.stable_keys
+        );
+        let loans = shown.points.iter().find(|p| p.key == "loans").unwrap();
+        let known = loans
+            .interview
+            .as_ref()
+            .and_then(|c| c.known.as_deref())
+            .unwrap_or("")
+            .replace('\u{a0}', " ");
+        assert!(
+            known.contains("Yli vuoden kuluttua maksettavia velkoja on 4 000,00 €."),
+            "{account}: {known}"
+        );
+        let check = shown
+            .points
+            .iter()
+            .find(|p| p.key == "maturity")
+            .unwrap_or_else(|| panic!("{account}: no maturity check: {:?}", shown.stable_keys));
+        let detail = check
+            .interview
+            .as_ref()
+            .and_then(|c| c.known.as_deref())
+            .unwrap_or("")
+            .replace('\u{a0}', " ");
+        assert!(
+            detail.contains(&format!("Myöhemmin erääntyvät: {label} 4 000,00 €")),
+            "{account}: {detail}"
+        );
+        let notice = shown
+            .document
+            .maturity_notice
+            .as_ref()
+            .expect("the draft keeps the maturity notice");
+        assert!(
+            notice
+                .long_term_accounts
+                .iter()
+                .any(|a| a.account == account && a.row_id == row_id && a.amount == "4000.00"),
+            "{account}: {:?}",
+            notice.long_term_accounts
+        );
+        let saved = try_answer(
+            &engine,
+            &input,
+            answer(
+                "loans",
+                json!({"repayments":[{"due":"2035-12-31","amount":"4000.00"}]}),
+            ),
+        )
+        .unwrap();
+        assert!(note_text(&saved).contains("yli viiden vuoden kuluttua 4 000,00 €"));
+    }
 }

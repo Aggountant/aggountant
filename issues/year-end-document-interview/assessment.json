@@ -1,0 +1,182 @@
+{
+  "schema_version": 1,
+  "source_review": "issues/year-end-document-interview/review.md",
+  "head_sha": "cec4f3e67fcc9a4827d1d936f9a6fb698d5ae420",
+  "generated_at": "2026-12-29T09:34:31Z",
+  "findings": [
+    {
+      "id": "F1",
+      "cluster_key": "sha1:90356de5b0d2f3008f54d053f0ae8ab3e76222e4",
+      "title": "An entered comparison from before the first defined year stopped the draft",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/year-end-document-interview/review.md",
+          "line": null,
+          "section": "F1 — An entered comparison from before the first defined year stopped the draft (must fix)",
+          "model": "gpt-6-astra"
+        }
+      ],
+      "target_file": "crates/process/src/close_year/document.rs",
+      "target_symbol": "Projection::new",
+      "claim": "The previous fiscal year was looked up in the ledger even when an entered comparison is older than the books' first defined year.",
+      "suggested_fix": "Treat an undefined year as having no movements in the books.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "OCCASIONAL",
+      "readability": "NEUTRAL",
+      "architecture": "NONE",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "clean",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "A July–June company with an entered 2025–26 comparison: with the lookup restored the new test fails with `FiscalYearUndefined`, and with the fix it passes."
+    },
+    {
+      "id": "F2",
+      "cluster_key": "sha1:76b03c9b0f5c764e49d84639ce3f46a270edfc30",
+      "title": "A fund that opened and closed at zero was missing from the equity table",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/year-end-document-interview/review.md",
+          "line": null,
+          "section": "F2 — A fund that opened and closed at zero was missing from the equity table (should fix)",
+          "model": "gpt-6-astra"
+        }
+      ],
+      "target_file": "crates/domain/src/year_document/equity.rs",
+      "target_symbol": "InterviewContext::equity_note",
+      "claim": "The table followed the balance sheet's rows, which leave out a component that is zero in both years.",
+      "suggested_fix": "Follow the layout's equity rows and include every component that has a movement.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "OCCASIONAL",
+      "readability": "NEUTRAL",
+      "architecture": "MINOR",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "clean",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "10,000.00 paid in and returned in the same year now gives 0.00, 10,000.00, −10,000.00 and 0.00 in the test."
+    },
+    {
+      "id": "F3",
+      "cluster_key": "sha1:0fcdcb7a80415a82a653fdac4d9716857d22aa6a",
+      "title": "A disclosed event after the year end left an earlier dividend proposal in force",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/year-end-document-interview/review.md",
+          "line": null,
+          "section": "F3 — A disclosed event after the year end left an earlier dividend proposal in force (must fix)",
+          "model": "gpt-6-astra"
+        }
+      ],
+      "target_file": "crates/domain/src/year_document/interview.rs",
+      "target_symbol": "InterviewContext::dependencies",
+      "claim": "The proposal's dependencies had no fact from the question about events after the year end.",
+      "suggested_fix": "Add the disclosed event to the dependencies.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "OCCASIONAL",
+      "readability": "NEUTRAL",
+      "architecture": "NONE",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "clean",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "The test records a dividend and then an event, and the proposal is asked again. The daily confirmation that nothing happened does not reopen it."
+    },
+    {
+      "id": "F4",
+      "cluster_key": "sha1:6b1ac227e0f6341314be5ad3a437fa91cd721516",
+      "title": "The question about unusual terms left out group and associated companies",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/year-end-document-interview/review.md",
+          "line": null,
+          "section": "F4 — The question about unusual terms left out group and associated companies (must fix)",
+          "model": "gpt-6-astra"
+        }
+      ],
+      "target_file": "crates/domain/src/year_document/questions.rs",
+      "target_symbol": "case_text",
+      "claim": "PMA 3:10 counts controlled and associated companies as related parties; the text named only owners and management.",
+      "suggested_fix": "Name them in the list and in the follow-up question.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "OCCASIONAL",
+      "readability": "NEUTRAL",
+      "architecture": "NONE",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "clean",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "Checked against the decree's text (3:10, fourth and fifth subsections). \"None of these\" could have been false for a company with a subsidiary."
+    },
+    {
+      "id": "F5",
+      "cluster_key": "sha1:84391ded3e0c45811e299ed57db75630aba0e362",
+      "title": "Negative equity noticed after the year end had no prompt",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/year-end-document-interview/review.md",
+          "line": null,
+          "section": "F5 — Negative equity noticed after the year end had no prompt (should fix)",
+          "model": "gpt-6-astra"
+        }
+      ],
+      "target_file": "crates/domain/src/year_document/questions.rs",
+      "target_symbol": "InterviewContext::card",
+      "claim": "The capital-loss question follows the closing balance sheet, so a later loss could not open it.",
+      "suggested_fix": "Restore a flag for an earlier observation.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "RARE",
+      "readability": "NEUTRAL",
+      "architecture": "NONE",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "clean",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "Confirmed as a missing prompt, not as a wrong figure or note. The question about events after the year end now names equity falling below zero, and the event is disclosed there. A separate flag and calculation were left out: the books hold no figures for that date, and the notice is the board's own act."
+    },
+    {
+      "id": "F6",
+      "cluster_key": "sha1:14e44017123a934b4be26d787dfdf82df2aab2bb",
+      "title": "The question about own shares did not ask for the nominal value",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/year-end-document-interview/review.md",
+          "line": null,
+          "section": "F6 — The question about own shares did not ask for the nominal value (should fix)",
+          "model": "gpt-6-astra"
+        }
+      ],
+      "target_file": "crates/domain/src/year_document/questions.rs",
+      "target_symbol": "InterviewContext::card",
+      "claim": "PMA 3:12 requires the nominal value or the accounting equivalent.",
+      "suggested_fix": "Ask for it.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "RARE",
+      "readability": "NEUTRAL",
+      "architecture": "NONE",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "clean",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "Checked against the decree's text (3:12, items 2 and 4). The question now asks for it and says what to do when the shares have none."
+    }
+  ]
+}

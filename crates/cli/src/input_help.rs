@@ -46,7 +46,7 @@ pub(crate) const VOUCHER_DRAFT: &str = concat!(
     aggountant --home ./accounting --json chart list --at 2026-01-15
   Optional draft fields: attachment_ref (singular sha256 returned for an existing
   file by `aggountant --home ./accounting --json artifact attach --file ./receipt.pdf`),
-  buyer_vat_id, corrects_vat_period.
+  buyer_vat_id, corrects_vat_period, opening_balance.
   corrects_vat_period (YYYY-MM or YYYY-Qn) marks the voucher as a correction to
   the already filed VAT return of an earlier period: its VAT is then counted in
   that period's replacement return (`file-vat replace`) and left out of the
@@ -55,6 +55,12 @@ pub(crate) const VOUCHER_DRAFT: &str = concat!(
   resolved from it. Refused unless the named period is sealed and its return
   filed (VAT_PERIOD_NOT_FILED). Leave it out for a small error corrected in
   the current period's return.
+  opening_balance (optional boolean, default false) marks the voucher that
+  brings in opening balances from another program during the fiscal year. It is
+  not a business event, so the year-end interview treats its balances as the
+  opening position and questions before the move stay visible. Give the
+  replacement opening voucher the same flag; an exact reversal of an opening
+  voucher cancels with it.
   Omit optional fields when absent.
 "#,
     vat_code_input!(),
@@ -105,7 +111,7 @@ pub(crate) const VOUCHER_SEAL: &str = concat!(
     aggountant --home ./accounting --json chart list --at 2026-01-15
   Optional draft fields: attachment_ref (singular sha256 returned for an existing
   file by `aggountant --home ./accounting --json artifact attach --file ./receipt.pdf`),
-  buyer_vat_id, corrects_vat_period.
+  buyer_vat_id, corrects_vat_period, opening_balance.
   corrects_vat_period (YYYY-MM or YYYY-Qn) marks the voucher as a correction to
   the already filed VAT return of an earlier period: its VAT is then counted in
   that period's replacement return (`file-vat replace`) and left out of the
@@ -114,6 +120,12 @@ pub(crate) const VOUCHER_SEAL: &str = concat!(
   resolved from it. Refused unless the named period is sealed and its return
   filed (VAT_PERIOD_NOT_FILED). Leave it out for a small error corrected in
   the current period's return.
+  opening_balance (optional boolean, default false) marks the voucher that
+  brings in opening balances from another program during the fiscal year. It is
+  not a business event, so the year-end interview treats its balances as the
+  opening position and questions before the move stay visible. Give the
+  replacement opening voucher the same flag; an exact reversal of an opening
+  voucher cancels with it.
   Omit optional fields when absent.
 "#,
     vat_code_input!(),
@@ -334,6 +346,113 @@ Example JSON (input-shape demonstration only, not VAT or classification advice):
 Run it:
   aggountant --home ./accounting --json hunt-receipts start < hunt.json"#;
 
+pub(crate) const CLOSE_YEAR_DOCUMENT_SHOW: &str = r#"INPUT (JSON on stdin when --run-id is not given)
+  The same ordinary close-year input as `close-year start` reads: year,
+  comparison, assets, removed_assets, accruals, corrections, income_tax and
+  maturity.
+  Unknown fields are refused. With --run-id the command reads no stdin and
+  follows that run's saved input and statements instead.
+
+OUTPUT
+  With --output FILE the draft is a new HTML file that only you can read. The
+  file must not exist (OUTPUT_EXISTS), so give each draft its own name. stdout
+  carries the summary: output, year, revision, binding, stable_keys, numbered points,
+  warnings, blockers and next_action. Without --output (or with --output -) the
+  draft goes to stdout: the HTML itself in text mode, and in "content" with
+  "output":"-" with --json.
+
+  `points` lists everything between the draft and signing, in the owner's words
+  and with stable keys. `blockers` and each warning's `message` say the same
+  with codes, for the agent. Nothing in the books, a run or the archive changes.
+
+Example JSON (input-shape demonstration only, not accounting advice):
+```json
+{
+  "year": 2026,
+  "comparison": {"kind": "first_fiscal_year"},
+  "income_tax": {"mode": "not_computed"}
+}
+```
+
+    aggountant --home ./accounting --json close-year document show \
+      --output luonnos-2026-1.html < close-year-2026.json
+    aggountant --home ./accounting --json close-year document show --run-id cy-… \
+      --output luonnos-2026-2.html"#;
+
+pub(crate) const CLOSE_YEAR_DOCUMENT_UPDATE: &str = r#"INPUT (JSON on stdin)
+  Copy year, revision and binding from `document show`. Use the stable key
+  from the numbered point; a number is only a reference in that draft.
+  Context is {"kind":"input","close":{...same close JSON...}} or
+  {"kind":"run","run_id":"cy-…"}. Copy the date of the source, not a
+  guessed signature date. Provide the information itself as a retained excerpt
+  in evidence, not just a path. A correction also needs reason.
+
+  Example (invented; replace all show values and evidence):
+```json
+  {"year":2026,"revision":1,"binding":"…",
+   "context":{"kind":"run","run_id":"cy-…"},
+   "answer":{"key":"staff","value":{"current":"0","previous":"0"}},
+   "respondent":"Board chair","source":"Payroll records",
+   "source_date":"2026-12-31","evidence":"No employees in either period."}
+```
+
+ANSWER VALUES BY KEY
+  Dates are "YYYY-MM-DD" and amounts strings such as "480.00". WORDS is
+  {"kind":"none"} or {"kind":"disclose","text":"..."}, the note text in Finnish.
+  opening_balances   {vouchers:[VOUCHER_NUMBER,...]}: the closing year's
+                     vouchers that bring in opening balances from another
+                     system, including any replaced opening; [] for none.
+                     Asked only when the books do not already mark them.
+  company            {name, business_id, domicile, private_oy: true|false,
+                     prefer_small_rules?: true|false}
+  people             {board:[PERSON], deputies:[PERSON],
+                     managing_directors:[PERSON], auditor, articles_require_audit}
+                     PERSON {name, since?, until?}: since only when the person
+                     started during or after the year, until when they left.
+                     auditor {"kind":"none"}, {"kind":"firm","name"} or
+                     {"kind":"individual","name","deputy"}
+  staff              {current, previous}: averages; previous null in the first year
+  special_cases      {apply:[KEY,...]}: the keys listed in the point's
+                     interview.items that the owner named; [] for none of them
+  exceptional, own_shares, revaluation, other_information   {text}
+  accounting         {own_depreciation: WORDS, deviations: WORDS}
+  management         {loans:[{body, opening, increases, repayments, closing,
+                     terms}], other_borrowers, guarantees_and_pensions: WORDS}
+                     body: board, managing_director, equivalent
+  interested_parties WORDS
+  group              {parent: null|{name, domicile}, consolidated_statements,
+                     securities_holding_company}
+  commitments        {payments:[{description, remaining}], arrangements: WORDS,
+                     uninsured_pensions: WORDS, collateral_given}
+  collateral         {items:[{kind, value, obligation, basis, for_party}]}
+                     kind: pledge, property_mortgage, business_mortgage,
+                     vehicle_mortgage, other; for_party: own, group, associate,
+                     other
+  loans              {repayments:[{due, amount}]}: long-term instalments only
+  maturity           {confirmed: true}: the owner confirmed the due-date
+                     classification shown in the draft
+  equity_movements   {explanations:[{movement, reason}], before_move?:[...]}:
+                     movement is a key in interview.items; reason {"kind"}:
+                     dividend, capital_return, investment, opening_balance,
+                     error_correction (with text), other (with text).
+                     before_move is for a pre-move movement when both increases
+                     and decreases happened: {movement, increases, decreases,
+                     reason}, each non-negative and their difference equal to
+                     the listed movement.
+  going_concern      {continues, grounds}
+  after_period       {through: today's date, events: WORDS}
+  capital_loss       {qualifying_capital_loans, prudent_excess_value,
+                     explanation, notice_date: null|date, public_reason: null|text}
+  proposal           {"kind":"retain"} or {"kind":"dividend", amount, shares?,
+                     restrictions, solvent_after}
+
+OUTPUT
+  Returns revision, key, proposed note text and next_action. --dry-run returns
+  the proposed wording without writing. Show again to refresh the points.
+  This command does not approve any gate or change the books.
+
+    aggountant --home ./accounting --json close-year document update < answer.json"#;
+
 pub(crate) const CLOSE_YEAR_START: &str = r#"INPUT (JSON on stdin)
   Unknown fields are refused.
   year         required. The calendar year the fiscal year ends in.
@@ -470,6 +589,25 @@ pub(crate) const CLOSE_YEAR_START: &str = r#"INPUT (JSON on stdin)
                    blocker. The comparison is part of the statements approval
                    and the year seal: a changed comparison needs a new
                    approval.
+  maturity       optional evidenced maturity schedule, version 1:
+                 {"version": 1, "entries": [{"period": "current"|"entered",
+                  "row_id": "BS-A-BII4", "long_term": {"amount": "4000.00",
+                  "currency": "EUR"}, "source": "Dated loan agreement"}]}
+                 It fills only a maturity split the statements' accounts cannot
+                 establish for that row (or an entered comparison row); it
+                 refuses to override a classified long/current split or a row
+                 the chart can express with a long-term account. The amount
+                 must be 0..row balance in EUR; explicit 0.00 confirms the
+                 whole balance is current. `current` is the year being closed,
+                 `entered` the previous year when `comparison` is entered, or an
+                 unsupplemented row of a sealed comparison whose previous chart
+                 has no long-term account for it; a split the prior chart's
+                 accounts express is refused, and a sealed previous year's
+                 verified supplement is read for the next comparison. The
+                 schedule is supplemental display data
+                 bound into the statements hash; it changes no statement figure.
+                 A changed balance that makes the split invalid, or a changed
+                 schedule, refuses or invalidates the approval.
 
 Example JSON (input-shape demonstration only, not accounting advice):
 ```json
@@ -604,10 +742,12 @@ DRY RUN
   when the previous year is still open.
   A figure the statement layout cannot classify is listed in `blockers` as
   `statements-refused`, naming the account, as the first approval would refuse
-  it. `maturity_notice` (also inside `statements`) lists receivables and debt
-  presented as current (`accounts`) and long-term (`long_term_accounts`) from
-  their accounts, and reminds that a long-term balance's instalment due within
-  one year must be reclassified. `{"year": N}` alone shows what the register
+  it. `statements.maturity` holds the supplemental display splits from the
+  maturity schedule when one was given (or read from the sealed previous year),
+  without changing any statement amount. `maturity_notice` (also inside
+  `statements`) lists receivables and debt presented as current (`accounts`)
+  and long-term (`long_term_accounts`) from their accounts, and reminds that a
+  long-term balance's instalment due within one year must be reclassified. `{"year": N}` alone shows what the register
   carries into year N. Depreciation is rounded down to the cent each year; a
   straight-line plan's last year takes the cent remainder so the asset is fully
   depreciated on plan.
@@ -1439,6 +1579,14 @@ mod tests {
             (
                 "close-year start",
                 parses::<aggountant_process::CloseYearInput>,
+            ),
+            (
+                "close-year document show",
+                parses::<aggountant_process::CloseYearInput>,
+            ),
+            (
+                "close-year document update",
+                parses::<aggountant_process::DocumentUpdate>,
             ),
             ("employee add", parses::<aggountant_ledger::EmployeeState>),
             ("employee draft", parses::<crate::employee::Draft>),

@@ -791,3 +791,147 @@ fn statements_sealed_before_maturity_and_comparison_changes_keep_bytes_and_hash(
     digest.update(&old_bytes);
     assert_eq!(decoded.statements_hash(), hex::encode(digest.finalize()));
 }
+
+#[test]
+fn maturity_schedule_splits_trade_receivables_and_payables_and_refuses_overrides() {
+    use crate::statements::{
+        build_maturity_supplement, entered_statement_comparison, MaturityPeriod, MaturitySchedule,
+        MaturityScheduleEntry, MATURITY_SCHEDULE_VERSION,
+    };
+    let eur = Currency::new("EUR").unwrap();
+    let schedule = |period, row_id: &str, long: &str| MaturitySchedule {
+        version: MATURITY_SCHEDULE_VERSION,
+        entries: vec![MaturityScheduleEntry {
+            period,
+            row_id: row_id.into(),
+            long_term: Money::parse(long, eur.clone()).unwrap(),
+            source: "Synthetic agreement".into(),
+        }],
+    };
+    let before = compute(&[("1700", 10000, 0), ("2000", 0, 10000)]).unwrap();
+    let original_bytes = before.canonical_bytes();
+    assert!(before.maturity.is_none());
+    let supplement = build_maturity_supplement(
+        &before,
+        Some(&schedule(MaturityPeriod::Current, "BS-A-BII1", "6000.00")),
+        &[],
+        None,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(supplement.rows[0].row_id, "BS-A-BII1");
+    assert_eq!(supplement.rows[0].long_term, "6000.00");
+    assert_eq!(before.canonical_bytes(), original_bytes);
+    assert_eq!(
+        before
+            .balance
+            .iter()
+            .find(|r| r.row_id == "BS-A-BII1")
+            .unwrap()
+            .amount,
+        "10000.00"
+    );
+
+    // A generic payable row also needs evidenced maturity, and the derived
+    // liability total carries the sum without changing the statement amount.
+    let payable = compute(&[("1910", 10000, 0), ("2700", 0, 10000)]).unwrap();
+    let supplement = build_maturity_supplement(
+        &payable,
+        Some(&schedule(MaturityPeriod::Current, "BS-LD6", "4000.00")),
+        &[],
+        None,
+    )
+    .unwrap()
+    .unwrap();
+    assert!(supplement
+        .rows
+        .iter()
+        .any(|r| r.row_id == "BS-LD6" && r.long_term == "4000.00"));
+    assert!(supplement
+        .rows
+        .iter()
+        .any(|r| r.row_id == "BS-LD" && r.long_term == "4000.00"));
+    // The verified aggregate is recomputed from leaf rows next year, not passed
+    // as a subtotal input that would be refused.
+    let mut sealed_payable = payable.clone();
+    sealed_payable.maturity = Some(supplement.clone());
+    let prior_rows =
+        crate::statements::verify_maturity_supplement(&sealed_payable, &supplement).unwrap();
+    assert!(prior_rows.iter().all(|r| r.row_id != "BS-LD"));
+    let mut next_payable = payable.clone();
+    next_payable.maturity = None;
+    next_payable.comparison = Some(StatementComparison::Entered(
+        ComparisonFigures::from_statements(&payable, None),
+    ));
+    let next_supplement = build_maturity_supplement(&next_payable, None, &prior_rows, None)
+        .unwrap()
+        .unwrap();
+    assert!(next_supplement
+        .rows
+        .iter()
+        .any(|r| r.period == MaturityPeriod::Entered && r.row_id == "BS-LD6"));
+
+    // A row the chart already classifies long-term cannot be overridden.
+    let classified = compute(&[("1910", 2000, 0), ("2500", 0, 2000)]).unwrap();
+    let error = build_maturity_supplement(
+        &classified,
+        Some(&schedule(MaturityPeriod::Current, "BS-LD3", "1000.00")),
+        &[],
+        None,
+    )
+    .unwrap_err();
+    assert!(error
+        .to_string()
+        .contains("already has a classified long-term portion"));
+
+    // The amount is bounded by the row balance; zero is an explicit confirmation.
+    assert!(build_maturity_supplement(
+        &before,
+        Some(&schedule(MaturityPeriod::Current, "BS-A-BII1", "10000.01")),
+        &[],
+        None,
+    )
+    .is_err());
+    let zero = build_maturity_supplement(
+        &before,
+        Some(&schedule(MaturityPeriod::Current, "BS-A-BII1", "0.00")),
+        &[],
+        None,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(zero.rows[0].long_term, "0.00");
+
+    // An entered comparison may schedule its previous year's unresolved row.
+    let rows = vec![
+        ("IS-15".to_string(), Decimal::ZERO),
+        ("BS-A".to_string(), Decimal::from(10000)),
+        ("BS-A-B".to_string(), Decimal::from(10000)),
+        ("BS-A-BII1".to_string(), Decimal::from(10000)),
+        ("BS-L".to_string(), Decimal::from(10000)),
+        ("BS-LA".to_string(), Decimal::from(10000)),
+        ("BS-LAI".to_string(), Decimal::from(10000)),
+    ];
+    let mut entered = before.clone();
+    entered.comparison = Some(entered_statement_comparison(2025, None, &rows).unwrap());
+    let supplement = build_maturity_supplement(
+        &entered,
+        Some(&schedule(MaturityPeriod::Entered, "BS-A-BII1", "5000.00")),
+        &[],
+        None,
+    )
+    .unwrap()
+    .unwrap();
+    assert!(supplement.rows.iter().any(|r| {
+        r.period == MaturityPeriod::Entered && r.row_id == "BS-A-BII1" && r.long_term == "5000.00"
+    }));
+    // Entered-period split is refused when there is no entered comparison.
+    let error = build_maturity_supplement(
+        &before,
+        Some(&schedule(MaturityPeriod::Entered, "BS-A-BII1", "5000.00")),
+        &[],
+        None,
+    )
+    .unwrap_err();
+    assert!(error.to_string().contains("entered comparison"));
+}

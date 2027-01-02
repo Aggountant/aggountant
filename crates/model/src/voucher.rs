@@ -115,6 +115,10 @@ fn check_normalized_buyer_vat_id(buyer_vat_id: &str) -> Result<(), ModelError> {
     Ok(())
 }
 
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
 // ----------------------------------------------------------------------------
 // VoucherDraft — pre-seal, no number / hash. Enforces local invariants.
 // ----------------------------------------------------------------------------
@@ -134,6 +138,7 @@ pub struct VoucherDraft {
     /// multi-line receipt. See [`expansions_to_wire`] for the stored form.
     vat_expansions: Vec<VatExpansion>,
     corrects_vat_period: Option<PeriodId>,
+    opening_balance: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -153,6 +158,8 @@ struct VoucherDraftWire {
     vat_expansion_lines: Vec<VatExpansion>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     corrects_vat_period: Option<PeriodId>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    opening_balance: bool,
 }
 
 /// How a voucher's VAT expansions are stored. One expansion keeps the
@@ -207,6 +214,7 @@ impl VoucherDraft {
             buyer_vat_id: None,
             vat_expansions: Vec::new(),
             corrects_vat_period: None,
+            opening_balance: false,
         })
     }
 
@@ -235,6 +243,16 @@ impl VoucherDraft {
     }
     pub fn corrects_vat_period(&self) -> Option<&PeriodId> {
         self.corrects_vat_period.as_ref()
+    }
+    /// Whether this draft records opening balances brought from another system
+    /// rather than an event of the fiscal year.
+    pub fn is_opening_balance(&self) -> bool {
+        self.opening_balance
+    }
+    /// Mark the voucher as an opening-balance entry.
+    pub fn with_opening_balance(mut self, opening_balance: bool) -> Self {
+        self.opening_balance = opening_balance;
+        self
     }
 
     /// Mark the voucher as a correction to the VAT return of an earlier, already
@@ -311,6 +329,7 @@ impl Serialize for VoucherDraft {
             vat_expansion,
             vat_expansion_lines,
             corrects_vat_period: self.corrects_vat_period.clone(),
+            opening_balance: self.opening_balance,
         }
         .serialize(s)
     }
@@ -342,6 +361,7 @@ impl<'de> Deserialize<'de> for VoucherDraft {
             Some(period) => draft.with_corrects_vat_period(period),
             None => Ok(draft),
         })
+        .map(|draft| draft.with_opening_balance(w.opening_balance))
         .map_err(D::Error::custom)
     }
 }
@@ -368,6 +388,7 @@ pub struct VoucherBody {
     buyer_vat_id: Option<String>,
     vat_expansions: Vec<VatExpansion>,
     corrects_vat_period: Option<PeriodId>,
+    opening_balance: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -392,6 +413,8 @@ struct VoucherBodyWire {
     vat_expansion_lines: Vec<VatExpansion>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     corrects_vat_period: Option<PeriodId>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    opening_balance: bool,
 }
 
 impl VoucherBody {
@@ -413,6 +436,7 @@ impl VoucherBody {
         buyer_vat_id: Option<String>,
         vat_expansions: Vec<VatExpansion>,
         corrects_vat_period: Option<PeriodId>,
+        opening_balance: bool,
     ) -> Result<Self, ModelError> {
         if wire_version != WIRE_VERSION {
             return Err(ModelError::InvalidVoucherBody(format!(
@@ -460,6 +484,7 @@ impl VoucherBody {
             buyer_vat_id,
             vat_expansions,
             corrects_vat_period,
+            opening_balance,
         })
     }
 
@@ -483,6 +508,7 @@ impl VoucherBody {
             draft.buyer_vat_id.clone(),
             draft.vat_expansions.clone(),
             draft.corrects_vat_period.clone(),
+            draft.opening_balance,
         )
     }
 
@@ -498,6 +524,7 @@ impl VoucherBody {
             buyer_vat_id: self.buyer_vat_id.clone(),
             vat_expansions: self.vat_expansions.clone(),
             corrects_vat_period: self.corrects_vat_period.clone(),
+            opening_balance: self.opening_balance,
         }
     }
 
@@ -539,6 +566,11 @@ impl VoucherBody {
     pub fn corrects_vat_period(&self) -> Option<&PeriodId> {
         self.corrects_vat_period.as_ref()
     }
+    /// Whether this sealed voucher records opening balances brought from another
+    /// system rather than an event of the fiscal year.
+    pub fn is_opening_balance(&self) -> bool {
+        self.opening_balance
+    }
 
     /// Whether the voucher's VAT belongs to the return of `period`: the period it
     /// is posted in, unless it was sealed as a correction to an earlier period's
@@ -578,6 +610,7 @@ impl Serialize for VoucherBody {
             vat_expansion,
             vat_expansion_lines,
             corrects_vat_period: self.corrects_vat_period.clone(),
+            opening_balance: self.opening_balance,
         }
         .serialize(s)
     }
@@ -610,6 +643,7 @@ impl<'de> Deserialize<'de> for VoucherBody {
             expansions_from_wire(w.vat_expansion, w.vat_expansion_lines)
                 .map_err(D::Error::custom)?,
             w.corrects_vat_period,
+            w.opening_balance,
         )
         .map_err(D::Error::custom)
     }

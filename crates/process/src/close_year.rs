@@ -22,6 +22,9 @@
 //! refuses to compute or bind statements while one of its vouchers is unattributed:
 //! sealing the year with them missing would leave a sealed year with a wrong result.
 
+mod document;
+pub use document::{DocumentUpdate, DocumentUpdated};
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::Write;
@@ -32,16 +35,18 @@ use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 
 use aggountant_domain::{
-    accrual_voucher, chart_account_rules, check_entered_comparison_against_opening,
-    compute_depreciation, compute_income_tax, compute_statements,
-    compute_statements_with_comparison, depreciation_policy_version, depreciation_rate_table,
-    depreciation_voucher, entered_statement_comparison, kpa_policy_for_chart, kpa_policy_version,
-    kpa_policy_version_for_chart, legacy_depreciation_lines, not_computed_message, plan_asset_year,
-    retain_approved_zero_rows, statutory_policy_version, tase_erittelyt,
-    validate_income_tax_input_shape, AccrualInput, AssetInput, AssetRegister, AssetSource,
-    ChartIncomeTaxRules, ComparisonFigures, DepreciationLine, IncomeTaxEntry, IncomeTaxInput,
-    IncomeTaxMode, Liitetiedot, PolicySet, StatementComparison, StatementIncomeTax,
-    StatementPeriod, StatementProvenance, Statements, TaseErittelyt,
+    accrual_voucher, build_maturity_supplement, build_year_document, chart_account_rules,
+    check_entered_comparison_against_opening, compute_depreciation, compute_income_tax,
+    compute_statements, compute_statements_with_comparison, depreciation_policy_version,
+    depreciation_rate_table, depreciation_voucher, entered_statement_comparison, join_fi,
+    kpa_policy_for_chart, kpa_policy_version, kpa_policy_version_for_chart,
+    legacy_depreciation_lines, not_computed_message, plan_asset_year, retain_approved_zero_rows,
+    statutory_policy_version, tase_erittelyt, validate_income_tax_input_shape,
+    verify_maturity_supplement, AccrualInput, AssetInput, AssetRegister, AssetSource,
+    ChartIncomeTaxRules, ComparisonFigures, DepreciationLine, DocumentBlocker, DocumentPoint,
+    DocumentWarning, IncomeTaxEntry, IncomeTaxInput, IncomeTaxMode, Liitetiedot, MaturitySchedule,
+    MaturitySupplementRow, PolicySet, StatementComparison, StatementIncomeTax, StatementPeriod,
+    StatementProvenance, Statements, TaseErittelyt, YearDocument,
 };
 use aggountant_ledger::{FiscalYearState, Ledger, PeriodState, VoucherView};
 use aggountant_model::{
@@ -236,6 +241,11 @@ pub struct CloseYearInput {
     /// computed. Give `{"mode":"not_computed"}` to choose a correction instead.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub income_tax: Option<IncomeTaxInput>,
+    /// The evidenced long-term portions of balances whose accounts cannot
+    /// establish the split. It is supplemental display data, bound by the
+    /// statements hash, not a change to any statement figure.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub maturity: Option<Box<MaturitySchedule>>,
 }
 
 /// Run-scoped state persisted so answer/resume re-derive the exact drafts + the
@@ -289,6 +299,10 @@ pub(crate) struct CloseYearPreflight {
 pub struct CloseYearWarning {
     pub code: String,
     pub message: String,
+    /// The same in Finnish for the owner's year-end draft, without codes or
+    /// account numbers.
+    #[serde(skip)]
+    pub owner_text: String,
 }
 
 /// The start of a `close-year` Run (the `RunView` plus the computed adjustment
@@ -350,6 +364,34 @@ pub struct CloseYearPreview {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub maturity_notice: Option<aggountant_domain::PmaMaturityNotice>,
     pub message: String,
+}
+
+/// `close-year document show`: the read-only year-end draft, its metadata and
+/// rendered HTML. Nothing in the books, a run or the archive changes.
+#[derive(Debug, Clone, Serialize)]
+pub struct CloseYearDocument {
+    pub year: i32,
+    /// Current interview input revision, starting at zero.
+    pub revision: u64,
+    pub binding: String,
+    pub comparison_missing: bool,
+    pub statements_available: bool,
+    /// The current blockers in the preview's stable ids (without the preview's own
+    /// open-run blocker).
+    pub blockers: Vec<String>,
+    pub warnings: Vec<CloseYearWarning>,
+    pub points: Vec<DocumentPoint>,
+    pub stable_keys: Vec<String>,
+    pub notes_available: bool,
+    pub notes_message: String,
+    pub next_action: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_id: Option<String>,
+    /// The complete structured draft view behind the HTML.
+    pub document: YearDocument,
+    /// The self-contained HTML draft; the caller decides where it goes.
+    #[serde(skip)]
+    pub html: String,
 }
 
 /// `close-year show`: the Run plus the content of its open gate, so an approval is
@@ -910,6 +952,16 @@ impl ProcessEngine {
                     })
                     .collect();
                 if !carried.is_empty() {
+                    let amounts: Vec<String> = carried_amounts
+                        .iter()
+                        .map(|(id, amount)| {
+                            named_amount(
+                                names.get(id.as_str()).copied().unwrap_or(id),
+                                // As in equity: a carried loss is negative.
+                                -*amount,
+                            )
+                        })
+                        .collect();
                     warnings.push(CloseYearWarning {
                         code: WARNING_FIRST_YEAR_PRIOR_RESULT.to_string(),
                         message: format!(
@@ -921,6 +973,11 @@ impl ProcessEngine {
                              missing",
                             plan.fiscal_year.year(),
                             carried.join("; ")
+                        ),
+                        owner_text: format!(
+                            "Tilikausi {} on merkitty yhtiön ensimmäiseksi, mutta kirjanpidossa on aiempien vuosien tulosta: {}. Jos yhtiöllä on ollut aiempi tilikausi, anna sen tilinpäätös agentille, niin edellisen vuoden luvut saadaan mukaan.",
+                            plan.fiscal_year.year(),
+                            join_fi(&amounts)
                         ),
                     });
                 }
@@ -952,6 +1009,10 @@ impl ProcessEngine {
                                 plan.fiscal_year.year(),
                                 activity.vouchers
                             ),
+                            owner_text: format!(
+                                "Tilikausi {} on merkitty yhtiön ensimmäiseksi, mutta avaavat saldot on kirjattu edelliselle tilikaudelle. Jos yhtiöllä on ollut aiempi tilikausi, anna sen tilinpäätös agentille, niin edellisen vuoden luvut saadaan mukaan.",
+                                plan.fiscal_year.year()
+                            ),
                         });
                     }
                 }
@@ -976,6 +1037,11 @@ impl ProcessEngine {
                             asset.asset_id,
                             aggountant_domain::statement_amount_str(asset.book_value_end.amount()),
                             plan.fiscal_year.year()
+                        ),
+                        owner_text: format!(
+                            "Omaisuudesta ”{}” ei ole kirjattu poistoa, eli sen arvoa ei ole pienennetty tällä tilikaudella. Arvo kirjanpidossa on {}. Jos omaisuus on myyty tai romutettu, kerro siitä agentille.",
+                            asset.asset_id,
+                            aggountant_domain::format_eur_unit(asset.book_value_end.amount())
                         ),
                     });
                 }
@@ -1017,9 +1083,13 @@ impl ProcessEngine {
                         plan.fiscal_year.year(),
                         aggountant_domain::statement_amount_str(equity)
                     ),
+                    owner_text: format!(
+                        "Oma pääoma on miinuksella: {}. Tarkista ensin, että luvut ovat oikein. Jos ovat, hallituksen on selvitettävä heti, pitääkö osakepääoman menettämisestä tehdä ilmoitus kaupparekisteriin.",
+                        aggountant_domain::format_eur_unit(equity)
+                    ),
                 });
             }
-            let outside: Vec<String> = chart
+            let outside: Vec<(&aggountant_model::Account, Decimal)> = chart
                 .iter()
                 .filter(|account| {
                     account.kind == AccountKind::Asset
@@ -1031,43 +1101,54 @@ impl ProcessEngine {
                         .get(account.id.as_str())
                         .copied()
                         .unwrap_or(Decimal::ZERO);
-                    (!balance.is_zero()).then(|| {
+                    (!balance.is_zero()).then_some((account, balance))
+                })
+                .collect();
+            if !outside.is_empty() {
+                let listed: Vec<String> = outside
+                    .iter()
+                    .map(|(account, balance)| {
                         format!(
                             "{} {} ({})",
                             account.id,
                             account.name,
-                            aggountant_domain::statement_amount_str(balance)
+                            aggountant_domain::statement_amount_str(*balance)
                         )
                     })
-                })
-                .collect();
-            if !outside.is_empty() {
+                    .collect();
+                let named: Vec<String> = outside
+                    .iter()
+                    .map(|(account, balance)| named_amount(&account.name, *balance))
+                    .collect();
                 warnings.push(CloseYearWarning {
                     code: WARNING_ASSET_OUTSIDE_REGISTER.to_string(),
                     message: format!(
                         "fixed-asset accounts outside the depreciation register hold balances: \
                          {}; the register comparison leaves them out, so check that the balances \
                          belong on those accounts and disclose them in the notes before sealing",
-                        outside.join("; ")
+                        listed.join("; ")
+                    ),
+                    owner_text: format!(
+                        "Yhtiöllä on omaisuutta, josta ohjelma ei laske poistoja: {}. Tarkista, että summat ovat oikein ja että omaisuus on edelleen yhtiöllä. Kerro siitä myös liitetiedoissa.",
+                        join_fi(&named)
                     ),
                 });
             }
         }
+        let mut earlier = Vec::new();
         let mut unfiled = Vec::new();
+        let first_part = first_program_period(ledger, plan.fiscal_year.year())?;
         for period in subperiods {
             if !ledger.period_view(period)?.vat_filed {
-                unfiled.push(period.to_string());
+                if first_part.is_some_and(|first| period.last_date() < first) {
+                    earlier.push(period.clone());
+                } else {
+                    unfiled.push(period.clone());
+                }
             }
         }
-        if !unfiled.is_empty() {
-            warnings.push(CloseYearWarning {
-                code: WARNING_VAT_UNFILED.to_string(),
-                message: format!(
-                    "VAT return has not been filed for period(s) [{}]; the close can still \
-                     proceed, but file these returns or settle why they are unfiled",
-                    unfiled.join(", ")
-                ),
-            });
+        if !earlier.is_empty() || !unfiled.is_empty() {
+            warnings.push(vat_unfiled_warning(&earlier, &unfiled));
         }
         Ok(warnings)
     }
@@ -1577,6 +1658,14 @@ impl ProcessEngine {
             )));
         }
         let state = checked_state.expect("a startable close has an adjustment period");
+        if let Err(error) = self.project_year_statements(&state, true, false) {
+            // A malformed maturity schedule is refused before a Run exists; other
+            // statement refusals keep surfacing after the adjustments gate opens,
+            // as before.
+            if error.to_string().contains("maturity") {
+                return Err(error);
+            }
+        }
         let posting_date = parse_date(&state.posting_date)?;
         let warning_plan = YearPlanInput {
             fiscal_year: &fiscal_year,
@@ -1667,6 +1756,157 @@ impl ProcessEngine {
             warnings,
             income_tax: state.income_tax.clone(),
         })
+    }
+
+    /// Read-only year-end draft from ordinary close input (before a Run exists).
+    /// It uses the same dry-run projection as `close-year start --dry-run` and
+    /// writes nothing.
+    pub fn document_show_from_input(
+        &self,
+        input: &CloseYearInput,
+        policy_set: &PolicySet,
+    ) -> Result<CloseYearDocument, ProcessError> {
+        self.document_show_from_input_at(input, policy_set, self.clock.as_ref())
+    }
+
+    /// As [`Self::document_show_from_input`], with an explicit clock.
+    pub fn document_show_from_input_at(
+        &self,
+        input: &CloseYearInput,
+        policy_set: &PolicySet,
+        clock: &dyn Clock,
+    ) -> Result<CloseYearDocument, ProcessError> {
+        self.document_input_projection(input, policy_set, clock)?
+            .show(&self.home)
+    }
+
+    fn document_input_projection(
+        &self,
+        input: &CloseYearInput,
+        policy_set: &PolicySet,
+        clock: &dyn Clock,
+    ) -> Result<document::Projection, ProcessError> {
+        let preview = self.preview_close_year_at(input, policy_set, clock)?;
+        let ledger = Ledger::open(&self.home)?;
+        let fiscal_year = ledger.fiscal_year(input.year)?;
+        let blockers = self.document_blockers(&fiscal_year, &preview.blockers)?;
+        let comparison_chart_version =
+            comparison_chart_version(&ledger, preview.statements.as_ref())?;
+        let (document, warnings) = finish_document(
+            &fiscal_year,
+            preview.statements.as_ref(),
+            preview.comparison_missing,
+            blockers,
+            &preview.warnings,
+            comparison_chart_version.as_deref(),
+        )?;
+        document::Projection::new(
+            document,
+            preview.statements,
+            preview.blockers,
+            warnings,
+            None,
+            &ledger,
+            input,
+            class_method_lines(preview.depreciation, Some(&preview.asset_register)),
+            clock,
+        )
+    }
+
+    /// Read-only year-end draft for a Run, before or at a gate. Before the
+    /// statements snapshot is saved it uses the Run's saved input and the same
+    /// projection with pending adjustments; afterwards it uses the saved snapshot
+    /// and checks it against the books instead of previewing over approved amounts.
+    pub fn document_show_from_run(&self, run_id: &str) -> Result<CloseYearDocument, ProcessError> {
+        self.document_run_projection(run_id)?.show(&self.home)
+    }
+
+    fn document_run_projection(&self, run_id: &str) -> Result<document::Projection, ProcessError> {
+        let state = self.read_close_year_state(run_id)?;
+        let ledger = Ledger::open(&self.home)?;
+        let fiscal_year = ledger.fiscal_year(state.year)?;
+        let subperiods = ledger.year_close_periods(state.year)?;
+        let today = clock_today(self.clock.as_ref())?;
+        let mut raw_blockers =
+            self.close_year_blockers(&ledger, &fiscal_year, &subperiods, today)?;
+        let comparison_blocker =
+            missing_comparison_blocker(&ledger, &fiscal_year, &state.input, &state.policy_set)?;
+        let comparison_missing = comparison_blocker.is_some();
+        if let Some(blocker) = comparison_blocker {
+            raw_blockers.push(blocker);
+        }
+        let statements = if let Some(snapshot) = &state.statements {
+            match self.project_year_statements(&state, false, false) {
+                Ok(fresh) if fresh.statements_hash() == snapshot.statements_hash() => {
+                    Some(snapshot.clone())
+                }
+                Ok(_) => {
+                    raw_blockers.push(
+                        "statements-stale: the books changed after this Run saved its statements snapshot; the draft shows the saved snapshot and the Run must be rejected and started again"
+                            .to_string(),
+                    );
+                    Some(snapshot.clone())
+                }
+                Err(error) => {
+                    raw_blockers.push(format!(
+                        "statements-stale: the saved statements snapshot could not be checked against the books: {error}"
+                    ));
+                    Some(snapshot.clone())
+                }
+            }
+        } else {
+            match self.project_year_statements(&state, true, comparison_missing) {
+                Ok(statements) => Some(statements),
+                Err(ProcessError::Ledger(aggountant_ledger::LedgerError::PeriodNotSealed(_))) => {
+                    None
+                }
+                Err(
+                    error @ ProcessError::Ledger(aggountant_ledger::LedgerError::Statements(_)),
+                ) => {
+                    raw_blockers.push(format!("statements-refused: {error}"));
+                    None
+                }
+                Err(error) => return Err(error),
+            }
+        };
+        let depreciation = self.depreciation_lines(&state)?;
+        let doc_date = parse_date(&state.doc_date)?;
+        let posting_date = parse_date(&state.posting_date)?;
+        let plan = YearPlanInput {
+            fiscal_year: &fiscal_year,
+            input: &state.input,
+            depreciation: &depreciation,
+            doc_date,
+            posting_date,
+        };
+        let warnings = self.close_year_warnings_for(
+            &ledger,
+            &subperiods,
+            &plan,
+            state.asset_register.as_ref(),
+            state.income_tax.as_ref(),
+        )?;
+        let blockers = self.document_blockers(&fiscal_year, &raw_blockers)?;
+        let prior_chart_version = comparison_chart_version(&ledger, statements.as_ref())?;
+        let (document, warnings) = finish_document(
+            &fiscal_year,
+            statements.as_ref(),
+            comparison_missing,
+            blockers,
+            &warnings,
+            prior_chart_version.as_deref(),
+        )?;
+        document::Projection::new(
+            document,
+            statements,
+            raw_blockers,
+            warnings,
+            Some(run_id.to_string()),
+            &ledger,
+            &state.input,
+            class_method_lines(depreciation, state.asset_register.as_ref()),
+            self.clock.as_ref(),
+        )
     }
 
     /// `close-year start --dry-run`: compute what a start with `input` would, and
@@ -1897,9 +2137,27 @@ impl ProcessEngine {
                 fiscal_year.year()
             ));
         }
+        let first_date = first_voucher_date(ledger, fiscal_year.year())?;
+        let first_month = match first_date {
+            Some(first) => Date::from_ymd(first.year(), first.month(), 1).ok(),
+            None => None,
+        };
         for p in subperiods {
             if ledger.period_view(p)?.state != PeriodState::Sealed {
-                blockers.push(format!("subperiod-not-sealed:{p}"));
+                let empty_before = match first_month {
+                    Some(first_month) => {
+                        period_start_date(p).is_ok_and(|start| start < first_month)
+                            && !period_has_voucher(ledger, fiscal_year.year(), p)?
+                    }
+                    None => false,
+                };
+                if empty_before {
+                    blockers.push(format!(
+                        "empty-subperiod-not-sealed:{p}: the empty month before the first voucher only has to be closed with `aggountant run start close-period --period {p}`"
+                    ));
+                } else {
+                    blockers.push(format!("subperiod-not-sealed:{p}"));
+                }
             }
         }
         // The previous fiscal year must be sealed (or be a boundary cut-over) before
@@ -2996,6 +3254,31 @@ impl ProcessEngine {
         )
         .map_err(|error| ProcessError::from(aggountant_ledger::LedgerError::from(error)))?;
         statements.income_tax = state.income_tax.clone();
+        let prior_year = statements
+            .comparison
+            .as_ref()
+            .and_then(|comparison| match comparison {
+                StatementComparison::Sealed(figures)
+                | StatementComparison::Reclassified(figures) => Some(figures.fiscal_year),
+                _ => None,
+            });
+        let prior_rows = if let Some(prior_year) = prior_year {
+            prior_maturity_rows(&self.home, &ledger, prior_year, &state.policy_set)?
+        } else {
+            Vec::new()
+        };
+        let prior_chart_version = if let Some(prior_year) = prior_year {
+            Some(ledger.fiscal_year_data(prior_year)?.chart_version)
+        } else {
+            None
+        };
+        statements.maturity = build_maturity_supplement(
+            &statements,
+            state.input.maturity.as_deref(),
+            &prior_rows,
+            prior_chart_version.as_deref(),
+        )
+        .map_err(|error| ProcessError::from(aggountant_ledger::LedgerError::from(error)))?;
         Ok(statements)
     }
 
@@ -3173,21 +3456,7 @@ impl ProcessEngine {
         let depreciation = self.depreciation_lines(state)?;
         let mut notes: BTreeMap<String, aggountant_domain::statements::DepreciationNote> =
             BTreeMap::new();
-        for line in &depreciation {
-            // A stated closing value stores the asset without a class, so a line
-            // kept only to replay or reverse a sealed voucher is not a class
-            // method actually depreciating the asset.
-            let classed_in_register = match &state.asset_register {
-                Some(register) => register
-                    .assets
-                    .iter()
-                    .find(|asset| asset.asset_id == line.asset_id)
-                    .is_some_and(|asset| asset.asset_class.is_some()),
-                None => true,
-            };
-            if !classed_in_register {
-                continue;
-            }
+        for line in class_method_lines(depreciation, state.asset_register.as_ref()) {
             notes.insert(
                 line.asset_class.clone(),
                 aggountant_domain::statements::DepreciationNote {
@@ -3610,6 +3879,510 @@ fn build_state(
         liitetiedot: None,
         income_tax,
     })
+}
+
+fn map_document_domain(error: aggountant_domain::DomainError) -> ProcessError {
+    match error {
+        aggountant_domain::DomainError::DocumentUnsupported(message) => {
+            ProcessError::DocumentUnsupported(message)
+        }
+        other => map_domain(other),
+    }
+}
+
+/// `Maa- ja vesialueet 18 400,00 €`.
+fn named_amount(name: &str, amount: Decimal) -> String {
+    format!("{name} {}", aggountant_domain::format_eur_unit(amount))
+}
+
+fn date_fi(date: Date) -> String {
+    format!("{}.{}.{}", date.day(), date.month(), date.year())
+}
+
+/// First day of a period's first month.
+fn period_start_date(period: &PeriodId) -> Result<Date, ProcessError> {
+    let (first, _) = period.month_bounds();
+    Date::from_ymd(period.year(), u32::from(first), 1)
+        .map_err(|e| ProcessError::from(aggountant_ledger::LedgerError::from(e)))
+}
+
+/// The earliest voucher posting date in the fiscal year.
+fn first_voucher_date(ledger: &Ledger, year: i32) -> Result<Option<Date>, ProcessError> {
+    let data = match ledger.fiscal_year_data(year) {
+        Ok(data) => data,
+        Err(aggountant_ledger::LedgerError::PeriodNotSealed(_)) => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    Ok(data.vouchers.iter().map(|v| v.posting_date()).min())
+}
+
+/// Whether any voucher in the fiscal year posts inside `period`.
+fn period_has_voucher(ledger: &Ledger, year: i32, period: &PeriodId) -> Result<bool, ProcessError> {
+    let data = match ledger.fiscal_year_data(year) {
+        Ok(data) => data,
+        Err(aggountant_ledger::LedgerError::PeriodNotSealed(_)) => return Ok(false),
+        Err(error) => return Err(error.into()),
+    };
+    let _ = ledger;
+    Ok(data
+        .vouchers
+        .iter()
+        .any(|v| period.contains(v.posting_date())))
+}
+
+/// First day of the first fiscal-year month that belongs to this program. Only a
+/// confirmed opening voucher from another system establishes the boundary: an
+/// opening dated on the old system's last day closes that month, while one dated
+/// the first day opens this program's month. Discarded opening attempts (exact
+/// reversals of an opening candidate) do not anchor it.
+fn first_program_date_from(
+    data: &aggountant_ledger::FiscalYearData,
+    opening_candidates: Option<&BTreeSet<u64>>,
+) -> Option<Date> {
+    let mut openings: BTreeSet<u64> = opening_candidates.cloned().unwrap_or_default();
+    if opening_candidates.is_none() {
+        openings = data
+            .vouchers
+            .iter()
+            .filter(|v| v.is_opening_balance())
+            .map(|v| v.number())
+            .collect();
+    }
+    if openings.is_empty() {
+        return None;
+    }
+    let canceled = document::reversal_canceled(&data.vouchers, &openings);
+    let surviving: BTreeSet<u64> = openings.difference(&canceled).copied().collect();
+    let first = data
+        .vouchers
+        .iter()
+        .filter(|v| surviving.contains(&v.number()))
+        .min_by_key(|v| (v.posting_date(), v.number()))?;
+    let date = first.posting_date();
+    let (y, month) = if date.day() == 1 {
+        (date.year(), date.month())
+    } else if date.month() == 12 {
+        (date.year() + 1, 1)
+    } else {
+        (date.year(), date.month() + 1)
+    };
+    Date::from_ymd(y, month, 1).ok()
+}
+
+fn first_program_period(ledger: &Ledger, year: i32) -> Result<Option<Date>, ProcessError> {
+    let data = match ledger.fiscal_year_data(year) {
+        Ok(data) => data,
+        Err(aggountant_ledger::LedgerError::PeriodNotSealed(_)) => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    Ok(first_program_date_from(&data, None))
+}
+
+/// Build the one non-blocking warning that separates periods belonging to the
+/// earlier system from returns of this program that are really unfiled.
+fn vat_unfiled_warning(earlier: &[PeriodId], unfiled: &[PeriodId]) -> CloseYearWarning {
+    let earlier_names = vec![periods_fi(earlier)];
+    let unfiled_names = vec![periods_fi(unfiled)];
+    let mut message = String::new();
+    if !earlier.is_empty() {
+        message.push_str(&format!(
+            "VAT returns for period(s) [{}] belong to the earlier system before the company's \
+             first voucher in this program, so no filing in aggountant is expected for them",
+            earlier
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
+    }
+    if !unfiled.is_empty() {
+        if !message.is_empty() {
+            message.push_str("; ");
+        }
+        message.push_str(&format!(
+            "VAT return has not been filed for period(s) [{}]; the close can still \
+             proceed, but file these returns or settle why they are unfiled",
+            unfiled
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
+    }
+    let owner_text = match (earlier.is_empty(), unfiled.is_empty()) {
+        (true, _) => format!(
+            "ALV-ilmoitus puuttuu {} {}. Jos ilmoitus on jo annettu muualla, kerro siitä agentille. Jos ei ole, selvitä agentin kanssa, pitääkö se vielä antaa.",
+            if unfiled.len() == 1 { "kaudelta" } else { "kausilta" },
+            join_fi(&unfiled_names)
+        ),
+        (false, true) => format!(
+            "ALV-ilmoitukset {} kuuluvat aiempaan järjestelmään, eivätkä ne ole tämän kirjanpidon ilmoituksia. Niitä ei tarvitse antaa tässä ohjelmassa.",
+            join_fi(&earlier_names)
+        ),
+        (false, false) => format!(
+            "ALV-ilmoitukset {} kuuluvat aiempaan järjestelmään, eivätkä ne ole tämän kirjanpidon ilmoituksia. Tästä kirjanpidosta puuttuu ALV-ilmoitus {} {}. Jos ilmoitus on jo annettu muualla, kerro siitä agentille. Jos ei ole, selvitä agentin kanssa, pitääkö se vielä antaa.",
+            join_fi(&earlier_names),
+            if unfiled.len() == 1 { "kaudelta" } else { "kausilta" },
+            join_fi(&unfiled_names)
+        ),
+    };
+    CloseYearWarning {
+        code: WARNING_VAT_UNFILED.to_string(),
+        message,
+        owner_text,
+    }
+}
+
+/// `1–6/2026 ja 12/2026`. Contiguous months of the same year are one range.
+fn periods_fi(periods: &[PeriodId]) -> String {
+    let mut periods = periods.to_vec();
+    periods.sort_by_key(|p| (p.year(), p.month_bounds().0));
+    let mut parts: Vec<String> = Vec::new();
+    let mut index = 0;
+    while index < periods.len() {
+        let period = &periods[index];
+        if !period.is_month() {
+            parts.push(period_fi(period));
+            index += 1;
+            continue;
+        }
+        let (start, _) = period.month_bounds();
+        let mut end = start;
+        let year = period.year();
+        let mut next = index + 1;
+        while next < periods.len() && periods[next].is_month() && periods[next].year() == year {
+            let (month, _) = periods[next].month_bounds();
+            if month == end + 1 {
+                end = month;
+                next += 1;
+            } else {
+                break;
+            }
+        }
+        if start == end {
+            parts.push(format!("{start}/{year}"));
+        } else {
+            parts.push(format!("{start}\u{2013}{end}/{year}"));
+        }
+        index = next;
+    }
+    join_fi(&parts)
+}
+
+/// A VAT or bookkeeping period as its dates, which need no explaining.
+fn period_fi(period: &PeriodId) -> String {
+    let (first, last) = period.month_bounds();
+    if first == last {
+        format!("{last}/{}", period.year())
+    } else {
+        // Word joiners keep the months on one line.
+        format!("{first}\u{2060}–\u{2060}{last}/{}", period.year())
+    }
+}
+
+impl ProcessEngine {
+    /// The blockers as points the owner can read. What the program knows only in
+    /// English or by an identifier stays in `blockers` for the agent. All open
+    /// periods are one point.
+    fn document_blockers(
+        &self,
+        fiscal_year: &aggountant_model::FiscalYear,
+        raw: &[String],
+    ) -> Result<Vec<DocumentBlocker>, ProcessError> {
+        let candidates = crate::intake::Intake::open(&self.home).list()?;
+        let obligations = self.obligations().list()?;
+        let mut open_periods: Vec<(PeriodId, bool)> = Vec::new();
+        let mut out = Vec::new();
+        for blocker in raw.iter().filter(|b| !b.starts_with("open-run:")) {
+            let (prefix, rest) = blocker.split_once(':').unwrap_or((blocker, ""));
+            if prefix == "subperiod-not-sealed" || prefix == "empty-subperiod-not-sealed" {
+                let token = rest.split([':', ' ']).next().unwrap_or(rest);
+                if let Ok(period) = PeriodId::parse(token) {
+                    open_periods.push((period, prefix == "empty-subperiod-not-sealed"));
+                    continue;
+                }
+            }
+            out.push(blocker_for_owner(
+                blocker,
+                fiscal_year,
+                &candidates,
+                &obligations,
+            ));
+        }
+        if !open_periods.is_empty() {
+            open_periods.sort_by_key(|(p, _)| (p.year(), p.month_bounds().0));
+            let all: Vec<PeriodId> = open_periods.iter().map(|(p, _)| p.clone()).collect();
+            let empty: Vec<PeriodId> = open_periods
+                .iter()
+                .filter(|(_, empty)| *empty)
+                .map(|(p, _)| p.clone())
+                .collect();
+            let normal: Vec<PeriodId> = open_periods
+                .iter()
+                .filter(|(_, empty)| !*empty)
+                .map(|(p, _)| p.clone())
+                .collect();
+            let detail = if empty.is_empty() {
+                format!(
+                    "Sulje kaudet {} komennolla `aggountant run start close-period --period <kausi>` ja hyväksy sulku. Kausi on suljettava, ennen kuin vuoden luvut ovat lopulliset.",
+                    periods_fi(&normal)
+                )
+            } else if normal.is_empty() {
+                format!(
+                    "Kaudet {} ovat tyhjiä, koska kirjanpito alkaa vasta ensimmäisestä tositteesta. Ne vain suljetaan komennolla `aggountant run start close-period --period <kausi>` ja hyväksytään.",
+                    periods_fi(&empty)
+                )
+            } else {
+                format!(
+                    "Sulje kaudet {} ja hyväksy sulku. Kausien {} kirjanpito on vielä kesken. Tyhjät kaudet {} vain suljetaan komennolla `aggountant run start close-period --period <kausi>`; kirjanpito alkaa vasta ensimmäisestä tositteesta.",
+                    periods_fi(&all),
+                    periods_fi(&normal),
+                    periods_fi(&empty)
+                )
+            };
+            out.insert(
+                0,
+                DocumentBlocker {
+                    key: "subperiod-not-sealed".to_string(),
+                    status: aggountant_domain::DocumentPointStatus::Tee,
+                    title: format!("Kaudet {}", periods_fi(&all)),
+                    detail,
+                },
+            );
+        }
+        Ok(out)
+    }
+}
+
+fn blocker_for_owner(
+    blocker: &str,
+    fiscal_year: &aggountant_model::FiscalYear,
+    candidates: &[crate::intake::MatchCandidate],
+    obligations: &[crate::obligation::Obligation],
+) -> DocumentBlocker {
+    use aggountant_domain::DocumentPointStatus::{Puuttuu, Tarkista, Tee};
+    let (prefix, rest) = blocker.split_once(':').unwrap_or((blocker, ""));
+    // A blocker about one thing is keyed by that thing; the others by their kind.
+    let (key, status, title, detail) = match prefix {
+        "comparison-required" => (
+            prefix,
+            Puuttuu,
+            "Edellisen tilikauden luvut".to_string(),
+            "Tilinpäätöksessä on oltava rinnalla myös edellisen tilikauden luvut. Anna agentille edellinen tilinpäätös, tai kerro, jos tämä on yhtiön ensimmäinen tilikausi.".to_string(),
+        ),
+        "subperiod-not-sealed" => {
+            let period = PeriodId::parse(rest).map_or_else(|_| rest.to_string(), |p| period_fi(&p));
+            (
+                blocker,
+                Tee,
+                format!("Kauden {period} kirjanpito on kesken"),
+                "Kausi on suljettava, ennen kuin vuoden luvut ovat lopulliset.".to_string(),
+            )
+        }
+        "previous-year-not-sealed" => (
+            blocker,
+            Tee,
+            format!("Edellisen tilikauden {rest} tilinpäätös on kesken"),
+            "Tämän tilikauden luvut jatkuvat siitä, mihin edellinen päättyi. Siksi edellinen tilikausi on päätettävä ensin.".to_string(),
+        ),
+        "year-not-ended" => (
+            prefix,
+            Tee,
+            "Tilikausi ei ole vielä päättynyt".to_string(),
+            format!(
+                "Tilikausi päättyy {}. Tilinpäätöksen voi tehdä vasta sen jälkeen.",
+                date_fi(fiscal_year.end())
+            ),
+        ),
+        "open-obligation" => (
+            blocker,
+            Tee,
+            "Kirjanpidossa on tekemätön tehtävä".to_string(),
+            match obligations.iter().find(|obligation| obligation.id == rest) {
+                Some(obligation) => format!(
+                    "Agentti on merkinnyt muistiin: ”{}”. Tehtävä on hoidettava ensin.",
+                    obligation.description
+                ),
+                None => "Agentti kertoo, mistä tehtävästä on kyse. Se on hoidettava ensin.".to_string(),
+            },
+        ),
+        "unresolved-intake" => (
+            blocker,
+            Tee,
+            "Tapahtuma odottaa kirjaamista".to_string(),
+            match candidates.iter().find(|candidate| candidate.id == rest) {
+                Some(candidate) => {
+                    let amount = candidate.amount.parse::<Decimal>().map_or_else(
+                        |_| candidate.amount.clone(),
+                        aggountant_domain::format_eur_unit,
+                    );
+                    let date = Date::parse(&candidate.date)
+                        .map_or_else(|_| candidate.date.clone(), date_fi);
+                    format!(
+                        "{}, {amount}, {date}. Tarkista löydetty kuitti ja kerro agentille, kuuluuko se tähän tapahtumaan.",
+                        candidate.counterparty
+                    )
+                }
+                None => "Agentti kertoo, mistä tapahtumasta on kyse.".to_string(),
+            },
+        ),
+        "asset-register-mismatch" => (
+            prefix,
+            Tarkista,
+            "Koneiden ja muun pitkäaikaisen omaisuuden arvo".to_string(),
+            "Omaisuusluettelon yhteissumma on eri kuin kirjanpidossa. Käy omaisuus läpi agentin kanssa: puuttuuko luettelosta jotain, tai onko jotain myyty tai romutettu?".to_string(),
+        ),
+        "income-tax-input-required" => (
+            prefix,
+            Puuttuu,
+            "Tieto tuloveron laskemista varten".to_string(),
+            "Agentti kysyy sinulta, mitä veron laskemiseen vielä tarvitaan.".to_string(),
+        ),
+        "sealed-adjustment-changed" => (
+            prefix,
+            Tarkista,
+            "Tilinpäätöksen kirjaus, joka on jo tehty".to_string(),
+            "Annetut tiedot poikkeavat kirjauksesta, joka on jo tehty lopullisesti. Käy ero läpi agentin kanssa.".to_string(),
+        ),
+        "statements-refused" => (
+            prefix,
+            Tee,
+            "Lukuja ei voitu laskea".to_string(),
+            "Ohjelma ei saanut tilinpäätöksen lukuja valmiiksi kirjanpidosta. Agentti näkee syyn ja ehdottaa korjausta.".to_string(),
+        ),
+        "statements-unbalanced" => (
+            prefix,
+            Tee,
+            "Tase ei täsmää".to_string(),
+            "Vastaavaa ja Vastattavaa ovat eri suuret. Agentin on etsittävä virhe ennen kuin lukuihin voi luottaa.".to_string(),
+        ),
+        "statements-stale" => (
+            prefix,
+            Tee,
+            "Luvut voivat olla vanhentuneet".to_string(),
+            "Luonnos näyttää aiemmin lasketut luvut, eivätkä ne vastaa kirjanpitoa tai niitä ei voitu tarkistaa. Agentin on aloitettava tilinpäätös uudelleen.".to_string(),
+        ),
+        _ => (
+            prefix,
+            Tarkista,
+            "Asia, jonka agentti selvittää".to_string(),
+            "Ohjelma löysi esteen, jota se ei osaa selittää tässä. Kysy siitä agentilta.".to_string(),
+        ),
+    };
+    DocumentBlocker {
+        key: key.to_string(),
+        status,
+        title,
+        detail,
+    }
+}
+
+/// The lines whose asset is depreciated by its class. A stated closing value
+/// stores the asset without a class, so a line kept only to replay or reverse a
+/// sealed voucher is not a class method actually depreciating the asset.
+fn class_method_lines(
+    lines: Vec<DepreciationLine>,
+    register: Option<&AssetRegister>,
+) -> Vec<DepreciationLine> {
+    lines
+        .into_iter()
+        .filter(|line| {
+            register.is_none_or(|register| {
+                register
+                    .assets
+                    .iter()
+                    .any(|a| a.asset_id == line.asset_id && a.asset_class.is_some())
+            })
+        })
+        .collect()
+}
+
+fn comparison_chart_version(
+    ledger: &Ledger,
+    statements: Option<&Statements>,
+) -> Result<Option<String>, ProcessError> {
+    let Some(prior_year) = statements
+        .and_then(|s| s.comparison.as_ref())
+        .and_then(|c| match c {
+            StatementComparison::Sealed(figures) | StatementComparison::Reclassified(figures) => {
+                Some(figures.fiscal_year)
+            }
+            _ => None,
+        })
+    else {
+        return Ok(None);
+    };
+    Ok(Some(ledger.fiscal_year_data(prior_year)?.chart_version))
+}
+
+fn finish_document(
+    fiscal_year: &aggountant_model::FiscalYear,
+    statements: Option<&Statements>,
+    comparison_missing: bool,
+    blockers: Vec<DocumentBlocker>,
+    warnings: &[CloseYearWarning],
+    comparison_chart_version: Option<&str>,
+) -> Result<(YearDocument, Vec<CloseYearWarning>), ProcessError> {
+    let document_warnings: Vec<DocumentWarning> = warnings
+        .iter()
+        .map(|warning| DocumentWarning {
+            code: warning.code.clone(),
+            message: warning.message.clone(),
+            text: warning.owner_text.clone(),
+        })
+        .collect();
+    let document = build_year_document(
+        fiscal_year,
+        statements,
+        comparison_missing,
+        blockers,
+        document_warnings,
+        comparison_chart_version,
+    )
+    .map_err(map_document_domain)?;
+    Ok((document, warnings.to_vec()))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn document_view(
+    document: YearDocument,
+    raw_blockers: Vec<String>,
+    warnings: Vec<CloseYearWarning>,
+    comparison_missing: bool,
+    run_id: Option<String>,
+    revision: u64,
+    binding: String,
+) -> CloseYearDocument {
+    let points = document.points.clone();
+    let stable_keys = points.iter().map(|point| point.key.clone()).collect();
+    let statements_available = document.statements_available;
+    let next_action = if statements_available {
+        "Show the owner the numbered questions. Record one answer with `aggountant close-year document update`, using this revision and binding, then show a fresh draft. Approval, place, date and signatures remain separate."
+    } else {
+        "No figures can be computed yet: settle what `blockers` names, then run `aggountant close-year document show` again with a new --output file."
+    }
+    .to_string();
+    let html = document.render_html();
+    CloseYearDocument {
+        year: document.year,
+        revision,
+        binding,
+        comparison_missing,
+        statements_available,
+        blockers: raw_blockers
+            .into_iter()
+            .filter(|blocker| !blocker.starts_with("open-run:"))
+            .collect(),
+        warnings,
+        points,
+        stable_keys,
+        notes_available: document.notes_available,
+        notes_message: document.notes_message.clone(),
+        next_action,
+        run_id,
+        document,
+        html,
+    }
 }
 
 /// The message of a start-blocking refusal; any other error is returned as it is.
@@ -4186,6 +4959,145 @@ fn prior_run_provenance(home: &std::path::Path, run_id: &str) -> Option<(String,
     let bytes = fs::read(path).ok()?;
     let value: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
     provenance_tuple(value.get("statements")?)
+}
+
+/// The verified maturity supplement rows of a sealed previous year, converted to
+/// the current close's entered-period rows. An archive that disagrees with the
+/// sealed statements hash is refused rather than trusted.
+fn prior_maturity_rows(
+    home: &std::path::Path,
+    ledger: &Ledger,
+    prior_year: i32,
+    policy_set: &str,
+) -> Result<Vec<MaturitySupplementRow>, ProcessError> {
+    let view = ledger.fiscal_year_view(prior_year)?;
+    if view.state != FiscalYearState::Sealed {
+        return Ok(Vec::new());
+    }
+    let Some(sealed_hash) = view.statements_hash else {
+        return Ok(Vec::new());
+    };
+    let archive_path = home
+        .join("archive")
+        .join(prior_year.to_string())
+        .join("tilinpaatos.json");
+    let statements = if archive_path.exists() {
+        let bytes = fs::read(&archive_path).map_err(|e| {
+            ProcessError::JournalCorrupt(format!(
+                "cannot read prior year archive {}: {e}",
+                archive_path.display()
+            ))
+        })?;
+        let bundle: serde_json::Value = serde_json::from_slice(&bytes).map_err(|e| {
+            ProcessError::JournalCorrupt(format!(
+                "cannot read prior year archive {}: {e}",
+                archive_path.display()
+            ))
+        })?;
+        let statements_value = bundle.get("statements").ok_or_else(|| {
+            ProcessError::JournalCorrupt(format!(
+                "prior year archive {} has no statements",
+                archive_path.display()
+            ))
+        })?;
+        let statements: Statements =
+            serde_json::from_value(statements_value.clone()).map_err(|e| {
+                ProcessError::JournalCorrupt(format!(
+                    "prior year archive statements are unreadable: {e}"
+                ))
+            })?;
+        Some(statements)
+    } else if let Some(run_id) = view.sealed_by_run_id.as_deref() {
+        let state_path = home
+            .join("process/runs")
+            .join(run_id)
+            .join("close_year_state.json");
+        if state_path.exists() {
+            let bytes = fs::read(&state_path).map_err(|e| {
+                ProcessError::JournalCorrupt(format!(
+                    "cannot read sealing run state {}: {e}",
+                    state_path.display()
+                ))
+            })?;
+            let state: serde_json::Value = serde_json::from_slice(&bytes).map_err(|e| {
+                ProcessError::JournalCorrupt(format!(
+                    "sealing run state {} is unreadable: {e}",
+                    state_path.display()
+                ))
+            })?;
+            let statements_value = state.get("statements").ok_or_else(|| {
+                ProcessError::JournalCorrupt(format!(
+                    "sealing run state {} has no statements",
+                    state_path.display()
+                ))
+            })?;
+            let statements: Statements =
+                serde_json::from_value(statements_value.clone()).map_err(|e| {
+                    ProcessError::JournalCorrupt(format!(
+                        "sealing run statements are unreadable: {e}"
+                    ))
+                })?;
+            Some(statements)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    let statements = match statements {
+        Some(statements) => {
+            if statements.statements_hash() != sealed_hash {
+                return Err(ProcessError::JournalCorrupt(format!(
+                    "prior year archive or run state statements do not match sealed fiscal year {prior_year}"
+                )));
+            }
+            statements
+        }
+        None => {
+            let data = ledger.fiscal_year_data(prior_year)?;
+            let mut matched = false;
+            for kpa in [
+                statutory_policy_version().to_string(),
+                kpa_policy_version().to_string(),
+                kpa_policy_version_for_chart(&data.chart_version).to_string(),
+            ] {
+                for policy in [policy_set.to_string(), PolicySet::default().id] {
+                    let provenance = StatementProvenance {
+                        chart_version: data.chart_version.clone(),
+                        policy_set: policy,
+                        kpa_policy_version: kpa.clone(),
+                    };
+                    if let Ok(statement) = compute_statements(
+                        &data.fiscal_year,
+                        data.opening_balance.as_ref(),
+                        &data.vouchers,
+                        &data.chart,
+                        data.kpa_policy,
+                        provenance,
+                    ) {
+                        if statement.statements_hash() == sealed_hash {
+                            matched = true;
+                            break;
+                        }
+                    }
+                }
+                if matched {
+                    break;
+                }
+            }
+            if !matched {
+                return Err(ProcessError::JournalCorrupt(format!(
+                    "sealed fiscal year {prior_year} has a maturity classification whose approved statements cannot be recovered: its archive and sealing run state are missing or unreadable"
+                )));
+            }
+            return Ok(Vec::new());
+        }
+    };
+    let Some(supplement) = statements.maturity.as_ref() else {
+        return Ok(Vec::new());
+    };
+    verify_maturity_supplement(&statements, supplement)
+        .map_err(|error| ProcessError::from(aggountant_ledger::LedgerError::from(error)))
 }
 
 /// The previous year's approved statements, when the archive or run state still

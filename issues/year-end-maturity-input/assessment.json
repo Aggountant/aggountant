@@ -1,0 +1,95 @@
+{
+  "schema_version": 1,
+  "source_review": "issues/year-end-maturity-input/review.md",
+  "head_sha": "98c1c5d2",
+  "generated_at": "2026-12-29T10:35:33Z",
+  "findings": [
+    {
+      "id": "F1",
+      "cluster_key": "sha1:68f09b78eb5f91d0e9375a5d838cc3c4ed69c128",
+      "title": "Prior liability maturity supplement refused next year",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/year-end-maturity-input/review.md",
+          "line": null,
+          "section": "F1 — Prior liability maturity supplement refused next year",
+          "model": "gpt-6-astra"
+        }
+      ],
+      "target_file": "crates/domain/src/statements/maturity.rs",
+      "target_symbol": "verify_maturity_supplement",
+      "claim": "The derived BS-LD subtotal was carried forward and refused as a schedule subtotal.",
+      "suggested_fix": "Verify the archived aggregate and carry only leaf rows forward, recomputing the parent next year.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "OCCASIONAL",
+      "readability": "NEUTRAL",
+      "architecture": "NONE",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "clean",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "The payable fixture now round-trips verification and next-year construction without a BS-LD input row."
+    },
+    {
+      "id": "F2",
+      "cluster_key": "sha1:e7dea0f7a41f4bdd8fd20267af9d6da93a681e81",
+      "title": "Loans question ignored scheduled long-term liabilities",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/year-end-maturity-input/review.md",
+          "line": null,
+          "section": "F2 — Loans question ignored scheduled long-term liabilities",
+          "model": "gpt-6-astra"
+        }
+      ],
+      "target_file": "crates/domain/src/year_document/interview.rs",
+      "target_symbol": "InterviewContext::liabilities",
+      "claim": "liabilities() read only the classified presentation and missed the supplementary BS-LD split.",
+      "suggested_fix": "Prefer the supplemental BS-LD long-term amount and derive current debt from the parent total.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "OCCASIONAL",
+      "readability": "NEUTRAL",
+      "architecture": "NONE",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "clean",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "A scheduled payable now opens the loans question with the 4,000.00 long-term total and accepts its repayment schedule."
+    },
+    {
+      "id": "F3",
+      "cluster_key": "sha1:addd5a1949b75c1135acc147ee3408249380c653",
+      "title": "Missing archive silently dropped prior maturity evidence",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/year-end-maturity-input/review.md",
+          "line": null,
+          "section": "F3 — Missing archive silently dropped prior maturity evidence",
+          "model": "gpt-6-astra"
+        }
+      ],
+      "target_file": "crates/process/src/close_year.rs",
+      "target_symbol": "prior_maturity_rows",
+      "claim": "prior_maturity_rows returned empty on missing archive or missing statements instead of recovering the verified run state or refusing.",
+      "suggested_fix": "Recover from the sealing run state, verify the sealed hash, and refuse malformed or unrecoverable evidence.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "OCCASIONAL",
+      "readability": "NEUTRAL",
+      "architecture": "NONE",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "clean",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "Removing the archive still carries the prior split from run state; a malformed archive is refused."
+    }
+  ]
+}
