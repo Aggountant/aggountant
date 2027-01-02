@@ -47,7 +47,8 @@ pub(crate) fn refused(code: &'static str, message: impl Into<String>) -> Process
 impl ProcessEngine {
     /// The stored name of a cash report's employee for display only: read from
     /// the register each time it is shown, never stored in run state, the
-    /// journal, the ledger or the approval hash.
+    /// journal, the ledger or the approval hash. Absent when the register no
+    /// longer has the employee, so a filed report can still be read and cancelled.
     pub(crate) fn shown_employee_name(
         &self,
         report: &WageReport,
@@ -55,13 +56,10 @@ impl ProcessEngine {
         if report.cash.is_none() {
             return Ok(None);
         }
-        match Ledger::stored_employee_name(&self.home, &report.employee_id)? {
-            Some(name) => Ok(Some(aggountant_model::safe_display(&name).to_string())),
-            None => Err(aggountant_ledger::LedgerError::EmployeeNotFound(
-                report.employee_id.clone(),
-            )
-            .into()),
-        }
+        Ok(
+            Ledger::stored_employee_name(&self.home, &report.employee_id)?
+                .map(|name| aggountant_model::safe_display(&name).to_string()),
+        )
     }
 
     pub fn prepare_cash_wage(&self, input: &CashWageInput) -> Result<WageReport, ProcessError> {

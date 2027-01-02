@@ -8,7 +8,11 @@
 - A stored name that itself contains an identity code or account number is shown as `[redacted]`, using the existing employee display policy moved to `aggountant_model::sensitive` and shared with the employee CLI. Raw names remain internal only for the name comparison.
 - No wage figure, voucher text, report payload, approval digest or authority message changed.
 
+- When the register no longer has the employee, status and cancellation leave `employee_name` out instead of failing, so a filed report can still be read and cancelled.
+
 ## Verification
+
+- Tried by hand in a made-up home with two employees: an unknown ID is refused, the other employee's ID warns with the stored name, the right ID gives no warning, and the preview shows the name. After `start` the name was only in the employee register.
 
 - Focused CLI tests cover the ordinary matching-name path, lenient whitespace/case matching, the mismatch warning in both languages' output fields, the unknown-ID refusal and no register creation, and stored-name redaction in compute and a cash preview.
 - Process tests cover the stored employee name in new, replacement and cancellation cash report views, including the existing assertion that no name or identity code reaches `wage.json`, the journal, fiscal SQLite or the outbox.

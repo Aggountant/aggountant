@@ -131,6 +131,15 @@ fn cash_replacement_and_cancel_then_new_use_the_same_cash_workflow() {
     );
     let cancel = cancel();
     let cancel_at = "2027-01-10T12:00:00Z".parse().unwrap();
+    // A register without the employee hides only the name: the filed report can
+    // still be read and cancelled.
+    let register = h.path().join("masterdata/pii.sqlite");
+    let aside = h.path().join("masterdata/pii.aside");
+    std::fs::rename(&register, &aside).unwrap();
+    assert_eq!(e.wage_report_status(&run).unwrap().employee_name, None);
+    let unnamed = e.preview_wage_correction(&run, &cancel, cancel_at).unwrap();
+    assert_eq!(unnamed.employee_name, None);
+    std::fs::rename(&aside, &register).unwrap();
     let approval = e.preview_wage_correction(&run, &cancel, cancel_at).unwrap();
     assert_eq!(
         approval.employee_name.as_deref(),
