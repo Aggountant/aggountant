@@ -3376,7 +3376,10 @@ fn resolve_entered_comparison(
         kpa_policy_version: statutory_policy_version().to_string(),
     };
     let inline_opening = if opening_balance.is_none() {
-        ledger.opening_vouchers_inside_year(fiscal_year.year())?
+        ledger
+            .opening_voucher_inside_year(fiscal_year.year())?
+            .into_iter()
+            .collect::<Vec<_>>()
     } else {
         Vec::new()
     };

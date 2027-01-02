@@ -2130,11 +2130,14 @@ impl Ledger {
         })
     }
 
-    /// Balance-sheet-only sealed vouchers dated on the first day of `year`,
-    /// which is where a company whose first fiscal year does not start on
-    /// 1 January dates its opening balances (the previous day has no fiscal
-    /// year in the calendar). They are the opening position inside the year.
-    pub fn opening_vouchers_inside_year(&self, year: i32) -> Result<Vec<VoucherBody>, LedgerError> {
+    /// The opening voucher dated on the first day of `year`, when the fiscal
+    /// year has no preceding year in the calendar and the first voucher of the
+    /// year is balance-sheet only. Only that first voucher is the opening
+    /// position; later transactions on the same day are ordinary activity.
+    pub fn opening_voucher_inside_year(
+        &self,
+        year: i32,
+    ) -> Result<Option<VoucherBody>, LedgerError> {
         let snapshot = self.fiscal.verification_snapshot()?;
         let calendar = &snapshot.calendar;
         let fiscal_year = calendar.year(year)?;
@@ -2143,8 +2146,7 @@ impl Ledger {
             .iter()
             .map(|a| (a.voucher_number, a.effective_year))
             .collect();
-        let mut kinds_by_version: BTreeMap<String, BTreeMap<String, AccountKind>> = BTreeMap::new();
-        let mut vouchers = Vec::new();
+        let mut first: Option<(u64, VoucherBody)> = None;
         for stored in &snapshot.vouchers {
             let body = aggountant_wire::decode_voucher_body(&stored.canonical)?;
             let posting_year = calendar.year_of(body.posting_date())?.year();
@@ -2152,39 +2154,40 @@ impl Ledger {
                 .get(&stored.number)
                 .copied()
                 .unwrap_or(posting_year);
-            if statement_year != year || body.posting_date() != fiscal_year.start() {
+            if statement_year != year {
                 continue;
             }
-            if !kinds_by_version.contains_key(body.chart_version()) {
-                let accounts = self.masterdata.list_accounts_at(body.chart_version())?;
-                kinds_by_version.insert(
-                    body.chart_version().to_string(),
-                    accounts
-                        .into_iter()
-                        .map(|account| (account.id.as_str().to_string(), account.kind))
-                        .collect(),
-                );
-            }
-            let pinned = &kinds_by_version[body.chart_version()];
-            let mut balance_sheet_only = true;
-            for posting in body.postings() {
-                let account = posting.account.as_str();
-                let kind = pinned.get(account).ok_or_else(|| {
-                    LedgerError::AccountNotFound(format!(
-                        "account {account} from chart_version {} cannot be resolved",
-                        body.chart_version()
-                    ))
-                })?;
-                if matches!(kind, AccountKind::Income | AccountKind::Expense) {
-                    balance_sheet_only = false;
-                    break;
-                }
-            }
-            if balance_sheet_only {
-                vouchers.push(body);
+            if first
+                .as_ref()
+                .is_none_or(|(number, _)| stored.number < *number)
+            {
+                first = Some((stored.number, body));
             }
         }
-        Ok(vouchers)
+        let Some((_, body)) = first else {
+            return Ok(None);
+        };
+        if body.posting_date() != fiscal_year.start() {
+            return Ok(None);
+        }
+        let accounts = self.masterdata.list_accounts_at(body.chart_version())?;
+        let pinned: BTreeMap<String, AccountKind> = accounts
+            .into_iter()
+            .map(|account| (account.id.as_str().to_string(), account.kind))
+            .collect();
+        for posting in body.postings() {
+            let account = posting.account.as_str();
+            let kind = pinned.get(account).ok_or_else(|| {
+                LedgerError::AccountNotFound(format!(
+                    "account {account} from chart_version {} cannot be resolved",
+                    body.chart_version()
+                ))
+            })?;
+            if matches!(kind, AccountKind::Income | AccountKind::Expense) {
+                return Ok(None);
+            }
+        }
+        Ok(Some(body))
     }
 
     /// Sealed vouchers whose statement year is `year`. Opening balances are no

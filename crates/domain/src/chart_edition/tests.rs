@@ -816,6 +816,34 @@ fn b_statements_cover_stock_production_impairment_group_contribution_and_memo_ro
 }
 
 #[test]
+fn entered_comparison_accepts_an_offsetting_financial_memo_disclosure() {
+    let comparison = entered_statement_comparison(
+        2025,
+        None,
+        &[
+            ("IS-10d".into(), Decimal::ZERO),
+            ("IS-10d-group".into(), Decimal::from(50)),
+            ("IS-15".into(), Decimal::ZERO),
+            ("BS-A-BIV".into(), Decimal::from(1000)),
+            ("BS-LAI".into(), Decimal::from(1000)),
+        ],
+    )
+    .unwrap();
+    let StatementComparison::Entered(entered) = comparison else {
+        panic!("expected entered comparison");
+    };
+    let memo = entered
+        .income
+        .iter()
+        .find(|row| row.row_id == "IS-10d-group")
+        .expect("memo disclosure");
+    assert_eq!(memo.amount, "50.00");
+    if let Some(parent) = entered.income.iter().find(|row| row.row_id == "IS-10d") {
+        assert_eq!(parent.amount, "0.00");
+    }
+}
+
+#[test]
 fn b_long_term_accounts_posted_alone_map_to_their_rows_side_and_split() {
     for (id, name, kind, row_id, debit_legs) in [
         (

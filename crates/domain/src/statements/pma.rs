@@ -624,7 +624,12 @@ pub(super) fn entered_statements(
                 row.id, row.label, parent_id
             )));
         };
-        if memo_amount.abs() > parent_amount.abs() {
+        // Financial income and expense rows report a signed net that can be
+        // reduced by offsetting components, so a positive "of which" disclosure
+        // may legitimately exceed a smaller or zero parent net. Other rows
+        // (for example capitalised lease rights under an asset row) are
+        // nonnegative portions and cannot exceed their parent.
+        if !parent_id.starts_with("IS-10") && memo_amount.abs() > parent_amount.abs() {
             return Err(DomainError::Statements(format!(
                 "comparison row {} ({}) is {} but its parent row {} ({}) is only {}; an \"of which\" row cannot exceed its parent",
                 row.id,

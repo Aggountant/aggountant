@@ -6034,6 +6034,62 @@ fn first_fiscal_year_with_an_opening_only_prior_year_warns_and_non_opening_activ
 }
 
 #[test]
+fn entered_comparison_ignores_same_day_transactions_after_the_opening_voucher() {
+    let home = init_home();
+    {
+        let ledger = Ledger::open(home.path()).unwrap();
+        let day = Date::parse("2026-01-01").unwrap();
+        let draft = VoucherDraft::new(
+            day,
+            day,
+            "opening balances".into(),
+            vec![
+                posting("1910", "7500.00", Side::Debit),
+                posting("1910", "2500.00", Side::Debit),
+                posting("2250", "4500.00", Side::Credit),
+                posting("2250", "3000.00", Side::Credit),
+                posting("2000", "2500.00", Side::Credit),
+            ],
+            None,
+        )
+        .unwrap();
+        ledger
+            .seal(
+                &draft,
+                &SealRequest {
+                    natural_key: "first-day-opening".into(),
+                    actor: "test".into(),
+                    policy_set: PolicySet::default(),
+                },
+            )
+            .unwrap();
+        // Ordinary balance-sheet transaction later the same day, after the opening.
+        seal_voucher(
+            &ledger,
+            "2026-01-01",
+            "1800",
+            "1910",
+            "2000.00",
+            "same-day-investment",
+        );
+        seal_quarters(&ledger, 2026);
+    }
+    let engine = open_engine(home.path());
+    let preview = engine
+        .preview_close_year(&entered_input(entered_2025_rows()), &PolicySet::default())
+        .unwrap();
+    assert!(preview.would_start, "{:?}", preview.blockers);
+    let comparison = preview
+        .statements
+        .as_ref()
+        .unwrap()
+        .comparison
+        .as_ref()
+        .unwrap();
+    assert!(comparison.figures().unwrap().message.is_none());
+}
+
+#[test]
 fn entered_comparison_refuses_a_memo_row_without_or_larger_than_its_parent() {
     let home = init_home();
     {
