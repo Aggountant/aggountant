@@ -1009,6 +1009,10 @@ impl ProcessEngine {
                                 plan.fiscal_year.year(),
                                 activity.vouchers
                             ),
+                            owner_text: format!(
+                                "Tilikausi {} on merkitty yhtiön ensimmäiseksi, mutta avaavat saldot on kirjattu edelliselle tilikaudelle. Jos yhtiöllä on ollut aiempi tilikausi, anna sen tilinpäätös agentille, niin edellisen vuoden luvut saadaan mukaan.",
+                                plan.fiscal_year.year()
+                            ),
                         });
                     }
                 }
