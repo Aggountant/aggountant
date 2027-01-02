@@ -38,6 +38,7 @@ fn cash_replacement_and_cancel_then_new_use_the_same_cash_workflow() {
     seal_cash(h.path(), &input);
     let report = prepare_cash(&e, &input).unwrap();
     let preview = e.preview_wage(&report, at).unwrap();
+    assert_eq!(preview.employee_name.as_deref(), Some("Fictional Employee"));
     let run = e.start_wage(&report, at).unwrap().run_id;
     e.approve_wage(&run, &preview.record_hash, &b).unwrap();
 
@@ -104,6 +105,10 @@ fn cash_replacement_and_cancel_then_new_use_the_same_cash_workflow() {
     input["reversal_voucher"] = json!(reversal.number);
     let replace = replacement(&input);
     let approval = e.preview_wage_correction(&run, &replace, after).unwrap();
+    assert_eq!(
+        approval.employee_name.as_deref(),
+        Some("Fictional Employee")
+    );
     assert!(e
         .submit_wage_correction(&run, &replace, after, &preview.record_hash, &b, after)
         .is_err());
@@ -127,6 +132,10 @@ fn cash_replacement_and_cancel_then_new_use_the_same_cash_workflow() {
     let cancel = cancel();
     let cancel_at = "2027-01-10T12:00:00Z".parse().unwrap();
     let approval = e.preview_wage_correction(&run, &cancel, cancel_at).unwrap();
+    assert_eq!(
+        approval.employee_name.as_deref(),
+        Some("Fictional Employee")
+    );
     let status = e
         .submit_wage_correction(
             &run,

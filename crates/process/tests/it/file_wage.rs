@@ -257,6 +257,7 @@ fn computed_cash_wage_and_month_share_the_exact_sealed_payment() {
     let at = "2027-01-08T12:00:00Z".parse().unwrap();
     let preview = e.preview_wage(&report, at).unwrap();
     assert_eq!(preview.deadline, "2027-01-13");
+    assert_eq!(preview.employee_name.as_deref(), Some("Fictional Employee"));
     let amounts = &report.cash.as_ref().unwrap().amounts;
     assert_eq!(amounts.len(), 5);
     for (code, amount) in [

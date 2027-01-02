@@ -55,8 +55,18 @@ palkanmaksua. Käyttäjä hoitaa maksun erikseen.
 
 Kun ilmoitat ohjelmalla, lisää laskelman syötteeseen ennen sinetöintiä
 `report_employee_id`, työntekijärekisterin tunniste ilman nimeä tai
-henkilötunnusta. Käytä samaa laskentasyötettä `file-wage preview --cash`
--komennolle. Sen `--help` kertoo syötteen muut kentät. Varmista toteutunut
+henkilötunnusta. Tunnisteen pitää olla kodin työntekijärekisterissä: jos
+`payroll compute` hylkää sen koodilla `EMPLOYEE_NOT_FOUND`, lisää työntekijä
+rekisteriin tai jätä tunniste pois ja ilmoita palkka asiointipalvelussa. Jos
+laskelman `payslip.employee.name` poikkeaa rekisterin nimestä (kirjainkoko ja
+alussa, lopussa tai useampaan kertaan olleet välilyönnit jätetään huomiotta),
+`payroll compute` varoittaa ja näyttää tallennetun nimen; tarkista varoitus
+ennen sinetöintiä, koska muuttunut tai lyhennetty nimi voi olla oikea. Käytä
+samaa laskentasyötettä `file-wage preview --cash` -komennolle. Sen `--help`
+kertoo syötteen muut kentät. Esikatselu ja korjauksen esikatselu näyttävät
+tallennetun nimen `employee_id`:n vieressä (`employee_name`); nimi luetaan
+työntekijärekisteristä näytettäessä eikä se kirjaudu kirjanpitoon, ajolokiin,
+`wage.json`-tiedostoon eikä hyväksyntätarkisteeseen. Varmista toteutunut
 maksu, viisinumeroinen TK10, TyEL-laitoksen tunnus ja järjestelynumero ja että
 rajaus yhteen tuettuun palkkaan kyseisenä päivänä pitää. Älä pyydä
 henkilötunnusta syötteeseen: ohjelma lukee sen työntekijärekisteristä. Älä

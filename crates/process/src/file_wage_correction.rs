@@ -163,6 +163,10 @@ pub struct WageReportStatus {
     pub report: WageReport,
     pub report_is_current: bool,
     pub filings: Vec<WageFiling>,
+    /// Stored employee name shown beside the report's `employee_id` for a cash
+    /// wage. Read from the register when showing; display only, never stored.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub employee_name: Option<String>,
 }
 
 impl WageReportStatus {
@@ -195,6 +199,10 @@ pub struct WageCorrectionPreview {
     pub corrects_version: Option<u32>,
     /// The report as the register holds it according to local records.
     pub previous_report: WageReport,
+    /// Stored employee name shown beside the report's `employee_id` for a cash
+    /// wage. Read from the register when previewing; display only, never stored.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub employee_name: Option<String>,
     /// The report as it will read after a replacement; absent for a cancellation.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub report: Option<WageReport>,
@@ -336,6 +344,7 @@ impl ProcessEngine {
             }
         }
         filings.extend(corrections.into_iter().map(|(f, _)| f));
+        let employee_name = self.shown_employee_name(&report)?;
         let mut status = WageReportStatus {
             run_id: run_id.to_string(),
             state: WageReportState::Pending,
@@ -343,6 +352,7 @@ impl ProcessEngine {
             report,
             report_is_current,
             filings,
+            employee_name,
         };
         let latest = status.latest().map(|(f, r)| (f.kind, r.clone()));
         status.state = match (&original_outcome, &latest) {
@@ -542,6 +552,7 @@ impl ProcessEngine {
             ),
         };
         let replacement = correction.action == WageCorrectionAction::Replacement;
+        let employee_name = self.shown_employee_name(&previous)?;
         Ok(Plan {
             preview: WageCorrectionPreview {
                 run_id: run_id.to_string(),
@@ -550,6 +561,7 @@ impl ProcessEngine {
                 ir_report_id: correction.ir_report_id.clone(),
                 corrects_version: correction.corrects_version,
                 previous_report: previous,
+                employee_name,
                 report: replacement.then(|| correction.report.clone()),
                 delivery_id,
                 record_hash: record_hash(&xml),

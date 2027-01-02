@@ -682,6 +682,19 @@ impl Ledger {
         self.pii.list_ids()
     }
 
+    /// Read a stored employee name from the home's register without creating or
+    /// migrating the register. Returns `None` when the home has no register or
+    /// the id is not in it.
+    pub fn stored_employee_name(
+        home: &Path,
+        employee_id: &str,
+    ) -> Result<Option<String>, LedgerError> {
+        let Some(store) = SqlitePiiStore::open_read_only_if_exists(&pii_path(home))? else {
+            return Ok(None);
+        };
+        Ok(store.get(employee_id)?.map(|employee| employee.name))
+    }
+
     /// Record an employee's earnings for `tax_year` **once per `natural_key`** and
     /// return the new year-to-date gross **for that tax year** (the RF4 record effect
     /// calls this with the pay run's tax year + natural key once the voucher seals).

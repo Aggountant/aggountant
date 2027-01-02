@@ -32,7 +32,7 @@ fn cash_preview_and_start_take_calculation_not_retyped_lines() {
         .unwrap()
         .upsert_employee(&EmployeeState {
             employee_id: "emp-1".into(),
-            name: "Fictional Employee".into(),
+            name: "Aino Mallikas".into(),
             hetu: "010101A123N".into(),
             iban: Some("FI2112345600000785".into()),
             tax_card: None,
@@ -79,7 +79,8 @@ fn cash_preview_and_start_take_calculation_not_retyped_lines() {
     let preview: Value = serde_json::from_str(&out).unwrap();
     assert_eq!(preview["deadline"], "2027-01-18");
     assert!(!out.contains("010101A123N"));
-    assert!(!out.contains("Fictional Employee"));
+    assert_eq!(preview["employee_name"], "Aino Mallikas");
+    assert_eq!(preview["report"]["employee_id"], "emp-1");
     assert!(!h.join("process").exists());
     let (code, _, err) = run(
         h,

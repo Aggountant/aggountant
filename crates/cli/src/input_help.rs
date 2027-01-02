@@ -618,6 +618,12 @@ pub(crate) const PAYROLL_COMPUTE: &str = concat!(
   group_life_insurance, temporary_employer, non_monthly_tax_period) or supply [].
   only_payment_in_month is for the whole employer, not just this employee.
   report_employee_id: optional opaque employee store ID (no name or HETU).
+  It must already be in the home's employee register: an unknown ID is refused
+  with EMPLOYEE_NOT_FOUND before anything is sealed (add the employee, or leave
+  the ID out and report the wage in the e-service). If payslip.employee.name
+  differs from the stored employee name (case and surrounding or repeated
+  spaces are ignored), the result warns with the field and the stored name; a
+  changed or shortened name can be right, so this is a warning, not a refusal.
   Set it before computing and sealing vouchers for `file-wage preview --cash`.
   With it, multiple payments may be computed; per-payment employer health
   figures are estimates. Reconcile against the once-rounded monthly total.
@@ -1089,7 +1095,12 @@ With --cash (preview, start, or correction --action replace):
                       then give the cancelled report's wr- Run ID.
   Use `file-wage preview --cash --timestamp ... < cash.json`, then `start`
   with the same input and timestamp. Use --record-hash-file for approval.
-  Never include a HETU or hand-enter amounts. Do not file via both channels."#;
+  For a cash report, preview and correction preview (replacement or
+  cancellation) show the stored employee name beside employee_id in the
+  display-only field employee_name. It is read from the employee register when
+  shown and never enters the ledger, run journal, wage.json, approval hash,
+  logs or git. Never include a HETU or hand-enter amounts. Do not file via both
+  channels."#;
 
 pub(crate) const EMPLOYER_REPORT_WAGE_MONTH: &str = r#"INPUT (JSON on stdin for --payments wages only)
   Use actual, distinct file-wage Run IDs for every accepted cash wage report

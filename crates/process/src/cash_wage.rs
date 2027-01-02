@@ -45,6 +45,25 @@ pub(crate) fn refused(code: &'static str, message: impl Into<String>) -> Process
 }
 
 impl ProcessEngine {
+    /// The stored name of a cash report's employee for display only: read from
+    /// the register each time it is shown, never stored in run state, the
+    /// journal, the ledger or the approval hash.
+    pub(crate) fn shown_employee_name(
+        &self,
+        report: &WageReport,
+    ) -> Result<Option<String>, ProcessError> {
+        if report.cash.is_none() {
+            return Ok(None);
+        }
+        match Ledger::stored_employee_name(&self.home, &report.employee_id)? {
+            Some(name) => Ok(Some(name)),
+            None => Err(aggountant_ledger::LedgerError::EmployeeNotFound(
+                report.employee_id.clone(),
+            )
+            .into()),
+        }
+    }
+
     pub fn prepare_cash_wage(&self, input: &CashWageInput) -> Result<WageReport, ProcessError> {
         let calculation = &input.calculation;
         let occupational_class = input.occupational_class.clone().ok_or_else(|| {

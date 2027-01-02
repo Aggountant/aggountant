@@ -78,7 +78,15 @@ Decide now whether aggountant will file the earnings payment report. If it
 will, add `report_employee_id` to the input before you calculate: the payment
 voucher sealed in step 2 then carries the check value that ties the report to
 it. A payment sealed without it cannot be reported by aggountant afterwards;
-its report is then given in the e-service. See
+its report is then given in the e-service. The ID must already name an
+employee in the company home's employee register: `payroll compute` refuses an
+unknown ID with `EMPLOYEE_NOT_FOUND` before anything can be sealed. Add the
+employee first, or leave the ID out and report the wage in the e-service. If
+the input's `payslip.employee.name` differs from the stored employee name
+(ignoring case and surrounding or repeated spaces), compute gives a warning
+naming `payslip.employee.name` and showing the stored name. Check the warning
+before sealing: a changed or shortened name can be right, but the ID in the
+sealed payment voucher cannot be corrected later. See
 [File the earnings payment report](#file-the-earnings-payment-report).
 
 The result gives the pay lines, deductions, net pay, split withholding and
@@ -163,7 +171,8 @@ send it to the employee yourself; the program sends nothing.
 
 If you plan to file through aggountant, set `report_employee_id` before sealing
 any voucher: use the opaque employee record ID, not a name or personal identity
-code. The payment voucher's description then ends in `[cash-v1:…]`, a check
+code. The ID must name a registered employee; see the warning and refusal
+above. The payment voucher's description then ends in `[cash-v1:…]`, a check
 value over that ID, the payment date, the pay period and the report lines. It
 holds no name, identity code or tax card, but anyone who has the ledger and
 knows or guesses the employee ID can tell that the payment is that
@@ -180,10 +189,15 @@ Use the e-service if other insurance details are required (for example with
 more than one accident insurance policy).
 
 Check the payment date, pay period, insurance and income types in the preview
-before approving the send. If the reply is lost, the agent checks the status
-without resending. The e-service remains an alternative, but do not file the
-same report both ways. If you use the e-service, take the amounts and income
-types from the calculation and add identifiers and insurance details there.
+before approving the send. For a cash wage, the preview shows the stored
+employee name beside the employee ID: check that it is the right person. The
+name is read from the employee register when the preview or a correction
+preview is shown; it is not written into the ledger, the run state or the
+report. Replacement and cancellation previews show it the same way. If the
+reply is lost, the agent checks the status without resending. The e-service
+remains an alternative, but do not file the same report both ways. If you use
+the e-service, take the amounts and income types from the calculation and add
+identifiers and insurance details there.
 
 <details>
 <summary>Commands the agent runs</summary>

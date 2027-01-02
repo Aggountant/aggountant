@@ -15,7 +15,7 @@ use aggountant_process::{
 
 #[derive(Subcommand, Debug)]
 pub enum WageCmd {
-    /// Read report JSON on stdin. Offline; returns lines, explicit period/ownership, deadline and unsigned canonical record hash; record_hash is derived from the HETU and sensitive (output field `sensitive`): use it only to approve, never store, log or share it. Example: file-wage preview --timestamp 2026-10-25T12:00:00Z < report.json
+    /// Read report JSON on stdin. Offline; returns lines, explicit period/ownership, deadline and unsigned canonical record hash; for a cash wage it also shows the stored employee name beside employee_id (employee_name, display only). record_hash is derived from the HETU and sensitive (output field `sensitive`): use it only to approve, never store, log or share it. Example: file-wage preview --timestamp 2026-10-25T12:00:00Z < report.json
     #[command(after_help = crate::input_help::FILE_WAGE_REPORT)]
     Preview {
         #[arg(long)]
@@ -150,7 +150,7 @@ impl CorrectionArgs {
 
 #[derive(Subcommand, Debug)]
 pub enum CorrectionCmd {
-    /// Offline, writes nothing: the exact correction, the version it corrects and the record_hash an approval names. --action replace reads the whole corrected report on stdin (INPUT below) and its record_hash is sensitive like the one of `file-wage preview`; --action cancel reads nothing. Refused when the report is not accepted, is already cancelled, or has a correction without a definitive answer. Examples: file-wage correction preview wr-DIGEST --action replace --timestamp 2026-11-02T08:00:00Z < report.json; file-wage correction preview wr-DIGEST --action cancel --timestamp 2026-11-02T08:00:00Z
+    /// Offline, writes nothing: the exact correction, the version it corrects and the record_hash an approval names; for a cash wage it also shows the stored employee name beside employee_id (employee_name, display only). --action replace reads the whole corrected report on stdin (INPUT below) and its record_hash is sensitive like the one of `file-wage preview`; --action cancel reads nothing. Refused when the report is not accepted, is already cancelled, or has a correction without a definitive answer. Examples: file-wage correction preview wr-DIGEST --action replace --timestamp 2026-11-02T08:00:00Z < report.json; file-wage correction preview wr-DIGEST --action cancel --timestamp 2026-11-02T08:00:00Z
     #[command(after_help = crate::input_help::FILE_WAGE_REPORT)]
     Preview {
         #[command(flatten)]

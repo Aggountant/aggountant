@@ -80,7 +80,16 @@ Päätä nyt, antaako aggountant palkkatietoilmoituksen. Jos antaa, lisää
 syötteeseen `report_employee_id` ennen laskemista: kohdassa 2 sinetöitävään
 maksutositteeseen tulee silloin tarkiste, joka sitoo ilmoituksen siihen.
 Ilman sitä sinetöityä maksua aggountant ei voi jälkikäteen ilmoittaa, vaan sen
-ilmoitus annetaan asiointipalvelussa. Katso
+ilmoitus annetaan asiointipalvelussa. Tunnisteen pitää jo nimetä yrityskodin
+työntekijärekisterissä oleva työntekijä: `payroll compute` hylkää tuntemattoman
+tunnisteen koodilla `EMPLOYEE_NOT_FOUND` ennen kuin mitään voi sinetöidä.
+Lisää ensin työntekijä rekisteriin tai jätä tunniste pois ja ilmoita palkka
+asiointipalvelussa. Jos syötteen `payslip.employee.name` poikkeaa rekisteriin
+tallennetusta nimestä (kirjainkoko sekä alussa, lopussa ja useampaan kertaan
+olleet välilyönnit jätetään huomiotta), laskenta varoittaa ja nimeää kentän
+`payslip.employee.name` sekä näyttää tallennetun nimen. Tarkista varoitus ennen
+sinetöintiä: muuttunut tai lyhennetty nimi voi olla oikea, mutta sinetöidyn
+maksutositteen tunnistetta ei voi korjata jälkikäteen. Katso
 [Anna palkkatietoilmoitus](#anna-palkkatietoilmoitus).
 
 Tuloksessa näkyvät palkkarivit, vähennykset, nettopalkka, ennakonpidätyksen
@@ -163,7 +172,8 @@ selaimessa ja tulosta tai lähetä se työntekijälle itse; ohjelma ei lähetä 
 
 Jos aiot ilmoittaa aggountantilla, lisää laskelman syötteeseen ennen tositteiden
 sinetöintiä `report_employee_id`: työntekijärekisterin tunniste, ei nimi tai
-henkilötunnus. Maksutositteen kuvauksen loppuun tulee silloin `[cash-v1:…]`,
+henkilötunnus. Tunnisteen pitää nimetä rekisteröity työntekijä; katso varoitus
+ja hylkäys yltä. Maksutositteen kuvauksen loppuun tulee silloin `[cash-v1:…]`,
 tarkiste tunnisteesta, maksupäivästä, palkkakaudesta ja ilmoituksen riveistä.
 Siinä ei ole nimeä, henkilötunnusta eikä verokortin tietoja, mutta se, jolla on
 kirjanpito ja joka tietää tai arvaa työntekijän tunnisteen, voi todeta maksun
@@ -180,9 +190,14 @@ Jos tarvitaan muita vakuuttamistietoja (esimerkiksi useasta
 tapaturmavakuutuksesta), käytä asiointipalvelua.
 
 Tarkista maksupäivä, palkkakausi, vakuutustiedot ja tulolajit esikatselusta.
-Hyväksy vasta sitten lähetys. Jos vastaus katoaa, agentti tarkistaa tilan;
-ilmoitusta ei lähetetä uudelleen. Asiointipalvelu on vaihtoehto, mutta älä anna
-samaa ilmoitusta molempia reittejä pitkin. Jos käytät asiointipalvelua, ota
+Rahapalkan esikatselu näyttää työntekijän tallennetun nimen työntekijätunnisteen
+vieressä: tarkista, että kyse on oikeasta henkilöstä. Nimi luetaan
+työntekijärekisteristä, kun esikatselu tai korjauksen esikatselu näytetään; sitä
+ei kirjoiteta kirjanpitoon, ajotilaan eikä ilmoitukseen. Myös korvaavan ja
+mitätöivän ilmoituksen esikatselu näyttää nimen samalla tavalla. Hyväksy vasta
+sitten lähetys. Jos vastaus katoaa, agentti tarkistaa tilan; ilmoitusta ei
+lähetetä uudelleen. Asiointipalvelu on vaihtoehto, mutta älä anna samaa
+ilmoitusta molempia reittejä pitkin. Jos käytät asiointipalvelua, ota
 laskelmasta summat ja tulolajit ja lisää tunniste- ja vakuutustiedot siellä.
 
 <details>

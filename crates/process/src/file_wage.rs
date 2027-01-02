@@ -46,6 +46,10 @@ pub(crate) struct WageState {
 #[derive(Serialize)]
 pub struct WagePreview {
     pub report: WageReport,
+    /// Stored employee name shown beside `report.employee_id` for a cash wage.
+    /// Read from the register when previewing; display only, never stored.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub employee_name: Option<String>,
     pub timestamp: Instant,
     pub deadline: String,
     pub delivery_id: String,
@@ -93,10 +97,12 @@ impl ProcessEngine {
         timestamp: Instant,
     ) -> Result<WagePreview, ProcessError> {
         let request = self.wage_request(report, timestamp)?;
+        let employee_name = self.shown_employee_name(report)?;
         let xml = wage_record(report, &request.hetu, timestamp)
             .map_err(|_| invalid("invalid income earner HETU or wage record"))?;
         Ok(WagePreview {
             report: report.clone(),
+            employee_name,
             timestamp,
             deadline: report.deadline().to_string(),
             delivery_id: report.delivery_id(),

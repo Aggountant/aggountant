@@ -69,7 +69,7 @@ The Vero.fi readiness blocker codes (`VERO_…`) have their own page:
 | `EMPLOYEE_CLAIMANT_ALREADY_RECORDED` | the draft supplies a relationship or ownership fact that already has a history | leave that fact out of the draft; use `claimant` for later changes |
 | `EMPLOYEE_DRAFT_CORRUPT` | the employee draft cannot be read | remove it with `employee draft <id> --discard` and prepare a new draft |
 | `EMPLOYEE_EDIT_INCOMPLETE` | the form still has missing or invalid fields | complete the fields marked in the form before saving |
-| `EMPLOYEE_NOT_FOUND` | the id has no registered payee or draft | check the id with `employee list`; use the picker in `employee edit` for a masked legacy id |
+| `EMPLOYEE_NOT_FOUND` | the id has no registered payee or draft, or `payroll compute` found no employee with `report_employee_id` | check the id with `employee list`; use the picker in `employee edit` for a masked legacy id. For `payroll compute`, add the employee to the register, or leave `report_employee_id` out and report the wage in the e-service |
 | `EMPLOYEE_NOT_REGISTERED` | the id has a draft but no registered payee | finish the draft in `employee edit` before revealing values or asking for year-to-date earnings |
 | `EMPLOYEE_TERMINAL_UNSUPPORTED` | the program does not recognise a terminal with an alternate screen; nothing was changed | run the command in a supported terminal without capturing its output |
 | `EMPLOYER_REGISTER_MISMATCH` | the first month given for the separate report disagrees with the employer register in YTJ; nothing was written | check the comparison; use the register's month, or confirm your own month to the agent ([File the employer's separate report](../tasks/file-employer-report.md#set-up-the-separate-report-once)) |
@@ -116,7 +116,7 @@ The Vero.fi readiness blocker codes (`VERO_…`) have their own page:
 | `PAYROLL` | a legacy payroll computation could not use the wage or tax card details | inspect the saved run; calculate new wages outside the legacy workflow |
 | `TULOLAJI` | a legacy payroll run could not use its income type code | check the income type in the current Incomes Register catalogue |
 | `INVALID_HETU` | the identity code does not pass validation | verify the code in the protected employee record, not in chat or logs |
-| `EMPLOYEE_NOT_FOUND` | there is no employee record with the requested identifier | verify the employee identifier and the company home |
+| `EMPLOYEE_NOT_FOUND` | there is no employee record with the requested identifier, including a `report_employee_id` given to `payroll compute` | add the employee to the register before computing, or leave `report_employee_id` out and report the wage in the e-service; verify the identifier and the company home |
 | `RATE_UNCONFIRMED` | no confirmed payroll rate covers the payment date or the applicable no-card withholding | verify the date; use an updated edition or another payroll service, not a prior year's rate |
 | `INVALID_HOURLY_PAY` | wage facts are inconsistent or outside the typed input ranges | correct the input named in the message using `payroll compute --help` |
 | `MULTI_MONTH_EARNINGS_UNSUPPORTED` | the earnings period spans calendar months | use a payroll service for this calculation |
