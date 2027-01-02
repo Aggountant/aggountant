@@ -108,6 +108,25 @@ fn statements(
     }
 }
 
+fn all_current_maturity(statements: &mut Statements, rows: &[&str]) {
+    statements.maturity = Some(MaturitySupplement {
+        version: crate::statements::MATURITY_SCHEDULE_VERSION,
+        rows: rows
+            .iter()
+            .flat_map(|row_id| {
+                [MaturityPeriod::Current, MaturityPeriod::Entered].map(|period| {
+                    crate::statements::MaturitySupplementRow {
+                        period,
+                        row_id: (*row_id).to_string(),
+                        long_term: "0.00".into(),
+                        source: "Synthetic agreement: all due within one year".into(),
+                    }
+                })
+            })
+            .collect(),
+    });
+}
+
 /// The short prototype example, transcribed from the prototype's figures (not
 /// from the program's output). Expenses are stored normal-positive, as `pma.rs`
 /// produces them; the display conversion negates them once.
@@ -511,7 +530,9 @@ fn short_example() -> Statements {
         balanced: true,
         message: None,
     });
-    statements(2026, None, income, balance, Some(comparison))
+    let mut s = statements(2026, None, income, balance, Some(comparison));
+    all_current_maturity(&mut s, &["BS-LD11"]);
+    s
 }
 
 /// The long prototype example with loans, negative equity and the split bank
@@ -757,7 +778,7 @@ fn long_example() -> Statements {
             "8000.00",
             Some("BS-A-BII"),
             false,
-            None,
+            Some("4000.00"),
             None,
         ),
         statement_row(
@@ -1141,7 +1162,7 @@ fn long_example() -> Statements {
             "12000.00",
             Some("BS-A-BII"),
             false,
-            None,
+            Some("8000.00"),
             None,
         ),
         statement_row(
@@ -1296,7 +1317,9 @@ fn long_example() -> Statements {
         balanced: true,
         message: None,
     });
-    statements(2026, None, income, balance, Some(comparison))
+    let mut s = statements(2026, None, income, balance, Some(comparison));
+    all_current_maturity(&mut s, &["BS-LD11"]);
+    s
 }
 
 fn normalize(text: &str) -> String {
@@ -1461,7 +1484,7 @@ fn short_example_matches_prototype_figures_and_sentences() {
 }
 
 #[test]
-fn long_example_matches_prototype_and_flags_unresolved_loan_split() {
+fn long_example_matches_prototype_with_the_classified_loan_split() {
     let fiscal_year = FiscalYear::calendar(2026).unwrap();
     let s = long_example();
     let doc = build_year_document(&fiscal_year, Some(&s), false, Vec::new(), Vec::new()).unwrap();
@@ -1509,20 +1532,28 @@ fn long_example_matches_prototype_and_flags_unresolved_loan_split() {
         doc_row(&doc, "BS-LD3:short_term").previous.as_deref(),
         Some("36\u{a0}000,00")
     );
-    // The loan receivable's total is shown with a named blocker, never split by
-    // guessing 4,000 / 4,000 or 0.
+    // The prototype's split (4,000 current / 4,000 long now; 4,000 / 8,000
+    // before) comes from the accounts and is shown without a schedule question.
     assert_eq!(
-        doc_row(&doc, "BS-A-BII4").current.as_deref(),
+        doc_row(&doc, "BS-A-BII4:long_term").current.as_deref(),
+        Some("4\u{a0}000,00")
+    );
+    assert_eq!(
+        doc_row(&doc, "BS-A-BII4:long_term").previous.as_deref(),
         Some("8\u{a0}000,00")
     );
     assert_eq!(
-        doc_row(&doc, "BS-A-BII4").previous.as_deref(),
-        Some("12\u{a0}000,00")
+        doc_row(&doc, "BS-A-BII4:short_term").current.as_deref(),
+        Some("4\u{a0}000,00")
+    );
+    assert_eq!(
+        doc_row(&doc, "BS-A-BII4:short_term").previous.as_deref(),
+        Some("4\u{a0}000,00")
     );
     assert!(
-        doc.points
+        !doc.points
             .iter()
-            .any(|p| p.key == "maturity-split:BS-A-BII4"),
+            .any(|p| p.key.starts_with("maturity-split:")),
         "{:?}",
         doc.points
     );
@@ -1869,15 +1900,16 @@ fn entered_comparison_and_unavailable_statements_name_their_gaps() {
     assert!(
         doc.points
             .iter()
-            .any(|p| p.key.starts_with("maturity-split:BS-LD11")),
+            .any(|p| p.key.starts_with("maturity-split:BS-A-BII1")),
         "{:?}",
         doc.points
     );
-    // Only the entered year is unknown: this year's part comes from its accounts.
+    // Only the entered year is unknown: this year's part comes from the chart's
+    // long-term trade-receivable account.
     let asked = doc
         .points
         .iter()
-        .find(|p| p.key == "maturity-split:BS-LD11")
+        .find(|p| p.key == "maturity-split:BS-A-BII1")
         .unwrap();
     assert!(asked.detail.contains("(31.12.2025)"), "{}", asked.detail);
     assert!(!asked.detail.contains("(31.12.2026)"), "{}", asked.detail);
@@ -2074,9 +2106,8 @@ fn long_example_with_groups() -> Statements {
 }
 
 /// Kinds, indentation, order and figures as in the chosen prototype
-/// (`?v=3&s=2&at=luonnos`), with two differences: a nested group with several
-/// parts shows its total, because it is a row of the decree, and the loan
-/// receivable stays undivided, because its due dates are not in the books.
+/// (`?v=3&s=2&at=luonnos`), with one difference: a nested group with several
+/// parts shows its total, because it is a row of the decree.
 #[test]
 fn long_example_places_parts_under_their_heading_and_totals_after_them() {
     let fiscal_year = FiscalYear::calendar(2026).unwrap();
@@ -2132,8 +2163,11 @@ fn long_example_places_parts_under_their_heading_and_totals_after_them() {
         assets[receivables..],
         [
             "h1 Saamiset",
-            "r2 Myyntisaamiset 142 871,94",
-            "r2 Lainasaamiset 8 000,00",
+            "h2 Pitkäaikaiset saamiset",
+            "r3 Lainasaamiset 4 000,00",
+            "h2 Lyhytaikaiset saamiset",
+            "r3 Myyntisaamiset 142 871,94",
+            "r3 Lainasaamiset 4 000,00",
             "s2 Saamiset yhteensä 160 261,70",
             "r1 Rahat ja pankkisaamiset 21 437,82",
             "k0 Vaihtuvat vastaavat yhteensä 248 614,47",
@@ -2308,9 +2342,26 @@ fn points_name_each_year_and_the_page_shows_no_codes() {
         message: "VAT return has not been filed for period(s) [2026-Q1]".into(),
         text: "ALV-ilmoitus puuttuu kaudelta 1–3/2026.".into(),
     };
+    let mut first_edition = long_example();
+    first_edition.provenance.chart_version =
+        "fi-general-2026@dd5d3f339cebfbc670f55cbd0942c775904c58523d9b07ad8eb48b589c79b63b".into();
+    let clear_long = |rows: &mut [StatementRow]| {
+        rows.iter_mut()
+            .filter(|row| row.row_id == "BS-A-BII4")
+            .for_each(|row| {
+                if let Some(presentation) = row.presentation.as_mut() {
+                    presentation.long_term = None;
+                }
+            });
+    };
+    clear_long(&mut first_edition.balance);
+    match first_edition.comparison.as_mut() {
+        Some(StatementComparison::Sealed(figures)) => clear_long(&mut figures.balance),
+        _ => panic!("long example has a sealed comparison"),
+    }
     let doc = build_year_document(
         &fiscal_year,
-        Some(&long_example()),
+        Some(&first_edition),
         false,
         Vec::new(),
         vec![warning],

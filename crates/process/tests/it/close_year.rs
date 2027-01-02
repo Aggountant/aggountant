@@ -8058,7 +8058,8 @@ const LONG_2025: &[(&str, &str)] = &[
     ("1510", "20980.00"),
     ("1520", "22046.80"),
     ("1700", "168236.18"),
-    ("1710", "12000.00"),
+    ("1710", "4000.00"),
+    ("1711", "8000.00"),
     ("1750", "7902.75"),
     ("1910", "-7522.89"),
     ("2600", "-36000.00"),
@@ -8090,7 +8091,7 @@ const LONG_2026_VOUCHER: &[(&str, &str)] = &[
     ("1510", "-9640.00"),
     ("1520", "-4584.45"),
     ("1700", "-4064.24"),
-    ("1710", "-4000.00"),
+    ("1711", "-4000.00"),
     ("1730", "3148.26"),
     ("1750", "-1661.25"),
     ("1910", "117650.05"),
@@ -8143,6 +8144,7 @@ fn seed_short_example() -> (tempfile::TempDir, CloseYearInput) {
         "12500.00",
         &[("BS-LAI", "2500.00"), ("BS-LAV", "10000.00")],
     ));
+    prior.maturity = all_current_schedule(&["BS-LD11"]);
     let started = engine
         .start_close_year(&prior, &PolicySet::default())
         .unwrap();
@@ -8170,7 +8172,7 @@ fn seed_short_example() -> (tempfile::TempDir, CloseYearInput) {
         accruals: vec![],
         corrections: vec![],
         income_tax: None,
-        maturity: None,
+        maturity: all_current_schedule(&["BS-LD11"]),
     };
     (home, input)
 }
@@ -8195,6 +8197,7 @@ fn seed_long_example() -> (tempfile::TempDir, CloseYearInput) {
         ],
     ));
     prior.assets = long_assets_2025();
+    prior.maturity = all_current_schedule(&["BS-A-BII7", "BS-LD11"]);
     let started = engine
         .start_close_year(&prior, &PolicySet::default())
         .unwrap();
@@ -8230,7 +8233,7 @@ fn seed_long_example() -> (tempfile::TempDir, CloseYearInput) {
         accruals: vec![],
         corrections: vec![],
         income_tax: Some(aggountant_domain::IncomeTaxInput::not_computed()),
-        maturity: None,
+        maturity: all_current_schedule(&["BS-A-BII5", "BS-A-BII7", "BS-LD11"]),
     };
     (home, input)
 }
@@ -8609,9 +8612,10 @@ fn document_interview_both_examples_and_private_correction() {
             ] {
                 assert!(text.contains(want), "missing {want}");
             }
-            assert!(shown
+            assert!(!shown
                 .stable_keys
-                .contains(&"maturity-split:BS-A-BII4".into()));
+                .iter()
+                .any(|key| key.starts_with("maturity-split:")));
         } else {
             for want in [
                 "72 288,00",
@@ -9379,7 +9383,7 @@ fn document_interview_concurrent_answers_do_not_overwrite() {
 }
 
 #[test]
-fn document_show_long_matches_prototype_and_flags_the_unresolved_loan_split() {
+fn document_show_long_matches_prototype_with_the_classified_loan_split() {
     let (home, input) = seed_long_example();
     let engine = open_engine(home.path());
     let before = snapshot_tree(home.path());
@@ -9442,21 +9446,56 @@ fn document_show_long_matches_prototype_and_flags_the_unresolved_loan_split() {
         Some("36\u{a0}000,00")
     );
     assert_eq!(
-        document_row(doc, "BS-A-BII4").current.as_deref(),
+        document_row(doc, "BS-A-BII4:long_term").current.as_deref(),
+        Some("4\u{a0}000,00")
+    );
+    assert_eq!(
+        document_row(doc, "BS-A-BII4:long_term").previous.as_deref(),
         Some("8\u{a0}000,00")
     );
     assert_eq!(
-        document_row(doc, "BS-A-BII4").previous.as_deref(),
-        Some("12\u{a0}000,00")
+        document_row(doc, "BS-A-BII4:short_term").current.as_deref(),
+        Some("4\u{a0}000,00")
+    );
+    assert_eq!(
+        document_row(doc, "BS-A-BII4:short_term")
+            .previous
+            .as_deref(),
+        Some("4\u{a0}000,00")
     );
     assert!(
-        shown
+        !shown
             .points
             .iter()
-            .any(|point| point.key == "maturity-split:BS-A-BII4"),
+            .any(|point| point.key.starts_with("maturity-split:")),
         "{:?}",
         shown.points
     );
+    let notice = doc
+        .maturity_notice
+        .as_ref()
+        .expect("the draft keeps the maturity notice");
+    assert!(notice
+        .long_term_accounts
+        .iter()
+        .any(|a| a.account == "1711" && a.row_id == "BS-A-BII4" && a.amount == "4000.00"));
+    assert!(notice
+        .current_accounts
+        .iter()
+        .any(|a| a.account == "1710" && a.row_id == "BS-A-BII4" && a.amount == "4000.00"));
+    // The management-loan disclosure reads both loan-receivable accounts.
+    let management = shown
+        .points
+        .iter()
+        .find(|point| point.key == "management")
+        .expect("1711 is a loan receivable too");
+    let known = management
+        .interview
+        .as_ref()
+        .and_then(|card| card.known.as_deref())
+        .unwrap_or("")
+        .replace('\u{a0}', " ");
+    assert!(known.contains("maksettiin takaisin 4 000,00 €"), "{known}");
     assert!(shown
         .warnings
         .iter()
@@ -9487,6 +9526,155 @@ fn document_show_long_matches_prototype_and_flags_the_unresolved_loan_split() {
         outside.contains("Maa- ja vesialueet 18 400,00 € ja Muut osakkeet ja osuudet 2 000,00 €"),
         "{outside}"
     );
+}
+
+#[test]
+fn short_term_accounts_keep_the_draft_due_date_check_and_notice() {
+    let home = init_home();
+    {
+        let ledger = Ledger::open(home.path()).unwrap();
+        seal_signed_table(
+            &ledger,
+            "2026-01-10",
+            "pääoma",
+            &[("1910", "100000.00"), ("2000", "-100000.00")],
+        );
+        // Whole balances on the short-term accounts whose rows now have their
+        // own long-term accounts.
+        seal_signed_table(
+            &ledger,
+            "2026-02-01",
+            "lainasaaminen",
+            &[("1710", "8000.00"), ("1910", "-8000.00")],
+        );
+        seal_signed_table(
+            &ledger,
+            "2026-02-02",
+            "ostovelka",
+            &[("7690", "4000.00"), ("2700", "-4000.00")],
+        );
+        seal_signed_table(
+            &ledger,
+            "2026-02-03",
+            "saatu ennakko",
+            &[("1910", "3000.00"), ("2620", "-3000.00")],
+        );
+        // Enough turnover and assets to stay on the full small-company layout;
+        // one older long-term loan keeps the due-date list in the draft.
+        seal_signed_table(
+            &ledger,
+            "2026-02-04",
+            "pankkilaina",
+            &[("1910", "50000.00"), ("2500", "-50000.00")],
+        );
+        seal_signed_table(
+            &ledger,
+            "2026-03-31",
+            "myynti",
+            &[("1910", "1000000.00"), ("3020", "-1000000.00")],
+        );
+        seal_quarters(&ledger, 2026);
+    }
+    let engine = march_2027(home.path());
+    let mut input = no_assets_input(2026);
+    input.comparison = Some(ComparisonInput::FirstFiscalYear);
+    let shown = draft_of(&engine, &input);
+    assert!(!shown
+        .stable_keys
+        .iter()
+        .any(|key| key.starts_with("maturity-split:")));
+    for (key, amount) in [
+        ("BS-A-BII4", "8\u{a0}000,00"),
+        ("BS-LD6", "4\u{a0}000,00"),
+        ("BS-LD5", "3\u{a0}000,00"),
+    ] {
+        assert_eq!(
+            document_row(&shown.document, key).current.as_deref(),
+            Some(amount),
+            "{key}"
+        );
+    }
+    let check = shown
+        .points
+        .iter()
+        .find(|p| p.key == "maturity")
+        .unwrap_or_else(|| panic!("no due-date check: {:?}", shown.stable_keys));
+    let detail = check
+        .interview
+        .as_ref()
+        .and_then(|card| card.known.as_deref())
+        .unwrap_or("")
+        .replace('\u{a0}', " ");
+    for want in [
+        "Vuoden sisällä erääntyvät:",
+        "Lainasaamiset 8 000,00 €",
+        "Ostovelat 4 000,00 €",
+        "Saadut ennakot 3 000,00 €",
+        "Myöhemmin erääntyvät: Lainat rahoituslaitoksilta 50 000,00 €",
+        "kirjaa lyhytaikaisen erän yli vuoden päästä erääntyvä osuus saman luonteiselle pitkäaikaiselle tilille",
+    ] {
+        assert!(detail.contains(want), "missing {want}: {detail}");
+    }
+    let html = shown.html.replace('\u{a0}', " ");
+    for want in [
+        "Lainasaamiset 8 000,00 €",
+        "Ostovelat 4 000,00 €",
+        "Saadut ennakot 3 000,00 €",
+        "kirjaa lyhytaikaisen erän yli vuoden päästä erääntyvä osuus saman luonteiselle pitkäaikaiselle tilille",
+    ] {
+        assert!(html.contains(want), "missing {want} in draft html");
+    }
+    let notice = shown
+        .document
+        .maturity_notice
+        .as_ref()
+        .expect("the draft keeps the maturity notice");
+    for (account, row_id) in [
+        ("1710", "BS-A-BII4"),
+        ("2700", "BS-LD6"),
+        ("2620", "BS-LD5"),
+    ] {
+        assert!(
+            notice
+                .current_accounts
+                .iter()
+                .any(|a| a.account == account && a.row_id == row_id),
+            "{account} missing from {:?}",
+            notice.current_accounts
+        );
+    }
+    assert!(notice
+        .long_term_accounts
+        .iter()
+        .any(|a| a.account == "2500" && a.row_id == "BS-LD3"));
+    for account in ["1711", "2522", "2523"] {
+        assert!(
+            notice.message.contains(account),
+            "{account} missing from {}",
+            notice.message
+        );
+    }
+    // A schedule cannot repeat a split these accounts already express.
+    for row_id in ["BS-A-BII4", "BS-LD6", "BS-LD5"] {
+        let mut scheduled = input.clone();
+        scheduled.maturity = Some(Box::new(share_schedule(
+            row_id,
+            "1000.00",
+            "Synthetic agreement",
+        )));
+        let preview = engine
+            .preview_close_year(&scheduled, &PolicySet::default())
+            .unwrap();
+        assert!(!preview.would_start, "{row_id}");
+        assert!(
+            preview.blockers.iter().any(|b| {
+                b.starts_with("statements-refused:")
+                    && b.contains("can express its long-term portion")
+            }),
+            "{row_id}: {:?}",
+            preview.blockers
+        );
+    }
 }
 
 #[test]
@@ -10244,6 +10432,21 @@ fn equal_loan_advance_and_repayment_are_not_cancelled_as_a_reversal() {
     assert!(note_text(&saved).contains("lisäykset 1 000,00 €"));
 }
 
+fn all_current_schedule(rows: &[&str]) -> Option<Box<aggountant_domain::MaturitySchedule>> {
+    Some(Box::new(aggountant_domain::MaturitySchedule {
+        version: aggountant_domain::MATURITY_SCHEDULE_VERSION,
+        entries: rows
+            .iter()
+            .map(|row_id| aggountant_domain::MaturityScheduleEntry {
+                period: aggountant_domain::MaturityPeriod::Current,
+                row_id: (*row_id).to_string(),
+                long_term: money("0.00"),
+                source: "Synthetic agreement: the whole balance is due within one year".into(),
+            })
+            .collect(),
+    }))
+}
+
 fn share_schedule(
     row_id: &str,
     long_term: &str,
@@ -10267,6 +10470,9 @@ fn share_schedule(
 #[test]
 fn maturity_schedule_splits_an_unresolved_balance_and_binds_the_year() {
     use serde_json::json;
+    // The second edition still has no long-term account for other current
+    // receivables (BII5), so the draft keeps the question and the evidenced
+    // schedule fills the split.
     let home = init_home();
     {
         let ledger = Ledger::open(home.path()).unwrap();
@@ -10279,8 +10485,8 @@ fn maturity_schedule_splits_an_unresolved_balance_and_binds_the_year() {
         seal_signed_table(
             &ledger,
             "2026-02-01",
-            "lainasaaminen",
-            &[("1710", "8000.00"), ("1910", "-8000.00")],
+            "muu saaminen",
+            &[("1730", "8000.00"), ("1910", "-8000.00")],
         );
         seal_signed_table(
             &ledger,
@@ -10296,7 +10502,7 @@ fn maturity_schedule_splits_an_unresolved_balance_and_binds_the_year() {
     let shown = draft_of(&engine, &input);
     assert!(shown
         .stable_keys
-        .contains(&"maturity-split:BS-A-BII4".into()));
+        .contains(&"maturity-split:BS-A-BII5".into()));
     assert!(!shown
         .document
         .balance
@@ -10306,22 +10512,22 @@ fn maturity_schedule_splits_an_unresolved_balance_and_binds_the_year() {
     // The schedule splits the display rows without changing the statement figure.
     let mut scheduled = input.clone();
     scheduled.maturity = Some(Box::new(share_schedule(
-        "BS-A-BII4",
+        "BS-A-BII5",
         "4000.00",
         "Lainasopimus 2026, erääntyy 2028",
     )));
     let shown = draft_of(&engine, &scheduled);
     assert!(!shown
         .stable_keys
-        .contains(&"maturity-split:BS-A-BII4".into()));
+        .contains(&"maturity-split:BS-A-BII5".into()));
     assert_eq!(
-        document_row(&shown.document, "BS-A-BII4:long_term")
+        document_row(&shown.document, "BS-A-BII5:long_term")
             .current
             .as_deref(),
         Some("4\u{a0}000,00")
     );
     assert_eq!(
-        document_row(&shown.document, "BS-A-BII4:short_term")
+        document_row(&shown.document, "BS-A-BII5:short_term")
             .current
             .as_deref(),
         Some("4\u{a0}000,00")
@@ -10335,13 +10541,13 @@ fn maturity_schedule_splits_an_unresolved_balance_and_binds_the_year() {
         .unwrap()
         .balance
         .iter()
-        .find(|row| row.row_id == "BS-A-BII4")
+        .find(|row| row.row_id == "BS-A-BII5")
         .unwrap();
     assert_eq!(statements.amount, "8000.00");
     let base_hash = preview.statements.as_ref().unwrap().statements_hash();
     let mut other_split = scheduled.clone();
     other_split.maturity = Some(Box::new(share_schedule(
-        "BS-A-BII4",
+        "BS-A-BII5",
         "3000.00",
         "Lainasopimus 2026, erääntyy 2028",
     )));
@@ -10359,7 +10565,7 @@ fn maturity_schedule_splits_an_unresolved_balance_and_binds_the_year() {
         correction_id: "loan-writeoff".into(),
         description: "Synthetic loan write-off".into(),
         debit_account: acct("7690"),
-        credit_account: acct("1710"),
+        credit_account: acct("1730"),
         amount: money("5000.00"),
     }];
     let reduced_preview = engine
@@ -10412,28 +10618,28 @@ fn maturity_schedule_splits_an_unresolved_balance_and_binds_the_year() {
     // Explicit zero confirms all current and also removes the split question.
     let mut all_current = input.clone();
     all_current.maturity = Some(Box::new(share_schedule(
-        "BS-A-BII4",
+        "BS-A-BII5",
         "0.00",
         "Lainasopimus 2026, koko laina erääntyy 2027",
     )));
     let zero = draft_of(&engine, &all_current);
     assert!(!zero
         .stable_keys
-        .contains(&"maturity-split:BS-A-BII4".into()));
+        .contains(&"maturity-split:BS-A-BII5".into()));
     assert!(!zero
         .document
         .balance
         .iter()
-        .any(|row| row.key == "BS-A-BII4:long_term"));
+        .any(|row| row.key == "BS-A-BII5:long_term"));
     assert_eq!(
-        document_row(&zero.document, "BS-A-BII4").current.as_deref(),
+        document_row(&zero.document, "BS-A-BII5").current.as_deref(),
         Some("8\u{a0}000,00")
     );
 
     // A split larger than the balance, an unknown row and a duplicate are refused.
     let mut excessive = scheduled.clone();
     excessive.maturity = Some(Box::new(share_schedule(
-        "BS-A-BII4",
+        "BS-A-BII5",
         "9000.00",
         "Virheellinen",
     )));
@@ -10457,7 +10663,7 @@ fn maturity_schedule_splits_an_unresolved_balance_and_binds_the_year() {
         "STATEMENTS"
     );
     let mut blank_source = scheduled.clone();
-    blank_source.maturity = Some(Box::new(share_schedule("BS-A-BII4", "4000.00", " ")));
+    blank_source.maturity = Some(Box::new(share_schedule("BS-A-BII5", "4000.00", " ")));
     assert!(engine
         .preview_close_year(&blank_source, &PolicySet::default())
         .unwrap()
@@ -10487,7 +10693,7 @@ fn maturity_schedule_splits_an_unresolved_balance_and_binds_the_year() {
     .unwrap();
     assert_eq!(
         archive["statements"]["maturity"]["rows"][0]["row_id"],
-        "BS-A-BII4"
+        "BS-A-BII5"
     );
     assert_eq!(
         archive["statements"]["maturity"]["rows"][0]["long_term"],
@@ -10498,7 +10704,7 @@ fn maturity_schedule_splits_an_unresolved_balance_and_binds_the_year() {
             .as_array()
             .unwrap()
             .iter()
-            .find(|r| r["row_id"] == "BS-A-BII4")
+            .find(|r| r["row_id"] == "BS-A-BII5")
             .unwrap()["amount"],
         "8000.00"
     );
@@ -10513,22 +10719,22 @@ fn maturity_schedule_splits_an_unresolved_balance_and_binds_the_year() {
     let mut next = no_assets_input(2027);
     next.comparison = None;
     next.maturity = Some(Box::new(share_schedule(
-        "BS-A-BII4",
+        "BS-A-BII5",
         "4000.00",
         "Lainasopimus 2026, erääntyy 2028",
     )));
     let draft = draft_of(&engine, &next);
     assert!(!draft
         .stable_keys
-        .contains(&"maturity-split:BS-A-BII4".into()));
+        .contains(&"maturity-split:BS-A-BII5".into()));
     assert_eq!(
-        document_row(&draft.document, "BS-A-BII4:long_term")
+        document_row(&draft.document, "BS-A-BII5:long_term")
             .previous
             .as_deref(),
         Some("4\u{a0}000,00")
     );
     assert_eq!(
-        document_row(&draft.document, "BS-A-BII4:short_term")
+        document_row(&draft.document, "BS-A-BII5:short_term")
             .previous
             .as_deref(),
         Some("4\u{a0}000,00")
@@ -10545,12 +10751,11 @@ fn maturity_schedule_splits_an_unresolved_balance_and_binds_the_year() {
         .is_err());
 }
 
-/// A scheduled long-term payable enters the loans question and its repayment
-/// schedule, even though the chart classified no long-term debt.
+/// On the first chart edition the rows whose long-term accounts were added
+/// later keep the question and the evidenced schedule.
 #[test]
-fn scheduled_long_term_payable_drives_the_loans_question() {
-    use serde_json::json;
-    let home = init_home();
+fn first_edition_keeps_the_maturity_question_and_schedule() {
+    let home = init_legacy_a_home();
     {
         let ledger = Ledger::open(home.path()).unwrap();
         seal_signed_table(
@@ -10562,44 +10767,157 @@ fn scheduled_long_term_payable_drives_the_loans_question() {
         seal_signed_table(
             &ledger,
             "2026-02-01",
-            "kulu",
+            "lainasaaminen",
+            &[("1710", "8000.00"), ("1910", "-8000.00")],
+        );
+        seal_signed_table(
+            &ledger,
+            "2026-03-01",
+            "ostovelka",
             &[("7690", "4000.00"), ("2700", "-4000.00")],
+        );
+        seal_signed_table(
+            &ledger,
+            "2026-03-31",
+            "myynti",
+            &[("1910", "1000000.00"), ("3020", "-1000000.00")],
         );
         seal_quarters(&ledger, 2026);
     }
     let engine = march_2027(home.path());
     let mut input = no_assets_input(2026);
     input.comparison = Some(ComparisonInput::FirstFiscalYear);
-    input.maturity = Some(Box::new(aggountant_domain::MaturitySchedule {
-        version: aggountant_domain::MATURITY_SCHEDULE_VERSION,
-        entries: vec![aggountant_domain::MaturityScheduleEntry {
-            period: aggountant_domain::MaturityPeriod::Current,
-            row_id: "BS-LD6".into(),
-            long_term: money("4000.00"),
-            source: "Synthetic payable agreement, due 2035".into(),
-        }],
-    }));
     let shown = draft_of(&engine, &input);
-    assert!(shown.stable_keys.contains(&"loans".into()));
-    let loans = shown.points.iter().find(|p| p.key == "loans").unwrap();
-    let known = loans
-        .interview
-        .as_ref()
-        .and_then(|c| c.known.as_deref())
-        .unwrap_or("")
-        .replace('\u{a0}', " ");
-    assert!(
-        known.contains("Yli vuoden kuluttua maksettavia velkoja on 4 000,00 €."),
-        "{known}"
+    for key in ["maturity-split:BS-A-BII4", "maturity-split:BS-LD6"] {
+        assert!(
+            shown.stable_keys.contains(&key.into()),
+            "{key}: {:?}",
+            shown.stable_keys
+        );
+    }
+    let mut scheduled = input.clone();
+    scheduled.maturity = Some(Box::new(aggountant_domain::MaturitySchedule {
+        version: aggountant_domain::MATURITY_SCHEDULE_VERSION,
+        entries: [("BS-A-BII4", "4000.00"), ("BS-LD6", "4000.00")]
+            .map(
+                |(row_id, long_term)| aggountant_domain::MaturityScheduleEntry {
+                    period: aggountant_domain::MaturityPeriod::Current,
+                    row_id: row_id.into(),
+                    long_term: money(long_term),
+                    source: "Synthetic agreement, due in two years".into(),
+                },
+            )
+            .into(),
+    }));
+    let shown = draft_of(&engine, &scheduled);
+    assert!(!shown
+        .stable_keys
+        .iter()
+        .any(|key| key.starts_with("maturity-split:")));
+    assert_eq!(
+        document_row(&shown.document, "BS-A-BII4:long_term")
+            .current
+            .as_deref(),
+        Some("4\u{a0}000,00")
     );
-    let saved = try_answer(
-        &engine,
-        &input,
-        answer(
-            "loans",
-            json!({"repayments":[{"due":"2035-12-31","amount":"4000.00"}]}),
+    assert_eq!(
+        document_row(&shown.document, "BS-LD6:long_term")
+            .current
+            .as_deref(),
+        Some("4\u{a0}000,00")
+    );
+}
+
+/// A scheduled long-term payable enters the loans question and its repayment
+/// schedule, even though the chart classified no long-term debt.
+#[test]
+fn new_long_term_payable_and_advance_accounts_drive_the_loans_question() {
+    use serde_json::json;
+    for (account, row_id, label, first, second) in [
+        (
+            "2523",
+            "BS-LD6",
+            "Ostovelat",
+            ("7690", "4000.00"),
+            ("2523", "-4000.00"),
         ),
-    )
-    .unwrap();
-    assert!(note_text(&saved).contains("yli viiden vuoden kuluttua 4 000,00 €"));
+        (
+            "2522",
+            "BS-LD5",
+            "Saadut ennakot",
+            ("1910", "4000.00"),
+            ("2522", "-4000.00"),
+        ),
+    ] {
+        let home = init_home();
+        {
+            let ledger = Ledger::open(home.path()).unwrap();
+            seal_signed_table(
+                &ledger,
+                "2026-01-10",
+                "pääoma",
+                &[("1910", "10000.00"), ("2000", "-10000.00")],
+            );
+            seal_signed_table(&ledger, "2026-02-01", "erä", &[first, second]);
+            seal_quarters(&ledger, 2026);
+        }
+        let engine = march_2027(home.path());
+        let mut input = no_assets_input(2026);
+        input.comparison = Some(ComparisonInput::FirstFiscalYear);
+        let shown = draft_of(&engine, &input);
+        assert!(
+            shown.stable_keys.contains(&"loans".into()),
+            "{account}: {:?}",
+            shown.stable_keys
+        );
+        let loans = shown.points.iter().find(|p| p.key == "loans").unwrap();
+        let known = loans
+            .interview
+            .as_ref()
+            .and_then(|c| c.known.as_deref())
+            .unwrap_or("")
+            .replace('\u{a0}', " ");
+        assert!(
+            known.contains("Yli vuoden kuluttua maksettavia velkoja on 4 000,00 €."),
+            "{account}: {known}"
+        );
+        let check = shown
+            .points
+            .iter()
+            .find(|p| p.key == "maturity")
+            .unwrap_or_else(|| panic!("{account}: no maturity check: {:?}", shown.stable_keys));
+        let detail = check
+            .interview
+            .as_ref()
+            .and_then(|c| c.known.as_deref())
+            .unwrap_or("")
+            .replace('\u{a0}', " ");
+        assert!(
+            detail.contains(&format!("Myöhemmin erääntyvät: {label} 4 000,00 €")),
+            "{account}: {detail}"
+        );
+        let notice = shown
+            .document
+            .maturity_notice
+            .as_ref()
+            .expect("the draft keeps the maturity notice");
+        assert!(
+            notice
+                .long_term_accounts
+                .iter()
+                .any(|a| a.account == account && a.row_id == row_id && a.amount == "4000.00"),
+            "{account}: {:?}",
+            notice.long_term_accounts
+        );
+        let saved = try_answer(
+            &engine,
+            &input,
+            answer(
+                "loans",
+                json!({"repayments":[{"due":"2035-12-31","amount":"4000.00"}]}),
+            ),
+        )
+        .unwrap();
+        assert!(note_text(&saved).contains("yli viiden vuoden kuluttua 4 000,00 €"));
+    }
 }

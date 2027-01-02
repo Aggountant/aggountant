@@ -272,8 +272,17 @@ tilitoimiston tai kirjanpitäjän kanssa tai itse.
    `1800` ja `1810` eivät ole saamisia. Pitkäaikaisille myyntisaamisille on oma
    tili `1701`, lainasaamisille `1711`, saaduille ennakoille `2522` ja
    ostoveloille `2523`, ja pitkäaikaisille saamisille omistusyhteys- ja
-   konserniyhtiöiltä `1721`, `1723` ja `1240`. Kun tilit eivät pysty ilmaisemaan jakoa, luonnos
-   kysyy, mikä osa saldosta erääntyy vuoden sisällä; kirjaa päivätty peruste
+   konserniyhtiöiltä `1721`, `1723` ja `1240`. Kun tilikartassa on riville
+   oma pitkäaikainen tili, tilit ilmaisevat jaon ja luonnos näyttää osat
+   suoraan eikä kysy eräpäiväjakoa. Vaikka koko saldo olisi lyhytaikaisella
+   tilillä, luonnoksen erääntymisluettelo ja huomautus muistuttavat
+   tarkistamaan eräpäivät ja siirtämään yli vuoden päästä erääntyvän osuuden
+   saman luonteiselle pitkäaikaiselle tilille ennen hyväksyntää. Kun tilit
+   eivät pysty ilmaisemaan jakoa, esimerkiksi ensimmäisessä tilikartassa,
+   jossa laina-, myynti- ja konsernisaamisilta sekä saaduilta ennakoilta ja
+   ostoveloilta puuttuu pitkäaikainen tili, tai rivillä, jolta pitkäaikainen
+   tili yhä puuttuu, luonnos kysyy, mikä osa saldosta
+   erääntyy vuoden sisällä; kirjaa päivätty peruste
    tilinpäätösajon syötteen `maturity`-aikatauluun (`version` 1, `period`
    `current` tai `entered`, `row_id`, `long_term` ja `source`). Silloin luonnos
    näyttää kaksi osaa omilla riveillään eikä enää kysy jakoa. Nolla `0.00`

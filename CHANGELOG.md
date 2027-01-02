@@ -46,10 +46,17 @@ While the version is 0.x, a minor version bump may contain breaking changes.
   current. It never overrides a split the chart classifies and never changes a
   statement figure; the supplemental rows live in the statements hash and
   archive, the next sealed comparison reads its verified prior supplement, and
-  a changed balance or schedule refuses or invalidates the approval. The draft
-  shows the split parts on their own rows, stops asking the unresolved split,
-  and lets the owner confirm the program's classification with one `maturity`
-  answer. Statements without a schedule keep byte-identical bytes.
+  a changed balance or schedule refuses or invalidates the approval. Where the
+  chart edition has a long-term account for the row (on the second edition
+  `1711`, `2522` and `2523` for loan receivables, advances received and trade
+  payables), the accounts establish the split and the draft does not ask for a
+  schedule; the due-date list and maturity notice still tell the owner to check
+  the dates and reclassify a wholly short-term balance. Rows whose chart
+  edition has no long-term account, and first-edition rows, keep the draft
+  question and the schedule. The
+  draft shows the split parts on their own rows, stops asking the unresolved
+  split, and lets the owner confirm the program's classification with one
+  `maturity` answer. Statements without a schedule keep byte-identical bytes.
 
 - **Year-end interview.** `close-year document update` records one dated
   answer, with evidence, in a private year file and shows the draft note

@@ -620,33 +620,10 @@ pub(super) fn row_is_maturity_item(row_id: &str) -> bool {
     is_under(policy, row_id, "BS-A-BII") || is_under(policy, row_id, LIABILITIES)
 }
 
-/// Whether the chart has any long-term account mapped to this row. A row without
-/// one cannot express a long-term portion, so a chart-derived amount with no
-/// long-term presentation leaves its split unresolved rather than all current.
-pub(super) fn row_has_long_term_account(row_id: &str) -> bool {
-    let policy = policy();
-    policy
-        .rows
-        .iter()
-        .find(|row| row.id == row_id)
-        .is_some_and(|row| {
-            row.accounts
-                .iter()
-                .any(|account| policy.long_term.contains(account))
-        })
-}
-
-/// A row whose chart accounts do not establish a current maturity and which has
-/// no long-term account to express a long portion either. The bundled chart maps
-/// loan receivables only to the generic `1710`, so their split cannot be read from
-/// the accounts and needs evidenced input (the maturity schedule added later).
-pub(super) fn row_maturity_needs_schedule(row_id: &str) -> bool {
-    row_id == "BS-A-BII4" && !row_has_long_term_account(row_id)
-}
-
-/// Whether the chart edition's own accounts can express a long-term portion on
-/// this row. The merged policy lists edition B accounts; edition A has no
-/// long-term account for trade receivables, payables and some other rows.
+/// Whether this chart edition's own accounts can express a long-term portion
+/// on `row_id`. The merged policy lists edition B accounts; edition A has no
+/// long-term account for loan, trade and group receivables or advances and trade
+/// payables, so those rows need evidenced input there.
 pub(super) fn row_has_long_term_account_for_version(row_id: &str, chart_version: &str) -> bool {
     let policy = if legacy_policy()
         .charts
@@ -666,6 +643,13 @@ pub(super) fn row_has_long_term_account_for_version(row_id: &str, chart_version:
                 .iter()
                 .any(|account| policy.long_term.contains(account))
         })
+}
+
+/// A maturity item whose own chart edition has no long-term account on that
+/// row. Its accounts cannot say how much is long-term, so the draft asks for the
+/// evidenced split; a schedule explicit 0.00 confirms the whole balance current.
+pub(super) fn row_maturity_needs_schedule_for_version(row_id: &str, chart_version: &str) -> bool {
+    row_is_maturity_item(row_id) && !row_has_long_term_account_for_version(row_id, chart_version)
 }
 
 pub(super) fn row_is_liability_maturity(row_id: &str) -> bool {

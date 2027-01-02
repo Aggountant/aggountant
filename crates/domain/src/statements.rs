@@ -55,10 +55,6 @@ pub(crate) fn pma_row_is_maturity_item(row_id: &str) -> bool {
     pma::row_is_maturity_item(row_id)
 }
 
-pub(crate) fn pma_row_has_long_term_account_for_version(row_id: &str, chart_version: &str) -> bool {
-    pma::row_has_long_term_account_for_version(row_id, chart_version)
-}
-
 /// The ids of every row of the current layout, in the decree's order.
 #[cfg(test)]
 pub(crate) fn pma_row_ids() -> Vec<(&'static str, Option<&'static str>)> {
@@ -70,8 +66,11 @@ pub(crate) fn pma_row_label(row_id: &str) -> Option<&'static str> {
     pma::row_label(row_id)
 }
 
-pub(crate) fn pma_row_maturity_needs_schedule(row_id: &str) -> bool {
-    pma::row_maturity_needs_schedule(row_id)
+pub(crate) fn pma_row_maturity_needs_schedule_for_version(
+    row_id: &str,
+    chart_version: &str,
+) -> bool {
+    pma::row_maturity_needs_schedule_for_version(row_id, chart_version)
 }
 
 /// Which statement a KPA row belongs to.

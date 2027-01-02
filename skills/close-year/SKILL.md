@@ -313,10 +313,15 @@ hyväksyntä sen sitoo; näytä se käyttäjälle, älä omaa yhteenvetoasi muis
    lyhennys lyhytaikaiselle tilille. Pitkäaikaisille myyntisaamisille on oma
    tili `1701`, lainasaamisille `1711`, saaduille ennakoille `2522` ja
    ostoveloille `2523`, ja pitkäaikaisille saamisille omistusyhteys- ja
-   konserniyhtiöiltä `1721`, `1723` ja `1240`. Kun tili ei pysty ilmaisemaan jakoa, anna päivätty
-   peruste `maturity`-syötteessä (versio 1, `period` `current` tai `entered`,
-   `row_id`, `long_term` ja `source`); nolla `0.00` vahvistaa koko saldon
-   lyhytaikaiseksi. Älä anna aikataulua jaolle, jonka tilit jo ilmaisevat. Anna
+   konserniyhtiöiltä `1721`, `1723` ja `1240`. Kun tilikartassa on riville oma
+   pitkäaikainen tili, tilit ilmaisevat jaon eikä luonnos kysy jakoa; jos koko
+   saldo on lyhytaikaisella tilillä, luonnoksen erääntymisluettelo ja huomautus
+   kertovat tarkistamaan eräpäivät ja siirtämään pitkäaikaisen osuuden omalle
+   tililleen. Kun tili ei pysty ilmaisemaan jakoa, esimerkiksi ensimmäisessä
+   tilikartassa tai rivillä, jolta pitkäaikainen tili puuttuu, anna päivätty peruste
+   `maturity`-syötteessä (versio 1, `period` `current` tai `entered`, `row_id`,
+   `long_term` ja `source`); nolla `0.00` vahvistaa koko saldon lyhytaikaiseksi.
+   Älä anna aikataulua jaolle, jonka tilit jo ilmaisevat. Anna
    tekijän vahvistaa luonnoksen erääntymisluettelo `maturity`-vastauksella
    (`confirmed: true`). Jos ajo antaa
    `STATEMENTS`-virheen eikä tilille löydy perusteltua riviä, selvitä kirjauksen

@@ -21,8 +21,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::income_tax::StatementIncomeTax;
 use crate::statements::{
-    pma_row_depth, pma_row_has_long_term_account_for_version, pma_row_is_maturity_item,
-    pma_row_is_memo, pma_row_maturity_needs_schedule, statutory_policy_version, ComparisonFigures,
+    pma_row_depth, pma_row_is_maturity_item, pma_row_is_memo,
+    pma_row_maturity_needs_schedule_for_version, statutory_policy_version, ComparisonFigures,
     MaturityPeriod, MaturitySupplement, RowNature, StatementComparison, StatementRow, Statements,
 };
 use crate::{DomainError, StatementPeriod};
@@ -683,7 +683,7 @@ fn maturity_check(balance: &[DocumentRow]) -> Option<DocumentBlocker> {
         status: DocumentPointStatus::Tarkista,
         title: "Erääntyvätkö saamiset ja velat näin?".to_string(),
         detail: format!(
-            "Ohjelma on päätellyt tämän siitä, mille tilille erä on kirjattu. {} Vertaa esimerkiksi lainasopimuksiin.",
+            "Ohjelma on päätellyt tämän siitä, mille tilille erä on kirjattu. {} Vertaa esimerkiksi lainasopimuksiin. Jos erä erääntyy toisin kuin tili osoittaa, kirjaa lyhytaikaisen erän yli vuoden päästä erääntyvä osuus saman luonteiselle pitkäaikaiselle tilille ja pitkäaikaisen erän vuoden kuluessa erääntyvä lyhennys lyhytaikaiselle tilille ennen hyväksyntää.",
             parts.join(" ")
         ),
     })
@@ -872,7 +872,7 @@ fn build_rows(
         let level = pma_row_depth(&row_id);
         let subtotal = presentation.subtotal;
         let maturity_scope = balance && !subtotal && pma_row_is_maturity_item(&row_id);
-        let can_express_long = pma_row_has_long_term_account_for_version(&row_id, chart_version);
+        let needs_schedule = pma_row_maturity_needs_schedule_for_version(&row_id, chart_version);
         let current_long = if !subtotal {
             current_scheduled.get(row_id.as_str()).copied()
         } else {
@@ -889,7 +889,7 @@ fn build_rows(
                 row,
                 row_id.as_str(),
                 maturity_scope,
-                can_express_long,
+                needs_schedule,
                 comparison_kind,
                 false,
                 current_long,
@@ -904,7 +904,7 @@ fn build_rows(
                 row,
                 row_id.as_str(),
                 maturity_scope,
-                can_express_long,
+                needs_schedule,
                 comparison_kind,
                 true,
                 previous_long,
@@ -1061,7 +1061,7 @@ fn classify_cell(
     row: &StatementRow,
     row_id: &str,
     maturity_scope: bool,
-    can_express_long: bool,
+    needs_schedule: bool,
     comparison_kind: DocumentComparisonKind,
     is_previous: bool,
     scheduled_long: Option<&str>,
@@ -1121,10 +1121,10 @@ fn classify_cell(
         cell.value = RowValues::Split { long, current };
         return Ok(cell);
     }
-    if can_express_long || !pma_row_maturity_needs_schedule(row_id) {
-        // The chart can express the row's long-term portion and the projection
-        // put none on it, or the chart's accounts explicitly establish current
-        // maturity; the missing long-term amount is therefore zero.
+    if !needs_schedule {
+        // The chart can express the row's long-term portion (and the projection
+        // put none on it), or the row's accounts establish current maturity;
+        // the missing long-term amount is therefore zero.
         cell.value = RowValues::Split {
             long: Decimal::ZERO,
             current: total,

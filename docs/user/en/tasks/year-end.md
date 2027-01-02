@@ -277,8 +277,16 @@ yourself.
    Long-term trade receivables have their own account `1701`, loan receivables
    `1711`, advances received `2522` and trade payables `2523`, and long-term
    receivables from associated and group companies have `1721`, `1723` and
-   `1240`. When no account can express the split, the draft asks which part of
-   the balance falls due within a year; record the dated evidence in the
+   `1240`. When the chart has a long-term account for the row, the accounts
+   establish the split and the draft shows the parts directly without asking for
+   a schedule. Even when the whole balance is on the short-term account, the
+   draft's due-date list and notice remind you to check the dates and move the
+   portion due after a year to the suitable long-term account before approval.
+   When the accounts cannot express the split, for example on the first chart
+   edition, which has no long-term account for loan, trade and group
+   receivables, advances received or trade payables, or on a row that still has
+   no long-term account, the draft asks which part of the balance falls due
+   within a year; record the dated evidence in the
    `maturity` schedule of the close input (`version` 1, `period` `current` or
    `entered`, `row_id`, `long_term` and `source`). The draft then shows the two
    parts on their own rows and stops asking. An explicit `0.00` confirms the
