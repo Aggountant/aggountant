@@ -112,7 +112,7 @@ enum Command {
         #[arg(long, value_name = "DIR")]
         skill_target: Option<PathBuf>,
     },
-    /// Tulorekisteri: tax-free travel earnings report (offline preview/start, explicit approval, reconcile-only recovery), its corrections (`file-wage correction`: replacement or cancellation) and the monthly employer's separate report (`file-wage employer-report`).
+    /// Tulorekisteri: tax-free travel and computed TyEL cash wage reports (offline preview/start, explicit approval, reconcile-only recovery), their corrections (`file-wage correction`: replacement or cancellation) and the monthly employer's separate report (`file-wage employer-report`).
     FileWage {
         #[command(subcommand)]
         cmd: wage::WageCmd,

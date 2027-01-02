@@ -46,7 +46,10 @@ struct Schema {
 }
 
 fn schema_dir() -> std::path::PathBuf {
-    std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("schemas/tulorekisteri/2025")
+    std::env::var_os("TULOREKISTERI_TEST_XSD_DIR").map_or_else(
+        || std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("schemas/tulorekisteri/2025"),
+        std::path::PathBuf::from,
+    )
 }
 
 fn qname(node: Node, value: &str) -> QName {
@@ -344,6 +347,18 @@ fn every_report_shape_validates_against_the_official_schema() {
     reimbursed.content =
         EmployerReportContent::for_payments(MonthPayments::TaxFreeReimbursementsOnly).unwrap();
     shapes.push(reimbursed.clone());
+    let mut wages = reimbursed.clone();
+    wages.month = aggountant_domain::payroll::ReportMonth::parse("2027-01").unwrap();
+    wages.content = EmployerReportContent::HealthInsuranceContribution {
+        total: "18.70".into(),
+    };
+    let xml = payer_summary_record(&wages, "2027-02-01T10:00:00Z".parse().unwrap()).unwrap();
+    assert!(
+        xml.contains("<SummaryTransactionCode>102</SummaryTransactionCode><Amount>18.70</Amount>")
+    );
+    schema
+        .validate(&xml)
+        .unwrap_or_else(|e| panic!("{e}\n{xml}"));
     for replaces_version in [Some(1), None] {
         let mut replacement = reimbursed.clone();
         replacement.action = EmployerReportAction::Replacement {
@@ -452,6 +467,49 @@ const IR_REPORT: &str = "22222222222233334444555555555555";
 
 fn wage_report() -> WageReport {
     serde_json::from_value(json!({"business_id":"1234567-1","employee_id":"fictional-employee","source_reference":"fictional-expense-2026-09","payment_date":"2026-10-25","period_start":"2026-09-01","period_end":"2026-09-30","joint_owner":true,"contact_name":"Fictional Contact","contact_phone":"+358 40 1234567","lines":[{"income_type":"311","amount":"96.00","kilometers":160},{"income_type":"331","amount":"54.00","allowance_code":3}]})).unwrap()
+}
+
+#[test]
+fn cash_wage_and_replacement_validate_against_the_official_wage_schema() {
+    let wage = Schema::load(&[
+        "IRCommonTypes.xsd",
+        "WageReportsToIRTypes.xsd",
+        "WageReportsToIR.xsd",
+    ]);
+    let mut input = serde_json::to_value(wage_report()).unwrap();
+    input["joint_owner"] = json!(false);
+    input["lines"] = json!([]);
+    input["payment_date"] = json!("2027-01-08");
+    input["period_start"] = json!("2026-12-13");
+    input["period_end"] = json!("2026-12-31");
+    input["cash"] = json!({
+        "voucher_hash":"synthetic", "payment_voucher":1, "payment_reference":"fictional-pay",
+        "occupational_class":"25120", "pension":{"provider_code":46,"policy_number":"46-00123456"},
+        "amounts":{"201":{"amount":"500.00","currency":"EUR"},"221":{"amount":"500.00","currency":"EUR"},"402":{"amount":"125.00","currency":"EUR"},"413":{"amount":"73.00","currency":"EUR"},"414":{"amount":"7.40","currency":"EUR"}}
+    });
+    let report: WageReport = serde_json::from_value(input).unwrap();
+    let at = "2027-01-08T12:00:00Z".parse().unwrap();
+    let hetu = "010101A123N";
+    let xml = wage_record(&report, hetu, at).unwrap();
+    for value in ["<DeliveryDataType>100</DeliveryDataType>", "<Type>1</Type><Code>25120</Code>", "<PensionActCode>1</PensionActCode><PensionProvIdCode>46</PensionProvIdCode><PensionPolicyNo>46-00123456</PensionPolicyNo>", "<TransactionCode>414</TransactionCode><Amount>7.40</Amount>"] {
+        assert!(xml.contains(value));
+    }
+    assert_eq!(xml.matches("<EarningPeriod><StartDate>2026-12-13</StartDate><EndDate>2026-12-31</EndDate></EarningPeriod>").count(), 2);
+    wage.validate(&xml).unwrap_or_else(|e| panic!("{e}\n{xml}"));
+    let replacement = wage_replacement_record(
+        &WageCorrection {
+            action: WageCorrectionAction::Replacement,
+            report,
+            ir_report_id: IR_REPORT.into(),
+            corrects_version: Some(1),
+        },
+        hetu,
+        at,
+    )
+    .unwrap();
+    assert!(replacement.contains("<ActionCode>2</ActionCode>"));
+    wage.validate(&replacement)
+        .unwrap_or_else(|e| panic!("{e}\n{replacement}"));
 }
 
 #[test]

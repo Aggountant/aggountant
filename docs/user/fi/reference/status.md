@@ -160,7 +160,8 @@ käännetään lähdekoodista Rust-työkaluilla. Windowsia ei ole testattu. Ohje
 [Laske tunti- tai viikkopalkka](../tasks/compute-hourly-pay.md) näyttää yhden tuetun
 rahapalkan laskelman ja ehdottaa tositteita. Se voi myös kirjoittaa työntekijän
 palkkalaskelman paikalliseen tiedostoon yrityskotiin; ohjelma ei lähetä sitä
-mihinkään. Aggountant ei maksa eikä ilmoita rahapalkkoja. Vanha `run-payroll` ei laske uusia palkkoja eikä jatka
+mihinkään. Palkan voi ilmoittaa Tulorekisteriin
+komennolla `file-wage`. Aggountant ei maksa palkkaa. Vanha `run-payroll` ei laske uusia palkkoja eikä jatka
 hyväksyttyä ajoa. Hyväksyntää odottavan ajon voi hylätä ilman ilmoitusyhteyttä.
 Jos ajo on jo hyväksytty, tarkista se komennolla `run show` ja selvitä
 aiemmat kirjaus-, maksu- ja ilmoitusyritykset ennen ajon korvaamista.
@@ -169,23 +170,22 @@ palkanlaskentapalvelussa ja [kirjaa tosite käsin](../tasks/record-other-entries
 
 ## Tulorekisteri ja työntekijät
 
-- Tulorekisteriin aggountant ilmoittaa vain verovapaat matkakorvaukset:
-  kilometrikorvaukset (311) ja päivärahat (331) yhdelle tulonsaajalle
-  kerrallaan. Myös hyväksytyn ilmoituksen
+- Tulorekisteriin aggountant ilmoittaa [tuetut rahapalkat](../tasks/compute-hourly-pay.md)
+  ja verovapaat matkakorvaukset, kilometrikorvaukset (311) ja päivärahat (331),
+  yhdelle tulonsaajalle kerrallaan. Myös hyväksytyn ilmoituksen
   [korvaava ilmoitus ja mitätöinti](../tasks/report-travel-allowances.md#korjaa-hyväksytty-ilmoitus)
   tehdään aggountantilla.
 - [Työnantajan erillisilmoituksen](../tasks/file-employer-report.md)
-  aggountant antaa vain kuukausilta, joilta ei maksettu palkkaa: "Ei
-  palkanmaksua" -ilmoituksen ja kuukausille, joilta maksettiin vain
-  verovapaita matkakorvauksia, sairausvakuutusmaksun 0 €. Ilmoituskomento hylkää
-  palkkakuukauden
-  (`EMPLOYER_REPORT_WAGES_UNSUPPORTED`). Anna sen kuukauden ilmoitus
-  asiointipalvelussa ja anna viite agentille. Myös eläkevakuutustietojen
-  korjaus ja ilmoituksen mitätöinti tehdään asiointipalvelussa.
+  aggountant antaa työnantajarekisterissä olevalle yritykselle. Palkkakuukaudelta
+  se vaatii, että kaikki palkkaerät on täsmäytetty sinetöityihin tositteisiin ja
+  ohjelman kautta hyväksyttyihin ilmoituksiin. Anna erillisilmoitus
+  asiointipalvelussa, jos tätä ei voi tarkistaa tai yritys on satunnainen
+  työnantaja. Myös erillisilmoituksen eläkevakuutustietojen korjaus ja ilmoituksen
+  mitätöinti tehdään asiointipalvelussa.
 - [Erillisilmoituksen määräpäivä on seuraavan kuukauden 5. päivä](https://www.vero.fi/yritykset-ja-yhteisot/verot-ja-maksut/yritys_tyonantajana/nain-ilmoitat-palkat-ja-tyonantajasuoritukset/),
   tai seuraava arkipäivä, jos 5. päivä on lauantai, sunnuntai tai muu pyhäpäivä.
-  `payroll compute` näyttää siirretyn määräpäivän; `file-wage employer-report`
-  näyttää ilmoitusajossa aina 5. päivän.
+  `payroll compute` ja palkkakuukauden ilmoituksen esikatselu näyttävät siirretyn
+  määräpäivän. Muiden kuukausien erillisilmoitusajo näyttää 5. päivän.
 - Työntekijärekisteriä ei ole salattu, vaan tiedot tallentuvat
   selväkielisinä. Sama koskee varsinaisen työpaikan rekisteriä, jossa voi olla
   kotiosoite. Suojana on vain se, että tiedosto pidetään erillään

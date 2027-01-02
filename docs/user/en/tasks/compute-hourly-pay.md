@@ -74,6 +74,21 @@ an opaque employee label and a unique, non-personal payment reference. Do not
 include a personal identity code or bank account. Keep the input and output
 in protected payroll records, out of git and shared logs.
 
+Decide now whether aggountant will file the earnings payment report. If it
+will, add `report_employee_id` to the input before you calculate: the payment
+voucher sealed in step 2 then carries the check value that ties the report to
+it. A payment sealed without it cannot be reported by aggountant afterwards;
+its report is then given in the e-service. The ID must already name an
+employee in the company home's employee register: `payroll compute` refuses an
+unknown ID with `EMPLOYEE_NOT_FOUND` before anything can be sealed. Add the
+employee first, or leave the ID out and report the wage in the e-service. If
+the input's `payslip.employee.name` differs from the stored employee name
+(ignoring case and surrounding or repeated spaces), compute gives a warning
+naming `payslip.employee.name` and showing the stored name. Check the warning
+before sealing: a changed or shortened name can be right, but the ID in the
+sealed payment voucher cannot be corrected later. See
+[File the earnings payment report](#file-the-earnings-payment-report).
+
 The result gives the pay lines, deductions, net pay, split withholding and
 remaining tax-card ceiling. Supply the employee's earlier **payment-year**
 totals at this employer to get the updated totals for the payslip. Use explicit
@@ -110,11 +125,9 @@ counted under that card, not the whole year's total.
    salary expense again.
 3. File the earnings payment report in the Incomes Register within five calendar
    days of payment. File the employer's separate report by the fifth of the
-   following month. The calculation shows the dates and income type codes,
-   including the health insurance contribution for the separate report. Add
-   the employee identity and pension policy in the e-service. Confirm accident
-   insurance details and the occupational class or the applicable insurance
-   exception; a missing premium rate does not prove an exception. If the
+   following month. A deadline that falls on a non-working day moves to the
+   next working day. [File the earnings payment report below](#file-the-earnings-payment-report)
+   and [file the employer's separate report](file-employer-report.md). If the
    employer is registered and had no payments in the accrual month, check the
    separate report for that month too.
 4. Check the amount and reference in OmaVero and pay withholding and the
@@ -154,13 +167,78 @@ footer, so a corrected wage gets its own payslip under the same reference
 instead of another one overwriting it. Open the file in a browser and print or
 send it to the employee yourself; the program sends nothing.
 
+## File the earnings payment report
+
+If you plan to file through aggountant, set `report_employee_id` before sealing
+any voucher: use the opaque employee record ID, not a name or personal identity
+code. The ID must name a registered employee; see the warning and refusal
+above. The payment voucher's description then ends in `[cash-v1:…]`, a check
+value over that ID, the payment date, the pay period and the report lines. It
+holds no name, identity code or tax card, but anyone who has the ledger and
+knows or guesses the employee ID can tell that the payment is that
+employee's. If the payment was already sealed without the ID, do not seal it
+again: give that report in the e-service. Reuse the same calculation input for
+the report. The agent checks that
+the computed payment matches the sealed voucher. It does not retype amounts.
+
+Confirm the payment date and that this supported wage covers all wages to
+report for the employee on that payday. Give the five-digit Incomes Register
+TK10 occupational class, the TyEL provider code and policy number, and the
+reporting contact. You need the [Tulorekisteri connection](report-travel-allowances.md#set-up-reporting-once).
+Use the e-service if other insurance details are required (for example with
+more than one accident insurance policy).
+
+Check the payment date, pay period, insurance and income types in the preview
+before approving the send. For a cash wage, the preview shows the stored
+employee name beside the employee ID: check that it is the right person. The
+name is read from the employee register when the preview or a correction
+preview is shown; it is not written into the ledger, the run state or the
+report. Replacement and cancellation previews show it the same way. If the
+reply is lost, the agent checks the status without resending. The e-service
+remains an alternative, but do not file the same report both ways. If you use
+the e-service, take the amounts and income types from the calculation and add
+identifiers and insurance details there.
+
+<details>
+<summary>Commands the agent runs</summary>
+
+```sh
+aggountant --json file-wage preview --cash --timestamp <timestamp> < cash.json
+aggountant --json file-wage start --cash --timestamp <same-timestamp> < cash.json
+aggountant --json file-wage approve <run> --record-hash-file <hash-file>
+```
+
+See `file-wage preview --help` for the JSON fields. Check the occupational
+class and pension details in the preview, before `start`: a started report
+cannot be changed, only sent and then corrected. Keep calculation input and
+the approval file private and out of git and logs. The program reads the
+personal identity code from the employee store. If an amount already reported
+is wrong, first seal an exact reversal with the description `Reverse wage
+payment voucher #N`, where `N` is the old payment voucher number, and then
+seal the corrected payment, calculated with a new `pay_reference`. The
+reversal has the old voucher's accounts and amounts with the sides swapped and
+nothing else; a voucher with that description that differs from this stops
+the report and the month's separate report (`CASH_WAGE_VOUCHER_MISMATCH`,
+`MONTH_INCOMPLETE`). If the old payment required an accrual, reconcile
+that with the bookkeeper too (describe its reversal as `Reverse wage accrual
+voucher #N`). If the books cannot be corrected this way, ask the bookkeeper
+and use the e-service. Put the payment reversal's number in `reversal_voucher`.
+Use `file-wage correction` to replace the report (`--action replace --cash`). If you need to change the payment date, pay period, earner
+or TyEL details, cancel the report and wait for confirmation before filing a
+new one. Its `after_cancellation` field names the cancelled report's run.
+Check the employer's separate report again after a correction.
+</details>
+
 ## Supported cases
 
 Payment dates in 2026 or 2027, one earnings month, cash pay of at least €100,
 ages 19–62 throughout earning and payment, ordinary Finnish TyEL coverage
-and ordinary Finnish tax withholding, and one wage payment for the employer
-that month. The annual unemployment
-payroll estimate must be above the billing threshold but within the ordinary
+and ordinary Finnish tax withholding. If the employer has multiple wage
+payments in the month, set `report_employee_id` and leave
+`only_payment_in_month` false. The calculation's employer health contribution
+and tax payment are then per-payment estimates. Use the month's separate
+report to reconcile rounding in the books. The annual unemployment payroll
+estimate must be above the billing threshold but within the ordinary
 lower bracket. For cases outside these limits (including a previous-year tax
 rate, missing card earnings counter, YEL, part-ownership, benefits in kind,
 distraint, holiday compensation or group life insurance), use a payroll

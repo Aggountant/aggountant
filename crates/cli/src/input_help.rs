@@ -617,6 +617,16 @@ pub(crate) const PAYROLL_COMPUTE: &str = concat!(
   unsupported other_pay_cases (benefits_in_kind, distraint, holiday_pay,
   group_life_insurance, temporary_employer, non_monthly_tax_period) or supply [].
   only_payment_in_month is for the whole employer, not just this employee.
+  report_employee_id: optional opaque employee store ID (no name or HETU).
+  It must already be in the home's employee register: an unknown ID is refused
+  with EMPLOYEE_NOT_FOUND before anything is sealed (add the employee, or leave
+  the ID out and report the wage in the e-service). If payslip.employee.name
+  differs from the stored employee name (case and surrounding or repeated
+  spaces are ignored), the result warns with the field and the stored name; a
+  changed or shortened name can be right, so this is a warning, not a refusal.
+  Set it before computing and sealing vouchers for `file-wage preview --cash`.
+  With it, multiple payments may be computed; per-payment employer health
+  figures are estimates. Reconcile against the once-rounded monthly total.
   estimated_annual_unemployment_payroll includes this payment and must fall
   above the billing threshold within the ordinary lower bracket.
 
@@ -1010,7 +1020,7 @@ Run it:
 );
 
 pub(crate) const FILE_WAGE_REPORT: &str = r#"INPUT (JSON on stdin)
-  One tax-free travel earnings report. The JSON carries no personal identity
+  Without --cash: one tax-free travel earnings report. The JSON carries no personal identity
   code: the earner is an employee_id stored with `employee add`. Every field is
   required; unknown fields are refused.
   business_id       the payer's Business ID (1234567-8 with a valid check digit).
@@ -1066,7 +1076,46 @@ replace`) reads the same shape: the whole report, corrected, with the accepted
 report's business_id, source_reference, employee_id, payment_date,
 period_start and period_end. `--action cancel` reads nothing:
   aggountant --home ./accounting --json file-wage correction preview wr-DIGEST --action replace --timestamp 2026-11-02T08:00:00Z < corrected.json
-  aggountant --home ./accounting --json file-wage correction submit wr-DIGEST --action replace --timestamp 2026-11-02T08:00:00Z --record-hash HASH < corrected.json"#;
+  aggountant --home ./accounting --json file-wage correction submit wr-DIGEST --action replace --timestamp 2026-11-02T08:00:00Z --record-hash-file HASH_FILE < corrected.json
+
+With --cash (preview, start, or correction --action replace):
+  calculation         the exact `payroll compute` input, with report_employee_id
+                      set before sealing. Seal its exact voucher proposals first.
+  occupational_class  five-digit Incomes Register TK10 code, as a string.
+  pension             {"provider_code":N,"policy_number":"NN-XXXXXXXX"} for TyEL.
+  contact_name, contact_phone
+  confirm_supported_payment
+                      true only after verifying payment, one ordinary domestic
+                      wage for this employee and payday, and no existing report
+                      through another channel. If extra reporting is required
+                      (e.g. multiple accident policies), use the e-service.
+  reversal_voucher    omit for a first report; for a corrected payment, the
+                      exact sealed reversal before the new payment voucher.
+  after_cancellation  omit except for a new report after confirmed cancellation;
+                      then give the cancelled report's wr- Run ID.
+  Use `file-wage preview --cash --timestamp ... < cash.json`, then `start`
+  with the same input and timestamp. Use --record-hash-file for approval.
+  For a cash report, preview and correction preview (replacement or
+  cancellation) show the stored employee name beside employee_id in the
+  display-only field employee_name. It is read from the employee register when
+  shown and never enters the ledger, run journal, wage.json, approval hash,
+  logs or git. Never include a HETU or hand-enter amounts. Do not file via both
+  channels."#;
+
+pub(crate) const EMPLOYER_REPORT_WAGE_MONTH: &str = r#"INPUT (JSON on stdin for --payments wages only)
+  Use actual, distinct file-wage Run IDs for every accepted cash wage report
+  in the finished month. Confirm all channels against bank and payroll records;
+  the program also checks the sealed payroll vouchers. Do not submit a partial
+  total or file the same report in the e-service. Reuse the same input and
+  timestamp for preview and submit. The month is rounded once; no amounts are
+  supplied here.
+
+Example JSON (input shape, substitute actual run IDs):
+```json
+{"all_payments_confirmed":true,"wage_runs":["wr-DIGEST"]}
+```
+  aggountant --home ./accounting --json file-wage employer-report preview --month 2027-01 --payments wages --timestamp 2027-02-02T08:00:00Z < month.json
+  aggountant --home ./accounting --json file-wage employer-report submit --month 2027-01 --payments wages --timestamp 2027-02-02T08:00:00Z --record-hash HASH < month.json"#;
 
 pub(crate) const EMPLOYER_REPORT_CONFIGURE: &str = r#"INPUT (JSON on stdin, only when no field flag is given)
   The employer_report block of .aggountant/tulorekisteri.json, which must
@@ -1355,6 +1404,14 @@ mod tests {
             ("file-wage start", parse_wage_report),
             ("file-wage correction preview", parse_wage_report),
             ("file-wage correction submit", parse_wage_report),
+            (
+                "file-wage employer-report preview",
+                parses::<aggountant_process::WageMonthInput>,
+            ),
+            (
+                "file-wage employer-report submit",
+                parses::<aggountant_process::WageMonthInput>,
+            ),
             ("file-wage employer-report configure", |json| {
                 let profile: aggountant_broker::tulorekisteri::EmployerReportProfile =
                     serde_json::from_str(json).map_err(|e| e.to_string())?;

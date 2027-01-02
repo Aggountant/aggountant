@@ -1,0 +1,37 @@
+{
+  "schema_version": 1,
+  "source_review": "issues/cash-wage-report-employee-check/review.md",
+  "head_sha": "2c788206",
+  "generated_at": "2027-01-02T00:00:00Z",
+  "findings": [
+    {
+      "id": "F1",
+      "cluster_key": "sha1:1c29e5206d142372aff7cdc8d9218206d80f4029",
+      "title": "Raw stored names bypass identity-code redaction in cash report outputs",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/cash-wage-report-employee-check/review.md",
+          "line": 15,
+          "section": null,
+          "model": "gpt-6-astra"
+        }
+      ],
+      "target_file": "crates/cli/src/payroll.rs",
+      "target_symbol": "check_report_employee",
+      "claim": "The compute warning and cash preview/status display helper emitted stored employee names verbatim, so a legacy or imported name containing a HETU or IBAN would be shown despite the rule never to show the identity code.",
+      "suggested_fix": "Share the existing display-time sensitive-text redaction and apply it to the shown name in the compute warning and process preview/status helper, keeping raw names internal for comparison.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "REGULAR",
+      "readability": "IMPROVES",
+      "architecture": "MINOR",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "manual",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "Local inspection confirmed employee add persists names without validation and the new outputs emitted them verbatim. Commit 2c788206 moved the existing detector to aggountant_model::sensitive, applied safe_display in payroll.rs and cash_wage.rs, and added file_wage_cli::stored_name_with_an_identity_code_is_redacted_in_compute_and_preview; the continuation call confirmed the fix."
+    }
+  ]
+}

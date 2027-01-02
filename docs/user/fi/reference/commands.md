@@ -37,7 +37,7 @@ valitsimet `--home` (mikä koti) ja `--json` (koneluettava tuloste agentille).
 | `claim trip`, `claim line`, `claim show`, `claim list`, `claim discard` | kokoavat kululaskun luonnoksen matkoista ja kuittiriveistä, kertovat avoimet kysymykset ja näyttävät luonnoksen | [Kokoa kululasku](../tasks/collect-expense-claim.md) |
 | `claimant` | kirjaa kululaskun tekijän paikat, varsinaisen työpaikan, suhteen yhtiöön ja pääomaosakkuuden päivättyinä tietoina, korjaa niitä ja luokittelee matkan paikat | [Kirjaa varsinainen työpaikka](../tasks/record-regular-workplace.md) |
 | `payroll compute` | laskee yhden tunti- tai viikkopalkan, ehdottaa tositteita ja kirjoittaa valitsimella `--payslip` työntekijän palkkalaskelman paikalliseen tiedostoon kirjaamatta, maksamatta tai ilmoittamatta palkkaa | [Laske tunti- tai viikkopalkka](../tasks/compute-hourly-pay.md) |
-| `file-wage` | lähettää matkakorvausilmoituksen Tulorekisteriin, ja `file-wage correction` korvaa tai mitätöi hyväksytyn ilmoituksen | [Ilmoita matkakorvaukset Tulorekisteriin](../tasks/report-travel-allowances.md) |
+| `file-wage` | ilmoittaa matkakorvaukset ja lasketun TyEL-rahapalkan Tulorekisteriin; `file-wage correction` korvaa tai mitätöi hyväksytyn ilmoituksen | [Ilmoita matkakorvaukset](../tasks/report-travel-allowances.md), [laske ja ilmoita palkka](../tasks/compute-hourly-pay.md) |
 | `file-wage employer-report` | antaa työnantajan erillisilmoituksen, listaa puuttuvat kuukaudet, tarkistaa rekisteröinnin YTJ:stä ja tuo raportin 630 | [Anna työnantajan erillisilmoitus](../tasks/file-employer-report.md) |
 | `close-year` | tilinpäätösajo: kirjaa poistot, jaksotukset ja oikaisut ja sinetöi tilikauden | [Valmistele tilinpäätös](../tasks/year-end.md) |
 

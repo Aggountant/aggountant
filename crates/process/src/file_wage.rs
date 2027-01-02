@@ -1,4 +1,4 @@
-//! A single own-organisation travel report; shared journal/gates/outbox, no new engine.
+//! A single own-organisation earnings report; shared journal/gates/outbox.
 //! Start/preview are offline. State contains NO HETU or XML: re-resolve PII and
 //! re-bind exact unsigned canonical bytes at approval. The PII-derived full hash
 //! is an ephemeral caller token, never part of git-native process state. Once dispatch is journalled,
@@ -46,6 +46,10 @@ pub(crate) struct WageState {
 #[derive(Serialize)]
 pub struct WagePreview {
     pub report: WageReport,
+    /// Stored employee name shown beside `report.employee_id` for a cash wage.
+    /// Read from the register when previewing; display only, never stored.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub employee_name: Option<String>,
     pub timestamp: Instant,
     pub deadline: String,
     pub delivery_id: String,
@@ -71,10 +75,15 @@ impl ProcessEngine {
         report: &WageReport,
         timestamp: Instant,
     ) -> Result<WageRequest, ProcessError> {
-        report
-            .validate(timestamp.utc_date())
-            .map_err(|e| invalid(&e.to_string()))?;
+        report.validate(timestamp.utc_date()).map_err(|e| {
+            if report.cash.is_some() {
+                crate::cash_wage::refused(e.error_code(), e.to_string())
+            } else {
+                invalid(&e.to_string())
+            }
+        })?;
         let ledger = Ledger::open(&self.home)?;
+        self.check_new_cash_report(report, &ledger)?;
         let employee = ledger.get_employee(&report.employee_id)?;
         Ok(WageRequest {
             report: report.clone(),
@@ -88,10 +97,12 @@ impl ProcessEngine {
         timestamp: Instant,
     ) -> Result<WagePreview, ProcessError> {
         let request = self.wage_request(report, timestamp)?;
+        let employee_name = self.shown_employee_name(report)?;
         let xml = wage_record(report, &request.hetu, timestamp)
             .map_err(|_| invalid("invalid income earner HETU or wage record"))?;
         Ok(WagePreview {
             report: report.clone(),
+            employee_name,
             timestamp,
             deadline: report.deadline().to_string(),
             delivery_id: report.delivery_id(),
@@ -145,7 +156,12 @@ impl ProcessEngine {
                 workflow: "file-wage".into(),
                 workflow_version: version(),
                 git_commit: crate::git_commit(),
-                policy_set: "travel-only-2026".into(),
+                policy_set: if report.cash.is_some() {
+                    "tyel-cash-wage-v1"
+                } else {
+                    "travel-only-2026"
+                }
+                .into(),
                 period: report.payment_date.to_string(),
             })?;
         }

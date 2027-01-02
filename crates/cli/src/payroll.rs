@@ -37,6 +37,7 @@ pub(crate) fn run(cmd: &PayrollCmd, home: &Path) -> Result<Value, CliError> {
                 &context.vat_roles,
                 &context.calendar,
             )?;
+            check_report_employee(home, &input, &mut calculation)?;
             check_proposals(&mut calculation, &context)?;
             let payslip_info = if *write_payslip {
                 let home_facts = home_employer_facts(home);
@@ -60,6 +61,49 @@ pub(crate) fn run(cmd: &PayrollCmd, home: &Path) -> Result<Value, CliError> {
             Ok(output)
         }
     }
+}
+
+/// Refuse an employee id the home's register does not know, and warn when the
+/// payslip names a different person than the register stores for that id. The
+/// comparison ignores case and surrounding or repeated whitespace; a changed or
+/// shortened name can still be right, so a mismatch is only a notice.
+fn check_report_employee(
+    home: &Path,
+    input: &hourly_pay::Input,
+    calculation: &mut hourly_pay::Output<'_>,
+) -> Result<(), CliError> {
+    let Some(employee_id) = input.report_employee_id.as_deref() else {
+        return Ok(());
+    };
+    let Some(stored_name) = Ledger::stored_employee_name(home, employee_id)? else {
+        return Err(CliError::user(
+            "EMPLOYEE_NOT_FOUND",
+            format!(
+                "report_employee_id {employee_id} is not in this home's employee register; add the employee to the register, or leave report_employee_id out of the calculation and report this wage in the Incomes Register e-service."
+            ),
+        ));
+    };
+    let Some(payslip_name) = input
+        .payslip
+        .as_ref()
+        .and_then(|payslip| payslip.employee.name.as_deref())
+    else {
+        return Ok(());
+    };
+    if normalized_name(payslip_name) != normalized_name(&stored_name) {
+        let shown_name = aggountant_model::safe_display(&stored_name);
+        calculation.warnings.push(format!(
+            "payslip.employee.name does not match the stored employee name \"{shown_name}\" for report_employee_id {employee_id}. Check that this is the intended employee before sealing the payment voucher."
+        ));
+    }
+    Ok(())
+}
+
+fn normalized_name(name: &str) -> String {
+    name.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
 }
 
 fn home_employer_facts(home: &Path) -> payslip::HomeEmployerFacts {

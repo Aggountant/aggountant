@@ -26,7 +26,7 @@
 use std::path::Path;
 use std::sync::Mutex;
 
-use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
+use rusqlite::{params, Connection, OpenFlags, OptionalExtension, TransactionBehavior};
 use rust_decimal::Decimal;
 
 use aggountant_model::{Currency, Money};
@@ -143,6 +143,28 @@ impl SqlitePiiStore {
         // Prepare, don't read, so diagnostics never load the contents of a PII row.
         conn.prepare("SELECT 1 FROM employee, ytd_earnings, claimant_place, claimant_fact")?;
         Ok(())
+    }
+
+    /// Open an existing PII store read-only, without creating, migrating or
+    /// changing permissions. `Ok(None)` when the home has no register yet.
+    pub(crate) fn open_read_only_if_exists(path: &Path) -> Result<Option<Self>, LedgerError> {
+        let metadata = match std::fs::metadata(path) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(LedgerError::Store(error.to_string())),
+        };
+        if !metadata.is_file() {
+            return Err(LedgerError::Store(format!(
+                "{} is not a file",
+                path.display()
+            )));
+        }
+        let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        conn.busy_timeout(std::time::Duration::from_millis(5000))?;
+        Ok(Some(SqlitePiiStore {
+            conn: Mutex::new(conn),
+            cipher: IdentityCipher,
+        }))
     }
 
     /// Open (creating if absent) the separate, unencrypted PII store.

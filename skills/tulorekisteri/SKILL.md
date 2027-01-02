@@ -2,7 +2,8 @@
 name: tulorekisteri
 description: >-
   Ilmoita Tulorekisteriin: verovapaat matkakorvaukset (kilometrikorvaus 311,
-  päiväraha 331) ja työnantajan erillisilmoitus joka kuukaudelta. Selvitä
+  päiväraha 331) ja työnantajan erillisilmoitus joka kuukaudelta. Rahapalkan
+  palkkatietoilmoituksen ohjaa tuntipalkka-taito. Selvitä
   epävarma lähetys, kirjaa asiointipalvelussa annettu ilmoitus, ota
   Tulorekisteri-yhteys käyttöön ja kuro kiinni puuttuvat kuukaudet.
 cli_version: "0.3.0"
@@ -15,8 +16,9 @@ Lue ensin [SOUL.md](../aggountant-init/SOUL.md), joka kuvaa roolisi kirjanpitoav
 ja `aggountant`-työvälineesi (`aggountant skill print aggountant-init --file SOUL.md`).
 
 Aggountant antaa Tulorekisteriin kaksi ilmoitusta yrityksen omalla varmenteella:
-verovapaiden matkakorvausten palkkatietoilmoituksen ja työnantajan erillisilmoituksen.
-Rahapalkkoja se ei ilmoita. Tulorekisteri on eri kanava kuin ALV-ilmoituksen Vero API:
+palkkatietoilmoituksen verovapaista matkakorvauksista tai tuetusta rahapalkasta
+sekä työnantajan erillisilmoituksen. Rahapalkan palkkatietoilmoitukseen käytä
+`tuntipalkka`-taitoa. Tulorekisteri on eri kanava kuin ALV-ilmoituksen Vero API:
 sillä on oma rajapintaoikeutensa, ja sen virheet ja korjaukset hoidetaan Tulorekisterin
 asiointipalvelussa, ei OmaVerossa. Kumpikin ilmoitus on annettu, kun se on lähetetty,
 joten käyttäjä hyväksyy jokaisen esikatselusta. Käyttöönotto on tiedostossa
@@ -87,7 +89,8 @@ käynnistykselle annetaan sama aikaleima, koska tarkiste sitoo sen.
 
 Verohallinnon työnantajarekisterissä oleva yritys antaa erillisilmoituksen jokaiselta
 kuukaudelta, myös silloin kun mitään ei maksettu. Määräpäivä on seuraavan kuukauden
-5. päivä, lauantaina tai pyhänä seuraava pankkipäivä (ohjelma näyttää aina 5. päivän).
+5. päivä, lauantaina tai pyhänä seuraava pankkipäivä. Palkkakuukauden esikatselu
+näyttää siirretyn päivän, muiden kuukausien ajo näyttää 5. päivän.
 Matkakorvausilmoitus ei korvaa sitä. Satunnainen työnantaja, joka ei ole rekisterissä,
 ei anna ilmoitusta kuukausilta, joilta se ei maksanut mitään. Kuukaudelta, jolta se
 maksoi jotain, aggountant ei anna erillisilmoitusta: selvitä käyttäjän kanssa
@@ -98,8 +101,10 @@ asiointipalvelussa.
 puuttuu. Sisällön ratkaisee se, mitä kuukaudella maksettiin (`--payments`). Selvitä se
 kirjanpidosta ja tiliotteelta tai kysy; ohjelma ei päättele sitä tileistä. Kuukausi,
 jolta maksettiin vain verovapaita matkakorvauksia, ei ole "Ei palkanmaksua" vaan
-sairausvakuutusmaksu 0 € (Tulorekisterin ohje, kohta 4.3). Rahapalkkakuukautta
-aggountant ei osaa: käyttäjä antaa sen asiointipalvelussa.
+sairausvakuutusmaksu 0 € (Tulorekisterin ohje, kohta 4.3). Palkkakuukauden
+sairausvakuutusmaksun ja täydellisyyden tarkistaa `file-wage employer-report`
+valinnalla `--payments wages`, ks. `tuntipalkka`. Jos kuukauden kaikkia maksuja
+ei voi täsmäyttää, anna koko ilmoitus asiointipalvelussa.
 
 Jokainen kuukausi esikatsellaan, hyväksytetään ja lähetetään erikseen, myös silloin
 kun kuukausia on monta. Aikaleima on samalla ilmoituspäivä, joten se saa lähetettäessä

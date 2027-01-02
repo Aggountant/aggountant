@@ -9,7 +9,7 @@ use aggountant_model::{Date, FinnishPersonId};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 
 use super::{
-    draft::{name_ok, sensitive_text, tax_input_ok, Draft},
+    draft::{name_ok, tax_input_ok, Draft},
     mask_hetu, mask_iban, safe_id_output, CliError, Language,
 };
 
@@ -465,7 +465,7 @@ impl Form {
                 choice.into()
             };
         }
-        if sensitive_text(v) {
+        if aggountant_model::contains_sensitive_identifier(v) {
             "••••".into()
         } else if active {
             v.into()

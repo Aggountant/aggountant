@@ -289,7 +289,7 @@ fn load_form(ledger: &Ledger, id: &str, draft: Option<Draft>) -> Result<Form, Cl
 fn draft_view(draft: &Draft, form: &Form) -> Value {
     let mut value = json!(draft);
     value["missing"] = json!(form.missing());
-    value["next_command"] = json!(if draft::redact_id(&form.id) {
+    value["next_command"] = json!(if aggountant_model::redact_identifier(&form.id) {
         "aggountant employee edit".into()
     } else {
         format!(
@@ -351,15 +351,11 @@ fn masked(record: &EmployeeState) -> Value {
 // Automations historically accepted arbitrary ids and names. Do not copy a
 // misplaced secret or terminal control sequence from one into human output.
 fn safe_id_output(value: &str) -> &str {
-    if draft::sensitive_text(value) {
-        "[redacted]"
-    } else {
-        value
-    }
+    aggountant_model::safe_display(value)
 }
 
 fn id_output(id: &str) -> &str {
-    if draft::redact_id(id) {
+    if aggountant_model::redact_identifier(id) {
         "[redacted]"
     } else {
         id

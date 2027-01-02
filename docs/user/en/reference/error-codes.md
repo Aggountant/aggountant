@@ -69,7 +69,7 @@ The Vero.fi readiness blocker codes (`VERO_…`) have their own page:
 | `EMPLOYEE_CLAIMANT_ALREADY_RECORDED` | the draft supplies a relationship or ownership fact that already has a history | leave that fact out of the draft; use `claimant` for later changes |
 | `EMPLOYEE_DRAFT_CORRUPT` | the employee draft cannot be read | remove it with `employee draft <id> --discard` and prepare a new draft |
 | `EMPLOYEE_EDIT_INCOMPLETE` | the form still has missing or invalid fields | complete the fields marked in the form before saving |
-| `EMPLOYEE_NOT_FOUND` | the id has no registered payee or draft | check the id with `employee list`; use the picker in `employee edit` for a masked legacy id |
+| `EMPLOYEE_NOT_FOUND` | the id has no registered payee or draft, or `payroll compute` found no employee with `report_employee_id` | check the id with `employee list`; use the picker in `employee edit` for a masked legacy id. For `payroll compute`, add the employee to the register, or leave `report_employee_id` out and report the wage in the e-service |
 | `EMPLOYEE_NOT_REGISTERED` | the id has a draft but no registered payee | finish the draft in `employee edit` before revealing values or asking for year-to-date earnings |
 | `EMPLOYEE_TERMINAL_UNSUPPORTED` | the program does not recognise a terminal with an alternate screen; nothing was changed | run the command in a supported terminal without capturing its output |
 | `EMPLOYER_REGISTER_MISMATCH` | the first month given for the separate report disagrees with the employer register in YTJ; nothing was written | check the comparison; use the register's month, or confirm your own month to the agent ([File the employer's separate report](../tasks/file-employer-report.md#set-up-the-separate-report-once)) |
@@ -86,7 +86,14 @@ The Vero.fi readiness blocker codes (`VERO_…`) have their own page:
 | `EMPLOYER_REPORT_REPLACEMENT_NOT_ALLOWED` | a replacement report would change the pension insurance details | cancel the report in the e-service and send a new one there |
 | `EMPLOYER_REPORT_STATUS_UNKNOWN` | Tulorekisteri gave no final state | ask again later or check the e-service; do not send again |
 | `EMPLOYER_REPORT_TRANSCRIPT_CONFLICT` | imported transcripts 630 disagree about the month | check the month in the e-service and record the report reference (`complete-manual`) |
-| `EMPLOYER_REPORT_WAGES_UNSUPPORTED` | wages were paid in the month, and the separate-report filing command does not compute the health insurance contribution | file the report in the e-service ([What is ready and what is not](status.md#tulorekisteri-and-employees)) |
+| `MONTH_INCOMPLETE` | not every wage in the finished month was confirmed and reconciled to sealed vouchers and current reports | reconcile the whole month or file the whole report in the e-service ([File the employer's separate report](../tasks/file-employer-report.md)) |
+| `OCCUPATION_MISSING` | the five-digit Incomes Register TK10 occupational class is missing or malformed | check the code in the Incomes Register's TK10 classification |
+| `PENSION_DETAILS_MISSING` | the TyEL provider code or policy number is missing or malformed | check the provider code and the 11-character policy number in the policy |
+| `CASH_WAGE_EMPLOYEE_MISSING` | the calculation lacks the employee record ID | give `report_employee_id` without a name or personal identity code |
+| `CASH_WAGE_SCOPE_UNCONFIRMED` | payment and the scope of the report were not confirmed | verify the actual payment and all wages to report for that employee and payday before previewing |
+| `CASH_WAGE_PAYER_MISSING` | the Tulorekisteri profile cannot be read or its payer no longer matches | check the profile and company home before previewing again |
+| `CASH_WAGE_VOUCHER_MISMATCH` | the calculation does not match a valid sealed payment voucher, or a voucher labelled as its reversal does not reverse it exactly | reconcile the calculation and books; correct the books with a separate voucher if needed ([Calculate an hourly or weekly wage](../tasks/compute-hourly-pay.md)) |
+| `CASH_WAGE_CORRECTION_REQUIRED` | a run already exists for this wage or cancellation has not been confirmed | inspect and correct the existing report; do not send a new one before checking |
 | `EXPORT_RANGE_SPANS_FISCAL_YEARS` | the quarter to export falls on two fiscal years, and one export cannot cover both | export the quarter's months separately ([Export the books to hledger](../tasks/export-journal.md)) |
 | `FISCAL_YEAR_CONFLICT` | a fiscal-year definition would move recorded vouchers or a closed year to another fiscal year | read the message; a definition cannot change what has already been recorded |
 | `FISCAL_YEAR_UNDEFINED` | the date is before the company's first fiscal year, or no fiscal year ends in the given year | check the date or the year; `fiscal-year list` shows the definitions |
@@ -109,7 +116,7 @@ The Vero.fi readiness blocker codes (`VERO_…`) have their own page:
 | `PAYROLL` | a legacy payroll computation could not use the wage or tax card details | inspect the saved run; calculate new wages outside the legacy workflow |
 | `TULOLAJI` | a legacy payroll run could not use its income type code | check the income type in the current Incomes Register catalogue |
 | `INVALID_HETU` | the identity code does not pass validation | verify the code in the protected employee record, not in chat or logs |
-| `EMPLOYEE_NOT_FOUND` | there is no employee record with the requested identifier | verify the employee identifier and the company home |
+| `EMPLOYEE_NOT_FOUND` | there is no employee record with the requested identifier, including a `report_employee_id` given to `payroll compute` | add the employee to the register before computing, or leave `report_employee_id` out and report the wage in the e-service; verify the identifier and the company home |
 | `RATE_UNCONFIRMED` | no confirmed payroll rate covers the payment date or the applicable no-card withholding | verify the date; use an updated edition or another payroll service, not a prior year's rate |
 | `INVALID_HOURLY_PAY` | wage facts are inconsistent or outside the typed input ranges | correct the input named in the message using `payroll compute --help` |
 | `MULTI_MONTH_EARNINGS_UNSUPPORTED` | the earnings period spans calendar months | use a payroll service for this calculation |

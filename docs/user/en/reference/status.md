@@ -163,7 +163,9 @@ instructions are in
 [Calculate an hourly or weekly wage](../tasks/compute-hourly-pay.md) previews
 one supported cash wage and its voucher proposals. It can also write the
 employee's payslip to a local file in the company home; the program sends it
-nowhere. aggountant does not pay or report cash wages. The legacy `run-payroll` command refuses new calculations
+nowhere. It can also report
+the wage to the Incomes Register with `file-wage`. aggountant does not pay
+wages. The legacy `run-payroll` command refuses new calculations
 and cannot continue an approved run. You can reject a run awaiting approval
 without a filing connection. For an already approved run, inspect `run show`
 and reconcile any attempted postings, payments or filings before replacing it.
@@ -171,22 +173,22 @@ Use a payroll service for other wages and [record the voucher manually](../tasks
 
 ## Tulorekisteri and employees
 
-- aggountant reports only tax-free travel allowances to Tulorekisteri:
-  mileage allowances (311) and per diems (331) for one income earner at a
-  time. The
+- aggountant reports [supported cash wages](../tasks/compute-hourly-pay.md)
+  and tax-free travel allowances (mileage allowances, 311, and per diems, 331)
+  to Tulorekisteri, for one income earner at a time. The
   [replacement report and the cancellation](../tasks/report-travel-allowances.md#correct-an-accepted-report)
   of an accepted report are also made with aggountant.
 - aggountant files
-  [the employer's separate report](../tasks/file-employer-report.md) only for
-  months without wages: "No wages payable" and, for months in which only
-  tax-free travel allowances were paid, a health insurance contribution of
-  €0. That filing command refuses a month with wages (`EMPLOYER_REPORT_WAGES_UNSUPPORTED`). File that month in
-  the e-service and give the reference to the agent. Correcting pension
-  insurance details and cancelling a report are also done in the e-service.
+  [the employer's separate report](../tasks/file-employer-report.md) for companies
+  in the employer register. For a wage month it requires every payment to be
+  reconciled to sealed vouchers and reports accepted through aggountant. Use
+  the e-service if this is not possible or if the company is a casual employer.
+  Correcting pension insurance details or cancelling the separate report also
+  requires the e-service.
 - The [separate report is due on the 5th of the following month](https://www.vero.fi/en/businesses-and-corporations/taxes-and-charges/being-an-employer/how-to-report-wages-and-employers-contributions/),
   or the next business day if the 5th is a Saturday, Sunday or other holiday.
-  `payroll compute` shows the adjusted date; the `file-wage employer-report`
-  filing workflow shows the unadjusted 5th.
+  `payroll compute` and the separate-report preview for a wage month show the
+  adjusted date. For other months, the filing workflow shows the unadjusted 5th.
 - The employee register is not encrypted; the data is stored in plain text.
   The same goes for the regular-workplace register, which may hold a home
   address.

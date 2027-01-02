@@ -70,7 +70,7 @@ Vero.fi-valmiuden esteiden koodit (`VERO_…`) ovat omalla sivullaan:
 | `EMPLOYEE_CLAIMANT_ALREADY_RECORDED` | luonnoksessa annettiin suhde- tai osakastieto, josta on jo historiatietoja | jätä tieto pois luonnoksesta; tee myöhemmät muutokset `claimant`-komennoilla |
 | `EMPLOYEE_DRAFT_CORRUPT` | tulonsaajan luonnosta ei voi lukea | poista se komennolla `employee draft <id> --discard` ja tee uusi luonnos |
 | `EMPLOYEE_EDIT_INCOMPLETE` | lomakkeella on vielä puuttuvia tai virheellisiä kenttiä | täydennä lomakkeen merkitsemät kentät ennen tallentamista |
-| `EMPLOYEE_NOT_FOUND` | tunnisteella ei löydy tulonsaajaa eikä luonnosta | tarkista tunniste komennolla `employee list`; peitetyn vanhan tunnisteen löydät `employee edit` -valitsimesta |
+| `EMPLOYEE_NOT_FOUND` | tunnisteella ei löydy tulonsaajaa eikä luonnosta, tai `payroll compute` ei löydä työntekijää annetulla `report_employee_id`-tunnisteella | tarkista tunniste komennolla `employee list`; peitetyn vanhan tunnisteen löydät `employee edit` -valitsimesta. Lisää `payroll compute` -komentoa varten työntekijä rekisteriin tai jätä `report_employee_id` pois ja ilmoita palkka asiointipalvelussa |
 | `EMPLOYEE_NOT_REGISTERED` | tunnisteella on luonnos mutta ei rekisteröityä tulonsaajaa | viimeistele luonnos komennolla `employee edit`, ennen kuin näytät arvot tai pyydät vuoden palkkakertymää |
 | `EMPLOYEE_TERMINAL_UNSUPPORTED` | ohjelma ei tunnistanut vaihtoruutua tukevaa päätettä; mitään ei muutettu | aja komento tuetussa päätteessä ohjaamatta sen tulostetta muualle |
 | `EMPLOYER_REGISTER_MISMATCH` | erillisilmoituksen alkukuukausi on eri kuin YTJ:n työnantajarekisterissä; mitään ei tallennettu | tarkista vertailu; käytä rekisterin kuukautta tai vahvista oma kuukautesi agentille ([Anna työnantajan erillisilmoitus](../tasks/file-employer-report.md#ota-erillisilmoitus-käyttöön-kerran)) |
@@ -87,7 +87,14 @@ Vero.fi-valmiuden esteiden koodit (`VERO_…`) ovat omalla sivullaan:
 | `EMPLOYER_REPORT_REPLACEMENT_NOT_ALLOWED` | korvaava ilmoitus muuttaisi eläkevakuutustietoja | mitätöi ilmoitus asiointipalvelussa ja anna sinne uusi |
 | `EMPLOYER_REPORT_STATUS_UNKNOWN` | Tulorekisteri ei antanut lopullista tilaa | kysy myöhemmin uudelleen tai tarkista asiointipalvelusta; älä lähetä uudelleen |
 | `EMPLOYER_REPORT_TRANSCRIPT_CONFLICT` | tuodut raportit 630 ovat eri mieltä kuukaudesta | tarkista kuukausi asiointipalvelusta ja kirjaa ilmoituksen viite (`complete-manual`) |
-| `EMPLOYER_REPORT_WAGES_UNSUPPORTED` | kuukaudella maksettiin palkkaa, eikä erillisilmoituksen antava komento laske sairausvakuutusmaksua | anna ilmoitus asiointipalvelussa ([Mitä on valmista ja mitä ei](status.md#tulorekisteri-ja-työntekijät)) |
+| `MONTH_INCOMPLETE` | päättyneen kuukauden kaikkia palkkoja ei ole vahvistettu eikä täsmäytetty sinetöityihin maksutositteisiin ja voimassa oleviin ilmoituksiin | täsmäytä koko kuukausi tai anna koko erillisilmoitus asiointipalvelussa ([Anna työnantajan erillisilmoitus](../tasks/file-employer-report.md)) |
+| `OCCUPATION_MISSING` | Tulorekisterin viisinumeroinen TK10-ammattiluokka puuttuu tai ei ole oikeassa muodossa | tarkista koodi Tulorekisterin TK10-luokituksesta |
+| `PENSION_DETAILS_MISSING` | TyEL-laitoksen tunnus tai järjestelynumero puuttuu tai ei kelpaa | tarkista tunnus ja 11 merkin järjestelynumero vakuutussopimuksesta |
+| `CASH_WAGE_EMPLOYEE_MISSING` | laskelmasta puuttuu työntekijärekisterin tunniste | anna `report_employee_id` ilman nimeä tai henkilötunnusta |
+| `CASH_WAGE_SCOPE_UNCONFIRMED` | maksua ja ilmoituksen laajuutta ei ole vahvistettu | varmista toteutunut maksu ja kaikki työntekijän kyseiselle maksupäivälle ilmoitettavat palkat ennen esikatselua |
+| `CASH_WAGE_PAYER_MISSING` | Tulorekisteri-profiilia ei voi lukea tai sen maksaja ei täsmää | tarkista profiili ja yrityskoti ennen uutta esikatselua |
+| `CASH_WAGE_VOUCHER_MISMATCH` | laskelma ei täsmää voimassa olevaan sinetöityyn maksutositteeseen, tai sen vastakirjaukseksi nimetty tosite ei kumoa sitä täsmälleen | täsmäytä laskelma ja kirjanpito, korjaa tarvittaessa erillisellä tositteella ([Laske tunti- tai viikkopalkka](../tasks/compute-hourly-pay.md)) |
+| `CASH_WAGE_CORRECTION_REQUIRED` | samasta palkasta on jo ajo tai uuden ilmoituksen edellyttämä mitätöinti ei ole varmistunut | tarkista olemassa oleva ilmoitus ja korjaa se; älä lähetä uutta ennen varmistusta |
 | `EXPORT_RANGE_SPANS_FISCAL_YEARS` | vietävä neljännes osuu kahdelle tilikaudelle, eikä yksi vienti voi kattaa niitä molempia | vie neljänneksen kuukaudet erikseen ([Vie kirjanpito hledgeriin](../tasks/export-journal.md)) |
 | `FISCAL_YEAR_CONFLICT` | tilikauden määrittely siirtäisi kirjattuja tositteita tai suljetun tilikauden toiselle tilikaudelle | lue viesti; määrittely ei voi muuttaa jo kirjattua |
 | `FISCAL_YEAR_UNDEFINED` | päivä on ennen yrityksen ensimmäistä tilikautta, tai annettuna vuonna ei pääty tilikautta | tarkista päivä tai vuosi; `fiscal-year list` näyttää määrittelyt |
@@ -110,7 +117,7 @@ Vero.fi-valmiuden esteiden koodit (`VERO_…`) ovat omalla sivullaan:
 | `PAYROLL` | vanhan palkka-ajon laskenta ei voinut käyttää annettua palkkaa tai verokortin tietoja | tarkista tallennettu ajo; laske uudet palkat vanhan ajon ulkopuolella |
 | `TULOLAJI` | vanha palkka-ajo ei voinut käyttää annettua tulolajia | tarkista tulolaji ajantasaisesta Tulorekisterin luettelosta |
 | `INVALID_HETU` | henkilötunnus ei läpäissyt tarkistusta | tarkista tunnus suojatusta työntekijärekisteristä, ei keskustelussa tai lokissa |
-| `EMPLOYEE_NOT_FOUND` | annetulla tunnisteella ei löydy työntekijää | tarkista tunniste ja yrityksen kirjanpitokoti |
+| `EMPLOYEE_NOT_FOUND` | annetulla tunnisteella ei löydy työntekijää, myöskään `payroll compute` -komentoon annetulla `report_employee_id`-tunnisteella | lisää työntekijä rekisteriin ennen laskemista tai jätä `report_employee_id` pois ja ilmoita palkka asiointipalvelussa; tarkista tunniste ja yrityksen kirjanpitokoti |
 | `RATE_UNCONFIRMED` | maksupäivälle tai kortittomaan pidätykseen ei ole vahvistettua prosenttia | tarkista päivä ja käytä päivitettyä versiota tai palkanlaskentapalvelua, ei edellisen vuoden prosenttia |
 | `INVALID_HOURLY_PAY` | palkkatiedot ovat ristiriidassa tai syötteen rajojen ulkopuolella | korjaa viestissä mainittu tieto komennon `payroll compute --help` ohjeen mukaan |
 | `MULTI_MONTH_EARNINGS_UNSUPPORTED` | ansaintajakso ulottuu usealle kalenterikuukaudelle | käytä laskemiseen palkanlaskentapalvelua |

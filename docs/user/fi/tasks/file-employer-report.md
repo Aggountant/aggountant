@@ -117,15 +117,19 @@ aggountant file-wage employer-report registration
      päivärahoja), ilmoitukseen tulee työnantajan sairausvakuutusmaksu
      0,00 €. "Ei palkanmaksua" ei Tulorekisterin ohjeen mukaan ole silloin
      oikein, koska maksuja on tehty.
-   - Jos maksoit palkkaa, tee ilmoitus Tulorekisterin asiointipalvelussa.
-     Ohjelma
-     [ei vielä laske sairausvakuutusmaksua](../reference/status.md#tulorekisteri-ja-työntekijät),
-     joten se ei tee tällaisen kuukauden ilmoitusta
-     (`EMPLOYER_REPORT_WAGES_UNSUPPORTED`).
+   - Jos maksoit [tuettuja rahapalkkoja](compute-hourly-pay.md), täsmäytä
+     päättyneen kuukauden kaikki palkat pankkiin ja palkka-aineistoon, myös
+     muualla maksetut erät. Ohjelma vertaa erät sinetöityihin maksutositteisiin
+     ja hyväksyttyihin palkkatietoilmoituksiin. Se laskee sairausvakuutusmaksun
+     kuukauden yhteispohjasta ja pyöristää vain kerran. Jos kaikkia eriä ei voi
+     todentaa näin (`MONTH_INCOMPLETE`), anna koko ilmoitus asiointipalvelussa,
+     älä osaa kummassakin.
 
 3. **Agentti esikatselee ilmoituksen.** Esikatselu ei ota verkkoyhteyttä eikä
    tallenna mitään. Se näyttää kuukauden, sisällön, yhteyshenkilön, mahdolliset
-   eläkevakuutukset, määräpäivän ja ilmoituksen tarkisteen.
+   eläkevakuutukset, määräpäivän ja ilmoituksen tarkisteen. Palkkakuukaudelta
+   se näyttää myös maksutositteet, bruttopalkkojen ja pidätysten summat sekä
+   työnantajan sairausvakuutusmaksun ja verojen yhteissumman.
 
 4. **Tarkista ja hyväksy** kuukausi ja sisältö. Ilmoitus on lopullinen, kun
    Tulorekisteri on ottanut sen vastaan, ja sen jälkeen sitä korjataan
@@ -148,7 +152,10 @@ aggountant file-wage employer-report status --month 2026-10
 ```
 
 `--payments` on `none`, `tax-free-reimbursements-only` tai `wages`.
-Esikatselulle ja lähetykselle annetaan samat valinnat ja sama aikaleima.
+Valinnalla `wages` syötä JSON, jossa on `all_payments_confirmed: true` ja
+`wage_runs`: lista kuukauden kaikkien hyväksyttyjen palkkatietoilmoitusten
+`wr-`-ajotunnisteista. Katso muoto `preview --help` -ohjeesta.
+Esikatselulle ja lähetykselle annetaan sama syöte, samat valinnat ja sama aikaleima.
 Aikaleimasta tulee myös ilmoituksen ilmoituspäivä.
 </details>
 

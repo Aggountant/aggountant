@@ -163,6 +163,10 @@ pub struct WageReportStatus {
     pub report: WageReport,
     pub report_is_current: bool,
     pub filings: Vec<WageFiling>,
+    /// Stored employee name shown beside the report's `employee_id` for a cash
+    /// wage. Read from the register when showing; display only, never stored.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub employee_name: Option<String>,
 }
 
 impl WageReportStatus {
@@ -195,6 +199,10 @@ pub struct WageCorrectionPreview {
     pub corrects_version: Option<u32>,
     /// The report as the register holds it according to local records.
     pub previous_report: WageReport,
+    /// Stored employee name shown beside the report's `employee_id` for a cash
+    /// wage. Read from the register when previewing; display only, never stored.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub employee_name: Option<String>,
     /// The report as it will read after a replacement; absent for a cancellation.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub report: Option<WageReport>,
@@ -336,6 +344,7 @@ impl ProcessEngine {
             }
         }
         filings.extend(corrections.into_iter().map(|(f, _)| f));
+        let employee_name = self.shown_employee_name(&report)?;
         let mut status = WageReportStatus {
             run_id: run_id.to_string(),
             state: WageReportState::Pending,
@@ -343,6 +352,7 @@ impl ProcessEngine {
             report,
             report_is_current,
             filings,
+            employee_name,
         };
         let latest = status.latest().map(|(f, r)| (f.kind, r.clone()));
         status.state = match (&original_outcome, &latest) {
@@ -453,6 +463,16 @@ impl ProcessEngine {
                         "a replacement keeps business_id, employee_id, source_reference, payment_date, period_start and period_end of the accepted report; to change the payer, the income earner, the payment date or the pay period, cancel the report (--action cancel) and send a new one with `file-wage start`",
                     ));
                 }
+                match (&previous.cash, &report.cash) {
+                    (Some(before), Some(after)) if before.pension == after.pension
+                        && before.after_cancellation == after.after_cancellation => {
+                        let ledger = Ledger::open(&self.home)?;
+                        self.check_cash_dispatch(report, &ledger, run_id)?;
+                        self.check_cash_revision(before, after, &ledger)?;
+                    }
+                    (None, None) => {}
+                    _ => return Err(refused("WAGE_CORRECTION_REPLACEMENT_NOT_ALLOWED", "a replacement cannot change report type or TyEL pension details; cancel and submit a new report when permitted")),
+                }
                 if status.report_is_current && *report == previous {
                     return Err(refused(
                         "WAGE_CORRECTION_UNCHANGED",
@@ -481,9 +501,16 @@ impl ProcessEngine {
             ir_report_id: receipt.ir_report_id.clone(),
             corrects_version: receipt.version,
         };
-        correction
-            .validate(timestamp.utc_date())
-            .map_err(|e| refused("WAGE_CORRECTION_INVALID", e.to_string()))?;
+        correction.validate(timestamp.utc_date()).map_err(|e| {
+            refused(
+                if correction.report.cash.is_some() {
+                    e.error_code()
+                } else {
+                    "WAGE_CORRECTION_INVALID"
+                },
+                e.to_string(),
+            )
+        })?;
         let delivery_id = correction.delivery_id(timestamp);
         let invalid = |_| {
             refused("WAGE_CORRECTION_INVALID", "the record could not be built from the report and the income earner's stored identity code")
@@ -525,6 +552,7 @@ impl ProcessEngine {
             ),
         };
         let replacement = correction.action == WageCorrectionAction::Replacement;
+        let employee_name = self.shown_employee_name(&previous)?;
         Ok(Plan {
             preview: WageCorrectionPreview {
                 run_id: run_id.to_string(),
@@ -533,6 +561,7 @@ impl ProcessEngine {
                 ir_report_id: correction.ir_report_id.clone(),
                 corrects_version: correction.corrects_version,
                 previous_report: previous,
+                employee_name,
                 report: replacement.then(|| correction.report.clone()),
                 delivery_id,
                 record_hash: record_hash(&xml),

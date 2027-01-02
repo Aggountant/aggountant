@@ -1674,3 +1674,93 @@ fn payslip_without_a_tax_card_omits_the_card_facts_and_renders() {
     assert!(html
         .contains("Sisältää sairausvakuutuksen sairaanhoitomaksun; päivärahamaksua ei pidätetä."));
 }
+
+fn registered_practice_home(name: &str) -> tempfile::TempDir {
+    let dir = practice_home();
+    let record = json!({
+        "employee_id": "emp-1",
+        "name": name,
+        "hetu": "010101A123N",
+        "iban": "FI2112345600000785"
+    });
+    ok(run(
+        dir.path(),
+        &["employee", "add"],
+        &record.to_string(),
+        true,
+    ));
+    dir
+}
+
+#[test]
+fn compute_checks_report_employee_id_and_warns_when_the_payslip_name_differs() {
+    let dir = registered_practice_home("Aino Mallikas");
+    let home = dir.path();
+    let mut input: Value = serde_json::from_str(EXAMPLE).unwrap();
+    input["report_employee_id"] = json!("emp-1");
+
+    // The ordinary path: the stored employee matches the payslip name (ignoring
+    // case and surrounding or repeated whitespace), so there is no name warning.
+    let out = ok(run(home, &["payroll", "compute"], &input.to_string(), true));
+    assert_eq!(out["calculation"]["warnings"], json!([]));
+    for same in ["aino mallikas", "  AINO   Mallikas \t"] {
+        input["payslip"]["employee"]["name"] = json!(same);
+        let out = ok(run(home, &["payroll", "compute"], &input.to_string(), true));
+        assert_eq!(out["calculation"]["warnings"], json!([]), "{same:?}");
+    }
+
+    // The other employee's id: compute warns with the field and the stored name,
+    // and does not refuse a changed or shortened name.
+    input["payslip"]["employee"]["name"] = json!("Matti Malli");
+    let out = ok(run(home, &["payroll", "compute"], &input.to_string(), true));
+    let warning = out["calculation"]["warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .find(|warning| warning.contains("payslip.employee.name"))
+        .unwrap();
+    assert!(warning.contains("Aino Mallikas"), "{warning}");
+    assert!(!warning.contains("010101A123N"), "{warning}");
+
+    // Fixing the id clears the warning; the stored name is the one reported.
+    input["payslip"]["employee"]["name"] = json!("Aino Mallikas");
+    let out = ok(run(home, &["payroll", "compute"], &input.to_string(), true));
+    assert_eq!(out["calculation"]["warnings"], json!([]));
+}
+
+#[test]
+fn compute_refuses_an_unknown_report_employee_id_without_touching_the_register() {
+    let dir = practice_home();
+    let home = dir.path();
+    let pii = home.join("masterdata/pii.sqlite");
+    std::fs::remove_file(&pii).unwrap();
+    let mut input: Value = serde_json::from_str(EXAMPLE).unwrap();
+    input["report_employee_id"] = json!("emp-9");
+    let error = refuse(run(home, &["payroll", "compute"], &input.to_string(), true));
+    assert_eq!(error["error_code"], "EMPLOYEE_NOT_FOUND");
+    let message = error["message"].as_str().unwrap();
+    assert!(
+        message.contains("add the employee") && message.contains("e-service"),
+        "{message}"
+    );
+    assert!(
+        !pii.exists(),
+        "the register must not be created by the check"
+    );
+
+    // Without an id, compute still works and keeps the register absent.
+    let mut without: Value = serde_json::from_str(EXAMPLE).unwrap();
+    without
+        .as_object_mut()
+        .unwrap()
+        .remove("report_employee_id");
+    let out = ok(run(
+        home,
+        &["payroll", "compute"],
+        &without.to_string(),
+        true,
+    ));
+    assert!(out["calculation"]["gross"]["amount"].is_string());
+    assert!(!pii.exists());
+}
