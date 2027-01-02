@@ -169,10 +169,16 @@ fn validate_hetu_at_marker(chars: &[char], date_start: usize, marker_pos: usize)
 }
 
 /// A valid Finnish personal identity code, with lowercase letters and grouping
-/// spaces or hyphens accepted. The date and check character must hold, so
-/// ordinary dates, phone numbers and Business IDs are not refused.
+/// spaces, hyphens or dashes accepted. The date and check character must hold,
+/// so ordinary dates, phone numbers and Business IDs are not refused.
 fn contains_personal_identity_code(value: &str) -> bool {
-    let chars: Vec<char> = value.chars().collect();
+    let chars: Vec<char> = value
+        .chars()
+        .map(|c| match c {
+            '\u{2010}'..='\u{2015}' | '\u{2212}' => '-',
+            c => c,
+        })
+        .collect();
     for start in 0..chars.len() {
         if start + 6 > chars.len() {
             break;
@@ -223,6 +229,7 @@ fn iban_country_length(country: &str) -> Option<usize> {
         "BE" => 16,
         "BG" => 22,
         "BH" => 22,
+        "BI" => 27,
         "BR" => 29,
         "BY" => 28,
         "CH" => 21,
@@ -230,12 +237,14 @@ fn iban_country_length(country: &str) -> Option<usize> {
         "CY" => 28,
         "CZ" => 24,
         "DE" => 22,
+        "DJ" => 27,
         "DK" => 18,
         "DO" => 28,
         "EE" => 20,
         "EG" => 29,
         "ES" => 24,
         "FI" => 18,
+        "FK" => 18,
         "FO" => 18,
         "FR" => 27,
         "GB" => 22,
@@ -244,6 +253,7 @@ fn iban_country_length(country: &str) -> Option<usize> {
         "GL" => 18,
         "GR" => 27,
         "GT" => 28,
+        "HN" => 28,
         "HR" => 21,
         "HU" => 28,
         "IE" => 22,
@@ -265,11 +275,14 @@ fn iban_country_length(country: &str) -> Option<usize> {
         "MD" => 24,
         "ME" => 22,
         "MK" => 19,
+        "MN" => 20,
         "MR" => 27,
         "MT" => 31,
         "MU" => 30,
+        "NI" => 28,
         "NL" => 18,
         "NO" => 15,
+        "OM" => 23,
         "PK" => 24,
         "PL" => 28,
         "PS" => 29,
@@ -277,12 +290,15 @@ fn iban_country_length(country: &str) -> Option<usize> {
         "QA" => 29,
         "RO" => 24,
         "RS" => 22,
+        "RU" => 33,
         "SA" => 24,
         "SC" => 31,
+        "SD" => 18,
         "SE" => 24,
         "SI" => 19,
         "SK" => 24,
         "SM" => 27,
+        "SO" => 23,
         "ST" => 25,
         "SV" => 28,
         "TL" => 23,
@@ -292,6 +308,7 @@ fn iban_country_length(country: &str) -> Option<usize> {
         "VA" => 22,
         "VG" => 24,
         "XK" => 20,
+        "YE" => 30,
         _ => return None,
     })
 }
@@ -1321,6 +1338,8 @@ mod tests {
     #[test]
     fn private_identifiers_are_recognised_without_echoing_them() {
         for value in [
+            "010190\u{2013}900P",
+            "010190\u{2212}900P",
             "131052-308T",
             "010101A123N",
             "010101-A-123N",
@@ -1349,6 +1368,7 @@ mod tests {
             "tili fi21-1234-5600-0007-85",
             "FI2112345600000785202701",
             "GB82WEST12345698765432",
+            "OM810180000001299123456",
             "tiliFI2112345600000785",
             "tiliFI21 1234 5600 0007 85",
         ] {

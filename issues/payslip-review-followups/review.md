@@ -50,3 +50,19 @@ changelog. The host reproduced F1–F3 with focused tests and fixed them in
 `a03dae7a`. No independent verifier was called because no critical boundary
 remained after those local checks; the finder did not review the later fix
 commit. No issue was filed.
+
+## Reading of the final code
+
+The pull request review found that ordinary addresses and some pay references
+were still refused, and that `a03dae7a` had had no independent reading. After
+the fix in `631e0f69`, `gpt-6-astra` (call `28c32c3c78574e73a584766be072891f`)
+read the guards as they then were. It read the file without the diff and ran
+no tests. Findings:
+
+- Fixed: dashes typed for the century marker passed; eleven IBAN countries were
+  missing from the table, among them Oman.
+- Left for a later issue: a space inside the last group of an identity code
+  (`010190-900 P`) passes, and a phone number shaped like a code with the
+  individual number 000 is refused.
+- Simplicity: the account number scan could validate once at the end instead of
+  at every separator. Left as it is, because the result is the same.
