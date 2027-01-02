@@ -9611,7 +9611,7 @@ fn short_term_accounts_keep_the_draft_due_date_check_and_notice() {
         "Ostovelat 4 000,00 €",
         "Saadut ennakot 3 000,00 €",
         "Myöhemmin erääntyvät: Lainat rahoituslaitoksilta 50 000,00 €",
-        "kirjaa lyhytaikaisen erän yli vuoden päästä erääntyvä osuus saman luonteiselle pitkäaikaiselle tilille",
+        "Jos jokin niistä maksetaan eri aikaan, kerro siitä agentille.",
     ] {
         assert!(detail.contains(want), "missing {want}: {detail}");
     }
@@ -9620,7 +9620,7 @@ fn short_term_accounts_keep_the_draft_due_date_check_and_notice() {
         "Lainasaamiset 8 000,00 €",
         "Ostovelat 4 000,00 €",
         "Saadut ennakot 3 000,00 €",
-        "kirjaa lyhytaikaisen erän yli vuoden päästä erääntyvä osuus saman luonteiselle pitkäaikaiselle tilille",
+        "Jos jokin niistä maksetaan eri aikaan, kerro siitä agentille.",
     ] {
         assert!(html.contains(want), "missing {want} in draft html");
     }
@@ -9824,7 +9824,7 @@ fn all_current_short_term_accounts_keep_due_date_guidance_in_the_draft() {
         "Lainasaamiset 8 000,00 €",
         "Ostovelat 4 000,00 €",
         "Saadut ennakot 3 000,00 €",
-        "kirjaa lyhytaikaisen erän yli vuoden päästä erääntyvä osuus saman luonteiselle pitkäaikaiselle tilille",
+        "Jos jokin niistä maksetaan eri aikaan, kerro siitä agentille.",
     ] {
         assert!(known.contains(want), "missing {want}: {known}");
     }
@@ -9833,7 +9833,7 @@ fn all_current_short_term_accounts_keep_due_date_guidance_in_the_draft() {
         "Lainasaamiset 8 000,00 €",
         "Ostovelat 4 000,00 €",
         "Saadut ennakot 3 000,00 €",
-        "kirjaa lyhytaikaisen erän yli vuoden päästä erääntyvä osuus saman luonteiselle pitkäaikaiselle tilille",
+        "Jos jokin niistä maksetaan eri aikaan, kerro siitä agentille.",
     ] {
         assert!(html.contains(want), "missing {want} in draft html");
     }

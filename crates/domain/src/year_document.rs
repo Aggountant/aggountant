@@ -686,7 +686,7 @@ fn maturity_check(balance: &[DocumentRow]) -> Option<DocumentBlocker> {
         status: DocumentPointStatus::Tarkista,
         title: "Erääntyvätkö saamiset ja velat näin?".to_string(),
         detail: format!(
-            "Ohjelma on päätellyt tämän siitä, mille tilille erä on kirjattu. {} Vertaa esimerkiksi lainasopimuksiin. Jos erä erääntyy toisin kuin tili osoittaa, kirjaa lyhytaikaisen erän yli vuoden päästä erääntyvä osuus saman luonteiselle pitkäaikaiselle tilille ja pitkäaikaisen erän vuoden kuluessa erääntyvä lyhennys lyhytaikaiselle tilille ennen hyväksyntää.",
+            "Ohjelma on päätellyt tämän siitä, mille tilille erä on kirjattu. {} Vertaa esimerkiksi lainasopimuksiin. Jos jokin niistä maksetaan eri aikaan, kerro siitä agentille.",
             parts.join(" ")
         ),
     })
