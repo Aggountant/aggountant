@@ -22,6 +22,7 @@ pub mod newtype;
 pub mod opening_balance;
 pub mod payment_reference;
 pub mod period;
+pub mod sensitive;
 pub mod vat_expansion;
 pub mod vero;
 pub mod voucher;
@@ -34,6 +35,9 @@ pub use newtype::{AccountId, Currency, Date, FinnishPersonId, Hash, Iban, Money,
 pub use opening_balance::{OpeningBalance, OpeningBalanceSource};
 pub use payment_reference::PaymentReference;
 pub use period::PeriodId;
+pub use sensitive::{
+    contains_sensitive_identifier, redact_identifier, safe_display, unsafe_display_char,
+};
 pub use vat_expansion::{
     GeneratedVatLeg, GeneratedVatRole, VatExpansion, VatExpansionDeductibility,
     VatExpansionDeductibilityProvenance, VatExpansionScope, VatExpansionTreatment,

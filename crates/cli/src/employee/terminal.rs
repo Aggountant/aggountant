@@ -589,7 +589,7 @@ fn select_person(
                 // person can identify a legacy id that list cannot print.
                 let mut label = String::new();
                 for c in id.chars() {
-                    if super::draft::unsafe_display_char(c) {
+                    if aggountant_model::unsafe_display_char(c) {
                         label.extend(c.escape_unicode());
                     } else {
                         label.push(c);
@@ -684,7 +684,7 @@ fn enter_id(term: &mut Terminal, painter: &mut Painter, l: Language) -> io::Resu
             Style::Bold,
         );
         let (value, col) = draw::viewport(&id, pos, w);
-        let visible = if super::draft::sensitive_text(&id) {
+        let visible = if aggountant_model::contains_sensitive_identifier(&id) {
             "••••"
         } else {
             value

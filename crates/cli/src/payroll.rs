@@ -91,8 +91,9 @@ fn check_report_employee(
         return Ok(());
     };
     if normalized_name(payslip_name) != normalized_name(&stored_name) {
+        let shown_name = aggountant_model::safe_display(&stored_name);
         calculation.warnings.push(format!(
-            "payslip.employee.name does not match the stored employee name \"{stored_name}\" for report_employee_id {employee_id}. Check that this is the intended employee before sealing the payment voucher."
+            "payslip.employee.name does not match the stored employee name \"{shown_name}\" for report_employee_id {employee_id}. Check that this is the intended employee before sealing the payment voucher."
         ));
     }
     Ok(())

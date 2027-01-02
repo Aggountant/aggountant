@@ -652,3 +652,69 @@ fn one_daily_allowance_with_several_per_diem_types_previews_as_one_line() {
         assert_ne!(code, 0, "{bad} -> {out}");
     }
 }
+
+#[test]
+fn stored_name_with_an_identity_code_is_redacted_in_compute_and_preview() {
+    let home = tempfile::tempdir().unwrap();
+    let h = home.path();
+    Ledger::init(h)
+        .unwrap()
+        .upsert_employee(&EmployeeState {
+            employee_id: "emp-1".into(),
+            name: "Aino Mallikas 010101A123N".into(),
+            hetu: "010101A123N".into(),
+            iban: None,
+            tax_card: None,
+            payment: None,
+        })
+        .unwrap();
+    std::fs::create_dir_all(h.join(".aggountant")).unwrap();
+    std::fs::write(
+        h.join(".aggountant/tulorekisteri.json"),
+        json!({
+            "schema_version":1,"mode":"production","business_id":"1234567-1",
+            "reporting_permission_active":true,"credentials_file":null
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let mut calculation: Value =
+        serde_json::from_str(include_str!("../../data/hourly-pay-example.json")).unwrap();
+    calculation["report_employee_id"] = json!("emp-1");
+    let (code, out, err) = run(h, &["payroll", "compute"], &calculation.to_string());
+    assert_eq!(code, 0, "{err}");
+    let computed: Value = serde_json::from_str(&out).unwrap();
+    let warning = computed["calculation"]["warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .find(|warning| warning.contains("payslip.employee.name"))
+        .unwrap();
+    assert!(warning.contains("[redacted]"), "{warning}");
+    assert!(!out.contains("010101A123N"), "{out}");
+    for p in computed["calculation"]["voucher_proposals"]
+        .as_array()
+        .unwrap()
+    {
+        let input = json!({"draft":p["draft"],"natural_key":p["natural_key"]});
+        let (code, _, err) = run(h, &["voucher", "seal"], &input.to_string());
+        assert_eq!(code, 0, "{err}");
+    }
+    let input = json!({"calculation":calculation,"occupational_class":"25120","pension":{"provider_code":46,"policy_number":"46-00123456"},"contact_name":"Fictional Contact","contact_phone":"+358 40 1234567","confirm_supported_payment":true}).to_string();
+    let (code, out, err) = run(
+        h,
+        &[
+            "file-wage",
+            "preview",
+            "--cash",
+            "--timestamp",
+            "2027-01-12T12:00:00Z",
+        ],
+        &input,
+    );
+    assert_eq!(code, 0, "{err}");
+    let preview: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(preview["employee_name"], "[redacted]");
+    assert!(!out.contains("010101A123N"), "{out}");
+}

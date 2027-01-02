@@ -56,7 +56,7 @@ impl ProcessEngine {
             return Ok(None);
         }
         match Ledger::stored_employee_name(&self.home, &report.employee_id)? {
-            Some(name) => Ok(Some(name)),
+            Some(name) => Ok(Some(aggountant_model::safe_display(&name).to_string())),
             None => Err(aggountant_ledger::LedgerError::EmployeeNotFound(
                 report.employee_id.clone(),
             )
