@@ -296,16 +296,14 @@ fn iban_country_length(country: &str) -> Option<usize> {
     })
 }
 
-fn is_iban_candidate(compact: &str) -> bool {
-    if compact.len() < 15 {
-        return false;
-    }
-    if let Some(length) = iban_country_length(&compact[..2]) {
-        if compact.len() >= length && Iban::new(&compact[..length]).is_ok() {
-            return true;
-        }
-    }
-    compact.len() <= 34 && Iban::new(compact).is_ok()
+/// Whether the text starts with a valid IBAN of a country that issues them, at
+/// that country's length. Other text that happens to pass mod 97 is not one.
+fn starts_with_iban(compact: &str) -> bool {
+    compact
+        .get(..2)
+        .and_then(iban_country_length)
+        .and_then(|length| compact.get(..length))
+        .is_some_and(|iban| Iban::new(iban).is_ok())
 }
 
 fn iban_header_at(chars: &[char], start: usize) -> bool {
@@ -337,6 +335,12 @@ fn contains_bank_account_number(value: &str) -> bool {
         if !chars[i].is_ascii_alphabetic() || !iban_header_at(&chars, i) {
             continue;
         }
+        // The end of a word followed by a number is ordinary text, such as a
+        // street ending in "tie 26". Inside a word only an unbroken header counts.
+        let inside_word = i > 0 && chars[i - 1].is_alphabetic();
+        if inside_word && !chars[i..i + 4].iter().all(char::is_ascii_alphanumeric) {
+            continue;
+        }
         let mut compact = String::new();
         let mut j = i;
         while j < chars.len() {
@@ -348,7 +352,7 @@ fn contains_bank_account_number(value: &str) -> bool {
                 compact.push(c.to_ascii_uppercase());
                 j += 1;
             } else {
-                if is_iban_candidate(&compact) {
+                if starts_with_iban(&compact) {
                     return true;
                 }
                 if is_group_separator(c) {
@@ -358,7 +362,7 @@ fn contains_bank_account_number(value: &str) -> bool {
                 }
             }
         }
-        if is_iban_candidate(&compact) {
+        if starts_with_iban(&compact) {
             return true;
         }
     }
@@ -1345,6 +1349,8 @@ mod tests {
             "tili fi21-1234-5600-0007-85",
             "FI2112345600000785202701",
             "GB82WEST12345698765432",
+            "tiliFI2112345600000785",
+            "tiliFI21 1234 5600 0007 85",
         ] {
             assert!(
                 matches!(
@@ -1356,6 +1362,13 @@ mod tests {
         }
         for value in [
             "PR20270108AINO01",
+            // These pass mod 97 but are not account numbers.
+            "PR20270716AINO01",
+            "PR20270326AINO02",
+            "PR20270813AINO01",
+            "Esimerkkikatu 63 00100 Helsinki",
+            "Mallitie 16 00100 Helsinki",
+            "Mallitie 26 00100 Helsinki Suomi",
             "FI2112345600000786",
             "1234567-1",
             "2026-12-01",

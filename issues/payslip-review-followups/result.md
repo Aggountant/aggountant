@@ -11,8 +11,11 @@ lowercase and grouped identifiers. The guide, `--help`, error catalogue,
 
 - **Pay reference vs account number (point 1).** IBAN-shaped text is refused
   only when its IBAN check digits hold (mod 97), and a valid account number is
-  recognized even when a suffix is attached to it. A pay reference such as
-  `PR20270108AINO01` therefore gets its payslip. A reference that is or
+  recognized even when a suffix is attached to it. The text must start with the
+  country code of a country that issues IBANs, at that country's length, and the
+  end of a word followed by a number is not an account number. A pay reference
+  such as `PR20270108AINO01` and an address such as
+  `Esimerkkikatu 63 00100 Helsinki` therefore get their payslip. A reference that is or
   contains a real account number is still refused, without echoing the value,
   and the message says it contains a bank account number (a valid IBAN) and to
   use a payment reference that is neither an identity code nor an account
@@ -81,9 +84,13 @@ lowercase and grouped identifiers. The guide, `--help`, error catalogue,
   fix checked only token boundaries, which missed an account number with a
   suffix (`FI2112345600000785202701`). Checking every prefix length would make a
   legitimate long reference that passes one mod-97 check likely enough to
-  refuse. Checking only the prefix at the country's IBAN length (with the
-  full-token fallback) closes the suffix hole while keeping arbitrary
-  references out of the check. The alternative was a shape check or no prefix
+  refuse. Checking only the prefix at the country's IBAN length closes the
+  suffix hole while keeping arbitrary references out of the check. A full-token
+  fallback for other country codes was removed after the pull request review,
+  because about one ordinary address or reference in a hundred passes mod 97.
+  For the same reason a header that starts inside a word must be unbroken:
+  a street ending in `tie` otherwise looks like an Irish account
+  (`Mallitie 26 00100 Helsinki Suomi`). The alternative was a shape check or no prefix
   check; shape alone was the original bug.
 - **Validate personal identity codes instead of refusing every HETU-shaped
   string.** A shape-only check refused ordinary phone numbers such as

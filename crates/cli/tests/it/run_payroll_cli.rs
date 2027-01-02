@@ -1646,8 +1646,10 @@ fn payslip_accepts_ordinary_text_with_dates_phone_numbers_and_business_ids() {
     let mut ordinary: Value = serde_json::from_str(EXAMPLE).unwrap();
     ordinary["payslip"]["employee"]["name"] = json!("Aino 2026-12-01");
     ordinary["payslip"]["employer"]["contact"] = json!("+358 40 1234567, 010 190 900 palkka-asiat");
+    ordinary["payslip"]["employer"]["address"] = json!("Esimerkkikatu 63 00100 Helsinki");
     ordinary["employee_label"] = json!("Employee 1234567-1");
-    ordinary["pay_reference"] = json!("PR20270108AINO01");
+    // Passes the IBAN checksum, but no country issues account numbers as PR.
+    ordinary["pay_reference"] = json!("PR20270716AINO01");
     let ordinary_out = ok(run(
         home,
         &["payroll", "compute", "--payslip"],
@@ -1659,7 +1661,8 @@ fn payslip_accepts_ordinary_text_with_dates_phone_numbers_and_business_ids() {
     assert!(ordinary_html.contains("Aino 2026-12-01"));
     assert!(ordinary_html.contains("+358 40 1234567, 010 190 900 palkka-asiat"));
     assert!(ordinary_html.contains("1234567-1"));
-    assert!(ordinary_html.contains("PR20270108AINO01"));
+    assert!(ordinary_html.contains("Esimerkkikatu 63 00100 Helsinki"));
+    assert!(ordinary_html.contains("PR20270716AINO01"));
 }
 
 #[test]
