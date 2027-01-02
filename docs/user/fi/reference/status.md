@@ -233,6 +233,21 @@ tilikauden. Sinetöintiä ei voi perua. Vaiheet ovat sivulla
   syötteen poistot, jaksotukset ja oikaisut on kirjattu, mukaan lukien tulos
   ennen veroja, verot, tilikauden tulos ja taseen loppusumma. Se ei kirjaa
   mitään, ja oikea ajo antaa samat laskelmat.
+- Toisella tilikarttaversiolla ajo laskee yhteisöveron kirjanpidosta muiden
+  vuoden lopun kirjausten jälkeen ja ehdottaa verokirjauksen hyväksyttäväksi
+  ensimmäisessä vaiheessa. Verokanta ja säännöt ovat mukana vuosittain
+  lähdetietoineen, ja vuotta ilman vahvistettua kantaa ei lasketa; verovuosi on
+  tilikauden päättymisen kalenterivuosi. Karttatietoon merkityt
+  vähennyskelvottomat ja puoliksi vähennyskelpoiset kulut sekä verovapaat
+  tuotot huomioidaan, ja yleisen tilin saldon kohdalla ohjelma kysyy osuuden
+  tilin nimellä. Pyöristys senttiin puolikkaat ylöspäin on nimetty oletus, koska
+  lakia ei ole. Ennakot luetaan tililtä `8900`, ja ehdotettu kirjaus käyttää
+  toisen tilikarttaversion tilejä `2761` ja `1751`. Käsin kirjattua verotusta
+  ohjelma ei kirjaa toiseen kertaan vaan vertaa ja raportoi erotuksen.
+  Ensimmäisellä tilikarttaversiolla tai valitsemalla `not_computed` veron voi
+  antaa oikaisuna, ja laskelmat sanovat silloin, ettei ohjelma laskenut sitä.
+  Ohjelma ei ratkaise konserniavustusta, koriperusteista tuloa, osakkeiden
+  omistajayhteisön verovapautta eikä tee veroilmoitusta.
 - Tilinpäätöslaskelmat näyttävät jokaisen rivin ja välisumman vieressä
   edellisen tilikauden luvun. Aiemmin sinetöidyn vuoden luvut lasketaan
   kirjanpidosta nykyiselle kaavalle (ja ilmoitetaan uudelleenluokitelluiksi,

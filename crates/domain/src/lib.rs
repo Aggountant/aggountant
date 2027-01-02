@@ -25,6 +25,7 @@ pub mod consult;
 pub mod eligibility;
 pub mod expense_claim;
 pub mod hourly_pay;
+pub mod income_tax;
 pub mod payroll;
 pub mod payslip;
 pub mod statements;
@@ -45,6 +46,15 @@ pub use consult::{
 };
 pub use eligibility::{
     assess_purchase, ExpenseNature, PurchaseAssessment, PurchaseAssessmentInput,
+};
+pub use income_tax::{
+    chart_account_rules, compute_income_tax, income_tax_rules_version, not_computed_message,
+    validate_input_shape as validate_income_tax_input_shape, ChartIncomeTaxRules,
+    GeneralAccountRule, GeneralAccountTreatment, HalfDeductibleAccountRule, HandBookedTax,
+    IncomeTaxAccountRule, IncomeTaxComputation, IncomeTaxDifferenceInput, IncomeTaxDifferenceKind,
+    IncomeTaxEffect, IncomeTaxEntry, IncomeTaxEntryKind, IncomeTaxInput, IncomeTaxLine,
+    IncomeTaxLineKind, IncomeTaxLossInput, IncomeTaxMode, OwnershipChange, RoundingAssumption,
+    RuleStatus, StatementIncomeTax,
 };
 pub use payroll::{
     build_payroll_voucher, compute_payslip, erillisilmoitus, palkkatieto_deadline,
@@ -159,6 +169,23 @@ pub enum DomainError {
     /// KPA row / is not in the chart, a foreign currency, or an invalid policy).
     #[error("STATEMENTS: {0}")]
     Statements(String),
+    /// A tax year has no confirmed corporate income tax rate in the bundled data.
+    #[error("INCOME_TAX_RATE_UNCONFIRMED: {0}")]
+    IncomeTaxRateUnconfirmed(String),
+    /// A tax rule the computation needs has no confirmed edition for that year.
+    #[error("INCOME_TAX_RULE_UNCONFIRMED: {0}")]
+    IncomeTaxRuleUnconfirmed(String),
+    /// The income tax computation needs an answer the books cannot give (a general
+    /// account's non-deductible or tax-free share, or whether ownership changed).
+    #[error("INCOME_TAX_INPUT_REQUIRED: {0}")]
+    IncomeTaxInputRequired(String),
+    /// The income tax input is malformed or contradicts the chart/rules.
+    #[error("INCOME_TAX_INVALID: {0}")]
+    IncomeTaxInvalid(String),
+    /// The selected chart edition cannot carry the computed tax entry, or has no
+    /// income-tax account rules.
+    #[error("INCOME_TAX_UNAVAILABLE: {0}")]
+    IncomeTaxUnavailable(String),
     /// A travel allowance computation received malformed or contradictory
     /// trip input (end before start, a drive outside the trip, a surcharge on
     /// a boat). A situation the rules do not settle is not this error but a
@@ -189,6 +216,11 @@ impl DomainError {
                 "ASSET_DEPRECIATION_ACCOUNTS_REQUIRED"
             }
             DomainError::Statements(_) => "STATEMENTS",
+            DomainError::IncomeTaxRateUnconfirmed(_) => "INCOME_TAX_RATE_UNCONFIRMED",
+            DomainError::IncomeTaxRuleUnconfirmed(_) => "INCOME_TAX_RULE_UNCONFIRMED",
+            DomainError::IncomeTaxInputRequired(_) => "INCOME_TAX_INPUT_REQUIRED",
+            DomainError::IncomeTaxInvalid(_) => "INCOME_TAX_INVALID",
+            DomainError::IncomeTaxUnavailable(_) => "INCOME_TAX_UNAVAILABLE",
             DomainError::TravelInput(_) => "TRAVEL_INPUT_INVALID",
         }
     }

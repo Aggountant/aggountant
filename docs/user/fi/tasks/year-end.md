@@ -98,12 +98,44 @@ tilitoimiston tai kirjanpitäjän kanssa tai itse.
    nolla. Vertailu on osa hyväksyttäviä ja sinetöitäviä laskelmia, joten
    muuttunut vertailu vaatii uuden hyväksynnän.
 
+   **Tulovero.** Toisella tilikarttaversiolla ajo laskee yhteisöveron
+   kirjanpidosta muiden vuoden lopun kirjausten jälkeen ja ehdottaa
+   verokirjauksen ensimmäiseen hyväksyntään. Tuloslaskelman verotilit lisätään
+   takaisin, tilikartan tietoon merkityt vähennyskelvottomat kulut ja
+   edustuskulujen puolikas lisätään sekä verovapaat tuotot vähennetään.
+   Verokanta ja säännöt ovat vuosittain lähdetietoineen ohjelman mukana: 20 %
+   verovuodelle 2026 ja 18 % verovuodesta 2027 alkaen; verovuosi on se
+   kalenterivuosi, johon tilikausi päättyy, myös eripituisella tilikaudella.
+   Vuotta ilman vahvistettua kantaa ei lasketa. Yleisellä tilillä (esimerkiksi
+   `7790` muut liikekulut) olevaa saldoa, joka voi sisältää
+   vähennyskelvottomia kuluja tai verovapaita tuottoja, ohjelma kysyy tilin
+   nimellä kerran: anna osuuden summa ja perustelu syötteen
+   `income_tax.differences`-kohdassa tilin numerolla. Muut kirjanpidosta
+   näkymättömät erot annetaan samassa kohdassa perusteluineen:
+   vähennyskelvottomat erät yleisellä tilillä, verovapaat tuotot ja verotuksen
+   poistoero. Aiempien vuosien vahvistetut tappiot annetaan vuosineen ja
+   summineen (`income_tax.losses`); jokaiselta tappiovuodelta ohjelma kysyy
+   erikseen `ownership_change`-vastauksen siihen, muuttuiko omistus yli
+   puolella, eikä itse päätä tappioiden menettämistä.
+   Tappiovuodelta vero on nolla ja laskelma näyttää siirrettävän tappion. Veron
+   määrä pyöristetään senttiin puolikkaat ylöspäin yhtenä nimettynä oletuksena,
+   koska laki ei sano pyöristyksestä. Ennakot luetaan verotililtä `8900`;
+   ehdotettu kirjaus kirjaa veron ja erotuksen toisen tilikarttaversion
+   jaksotustilille `2761` (velka) tai `1751` (saaminen). Jos vero on jo kirjattu
+   käsin, ohjelma ei kirjaa toista kirjausta vaan vertaa laskemaansa kirjattuun
+   ja raportoi erotuksen. Ensimmäisellä tilikarttaversiolla tai valitsemalla
+   `{"mode":"not_computed"}` voit antaa veron oikaisuna (`corrections`);
+   laskelmat sanovat silloin, ettei ohjelma laskenut veroa. Ohjelma ei ratkaise
+   konserniavustusta, koriperusteista tuloa, osakkeiden omistajayhteisön
+   verovapautta eikä tee veroilmoitusta.
+
 5. **Tarkista esikatselu ennen ajoa.**
 
    > Näytä vuoden 2026 esikatselu: kone 2 000,00 euroa koneisiin ja
    > kalustoon.
 
-   Agentti näyttää hyödykkeet, menetelmän, prosentin ja poiston sekä
+   Agentti näyttää hyödykkeet, menetelmän, prosentin ja poiston,
+   tuloverolaskelman riveittäin tileineen tai syötteineen ja sääntöineen sekä
    tuloslaskelman ja taseen sellaisina kuin ne olisivat, kun syötteen poistot,
    jaksotukset ja oikaisut on kirjattu: tuloksen ennen veroja, verot,
    tilikauden voiton tai tappion, taseen loppusumman ja edellisen vuoden
@@ -307,6 +339,17 @@ Tarkemmin: [Mitä on valmista ja mitä ei](../reference/status.md#tilinpäätös
 - Jos tiedoston `tilinpaatos.json` kirjoitus epäonnistuu, agentti kertoo sen
   ja kirjoittaa tiedoston uudelleen jatkamalla ajoa. Kirjanpito on joka
   tapauksessa oikein.
+- `INCOME_TAX_INPUT_REQUIRED` ja este `income-tax-input-required`: yleisellä
+  tilillä on saldo, jonka verollisuutta tai vähennyskelpoisuutta ei ole
+  annettu, tai tappioiden kanssa ei ole kerrottu omistuksen muutoksesta. Anna
+  summa ja perustelu `income_tax.differences`-kohdassa tai vastaa
+  `ownership_change`-kenttään; tai anna vero oikaisuna valitsemalla
+  `{"mode":"not_computed"}`.
+- `INCOME_TAX_RATE_UNCONFIRMED`, `INCOME_TAX_RULE_UNCONFIRMED`,
+  `INCOME_TAX_INVALID` ja `INCOME_TAX_UNAVAILABLE`: verovuoden kanta tai
+  sääntö puuttuu, syöte on ristiriidassa tilikartan tai sääntöjen kanssa,
+  tappio on vanhentunut, tai tilikarttaversiolla ei ole verotustilejä.
+  Tarkista viesti; tarvittaessa anna vero oikaisuna `not_computed`-tilassa.
 - `PERIOD_NOT_SEALED`: seuraavan tilikauden kuukausien kuukausiraportti
   torjutaan, kunnes tämä vuosi on sinetöity, koska sen tase alkaa tämän
   vuoden loppusaldoista. Kirjaaminen, kuukausien sulku ja ALV-ilmoitukset

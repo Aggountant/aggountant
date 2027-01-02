@@ -177,6 +177,8 @@ fn after_all_months_closed_on_a_activation_posts_attributed_adjustment_and_finis
         }],
         removed_assets: vec![],
         corrections: vec![],
+
+        income_tax: Some(aggountant_domain::IncomeTaxInput::not_computed()),
     };
     let started = engine
         .start_close_year(&input, &PolicySet::default())
@@ -241,6 +243,8 @@ fn preflight_blocks_affected_close_year_and_active_period_close_but_not_unaffect
         accruals: vec![],
         removed_assets: vec![],
         corrections: vec![],
+
+        income_tax: Some(aggountant_domain::IncomeTaxInput::not_computed()),
     };
     let started = engine
         .start_close_year(&input, &PolicySet::default())
@@ -410,6 +414,8 @@ fn completed_close_year_with_missing_archive_counts_as_pending_archive() {
         accruals: vec![],
         removed_assets: vec![],
         corrections: vec![],
+
+        income_tax: Some(aggountant_domain::IncomeTaxInput::not_computed()),
     };
     let started = engine
         .start_close_year(&input, &PolicySet::default())

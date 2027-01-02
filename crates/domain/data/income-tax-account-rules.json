@@ -1,0 +1,234 @@
+{
+  "table": "fi-income-tax-account-rules",
+  "version": "2026-12-28",
+  "charts": [
+    {
+      "chart_version": "fi-general-2026@dd5d3f339cebfbc670f55cbd0942c775904c58523d9b07ad8eb48b589c79b63b",
+      "tax_expense_account": "8900",
+      "tax_liability_account": null,
+      "tax_receivable_account": null,
+      "prepayment_counterpart_accounts": [
+        "1900",
+        "1910",
+        "1920"
+      ],
+      "non_deductible_accounts": [
+        {
+          "account": "8900",
+          "rule": "Income tax is not deductible",
+          "source": "EVL 7 §; Tax Administration 6B guidance: report income taxes booked as an expense"
+        },
+        {
+          "account": "8950",
+          "rule": "Other direct taxes are not deductible",
+          "source": "EVL 7 §; Tax Administration 6B guidance"
+        }
+      ],
+      "half_deductible_accounts": [
+        {
+          "account": "7400",
+          "rule_key": "entertainment",
+          "rule": "Entertainment expenses: 50 % deductible and 50 % non-deductible",
+          "source": "EVL 8 § 1 mom 8 k"
+        }
+      ],
+      "tax_free_income_accounts": [],
+      "general_accounts": [
+        {
+          "account": "7780",
+          "treatment": "non_deductible",
+          "reason": "Muut liiketoiminnan kulut may include non-deductible costs"
+        },
+        {
+          "account": "7790",
+          "treatment": "non_deductible",
+          "reason": "Muut liikekulut may include non-deductible costs"
+        },
+        {
+          "account": "8350",
+          "treatment": "non_deductible",
+          "reason": "Muut rahoituskulut may include non-deductible interest or penalties"
+        },
+        {
+          "account": "3900",
+          "treatment": "tax_free_income",
+          "reason": "Liiketoiminnan muut tuotot may include tax-free income"
+        },
+        {
+          "account": "8000",
+          "treatment": "tax_free_income",
+          "reason": "Korkotuotot may include tax-free credit interest (VKL 37 §) or other tax-free interest"
+        },
+        {
+          "account": "8010",
+          "treatment": "tax_free_income",
+          "reason": "Osinkotuotot may be tax-free or taxable; the program does not decide participation exemption"
+        }
+      ],
+      "manual_tax_counterpart_accounts": [
+        "2760",
+        "1750"
+      ]
+    },
+    {
+      "chart_version": "fi-general-2026@a739233152b83a864b5224b8e2f164d96c49a922bc0805bb400d2433c7ad3a06",
+      "tax_expense_account": "8900",
+      "tax_liability_account": "2761",
+      "tax_receivable_account": "1751",
+      "prepayment_counterpart_accounts": [
+        "1900",
+        "1910",
+        "1920"
+      ],
+      "non_deductible_accounts": [
+        {
+          "account": "8900",
+          "rule": "Income tax is not deductible",
+          "source": "EVL 7 §; Tax Administration 6B guidance: report income taxes booked as an expense"
+        },
+        {
+          "account": "8910",
+          "rule": "Income taxes of earlier tax years are not deductible",
+          "source": "EVL 7 §; Tax Administration 6B guidance"
+        },
+        {
+          "account": "8950",
+          "rule": "Other direct taxes are not deductible",
+          "source": "EVL 7 §; Tax Administration 6B guidance"
+        },
+        {
+          "account": "7791",
+          "rule": "Fines and penalty payments are not deductible",
+          "source": "EVL 16 § 5 k"
+        },
+        {
+          "account": "7792",
+          "rule": "Tax surcharges and tax penalties are not deductible",
+          "source": "EVL 16 § 5 k; VML 33 §"
+        },
+        {
+          "account": "8310",
+          "rule": "Late-payment interest on taxes is not deductible",
+          "source": "Act on Tax Payment Interest and Late-Payment Interest 1556/1995, 10 §"
+        }
+      ],
+      "half_deductible_accounts": [
+        {
+          "account": "7400",
+          "rule_key": "entertainment",
+          "rule": "Entertainment expenses: 50 % deductible and 50 % non-deductible",
+          "source": "EVL 8 § 1 mom 8 k"
+        }
+      ],
+      "tax_free_income_accounts": [],
+      "general_accounts": [
+        {
+          "account": "8360",
+          "treatment": "non_deductible",
+          "reason": "Pysyvien vastaavien sijoitusten arvonalentumiset may be deductible or non-deductible depending on the investment; the program does not decide whether EVL 42 § makes it non-deductible"
+        },
+        {
+          "account": "7780",
+          "treatment": "non_deductible",
+          "reason": "Muut liiketoiminnan kulut may include non-deductible costs"
+        },
+        {
+          "account": "7790",
+          "treatment": "non_deductible",
+          "reason": "Muut liikekulut may include non-deductible costs"
+        },
+        {
+          "account": "8350",
+          "treatment": "non_deductible",
+          "reason": "Muut rahoituskulut may include non-deductible interest or penalties"
+        },
+        {
+          "account": "8370",
+          "treatment": "non_deductible",
+          "reason": "Vaihtuvien vastaavien rahoitusarvopaperien arvonalentumiset may be non-deductible"
+        },
+        {
+          "account": "8840",
+          "treatment": "non_deductible",
+          "reason": "Konserniavustus: deductibility depends on the statutory conditions; the program does not decide group contribution"
+        },
+        {
+          "account": "3900",
+          "treatment": "tax_free_income",
+          "reason": "Liiketoiminnan muut tuotot may include tax-free income"
+        },
+        {
+          "account": "8000",
+          "treatment": "tax_free_income",
+          "reason": "Korkotuotot may include tax-free credit interest (VKL 37 §) or other tax-free interest"
+        },
+        {
+          "account": "8001",
+          "treatment": "tax_free_income",
+          "reason": "Muut rahoitustuotot may include tax-free dividends or other tax-free income; the program does not decide participation exemption"
+        },
+        {
+          "account": "8010",
+          "treatment": "tax_free_income",
+          "reason": "Osinkotuotot may be tax-free or taxable; the program does not decide participation exemption"
+        },
+        {
+          "account": "8020",
+          "treatment": "tax_free_income",
+          "reason": "Income from participating-interest holdings may be tax-free or taxable; the program does not decide participation exemption"
+        },
+        {
+          "account": "8030",
+          "treatment": "tax_free_income",
+          "reason": "Income from group companies may be tax-free or taxable; the program does not decide participation exemption"
+        },
+        {
+          "account": "8040",
+          "treatment": "tax_free_income",
+          "reason": "Income from other non-current investments may be tax-free or taxable; the program does not decide participation exemption"
+        },
+        {
+          "account": "8041",
+          "treatment": "tax_free_income",
+          "reason": "Group-company portion of other investment income may be tax-free or taxable; the program does not decide participation exemption"
+        },
+        {
+          "account": "6100",
+          "treatment": "non_deductible",
+          "reason": "Arvonalentumiset: the generic impairment account does not identify the impaired item; the program does not decide its deductibility"
+        },
+        {
+          "account": "6110",
+          "treatment": "non_deductible",
+          "reason": "Arvonalentumiset pysyvien vastaavien hyödykkeistä: an extra write-down in taxation requires the statutory conditions; the program does not decide them"
+        },
+        {
+          "account": "6120",
+          "treatment": "non_deductible",
+          "reason": "Vaihtuvien vastaavien poikkeukselliset arvonalentumiset: the exceptional impairment's tax treatment is not decided by the account"
+        },
+        {
+          "account": "8650",
+          "treatment": "non_deductible",
+          "reason": "Satunnaiset kulut: the account does not identify the nature of the expense; the program does not decide its deductibility"
+        },
+        {
+          "account": "8800",
+          "treatment": "non_deductible",
+          "reason": "Poistoeron muutos: the effect of the depreciation difference in taxation must be stated by the preparer"
+        },
+        {
+          "account": "8820",
+          "treatment": "non_deductible",
+          "reason": "Vapaaehtoisten varausten muutos: the deductibility and effect of the voluntary provision must be stated by the preparer"
+        }
+      ],
+      "manual_tax_counterpart_accounts": [
+        "2761",
+        "2760",
+        "1751",
+        "1750"
+      ]
+    }
+  ]
+}

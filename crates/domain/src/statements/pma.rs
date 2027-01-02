@@ -964,6 +964,7 @@ pub(super) fn project(
         opening_balance_source: opening.map(|o| o.source().clone()),
         provenance,
         comparison: None,
+        income_tax: None,
         maturity_notice: (!current.is_empty() || !long_accounts.is_empty()).then(|| {
             // Edition A's statement bytes are frozen: its notice stays verbatim.
             // Charts that carry the long-term accounts added by edition B get
