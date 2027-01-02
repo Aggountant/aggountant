@@ -181,7 +181,11 @@ const KEEP_THE_HOME: &str = "Do not modify, delete or reset this home: it may ho
 /// Reject a `user_version` outside the accepted range `[0, latest]`: a negative
 /// value (corrupt or foreign metadata) or one newer than this binary knows (a
 /// downgrade we will not silently run an old code path against).
-fn check_version_range(label: &str, current: i32, latest: i32) -> Result<(), LedgerError> {
+pub(crate) fn check_version_range(
+    label: &str,
+    current: i32,
+    latest: i32,
+) -> Result<(), LedgerError> {
     if current < 0 {
         return Err(LedgerError::Store(format!(
             "{label} database has a negative user_version ({current}) — corrupt or \

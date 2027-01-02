@@ -607,4 +607,35 @@ impl SettlementAccountRoleTable {
             .iter()
             .find(|c| c.chart_version == chart_version)
     }
+
+    /// Combine this table with another by exact chart version. A duplicate version
+    /// is refused; callers compare same-version tables before merging only absent
+    /// versions.
+    pub fn merged(&self, other: &Self) -> Result<Self, DomainError> {
+        let mut merged = self.clone();
+        for chart in &other.charts {
+            if merged
+                .charts
+                .iter()
+                .any(|existing| existing.chart_version == chart.chart_version)
+            {
+                return Err(DomainError::VatStructure(format!(
+                    "settlement-account role tables both list chart_version {:?}",
+                    chart.chart_version
+                )));
+            }
+            merged.charts.push(chart.clone());
+        }
+        Ok(merged)
+    }
+
+    /// This table restricted to one exact chart version, for rendering the root
+    /// legacy table of a home whose bootstrap is that edition.
+    pub fn for_chart(&self, chart_version: &str) -> Option<Self> {
+        let chart = self.resolve(chart_version)?.clone();
+        Some(Self {
+            table: self.table.clone(),
+            charts: vec![chart],
+        })
+    }
 }

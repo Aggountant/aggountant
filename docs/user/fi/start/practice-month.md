@@ -42,10 +42,10 @@ Agentti ajaa `aggountant --home ~/aggountant-harjoitus init`, ja aggountant
 vastaa:
 
 ```
-initialized /…/aggountant-harjoitus — chart_version fi-general-2026@…, 98 accounts
+initialized /…/aggountant-harjoitus — chart_version fi-general-2026@…, 138 accounts
 ```
 
-Harjoituskodissa on nyt oletustilikartta, jossa on 98 tiliä, ja tyhjä
+Harjoituskodissa on nyt oletustilikartta, jossa on 138 tiliä, ja tyhjä
 tositevarasto.
 
 Valitsin `--home` on mukana jokaisessa komennossa, koska se menee kaiken muun

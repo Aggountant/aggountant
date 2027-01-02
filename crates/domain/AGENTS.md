@@ -64,7 +64,13 @@ sealed voucher and can only be undone by a correction voucher.
   when publishing a new version, because regenerating a historical archive
   must reproduce the fiscal seal. Classify using the exact chart version;
   account names and closing signs do not establish maturity or an ambiguous
-  economic category.
+  economic category. `data/pma-rows-a.json` is A's frozen pma-1 evidence: the
+  chart-edition proof compares the current `pma-rows.json` against it, so an
+  old account mapping, refusal, contra/opposite rule, maturity term or row
+  definition cannot drift silently; extend `pma-rows.json` for a new edition
+  and never edit the frozen A baseline. A period-policy extension in
+  `kpa-rows.json` is selected by exact chart version so a third-party chart
+  sharing an account number keeps the legacy mapping.
 
 ## Fixed-asset register (`closeyear`)
 

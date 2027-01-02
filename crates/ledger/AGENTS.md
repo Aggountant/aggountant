@@ -40,7 +40,12 @@ so its rules are the ones whose violation produces silently wrong bookkeeping.
   `chart_version`.** A role change is a new chart edition; never reinterpret old
   sealed vouchers under the same version. Adding a reverse-charge target for a
   scope the chart had none for reinterprets nothing and is the one exception
-  (see the upgrade rule below). The rule protects filed figures and
+  (see the upgrade rule below), and only the legacy A bootstrap table
+  (`fi-general-2026`) may use it. A newer edition's complete role metadata is
+  frozen in its own sidecar `chart-roles/<digest>.json` (VAT roles, settlement
+  accounts and the retained-earnings account); never extend or overwrite that
+  sidecar in place. A future reverse-charge scope for B needs a new edition and
+  an explicit compatibility decision. The rule protects filed figures and
   VAT treatment, so it governs the roles those come from
   (`vat-account-roles.json`). The settlement roles in
   `settlement-account-roles.json` (bank and tax accounts) are detection
@@ -51,24 +56,78 @@ so its rules are the ones whose violation produces silently wrong bookkeeping.
   it used to take for a payment; that is the intended discovery. A home without
   the file opens, and the reconciliation then fails closed: no payment is a
   settlement. Never fall back to recognising payments by voucher shape alone.
+  A sidecar and a home table that both name one version must resolve to the
+  same meaning; a conflict is refused. The retained-earnings evidence hash is
+  the whole legacy `statement-account-roles.json` bytes for A, and the canonical
+  `{schema_version, chart_version, retained_earnings_account}` projection of a
+  newer edition's sidecar; never hash a growing registry into an old close.
+- **The chart is selected by fiscal year, and every voucher keeps the version it
+  was sealed under.** `masterdata/reference/chart_version` is either one full
+  bootstrap version or a strict v2 schedule (`schema_version`, `base`,
+  `changes[{year,start,version}]`); its base must equal the recomputed
+  `chart-of-accounts.json` version, each change must name the reviewed forward
+  successor of the previous version, and each `(year,start)` must match that
+  fiscal year's actual start in the fiscal calendar. `Ledger::open` and
+  `verify` refuse missing, skipped or moved boundaries, pins outside the posting
+  year's selection chain, and accounts absent from a voucher's pinned snapshot.
+  `Ledger::chart_for_year` and `chart_on(date)` return the selected version and
+  its accounts together; accounting reads and fresh seals use them (writes use
+  the posting date), while exact replay of a committed natural key stays on its
+  original pin. No undated chart or latest-version lookup is a default. The
+  pre-schedule reader's fence is the whole-file comparison with the bootstrap
+  version, kept even for a v2 document with empty changes (undo). `home upgrade`
+  reads both formats, adds only missing snapshots/roles, and never rewrites the
+  selector; its report names the base version and the schedule separately.
+  Sidecars are combined into the effective role tables only for versions in the
+  selected history, by exact version, refusing conflicts.
+- **Activation and rollback change only the selector, never a sealed pin or
+  historical evidence.** `chart activate` appends the reviewed forward successor
+  at a strictly later fiscal year, or extends the last selection earlier within
+  its predecessor's range; `chart rollback` removes only the last boundary before
+  first durable use. A change records `period_heads` (affected period transition
+  heads; absent means genesis) and sorted `filed_periods` so rollback refuses
+  when any close, reopen or filing after activation changed the completed period
+  evidence, and any sealed affected fiscal year, voucher pinned to the removed
+  edition or changed pin/account/attribution blocks it. Extension preserves the
+  old interval's baseline and adds only the newly covered interval, so it cannot
+  erase rollback evidence. The process entry point owns the preflight over run
+  journals and active periods/filings; the ledger publication primitive stays
+  behind that path. Dry-run writes nothing; apply recomputes the whole plan,
+  refuses a stale `plan_hash`, writes a unique sibling, syncs it, re-reads and
+  validates the proposed home, atomically renames over `chart_version`, syncs
+  the directory with errors propagated, and reopens/verifies in a fresh
+  `Ledger`; no-op apply still syncs and verifies. Orphan temp files stay outside
+  snapshot discovery and are ignored; a rename/sync/reopen failure reports
+  inspection and retry and never writes the old selector back. A refusal on a
+  used edition never suggests restoring files by hand or from git.
 - **Existing homes take in new masterdata only by addition.** `home upgrade`
-  creates missing bundled snapshot and role files and never rewrites the active
-  chart or a file the company may have approved, because that masterdata is
-  what its sealed vouchers resolve against. A binary that needs something an
-  older home cannot get by addition needs a decision, not a rewrite in the
-  upgrade. So new kinds of masterdata go into a new file (as the settlement
-  roles did), never as a new field of a file every home already has.
-  The one sanctioned in-place change: a bundled `vat-account-roles.json` may
-  gain a reverse-charge target for a scope its chart had none for (no voucher
-  can have been sealed with that scope, so nothing is reinterpreted; the
-  `eu-goods` target on `fi-general-2026` came this way). Whoever changes the
+  creates missing bundled snapshot and role files (including a newer edition's
+  frozen `chart-roles/<digest>.json` sidecar, installed only after its snapshot)
+  and never rewrites the active chart or a file the company may have approved,
+  because that masterdata is what its sealed vouchers resolve against. A binary
+  that needs something an older home cannot get by addition needs a decision,
+  not a rewrite in the upgrade. So new kinds of masterdata go into a new file
+  (as the settlement roles and the role sidecar did), never as a new field of a
+  file every home already has. A fresh `init` boots the newest registered
+  edition (today B) as its bootstrap through the v2 selector with base B and
+  empty changes (the fence a pre-schedule reader still refuses) and B-only root
+  VAT and settlement tables, staging the bundled snapshots and B's sidecar with
+  identical copies coalesced. An existing A home keeps its A-only root tables;
+  `home upgrade` chooses missing root tables by the home's bootstrap version,
+  never by the binary default, and never substitutes bundled roles for a
+  company chart.
+  The one sanctioned in-place change: a legacy A bundled `vat-account-roles.json`
+  may gain a reverse-charge target for a scope its chart had none for (no
+  voucher can have been sealed with that scope, so nothing is reinterpreted;
+  the `eu-goods` target on `fi-general-2026` came this way). Whoever changes the
   bundled role bytes copies the previous file, byte for byte as `init` wrote
   it, into `data/retired-vat-account-roles/` and lists it in
   `RETIRED_VAT_ROLE_FILES`; the upgrade then replaces a home's file only while
-  it is exactly such a retired file and the bundled table passes
+  it is exactly such a retired file and the single-version root table passes
   `only_adds_reverse_charge_targets_to`. Any other change to the bundled roles
   is a new chart edition. Without the retired entry every existing home would
-  report the file `differs` and never get the target.
+  report the file `differs` and never get the target. A newer edition's sidecar
+  has no retired-file extension path at all.
 
 ## Bank-statement imports
 

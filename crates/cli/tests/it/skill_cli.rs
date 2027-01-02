@@ -350,7 +350,7 @@ fn init_can_be_printed_and_installed_without_capture() {
     assert_eq!(payload["count"], 1);
     assert_eq!(
         payload["installed"][0]["files"].as_array().unwrap().len(),
-        4
+        5
     );
     for (file, expected) in [
         (
@@ -364,6 +364,10 @@ fn init_can_be_printed_and_installed_without_capture() {
         (
             "aineistopyynto.md",
             include_bytes!("../../../../skills/aggountant-init/aineistopyynto.md").as_slice(),
+        ),
+        (
+            "tilikarttavaihdos.md",
+            include_bytes!("../../../../skills/aggountant-init/tilikarttavaihdos.md").as_slice(),
         ),
     ] {
         assert_eq!(
@@ -443,7 +447,8 @@ fn list_json_names_each_skill_file_and_requirement() {
             "SKILL.md",
             "SOUL.md",
             "avaavat-saldot.md",
-            "aineistopyynto.md"
+            "aineistopyynto.md",
+            "tilikarttavaihdos.md"
         ])
     );
     assert_eq!(init["requires"], serde_json::json!([]));

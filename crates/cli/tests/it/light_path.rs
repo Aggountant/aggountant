@@ -194,9 +194,17 @@ fn init_writes_a_git_diffable_masterdata_tree() {
         "real chart includes the bank account"
     );
     assert!(chart.contains("Atk-laite- ja ohjelmistokulut"));
-    // chart_version is a plaintext file, and the README documents the tree.
-    let version = std::fs::read_to_string(reference.join("chart_version")).unwrap();
-    assert!(version.trim().starts_with("fi-general-2026@"));
+    // chart_version is the strict v2 selector document with base B and no
+    // changes, and the README documents the tree.
+    let version: Value =
+        serde_json::from_str(&std::fs::read_to_string(reference.join("chart_version")).unwrap())
+            .unwrap();
+    assert_eq!(version["schema_version"], 2);
+    assert_eq!(
+        version["base"],
+        "fi-general-2026@a739233152b83a864b5224b8e2f164d96c49a922bc0805bb400d2433c7ad3a06"
+    );
+    assert_eq!(version["changes"], serde_json::json!([]));
     assert!(reference.join("README.md").exists());
     // No PII pattern (IBAN/HETU) in the plaintext (ADR-1 canary).
     assert!(
@@ -263,4 +271,54 @@ fn chart_list_text_output_lists_the_accounts() {
         assert_eq!(row[1], account["name"]);
         assert_eq!(row[2], account["kind"]);
     }
+}
+
+#[test]
+fn chart_list_at_selects_by_posting_date_and_bare_list_requires_at_on_a_schedule() {
+    const A: &str =
+        "fi-general-2026@dd5d3f339cebfbc670f55cbd0942c775904c58523d9b07ad8eb48b589c79b63b";
+    const B: &str =
+        "fi-general-2026@a739233152b83a864b5224b8e2f164d96c49a922bc0805bb400d2433c7ad3a06";
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    crate::legacy_a_home::init_a_home(home);
+    let version_path = home.join("masterdata/reference/chart_version");
+    let schedule = serde_json::json!({
+        "schema_version": 2,
+        "base": A,
+        "changes": [{"year": 2027, "start": "2027-01-01", "version": B}]
+    })
+    .to_string();
+    std::fs::write(&version_path, &schedule).unwrap();
+
+    let (code, _stdout, stderr) = run(home, &["chart", "list"], "");
+    assert_eq!(code, 1);
+    let error: Value = serde_json::from_str(stderr.trim()).unwrap();
+    assert_eq!(error["error_code"], "CHART_SELECTION_REQUIRED");
+    assert!(error["message"].as_str().unwrap().contains("--at"));
+
+    let (code, stdout, stderr) = run(home, &["chart", "list", "--at", "2026-06-01"], "");
+    assert_eq!(code, 0, "{stderr}");
+    let old: Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(old["chart_version"], A);
+    assert_eq!(old["accounts"].as_array().unwrap().len(), 98);
+
+    let (code, stdout, stderr) = run(home, &["chart", "list", "--at", "2027-06-01"], "");
+    assert_eq!(code, 0, "{stderr}");
+    let new: Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(new["chart_version"], B);
+    assert_eq!(new["accounts"].as_array().unwrap().len(), 138);
+    assert!(new["accounts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|account| account["id"] == "8020"));
+
+    let (code, dry, stderr) = run(home, &["home", "upgrade", "--dry-run"], "");
+    assert_eq!(code, 0, "{stderr}");
+    let dry: Value = serde_json::from_str(&dry).unwrap();
+    assert_eq!(dry["base_chart_version"], A);
+    assert_eq!(dry["chart_schedule"][0]["version"], B);
+    assert!(dry.get("active_chart_version").is_none());
+    assert_eq!(std::fs::read_to_string(&version_path).unwrap(), schedule);
 }

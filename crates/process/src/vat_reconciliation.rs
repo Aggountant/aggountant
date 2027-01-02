@@ -43,18 +43,40 @@ pub(crate) fn reconcile_period(
     vouchers: &[VoucherBody],
     figures: &DerivedVatFigures,
 ) -> Result<VatAccountReconciliation, ProcessError> {
-    let kinds: HashMap<String, AccountKind> = ledger
-        .chart_list(None)?
-        .into_iter()
-        .map(|account| (account.id.as_str().to_string(), account.kind))
-        .collect();
+    // Resolve account kinds from each voucher's exact pinned chart. A checked
+    // union rejects two editions that disagree on an account's kind instead of
+    // guessing from the latest chart.
+    let mut kinds: HashMap<String, (AccountKind, String)> = HashMap::new();
+    for version in vouchers
+        .iter()
+        .filter(|voucher| voucher.in_vat_period(period))
+        .map(|voucher| voucher.chart_version())
+    {
+        if kinds.values().any(|(_, seen)| seen == version) {
+            continue;
+        }
+        let accounts = ledger.chart_at_version(version)?;
+        for account in accounts {
+            let id = account.id.as_str().to_string();
+            if let Some((existing, previous)) = kinds.get(&id) {
+                if *existing != account.kind {
+                    return Err(ProcessError::Store(format!(
+                        "VAT reconciliation: account {id} is {:?} in chart {previous} and {:?} in chart {version}; the period cannot be reconciled across conflicting editions",
+                        existing, account.kind
+                    )));
+                }
+                continue;
+            }
+            kinds.insert(id, (account.kind, version.to_string()));
+        }
+    }
     reconcile_vat_accounts(
         period,
         vouchers,
         figures,
         ledger.vat_role_table(),
         ledger.settlement_role_table(),
-        &|account: &str| kinds.get(account).copied(),
+        &|account: &str| kinds.get(account).map(|(kind, _)| *kind),
     )
     .map_err(|e| ProcessError::Store(format!("{}: {e}", e.error_code())))
 }

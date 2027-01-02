@@ -153,3 +153,7 @@ aggountant on päivitetty, koti tarvitsee `aggountant home upgrade`n; sen ohje k
 loput. Se, minkä päivitys jättää lisäämättä, kerrotaan käyttäjälle eikä korjata käsin:
 tilikartan versio on sen sisällöstä laskettu tiiviste, johon sinetöidyt tositteet
 viittaavat.
+
+Kun uusi tilikarttaversio halutaan ottaa käyttöön avoimelle tilikaudelle tai
+viimeisin valinta perua ennen sen käyttöä, toimi
+[tilikarttavaihdos.md](tilikarttavaihdos.md)-ohjeen mukaan.

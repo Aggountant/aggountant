@@ -1,0 +1,95 @@
+{
+  "schema_version": 1,
+  "source_review": "issues/year-end-dry-run-comparison/review-opus.md",
+  "head_sha": "1782526578fb295170c3195d3d31a6c695189558",
+  "generated_at": "2026-12-28T15:18:00Z",
+  "findings": [
+    {
+      "id": "F3",
+      "cluster_key": "sha1:14b5d50f0327323569dc5526e5d3cdc8662b9aa0",
+      "title": "entered comparison is always refused when the opening voucher is dated inside the closing year",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/year-end-dry-run-comparison/review-opus.md",
+          "line": null,
+          "section": "F3 — `entered` comparison is always refused when the opening voucher is dated inside the closing year",
+          "model": "claude-opus-5-6"
+        }
+      ],
+      "target_file": "crates/process/src/close_year.rs",
+      "target_symbol": "resolve_entered_comparison",
+      "claim": "A company whose previous year was kept elsewhere can give that year's adopted rows, including a mid-year change whose opening voucher is dated inside the closing year.",
+      "suggested_fix": "Skip only the opening cross-check when there is no earlier-year activity; keep internal row/balance/result checks and record the skipped cross-check in the comparison.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "OCCASIONAL",
+      "readability": "IMPROVES",
+      "architecture": "MINOR",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "clean",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "Confirmed locally: expected_opening was zeros when the opening voucher lies in the closing year. Fixed in 184199f with has_prior_activity/result-only check, message bound in comparison, and tests."
+    },
+    {
+      "id": "F4",
+      "cluster_key": "sha1:5ac9d5cba658df133d8f400e0f5014508019f59f",
+      "title": "A sealed previous year that the PMA layout cannot classify blocks every later close",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/year-end-dry-run-comparison/review-opus.md",
+          "line": null,
+          "section": "F4 — A sealed previous year that the PMA layout cannot classify blocks every later close",
+          "model": "claude-opus-5-6"
+        }
+      ],
+      "target_file": "crates/process/src/close_year.rs",
+      "target_symbol": "resolve_comparison",
+      "claim": "A year sealed under the earlier KPA layout with an account the current PMA layout refuses prevented closing the next year.",
+      "suggested_fix": "Accept entered adopted rows when the sealed previous year cannot be projected, check them against opening balances, and name that remedy in the error and dry-run blocker.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "OCCASIONAL",
+      "readability": "IMPROVES",
+      "architecture": "MINOR",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "clean",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "Confirmed locally: PMA projection error returned before fallback and sealed comparison input was refused. Fixed in 184199f with entered comparison path, named error/blocker, and sealed-8010 regression test."
+    },
+    {
+      "id": "F5",
+      "cluster_key": "sha1:13cb9fb6843c24ce928d685b8e389216c11d3ff5",
+      "title": "The first-year warning can show the wrong opening amount",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/year-end-dry-run-comparison/review-opus.md",
+          "line": null,
+          "section": "F5 — The first-year warning can show the wrong opening amount",
+          "model": "claude-opus-5-6"
+        }
+      ],
+      "target_file": "crates/process/src/close_year.rs",
+      "target_symbol": "ProcessEngine::close_year_warnings_for",
+      "claim": "The warning must state what the opening balances carry on the named account.",
+      "suggested_fix": "Use the OpeningBalance amount when present; otherwise sum candidate postings within the first voucher touching each account.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "OCCASIONAL",
+      "readability": "IMPROVES",
+      "architecture": "NONE",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "clean",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "Confirmed locally: only first nonzero posting amount kept, so split 2250 credits showed 4500 not 7500. Fixed in 184199f with aggregated OpeningBalance/first-voucher sum and split test."
+    }
+  ]
+}

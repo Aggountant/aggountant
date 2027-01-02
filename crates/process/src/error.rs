@@ -109,6 +109,10 @@ pub enum ProcessError {
     /// A fiscal effect failed; the Ledger's own code is preserved.
     #[error("{0}")]
     Ledger(#[from] LedgerError),
+    /// A chart-edition activation or rollback was refused (or its publication
+    /// outcome is uncertain): stable code, offending id, reason and next action.
+    #[error("{0}")]
+    ChartChange(#[from] aggountant_ledger::ChartChangeError),
     /// A company-knowledge write or query is malformed or inconsistent.
     #[error("INVALID_KNOWLEDGE: {0}")]
     InvalidKnowledge(String),
@@ -200,6 +204,7 @@ impl ProcessError {
             ProcessError::KnowledgeNotFound(_) => "KNOWLEDGE_NOT_FOUND",
             ProcessError::KnowledgeHistoryCorrupt(_) => "KNOWLEDGE_HISTORY_CORRUPT",
             ProcessError::Ledger(e) => e.error_code(),
+            ProcessError::ChartChange(e) => e.code,
             ProcessError::Store(_) => "PROCESS_STORE",
             ProcessError::OpenObligation(_) => "OPEN_OBLIGATION",
             ProcessError::CloseContentChanged(_) => "CLOSE_CONTENT_CHANGED",
@@ -223,9 +228,18 @@ impl ProcessError {
                 ..
             }
             | ProcessError::KnowledgeHistoryCorrupt(_)
-            | ProcessError::Ledger(LedgerError::AuditUnavailable(_) | LedgerError::Store(_)) => {
-                "system"
-            }
+            | ProcessError::ChartChange(aggountant_ledger::ChartChangeError {
+                code: "CHART_PUBLISH_UNCERTAIN",
+                ..
+            })
+            | ProcessError::Ledger(
+                LedgerError::AuditUnavailable(_)
+                | LedgerError::Store(_)
+                | LedgerError::ChartChange(aggountant_ledger::ChartChangeError {
+                    code: "CHART_PUBLISH_UNCERTAIN",
+                    ..
+                }),
+            ) => "system",
             _ => "user",
         }
     }

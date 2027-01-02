@@ -126,7 +126,7 @@ fn validate_warns_about_untagged_reductions_that_are_not_vat_payments() {
 #[test]
 fn without_settlement_roles_a_vat_payment_warns_about_the_roles_not_the_vat_code() {
     let home = tempfile::tempdir().unwrap();
-    Ledger::init(home.path()).unwrap();
+    crate::legacy_a_home::init_a_home(home.path());
     std::fs::remove_file(
         home.path()
             .join("masterdata/reference/settlement-account-roles.json"),

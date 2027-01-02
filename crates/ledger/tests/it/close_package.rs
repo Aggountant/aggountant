@@ -7,10 +7,7 @@
 //! from the year's sealed vouchers (derived from the ledger, not trusted from input;
 //! reproducibility is conditional on the same chart/policy context — see the method doc).
 
-use aggountant_domain::{
-    compute_statements, kpa_policy, kpa_policy_version, tase_erittelyt, PolicySet,
-    StatementProvenance,
-};
+use aggountant_domain::{compute_statements, tase_erittelyt, PolicySet, StatementProvenance};
 use aggountant_ledger::{close_package_hash, Ledger, SealRequest};
 use aggountant_model::{AccountId, Currency, Date, Money, Posting, Side, VoucherDraft};
 
@@ -72,16 +69,16 @@ fn expected_component_hashes(ledger: &Ledger, year: i32) -> (String, String) {
     let vouchers = &data.vouchers;
     let chart = ledger.chart_list(None).unwrap();
     let provenance = StatementProvenance {
-        chart_version: ledger.chart_version().unwrap(),
+        chart_version: data.chart_version.clone(),
         policy_set: POLICY_SET.to_string(),
-        kpa_policy_version: kpa_policy_version().to_string(),
+        kpa_policy_version: data.kpa_policy.version.clone(),
     };
     let s = compute_statements(
         &data.fiscal_year,
         data.opening_balance.as_ref(),
         vouchers,
         &chart,
-        kpa_policy(),
+        data.kpa_policy,
         provenance.clone(),
     )
     .unwrap();
@@ -243,7 +240,7 @@ fn a_golden_close_package_hash_is_pinned() {
     // (a real golden — update deliberately if the change is intended). The chart_version
     // is content-addressed from the bundled default chart, so it is stable across runs.
     assert_eq!(
-        got, "01369deeeb63dbd15118cd1db4962ddb320a294cc42aef99f310b64351e4a1bb",
+        got, "286e9a43e5c2b2134f7efa094af0acc4c96d310850de9e569d23d17c07a33ea7",
         "golden close-package hash drifted — update deliberately if the change is intended"
     );
 }

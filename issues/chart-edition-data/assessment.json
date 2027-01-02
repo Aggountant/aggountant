@@ -1,0 +1,95 @@
+{
+  "schema_version": 1,
+  "source_review": "issues/chart-edition-data/review.md",
+  "head_sha": "3b54480fc41d746fc5e1784d5f70baf02b5846ed",
+  "generated_at": "2026-12-28T11:30:00Z",
+  "findings": [
+    {
+      "id": "F1",
+      "cluster_key": "sha1:039aa8bd3a1e95d610e115eb7b1f6f5250c8ac95",
+      "title": "Upgrade installs a sidecar despite detecting a conflict",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/chart-edition-data/review.md",
+          "line": 16,
+          "section": null,
+          "model": "gpt-6-astra"
+        }
+      ],
+      "target_file": "crates/ledger/src/store/git_masterdata.rs",
+      "target_symbol": "GitMasterDataRefStore::upgrade",
+      "claim": "Upgrade detects a planned sidecar conflict in check but still publishes the sidecar, making the previously valid old selection unopenable.",
+      "suggested_fix": "Do not publish a missing sidecar that conflicts with the home's role table; mark it Unavailable and leave the old selection usable.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "OCCASIONAL",
+      "readability": "IMPROVES",
+      "architecture": "MINOR",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "clean",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "Regression test conflicting_home_role_table_blocks_sidecar_install_without_breaking_old_selection reproduces the pre-fix conflict path and now verifies the old selection opens with no sidecar written."
+    },
+    {
+      "id": "F2",
+      "cluster_key": "sha1:1a4d89b61f6f8a11c4c1b0e9a2a0e8a2b6f5c6d7",
+      "title": "Balance-only legacy homes acquire a new retained-role requirement",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/chart-edition-data/review.md",
+          "line": 30,
+          "section": null,
+          "model": "gpt-6-astra"
+        }
+      ],
+      "target_file": "crates/ledger/src/lib.rs",
+      "target_symbol": "Ledger::fiscal_year_data",
+      "claim": "A sealed prior year with only balance-sheet activity on a company chart now fails opening because the role hash path requires a retained-earnings role that is never used.",
+      "suggested_fix": "Keep the legacy whole-file evidence hash for balance-only prior years without a registered role definition; require the role only when rolling a result.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "OCCASIONAL",
+      "readability": "IMPROVES",
+      "architecture": "MINOR",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "clean",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "Regression test balance_only_prior_year_on_company_chart_keeps_legacy_role_hash seals a balance-only company-chart year and asserts the opening keeps the legacy hash."
+    },
+    {
+      "id": "F3",
+      "cluster_key": "sha1:2b5e90c72a7d8e3f9b1c4d5a6e7f8091a2b3c4d5",
+      "title": "The production PMA preservation check compares the policy with itself",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/chart-edition-data/review.md",
+          "line": 44,
+          "section": null,
+          "model": "gpt-6-astra"
+        }
+      ],
+      "target_file": "crates/domain/src/statements/pma.rs",
+      "target_symbol": "verify_chart_extension",
+      "claim": "The production proof passes policy() for both source and destination, so old PMA mapping, maturity, refusal and row definition changes are not detected against an independent baseline.",
+      "suggested_fix": "Compare the current PMA policy against frozen A pma-1 evidence.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "OCCASIONAL",
+      "readability": "IMPROVES",
+      "architecture": "MODERATE",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "manual",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "Added crates/domain/data/pma-rows-a.json as frozen A evidence and changed verify_chart_extension to use legacy_policy() as the source; pma mutation tests now run against the frozen A source."
+    }
+  ]
+}

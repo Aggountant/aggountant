@@ -212,16 +212,17 @@ steps are in [Prepare the financial statements](../tasks/year-end.md).
   down to the cent; the last plan year of straight-line depreciation takes the
   cent remainder. A sealed year stores the assets and their book values,
   and the next year-end run depreciates them from there. The register must
-  match the depreciable fixed-asset account balances (land, advances and
-  investments on `12xx` are outside it), or the run refuses. Balances on
-  fixed-asset accounts outside the register and an undepreciated carried asset
-  without a class are warned about.
+  match the depreciable fixed-asset account balances (land, advances,
+  investments and non-current receivables on `12xx` are outside it), or the run
+  refuses. Balances on fixed-asset accounts outside the register and an
+  undepreciated carried asset without a class are warned about.
 - An asset whose depreciation you record yourself (the company depreciates
   less in some year, follows another plan, or does not depreciate the asset),
   if it is a depreciable fixed asset, is still given to the run: without a
   class and with its book value at the end of the year (`book_value_end`),
-  and its depreciation as a correction. Land, advances and investments
-  (`1060`, `1100`, `1190`, `12xx`) are not given in `assets`.
+  and its depreciation as a correction. Land, advances, investments and
+  non-current receivables (`1060`, `1100`, `1190`, `12xx`) are not given in
+  `assets`.
   The register holds it at that value and nothing is calculated for it, in
   that year or later. Each year you give it again with its new book value at
   the end of the year; to have its depreciation calculated again, mark it as
@@ -233,6 +234,31 @@ steps are in [Prepare the financial statements](../tasks/year-end.md).
   with the input's depreciation, accruals and corrections included, including
   the result before taxes, taxes, the profit for the year and total assets.
   It writes nothing, and the real run gives the same statements.
+- The financial statements show the previous fiscal year's figure beside every
+  row and subtotal. A sealed previous year's figures are computed from the
+  ledger in the current layout (and reported as reclassified when that year was
+  sealed with an earlier layout); in the first financial statements with
+  aggountant the previous year's adopted rows are given in the input and
+  checked against the opening balances, or the first fiscal year is stated
+  explicitly. The comparison is part of the approved and archived statements.
+  A dry run missing the needed comparison still shows every other blocker, the
+  warnings and the current year's draft statements without a comparison column,
+  marked `comparison_missing` with the blocker `comparison-required`; start
+  still refuses it and no statements without a comparison can be approved.
+  Declaring the first fiscal year while opening balances carry an earlier
+  year's result or retained earnings warns with
+  `CLOSE_YEAR_FIRST_YEAR_PRIOR_RESULT` naming the account without blocking; an
+  opening voucher dated the last day before the first year warns with
+  `CLOSE_YEAR_FIRST_YEAR_PRIOR_ACTIVITY`, while earlier activity beyond that
+  opening balance refuses the declaration. Entered previous-year rows are
+  compared with the opening balances also when the opening voucher is dated in
+  the closing year, and an "of which" row without its parent or larger than its
+  parent is refused. When neither earlier activity nor an opening voucher in
+  the closing year exists, an entered comparison still checks its own rows,
+  balance and result and records that the opening cross-check was unavailable;
+  a sealed previous year whose figures cannot be shown in the current layout is
+  given as entered rows instead, and the dry run names that remedy in
+  `comparison-required`.
 - Negative equity and unfiled VAT periods are warnings in the dry run and at
   the gates; they do not stop the close. Only one year-end run may be open
   for a fiscal year, and a new run after a rejected one reuses the posting

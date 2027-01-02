@@ -33,6 +33,7 @@ fn home_upgrade_plans_applies_and_is_idempotent() {
     std::fs::remove_file(reference.join("vat-account-roles.json")).unwrap();
     std::fs::remove_file(reference.join("settlement-account-roles.json")).unwrap();
     std::fs::remove_dir_all(reference.join("chart-snapshots")).unwrap();
+    std::fs::remove_dir_all(reference.join("chart-roles")).unwrap();
 
     // Every command that opens masterdata names the remedy, not just the file.
     let (code, _, stderr) = run(&home, &["chart", "list"]);
@@ -56,13 +57,17 @@ fn home_upgrade_plans_applies_and_is_idempotent() {
     assert_eq!(plan["changed"], false);
     assert_eq!(plan["masterdata_opens"], true);
     let would = plan["would"].as_array().unwrap();
-    assert_eq!(would.len(), 3);
-    assert_eq!(would[1]["resource"], "vat_account_roles");
-    assert_eq!(would[2]["resource"], "settlement_account_roles");
-    assert_eq!(would[2]["path"], "settlement-account-roles.json");
+    assert_eq!(would.len(), 5);
+    assert_eq!(would[0]["resource"], "chart_snapshot");
+    assert_eq!(would[1]["resource"], "chart_snapshot");
+    assert_eq!(would[2]["resource"], "vat_account_roles");
+    assert_eq!(would[3]["resource"], "settlement_account_roles");
+    assert_eq!(would[3]["path"], "settlement-account-roles.json");
+    assert_eq!(would[4]["resource"], "chart_role_sidecar");
     assert!(!reference.join("vat-account-roles.json").exists());
     assert!(!reference.join("settlement-account-roles.json").exists());
     assert!(!reference.join("chart-snapshots").exists());
+    assert!(!reference.join("chart-roles").exists());
 
     let (code, applied, _) = run(&home, &["home", "upgrade", "--apply"]);
     assert_eq!(code, 0);
@@ -76,7 +81,7 @@ fn home_upgrade_plans_applies_and_is_idempotent() {
     assert_eq!(code, 0);
     assert_eq!(again["changed"], false);
     assert_eq!(again["created"].as_array().unwrap().len(), 0);
-    assert_eq!(again["existed"].as_array().unwrap().len(), 3);
+    assert_eq!(again["existed"].as_array().unwrap().len(), 5);
 
     assert_eq!(run(&home, &["voucher", "verify"]).0, 0);
 }
@@ -136,7 +141,7 @@ fn home_upgrade_adds_only_the_settlement_roles_to_a_recent_home() {
 fn home_upgrade_adds_the_eu_goods_target_to_an_unedited_older_role_file() {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().join("esimerkki");
-    assert_eq!(run(&home, &["init"]).0, 0);
+    crate::legacy_a_home::init_a_home(&home);
     let reference = home.join("masterdata").join("reference");
     let older = std::fs::read(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(
         "tests/fixtures/main-home-calendar-2026/masterdata/reference/vat-account-roles.json",

@@ -70,6 +70,114 @@ While the version is 0.x, a minor version bump may contain breaking changes.
   `ASSET_BOOK_VALUE_END_INVALID`. Registers of years already sealed are read
   unchanged; no store migration.
 
+- **A fresh `init` starts on the second chart edition.** New homes use
+  `fi-general-2026-02` (138 accounts) as their bootstrap, with a strict v2
+  selector of base B and empty changes so older binaries still refuse the home
+  rather than read it as legacy A, and B-only root VAT and settlement role
+  tables beside B's frozen sidecar. Both bundled snapshots and the sidecar are
+  staged with identical copies coalesced. Existing A homes are unchanged:
+  `home upgrade` chooses missing root tables by the home's own bootstrap
+  version, never by this binary's fresh default, and never replaces a company
+  chart's roles.
+
+- **Chart editions can be activated for a fiscal year and rolled back before
+  first use.** `chart editions --year Y` lists installed and available
+  editions, the selection, boundaries, fiscal dates and eligibility.
+  `chart activate --from-year Y --version <full> --dry-run` performs the whole
+  proof, ledger and process preflight without writing anything and returns the
+  canonical `plan_hash`, account diff, affected vouchers/period states, opening
+  changes, downgrade warning and reviewed evidence including fiscal heads and
+  run state; `--apply --expect <plan_hash>` recomputes everything, refuses a
+  stale approval and publishes the selector through a synced unique sibling,
+  atomic rename, directory sync and fresh reopen/verify. Activation appends a
+  reviewed additive successor or extends the last selection earlier within its
+  predecessor's range, even after months are closed as long as the affected
+  fiscal years are open; an exact already-achieved retry is a success without
+  a rewrite. `chart rollback --from-year Y --version <full>` removes only the
+  last selection boundary and refuses any voucher pinned to that edition, a
+  sealed affected year, active period/close-year/filing work, or changed
+  `period_heads`/`filed_periods` evidence recorded at activation; it keeps the
+  installed snapshots and role files. Errors carry a stable code, offending
+  id, reason and next action. Guide: "Vaihda tilikarttaversio tilikaudelle" /
+  "Switch the chart edition for a fiscal year", commands and error references,
+  glossary and the initiation skill. No fiscal write or store migration.
+
+- **A second bundled chart edition is prepared for additive selection.**
+  `fi-general-2026-02` adds 40 accounts: 22 for associated-company holdings,
+  long-term receivables, loan receivables, advances received, trade payables
+  and other liabilities, accrual tax accounts, dividend payable,
+  non-deductible fines and tax penalties, associate income, late-tax interest,
+  investment and financial-security impairments, and prior-year taxes, 16 for stock changes of materials, goods and finished or unfinished
+  products, production for own use, operating and current-asset impairments,
+  income from other non-current investments, and income, receivables, debts and
+  the group contribution between group companies, one for the reserve fund
+  (`Vararahasto`), and one for other financial income (`Muut rahoitustuotot`,
+  `8001`, on IS-10d), with their PMA rows and identity-preserving role
+  metadata. The generic refused accounts `4100`, `6100` and `8010` stay refused
+  and name the specific account to use in edition B.
+  `home upgrade` stages its immutable snapshot and frozen
+  `chart-roles/<digest>.json` sidecar while leaving the active chart, `init`
+  default, existing root role files and every report/hash unchanged. A new
+  edition is offered only after the build-time proof shows it is a strict,
+  meaning-preserving successor, and is selected with `chart activate`.
+
+- **Year-end statements show the previous fiscal year's figures beside every
+  row and subtotal.** A new `comparison` member of the statements carries the
+  previous year's income statement and balance sheet, result and totals, and
+  is part of `ApproveStatements` and the year seal, so a changed comparison
+  needs a new approval; it appears in the dry run, at the statements gate and
+  in `archive/<year>/tilinpaatos.json`. When the previous year is sealed in
+  aggountant its figures are recomputed from the ledger; a year sealed with the
+  earlier row layout is reclassified account by account in the current layout
+  with that stated in the comparison, while its sealed statements and archive
+  stay unchanged. In the first financial statements with aggountant the
+  adopted statements' rows are given in the close input (`comparison` of kind
+  `entered`) and checked to add up, to agree with the opening balances and to
+  agree the result with equity, refusing by row; a company's very first fiscal
+  year is stated explicitly as `first_fiscal_year` and missing input is not
+  taken as a first year. A previous year of another length keeps its dates.
+  Statements sealed before this change keep their exact bytes, hashes and
+  layout. No store migration.
+
+- **Charts can be selected by fiscal year, and every reader and writer uses the
+  selected edition.** `masterdata/reference/chart_version` accepts either one
+  full bootstrap version or a strict v2 schedule naming reviewed forward
+  successors from fiscal-year starts; the base still equals the bootstrap
+  chart. Vouchers, validation, VAT expansion and reconciliation, statements,
+  reports, journal names, bank imports spanning a boundary and adjustments
+  attributed across editions all resolve by posting date or fiscal year, and a
+  sealed voucher keeps its original pin. `chart list --at YYYY-MM-DD` selects
+  the chart for that posting date; a bare `chart list` still works on a
+  single-edition home and otherwise asks for `--at`. `home upgrade` reads both
+  formats without rewriting the selector and reports the base version and
+  schedule separately; its previous `active_chart_version` field is replaced by
+  `base_chart_version` and `chart_schedule`. `import camt seal --dry-run`
+  reports each voucher's `chart_version` instead of one top-level field. No
+  command creates a selection yet.
+
+- **The year-end dry run keeps showing the close without the previous year's
+  figures.** `close-year start --dry-run` without a needed `comparison` now
+  returns every other blocker, the warnings and the current year's draft
+  statements, marked `comparison_missing` and lacking the comparison column,
+  with the named blocker `comparison-required` saying what to give. The real
+  start still refuses before creating a run and no statements without a
+  comparison can be approved or sealed; a comparison that is given but wrong
+  is still refused by row in the dry run too. Declaring
+  `first_fiscal_year` while opening balances contain an earlier year's result
+  or retained earnings now gives the non-blocking warning
+  `CLOSE_YEAR_FIRST_YEAR_PRIOR_RESULT` naming the account in the dry run and
+  at the gates, because a mid-year change of system in the first fiscal year
+  is legitimate; an opening-only voucher dated the previous day warns with
+  `CLOSE_YEAR_FIRST_YEAR_PRIOR_ACTIVITY`, while earlier activity beyond that
+  opening balance refuses the declaration. Entered previous-year figures are
+  compared with the opening balances also when the opening voucher is dated in
+  the closing year, and an "of which" row without its parent or larger than its
+  parent is refused. An entered comparison with neither earlier activity nor
+  an opening voucher in the closing year still checks its own rows, balance and
+  result and records that the opening cross-check was unavailable; a sealed
+  previous year whose figures cannot be shown in the current layout takes
+  entered adopted rows instead, named by the `comparison-required` blocker with
+  the account. Help, guide and skill describe these paths.
 - **The year-end dry run shows the financial statements before anything is
   sealed.** `close-year start --dry-run` now includes `statements`: the income
   statement and balance sheet as they would be with the input's depreciation,

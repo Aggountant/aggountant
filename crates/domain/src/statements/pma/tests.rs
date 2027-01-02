@@ -319,7 +319,11 @@ fn receivable_and_payable_accounts_are_recognised_from_the_layout() {
 #[test]
 fn generic_impairment_does_not_reduce_operating_result_by_guess() {
     let error = compute(&[("1910", 0, 1000), ("1800", 1000, 500), ("6100", 500, 0)]).unwrap_err();
-    assert!(error.to_string().contains("account 6100"));
+    let message = error.to_string();
+    assert!(message.contains("account 6100"));
+    // Chart A does not contain the newer specific accounts, so it is not told
+    // to post to an account its chart does not have.
+    assert!(!message.contains("6110"), "{message}");
 }
 
 #[test]
@@ -360,6 +364,16 @@ fn investments_are_not_listed_as_receivables_in_the_maturity_notice() {
     let accounts: Vec<&str> = notice.accounts.iter().map(|a| a.account.as_str()).collect();
     assert_eq!(accounts, ["1700"]);
     assert!(notice.long_term_accounts.is_empty());
+}
+
+#[test]
+fn edition_a_maturity_notice_text_is_frozen() {
+    let s = compute(&[("2000", 0, 1000), ("2500", 0, 2000), ("1910", 3000, 0)]).unwrap();
+    let notice = s.maturity_notice.as_ref().unwrap();
+    assert_eq!(
+        notice.message,
+        "The listed current balances are presented as due within one year of fiscal year-end based on their accounts, and the listed long-term balances as due after one year. Check the due dates before approving. Reclassify any long-term portion of a current balance to a suitable long-term account of the same nature, and reclassify the instalment of a long-term balance due within one year to a suitable short-term account. If the chart lacks a suitable account (for example for long-term trade receivables), arrange its separate statutory presentation with the preparer; do not move it to an unrelated account."
+    );
 }
 
 #[test]
@@ -432,4 +446,348 @@ fn a_leaf_row_that_carries_its_own_postings_is_not_a_subtotal_and_rows_sum() {
         statement_amount_str(leaf_funding),
         s.equity_liabilities_total
     );
+}
+
+const A_VERSION: &str =
+    "fi-general-2026@dd5d3f339cebfbc670f55cbd0942c775904c58523d9b07ad8eb48b589c79b63b";
+const B_VERSION: &str =
+    "fi-general-2026@a739233152b83a864b5224b8e2f164d96c49a922bc0805bb400d2433c7ad3a06";
+
+fn a_accounts() -> Vec<Account> {
+    #[derive(Deserialize)]
+    struct Chart {
+        accounts: Vec<Account>,
+    }
+    serde_json::from_str::<Chart>(include_str!("../../../../ledger/data/fi-general-2026.json"))
+        .unwrap()
+        .accounts
+}
+
+fn b_accounts() -> Vec<Account> {
+    #[derive(Deserialize)]
+    struct Chart {
+        accounts: Vec<Account>,
+    }
+    serde_json::from_str::<Chart>(include_str!(
+        "../../../../ledger/data/fi-general-2026-02.json"
+    ))
+    .unwrap()
+    .accounts
+}
+
+fn retained() -> aggountant_model::AccountId {
+    aggountant_model::AccountId::new("2250").unwrap()
+}
+
+fn prove(
+    source: &Policy,
+    destination: &Policy,
+    source_accounts: &[Account],
+    destination_accounts: &[Account],
+    source_retained: &aggountant_model::AccountId,
+    destination_retained: &aggountant_model::AccountId,
+) -> Result<(), DomainError> {
+    verify_extension_with_policies(
+        source,
+        destination,
+        A_VERSION,
+        B_VERSION,
+        source_accounts,
+        destination_accounts,
+        source_retained,
+        destination_retained,
+    )
+}
+
+#[test]
+fn pma_proof_accepts_the_bundled_extension_and_refuses_every_changed_dimension() {
+    let source = legacy_policy().clone();
+    let destination = policy().clone();
+    let a = a_accounts();
+    let b = b_accounts();
+    prove(&source, &destination, &a, &b, &retained(), &retained())
+        .expect("bundled extension proves");
+
+    // Old account mapping moved to another compatible row.
+    let mut moved = destination.clone();
+    let old_row = moved
+        .rows
+        .iter_mut()
+        .find(|row| row.accounts.iter().any(|account| account == "1700"))
+        .unwrap();
+    old_row.accounts.retain(|account| account != "1700");
+    moved
+        .rows
+        .iter_mut()
+        .find(|row| row.id == "BS-A-BII4")
+        .unwrap()
+        .accounts
+        .push("1700".into());
+    assert!(prove(&source, &moved, &a, &b, &retained(), &retained()).is_err());
+
+    // Row definition changed.
+    let mut relabelled = destination.clone();
+    relabelled
+        .rows
+        .iter_mut()
+        .find(|row| row.id == "IS-8")
+        .unwrap()
+        .label = "Muutettu".into();
+    assert!(prove(&source, &relabelled, &a, &b, &retained(), &retained()).is_err());
+
+    // Refusal reason changed for an old refused account.
+    let mut refusal = destination.clone();
+    refusal
+        .refused
+        .insert("6100".into(), "another reason".into());
+    assert!(prove(&source, &refusal, &a, &b, &retained(), &retained()).is_err());
+    // A refusal alternative that is not a mapped destination account.
+    let mut bad_hint = destination.clone();
+    bad_hint
+        .refusal_alternatives
+        .insert("4100".into(), vec!["9999".into()]);
+    assert!(prove(&source, &bad_hint, &a, &b, &retained(), &retained()).is_err());
+
+    // Contra and opposite treatments changed for old accounts.
+    let mut contra = destination.clone();
+    contra.contra.retain(|account| account != "1130");
+    assert!(prove(&source, &contra, &a, &b, &retained(), &retained()).is_err());
+    let mut opposite = destination.clone();
+    opposite.opposite.remove("2760");
+    assert!(prove(&source, &opposite, &a, &b, &retained(), &retained()).is_err());
+
+    // Old maturity treatment changed; a new account put on a row without maturity disclosure.
+    let mut maturity = destination.clone();
+    maturity.long_term.retain(|account| account != "2500");
+    assert!(prove(&source, &maturity, &a, &b, &retained(), &retained()).is_err());
+    let mut bad_long = destination.clone();
+    bad_long.long_term.push("1210".into());
+    assert!(prove(&source, &bad_long, &a, &b, &retained(), &retained()).is_err());
+
+    // A new account without a compatible row.
+    let mut extra = b.clone();
+    extra.push(Account {
+        id: AccountId::new("9990").unwrap(),
+        name: "Synthetic unmapped".into(),
+        kind: aggountant_model::AccountKind::Expense,
+    });
+    assert!(prove(&source, &destination, &a, &extra, &retained(), &retained()).is_err());
+    let mut wrong_kind = b.clone();
+    wrong_kind
+        .iter_mut()
+        .find(|account| account.id.as_str() == "7791")
+        .unwrap()
+        .kind = aggountant_model::AccountKind::Income;
+    assert!(prove(
+        &source,
+        &destination,
+        &a,
+        &wrong_kind,
+        &retained(),
+        &retained()
+    )
+    .is_err());
+
+    // Duplicate account mapping.
+    let mut duplicate = destination.clone();
+    duplicate
+        .rows
+        .iter_mut()
+        .find(|row| row.id == "IS-13")
+        .unwrap()
+        .accounts
+        .push("7791".into());
+    assert!(prove(&source, &duplicate, &a, &b, &retained(), &retained()).is_err());
+
+    // Retained earnings must stay on the retained row; current-year result stays refused.
+    let other = AccountId::new("2000").unwrap();
+    assert!(prove(&source, &destination, &a, &b, &retained(), &other).is_err());
+    let mut current_result = destination.clone();
+    current_result.refused.remove("2251");
+    assert!(prove(&source, &current_result, &a, &b, &retained(), &retained()).is_err());
+}
+
+#[test]
+fn proposed_additions_map_to_the_checked_rows_and_maturity_terms() {
+    let expected = [
+        ("1210", "BS-A-AIII3", false),
+        ("1220", "BS-A-AIII4", false),
+        ("1240", "BS-A-AIII2", false),
+        ("1701", "BS-A-BII1", true),
+        ("1711", "BS-A-BII4", true),
+        ("1720", "BS-A-BII3", false),
+        ("1721", "BS-A-BII3", true),
+        ("1722", "BS-A-BII2", false),
+        ("1723", "BS-A-BII2", true),
+        ("1751", "BS-A-BII7", false),
+        ("2030", "BS-LAIV2", false),
+        ("2510", "BS-LD-subordinated", true),
+        ("2520", "BS-LD9", true),
+        ("2521", "BS-LD8", true),
+        ("2522", "BS-LD5", true),
+        ("2523", "BS-LD6", true),
+        ("2610", "BS-LD-subordinated", false),
+        ("2730", "BS-LD9", false),
+        ("2731", "BS-LD8", false),
+        ("2741", "BS-LD10", false),
+        ("2761", "BS-LD11", false),
+        ("4110", "IS-5ab", false),
+        ("4200", "IS-2", false),
+        ("4300", "IS-3", false),
+        ("6110", "IS-7b", false),
+        ("6120", "IS-7c", false),
+        ("7791", "IS-8", false),
+        ("7792", "IS-8", false),
+        ("8001", "IS-10d", false),
+        ("8020", "IS-10b", false),
+        ("8030", "IS-10a", false),
+        ("8040", "IS-10c", false),
+        ("8041", "IS-10c-group", false),
+        ("8050", "IS-10d-group", false),
+        ("8310", "IS-10g", false),
+        ("8320", "IS-10g-group", false),
+        ("8360", "IS-10e", false),
+        ("8370", "IS-10f", false),
+        ("8840", "IS-12c", false),
+        ("8910", "IS-13", false),
+    ];
+    let p = policy();
+    let b = b_accounts();
+    for (id, row_id, long_term) in expected {
+        let account = b.iter().find(|account| account.id.as_str() == id).unwrap();
+        let row = find_row(p, id).unwrap_or_else(|| panic!("missing PMA row for {id}"));
+        assert_eq!(row.id, row_id, "{id}");
+        assert!(row.accepts(account.kind), "{id}");
+        assert_eq!(p.long_term.iter().any(|a| a == id), long_term, "{id}");
+        assert!(!p.contra.iter().any(|a| a == id), "{id}");
+        assert!(!p.opposite.contains_key(id), "{id}");
+        assert!(!p.refused.contains_key(id), "{id}");
+    }
+    assert!(p.charts.contains(&B_VERSION.to_string()));
+    assert!(p.charts.contains(&A_VERSION.to_string()));
+    assert!(!p.refused.contains_key("7791"));
+    assert!(!p.refused.contains_key("8020"));
+    assert!(p.refused.contains_key("4100"));
+    assert!(p.refused.contains_key("6100"));
+    assert!(p.refused.contains_key("8010"));
+    assert_eq!(p.refusal_alternatives["4100"], ["4110", "4200"]);
+    assert_eq!(
+        p.refusal_alternatives["6100"],
+        ["6110", "6120", "8360", "8370"]
+    );
+    assert_eq!(
+        p.refusal_alternatives["8010"],
+        ["8001", "8020", "8030", "8040", "8041"]
+    );
+}
+
+#[test]
+fn statements_sealed_before_comparisons_keep_their_exact_bytes() {
+    let statements = compute(&[("1910", 2500, 0), ("2000", 0, 2500)]).unwrap();
+    let bytes = statements.canonical_bytes();
+    assert!(!String::from_utf8_lossy(&bytes).contains("comparison"));
+    let decoded: Statements = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(decoded.comparison, None);
+    assert_eq!(decoded.canonical_bytes(), bytes);
+    assert_eq!(decoded.statements_hash(), statements.statements_hash());
+}
+
+#[test]
+fn a_shown_memo_child_does_not_add_to_its_parent_or_mark_it_subtotal() {
+    let rows = [
+        Row {
+            id: "IS-10d".into(),
+            label: "Other interest income".into(),
+            nature: RowNature::Revenue,
+            parent: Some("IS-10".into()),
+            accounts: vec![],
+            required: false,
+            running: false,
+            detail: false,
+        },
+        Row {
+            id: "IS-10d-group".into(),
+            label: "From group companies".into(),
+            nature: RowNature::Revenue,
+            parent: Some("IS-10d".into()),
+            accounts: vec![],
+            required: false,
+            running: false,
+            detail: false,
+        },
+    ];
+    let mut figures: BTreeMap<&str, Figure> = BTreeMap::new();
+    figures.insert(
+        "IS-10d-group",
+        Figure {
+            amount: Decimal::from(1000),
+            long: Decimal::ZERO,
+            visible: true,
+            subtotal: false,
+        },
+    );
+    fold(&mut figures, rows.iter());
+    assert_eq!(figures.get("IS-10d").unwrap().amount, Decimal::ZERO);
+    assert!(!figures.get("IS-10d").unwrap().subtotal);
+    assert_eq!(
+        figures.get("IS-10d-group").unwrap().amount,
+        Decimal::from(1000)
+    );
+}
+
+#[test]
+fn statements_sealed_before_maturity_and_comparison_changes_keep_bytes_and_hash() {
+    // Current projection with both current and long-term balances gives the newer
+    // notice shape; removing `long_term_accounts` reconstructs an old sealed set.
+    let statements = compute(&[
+        ("1910", 4500, 0),
+        ("1700", 500, 0),
+        ("2000", 0, 3000),
+        ("2500", 0, 2000),
+    ])
+    .unwrap();
+    let current = String::from_utf8(statements.canonical_bytes()).unwrap();
+    let key = "\"long_term_accounts\":";
+    let key_at = current.find(key).expect("long-term notice field");
+    let comma_at = current[..key_at].rfind(',').expect("field separator");
+    let bracket_at = current[key_at..].find('[').unwrap() + key_at;
+    let mut depth = 0usize;
+    let mut in_string = false;
+    let mut escaped = false;
+    let mut end = None;
+    for (offset, ch) in current[bracket_at..].char_indices() {
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                in_string = false;
+            }
+            continue;
+        }
+        match ch {
+            '"' => in_string = true,
+            '[' => depth += 1,
+            ']' => {
+                depth -= 1;
+                if depth == 0 {
+                    end = Some(bracket_at + offset + 1);
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+    let end = end.expect("closing array bracket");
+    let old_bytes = format!("{}{}", &current[..comma_at], &current[end..]).into_bytes();
+    assert!(!String::from_utf8_lossy(&old_bytes).contains("long_term_accounts"));
+    assert!(!String::from_utf8_lossy(&old_bytes).contains("comparison"));
+
+    let decoded: Statements = serde_json::from_slice(&old_bytes).unwrap();
+    assert_eq!(decoded.canonical_bytes(), old_bytes);
+    use sha2::{Digest, Sha256};
+    let mut digest = Sha256::new();
+    digest.update(&old_bytes);
+    assert_eq!(decoded.statements_hash(), hex::encode(digest.finalize()));
 }

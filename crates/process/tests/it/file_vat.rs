@@ -3827,3 +3827,44 @@ fn store_vat_reference(home: &std::path::Path) {
     )
     .unwrap();
 }
+
+#[test]
+fn a_definitely_rejected_filing_run_does_not_block_chart_preflight() {
+    let home = sealed_home();
+    let engine = ProcessEngine::open(home.path());
+    let broker = broker_with(
+        home.path(),
+        verotili_ok(),
+        vec![ok(
+            400,
+            json!({"ErrorCode": "INVALID", "ErrorText": "bad field"}),
+        )],
+        vec![],
+    );
+    let started = engine
+        .start_file_vat(&input(), &broker, &PolicySet::default())
+        .unwrap();
+    let run_id = started.run.run_id.clone();
+    let parked = engine
+        .answer_file_vat(&run_id, "ApproveFiling", "approve", &broker)
+        .unwrap();
+    assert_eq!(parked.status, RunStatus::NeedsAttention);
+    let ledger = Ledger::open_read_only(home.path()).unwrap();
+    let preflight = engine.preflight_chart_change(2027, &ledger).unwrap();
+    assert!(
+        !preflight
+            .blockers
+            .iter()
+            .any(|blocker| blocker.offending_id.as_deref() == Some(run_id.as_str())),
+        "{:?}",
+        preflight.blockers
+    );
+    // A definite refusal was not sent; filing the period manually and then
+    // checking again still leaves no unresolved filing blocker.
+    engine
+        .complete_manual_vat(&q1(), "omavero", "archive/vero/manual-receipt.txt", None)
+        .unwrap();
+    let ledger = Ledger::open_read_only(home.path()).unwrap();
+    let preflight = engine.preflight_chart_change(2027, &ledger).unwrap();
+    assert!(preflight.blockers.is_empty(), "{:?}", preflight.blockers);
+}

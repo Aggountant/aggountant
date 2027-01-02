@@ -1,0 +1,95 @@
+{
+  "schema_version": 1,
+  "source_review": "issues/chart-activate-command/review.md",
+  "head_sha": "8dfe10f",
+  "generated_at": "2026-12-28T13:31:50Z",
+  "findings": [
+    {
+      "id": "F1",
+      "cluster_key": "sha1:2b75464d97617e1af23e7f3b17d9efa3f0ef7bc1",
+      "title": "Activation could change an opening-only source year",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/chart-activate-command/review.md",
+          "line": null,
+          "section": "F1 — Activation could change an opening-only source year",
+          "model": "gpt-6-astra"
+        }
+      ],
+      "target_file": "crates/ledger/src/chart_change.rs",
+      "target_symbol": "validate_proposed_state",
+      "claim": "Activation could change an opening-only source year and allow later opening vouchers to split the source across editions.",
+      "suggested_fix": "Refuse selecting a different edition for a genuine opening-only source year, using the full cut-over predicate, while allowing the following year as target.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "OCCASIONAL",
+      "readability": "IMPROVES",
+      "architecture": "MINOR",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "manual",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "Confirmed locally and narrowed by continuation call c77c670238c24a92a516892f368aa594: the guard must apply the full cut-over predicate including no earlier-year activity. Fixed in 70258823 with regression tests."
+    },
+    {
+      "id": "F2",
+      "cluster_key": "sha1:ccee50bd9d24004b9fd230d4e624879a8c613cf0",
+      "title": "Dry-run and stale refusal could create optional stores",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/chart-activate-command/review.md",
+          "line": null,
+          "section": "F2 — Dry-run and stale refusal could create optional stores",
+          "model": "gpt-6-astra"
+        }
+      ],
+      "target_file": "crates/ledger/src/lib.rs",
+      "target_symbol": "Ledger::open_read_only",
+      "claim": "Dry-run and stale approval could create optional PII/artifact stores before refusing or planning.",
+      "suggested_fix": "Use a read-only planning open that creates no directories/stores and does not write WAL/shm or migrate; refuse or safely handle non-empty WAL.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "REGULAR",
+      "readability": "IMPROVES",
+      "architecture": "MODERATE",
+      "confidence": "HIGH",
+      "recommendation": "FIX_WITH_CARE",
+      "drop_rule": null,
+      "applicability": "manual",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "Confirmed locally; continuation call c77c670238c24a92a516892f368aa594 found the WAL fallback could create -shm, so a non-empty WAL is now refused. Tests compare the whole home tree around dry-run and stale apply."
+    },
+    {
+      "id": "F3",
+      "cluster_key": "sha1:b0db8397a713247de06f11a220689daf832d21e1",
+      "title": "Edition eligibility contradicted exact-retry behaviour",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/chart-activate-command/review.md",
+          "line": null,
+          "section": "F3 — Edition eligibility contradicted exact-retry behaviour",
+          "model": "gpt-6-astra"
+        }
+      ],
+      "target_file": "crates/process/src/chart_change.rs",
+      "target_symbol": "chart_editions",
+      "claim": "Edition eligibility contradicted exact-retry behaviour under blockers.",
+      "suggested_fix": "Apply preflight blockers per action only when the plan is not already achieved.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "OCCASIONAL",
+      "readability": "IMPROVES",
+      "architecture": "MINOR",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "manual",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "Confirmed locally; eligibility now exempts already-achieved actions individually and a process test covers it during a blocking close-period run."
+    }
+  ]
+}

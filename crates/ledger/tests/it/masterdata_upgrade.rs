@@ -82,6 +82,7 @@ fn older_binary_home() -> tempfile::TempDir {
     fs::remove_file(reference.join("vat-account-roles.json")).unwrap();
     fs::remove_file(reference.join("settlement-account-roles.json")).unwrap();
     fs::remove_dir_all(reference.join("chart-snapshots")).unwrap();
+    fs::remove_dir_all(reference.join("chart-roles")).unwrap();
     home
 }
 
@@ -113,11 +114,13 @@ fn older_home_is_upgraded_and_its_sealed_vouchers_still_verify() {
         states(&plan),
         vec![
             (UpgradeResource::ChartSnapshot, UpgradeState::Create),
+            (UpgradeResource::ChartSnapshot, UpgradeState::Create),
             (UpgradeResource::VatAccountRoles, UpgradeState::Create),
             (
                 UpgradeResource::SettlementAccountRoles,
                 UpgradeState::Create
             ),
+            (UpgradeResource::ChartRoleSidecar, UpgradeState::Create),
         ]
     );
     assert!(
@@ -132,11 +135,13 @@ fn older_home_is_upgraded_and_its_sealed_vouchers_still_verify() {
         states(&applied),
         vec![
             (UpgradeResource::ChartSnapshot, UpgradeState::Created),
+            (UpgradeResource::ChartSnapshot, UpgradeState::Created),
             (UpgradeResource::VatAccountRoles, UpgradeState::Created),
             (
                 UpgradeResource::SettlementAccountRoles,
                 UpgradeState::Created
             ),
+            (UpgradeResource::ChartRoleSidecar, UpgradeState::Created),
         ]
     );
     let planned: Vec<_> = plan.items.iter().map(|i| &i.path).collect();
@@ -177,7 +182,7 @@ fn older_home_is_upgraded_and_its_sealed_vouchers_still_verify() {
     let ledger = Ledger::open(home.path()).unwrap();
     assert_eq!(
         ledger.chart_version().unwrap(),
-        applied.active_chart_version,
+        applied.base_chart_version,
         "active chart choice unchanged"
     );
     let report = ledger.verify().unwrap();
@@ -204,14 +209,16 @@ fn a_differing_existing_file_is_reported_and_left_untouched() {
         states(&applied),
         vec![
             (UpgradeResource::ChartSnapshot, UpgradeState::Created),
+            (UpgradeResource::ChartSnapshot, UpgradeState::Created),
             (UpgradeResource::VatAccountRoles, UpgradeState::Differs),
             (
                 UpgradeResource::SettlementAccountRoles,
                 UpgradeState::Created
             ),
+            (UpgradeResource::ChartRoleSidecar, UpgradeState::Created),
         ]
     );
-    assert!(applied.items[1].detail.is_some());
+    assert!(applied.items[2].detail.is_some());
     assert_eq!(
         fs::read(reference.join("vat-account-roles.json")).unwrap(),
         company_roles
@@ -239,19 +246,21 @@ fn roles_are_not_added_for_a_company_chart_the_bundle_does_not_know() {
     let before = tree(&reference);
 
     let applied = Ledger::upgrade_masterdata(home.path(), true).unwrap();
-    assert_eq!(applied.active_chart_version, version);
+    assert_eq!(applied.base_chart_version, version);
     assert_eq!(
         states(&applied),
         vec![
+            (UpgradeResource::ChartSnapshot, UpgradeState::Present),
             (UpgradeResource::ChartSnapshot, UpgradeState::Present),
             (UpgradeResource::VatAccountRoles, UpgradeState::Unavailable),
             (
                 UpgradeResource::SettlementAccountRoles,
                 UpgradeState::Unavailable
             ),
+            (UpgradeResource::ChartRoleSidecar, UpgradeState::Present),
         ]
     );
-    assert!(applied.items[2]
+    assert!(applied.items[3]
         .detail
         .as_deref()
         .unwrap()
@@ -282,20 +291,22 @@ fn settlement_roles_are_added_to_a_home_that_has_everything_else() {
         states(&plan),
         vec![
             (UpgradeResource::ChartSnapshot, UpgradeState::Present),
+            (UpgradeResource::ChartSnapshot, UpgradeState::Present),
             (UpgradeResource::VatAccountRoles, UpgradeState::Present),
             (
                 UpgradeResource::SettlementAccountRoles,
                 UpgradeState::Create
             ),
+            (UpgradeResource::ChartRoleSidecar, UpgradeState::Present),
         ]
     );
-    assert_eq!(plan.items[2].path, "settlement-account-roles.json");
+    assert_eq!(plan.items[3].path, "settlement-account-roles.json");
     assert!(plan.masterdata_check.is_none());
     assert_eq!(tree(home.path()), before_home, "dry-run writes nothing");
 
     let applied = Ledger::upgrade_masterdata(home.path(), true).unwrap();
     assert_eq!(
-        applied.items[2].state,
+        applied.items[3].state,
         UpgradeState::Created,
         "{:?}",
         applied.items
@@ -328,7 +339,7 @@ fn settlement_roles_are_added_to_a_home_that_has_everything_else() {
 #[test]
 fn a_differing_settlement_role_file_is_reported_and_left_untouched() {
     let home = tempfile::tempdir().unwrap();
-    Ledger::init(home.path()).unwrap();
+    crate::legacy_a_home::init_a_home(home.path());
     let path = reference_dir(home.path()).join("settlement-account-roles.json");
     let mut roles: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     roles["charts"][0]["accounts"] = serde_json::json!(["1910"]);
@@ -336,8 +347,8 @@ fn a_differing_settlement_role_file_is_reported_and_left_untouched() {
     fs::write(&path, &company).unwrap();
 
     let applied = Ledger::upgrade_masterdata(home.path(), true).unwrap();
-    assert_eq!(applied.items[2].state, UpgradeState::Differs);
-    assert!(applied.items[2].detail.is_some());
+    assert_eq!(applied.items[3].state, UpgradeState::Differs);
+    assert!(applied.items[3].detail.is_some());
     assert!(applied.masterdata_check.is_none());
     assert_eq!(fs::read(&path).unwrap(), company);
 }
@@ -375,7 +386,7 @@ const ROLES_BEFORE_EU_GOODS: &str =
 fn an_unedited_role_file_from_an_earlier_release_gains_only_the_new_target() {
     let home = tempfile::tempdir().unwrap();
     {
-        let ledger = Ledger::init(home.path()).unwrap();
+        let ledger = crate::legacy_a_home::init_a_home(home.path());
         seal_purchase(&ledger, "esimerkki:receipt-1", "100.00");
     }
     let reference = reference_dir(home.path());
@@ -388,18 +399,20 @@ fn an_unedited_role_file_from_an_earlier_release_gains_only_the_new_target() {
         states(&plan),
         vec![
             (UpgradeResource::ChartSnapshot, UpgradeState::Present),
+            (UpgradeResource::ChartSnapshot, UpgradeState::Present),
             (UpgradeResource::VatAccountRoles, UpgradeState::Update),
             (
                 UpgradeResource::SettlementAccountRoles,
                 UpgradeState::Present
             ),
+            (UpgradeResource::ChartRoleSidecar, UpgradeState::Present),
         ]
     );
     assert!(plan.masterdata_check.is_none());
     assert_eq!(tree(home.path()), before_home, "dry-run writes nothing");
 
     let applied = Ledger::upgrade_masterdata(home.path(), true).unwrap();
-    assert_eq!(applied.items[1].state, UpgradeState::Updated);
+    assert_eq!(applied.items[2].state, UpgradeState::Updated);
     assert!(applied.masterdata_check.is_none());
 
     // Only the role file changed, and it now equals what a fresh init writes.
@@ -412,7 +425,7 @@ fn an_unedited_role_file_from_an_earlier_release_gains_only_the_new_target() {
         }
     }
     let fresh = tempfile::tempdir().unwrap();
-    Ledger::init(fresh.path()).unwrap();
+    crate::legacy_a_home::init_a_home(fresh.path());
     assert_eq!(
         fs::read(&roles_path).unwrap(),
         fs::read(reference_dir(fresh.path()).join("vat-account-roles.json")).unwrap()
@@ -452,7 +465,7 @@ fn an_edited_role_file_from_an_earlier_release_is_left_untouched() {
 
     for apply in [false, true] {
         let upgrade = Ledger::upgrade_masterdata(home.path(), apply).unwrap();
-        assert_eq!(upgrade.items[1].state, UpgradeState::Differs);
+        assert_eq!(upgrade.items[2].state, UpgradeState::Differs);
         assert!(upgrade.masterdata_check.is_none());
     }
     assert_eq!(fs::read_to_string(&roles_path).unwrap(), edited);

@@ -337,10 +337,58 @@ fn row_to_stored_voucher(
 }
 
 impl SqliteFiscalStore {
-    pub(crate) fn open_read_only(path: &Path) -> Result<Self, LedgerError> {
+    /// Read-only open for an offline voucher preview that may run beside a
+    /// writer: ordinary SQLite read-only mode reads the writer's WAL and leaves
+    /// schema migration and version checks to normal opens.
+    pub(crate) fn open_read_only_preview(path: &Path) -> Result<Self, LedgerError> {
         let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
         conn.busy_timeout(std::time::Duration::from_millis(5000))?;
         Ok(Self {
+            conn: Mutex::new(conn),
+        })
+    }
+
+    /// Open an existing fiscal database for read-only planning: no directory,
+    /// WAL, journal or schema migration is created. Uses SQLite's immutable
+    /// read-only URI so even WAL-mode databases leave no `-wal`/`-shm` beside
+    /// the home; an uncheckpointed WAL is refused rather than silently ignored.
+    pub(crate) fn open_read_only(path: &Path) -> Result<Self, LedgerError> {
+        if !path.is_file() {
+            return Err(LedgerError::Store(format!(
+                "fiscal database {} is missing; nothing was created for a read-only planning open",
+                path.display()
+            )));
+        }
+        let wal = Path::new(&format!("{}-wal", path.display())).to_path_buf();
+        if wal.metadata().is_ok_and(|meta| meta.len() > 0) {
+            return Err(LedgerError::Store(format!(
+                "fiscal database {} has an uncheckpointed write-ahead log; a read-only chart plan will not open it in a way that could create shared-memory files. Close other aggountant processes (or open the home once with a normal command to checkpoint it) and retry; nothing was changed",
+                path.display()
+            )));
+        }
+        let escaped = path
+            .to_string_lossy()
+            .replace('%', "%25")
+            .replace('?', "%3F")
+            .replace('#', "%23")
+            .replace(' ', "%20");
+        let uri = format!("file:{escaped}?mode=ro&immutable=1");
+        let conn = Connection::open_with_flags(
+            &uri,
+            OpenFlags::SQLITE_OPEN_READ_ONLY
+                | OpenFlags::SQLITE_OPEN_URI
+                | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?;
+        conn.busy_timeout(std::time::Duration::from_millis(5000))?;
+        conn.execute_batch("PRAGMA query_only=ON;")?;
+        let current: i32 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+        migrations::check_version_range("fiscal", current, SCHEMA_VERSION)?;
+        if current != SCHEMA_VERSION {
+            return Err(LedgerError::Store(format!(
+                "fiscal database schema is v{current} but this read-only chart plan speaks v{SCHEMA_VERSION}; open the home once with a normal command (for example `aggountant voucher verify`) to migrate it first, nothing was changed"
+            )));
+        }
+        Ok(SqliteFiscalStore {
             conn: Mutex::new(conn),
         })
     }

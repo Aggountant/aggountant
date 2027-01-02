@@ -6,8 +6,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use aggountant_domain::{
-    compute_statements, kpa_policy, kpa_policy_version, statement_amount_str, tase_erittelyt,
-    RowNature, StatementKind, StatementProvenance, Statements,
+    compute_statements, statement_amount_str, tase_erittelyt, KpaPolicy, RowNature, StatementKind,
+    StatementProvenance, Statements,
 };
 use aggountant_model::{
     Account, AccountKind, Date, OpeningBalance, OpeningBalanceSource, PeriodId, VoucherBody,
@@ -169,15 +169,16 @@ fn account_normal(kind: AccountKind, signed: Decimal) -> Decimal {
     }
 }
 
-fn row_for(
+fn row_for<'a>(
+    policy: &'a KpaPolicy,
     kind: AccountKind,
     account: &str,
-) -> Result<&'static aggountant_domain::KpaRow, LedgerError> {
+) -> Result<&'a aggountant_domain::KpaRow, LedgerError> {
     let statement = match kind {
         AccountKind::Income | AccountKind::Expense => StatementKind::Income,
         _ => StatementKind::Balance,
     };
-    kpa_policy()
+    policy
         .rows
         .iter()
         .filter(|row| row.statement == statement)
@@ -230,6 +231,7 @@ fn traced_rows(
     opening: Option<&OpeningBalance>,
     vouchers: &[VoucherBody],
     chart: &[Account],
+    policy: &KpaPolicy,
     sources: &BTreeMap<u64, ReportVoucherSource>,
 ) -> Result<Vec<ReportRow>, LedgerError> {
     let account_info: BTreeMap<&str, (&str, AccountKind)> = chart
@@ -307,7 +309,7 @@ fn traced_rows(
             }
             continue;
         }
-        let row = row_for(kind, &account)?;
+        let row = row_for(policy, kind, &account)?;
         accounts_by_row
             .entry(row.row_id.clone())
             .or_default()
@@ -325,7 +327,7 @@ fn traced_rows(
 
     // Every policy row is emitted, including zero rows. This keeps empty and sparse
     // months explicit rather than silently changing the report shape.
-    let mut policy_rows: Vec<_> = kpa_policy()
+    let mut policy_rows: Vec<_> = policy
         .rows
         .iter()
         .filter(|row| row.statement == statement)
@@ -413,14 +415,15 @@ impl Ledger {
             fiscal_year,
             opening_balance,
             vouchers,
+            chart_version,
+            chart,
+            kpa_policy,
         } = self.fiscal_year_data(year)?;
-        let chart = self.chart_list(None)?;
-        let chart_version = self.chart_version()?;
         let policy_set = aggountant_domain::PolicySet::default().id;
         let provenance = StatementProvenance {
             chart_version: chart_version.clone(),
             policy_set: policy_set.clone(),
-            kpa_policy_version: kpa_policy_version().to_string(),
+            kpa_policy_version: kpa_policy.version.clone(),
         };
         let ytd_vouchers: Vec<_> = vouchers
             .iter()
@@ -438,7 +441,7 @@ impl Ledger {
             None,
             &month_vouchers,
             &chart,
-            kpa_policy(),
+            kpa_policy,
             provenance.clone(),
         )?;
         let ytd = compute_statements(
@@ -446,7 +449,7 @@ impl Ledger {
             opening_balance.as_ref(),
             &ytd_vouchers,
             &chart,
-            kpa_policy(),
+            kpa_policy,
             provenance.clone(),
         )?;
         let balance_specification = tase_erittelyt(
@@ -515,8 +518,8 @@ impl Ledger {
             provenance: ReportProvenance {
                 chart_version,
                 policy_set,
-                kpa_policy_id: kpa_policy().policy.clone(),
-                kpa_policy_version: kpa_policy_version().to_string(),
+                kpa_policy_id: kpa_policy.policy.clone(),
+                kpa_policy_version: kpa_policy.version.clone(),
                 source_set_hash,
                 tase_erittelyt_hash: balance_specification.statements_hash(),
                 opening_balance_source: opening_balance.as_ref().map(|opening| opening.source().clone()),
@@ -525,17 +528,17 @@ impl Ledger {
             sections: MonthlyReportSections {
                 month_income: IncomeSection {
                     title: "Tuloslaskelma, kuukausi".into(),
-                    rows: traced_rows(StatementKind::Income, &month, None, &month_vouchers, &chart, &source_map)?,
+                    rows: traced_rows(StatementKind::Income, &month, None, &month_vouchers, &chart, kpa_policy, &source_map)?,
                     result: month.result,
                 },
                 year_to_date_income: IncomeSection {
                     title: "Tuloslaskelma, tilikauden alusta".into(),
-                    rows: traced_rows(StatementKind::Income, &ytd, None, &ytd_vouchers, &chart, &source_map)?,
+                    rows: traced_rows(StatementKind::Income, &ytd, None, &ytd_vouchers, &chart, kpa_policy, &source_map)?,
                     result: ytd.result.clone(),
                 },
                 balance: BalanceSection {
                     title: "Tase kauden lopussa".into(),
-                    rows: traced_rows(StatementKind::Balance, &ytd, opening_balance.as_ref(), &ytd_vouchers, &chart, &source_map)?,
+                    rows: traced_rows(StatementKind::Balance, &ytd, opening_balance.as_ref(), &ytd_vouchers, &chart, kpa_policy, &source_map)?,
                     assets_total: ytd.assets_total,
                     equity_liabilities_total: ytd.equity_liabilities_total,
                     balanced: ytd.balanced,

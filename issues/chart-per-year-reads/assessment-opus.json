@@ -1,0 +1,95 @@
+{
+  "schema_version": 1,
+  "source_review": "issues/chart-per-year-reads/review-opus.md",
+  "head_sha": "88f501861fba3dccdf907a2ff33495013cede475",
+  "generated_at": "2026-12-28T12:45:00Z",
+  "findings": [
+    {
+      "id": "F2",
+      "cluster_key": "sha1:093725b8bf3d9535ab3d3bc370a648aca66dfee2",
+      "title": "Opening refuses legacy single-version homes that have older pins",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/chart-per-year-reads/review-opus.md",
+          "line": null,
+          "section": "CPY-1: Opening refuses legacy single-version homes that have older pins",
+          "model": "claude-opus-5-6"
+        }
+      ],
+      "target_file": "crates/ledger/src/lib.rs",
+      "target_symbol": "Ledger::open",
+      "claim": "Opening refuses legacy single-version homes that have older pins; the plan says keep legacy reads available until conversion.",
+      "suggested_fix": "Track whether chart_version is a v2 selection document and check sealed pins against the selection chain only for v2; keep legacy single-version reads available.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "RARE",
+      "readability": "IMPROVES",
+      "architecture": "MINOR",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "clean",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "Confirmed against the plan (\"For a legacy home with unexplained pins outside that chain, refuse conversion ... Keep legacy reads available\") and code: open ran validate_sealed_pins for legacy single-version homes too. Fixed with selection_document tracking and regression tests."
+    },
+    {
+      "id": "F3",
+      "cluster_key": "sha1:5704145ba194295d2f570795f6388b20ee5e1b94",
+      "title": "A schedule-refused fiscal-year definition is unaudited and reported as corruption",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/chart-per-year-reads/review-opus.md",
+          "line": null,
+          "section": "CPY-2: A fiscal-year definition refused by the schedule is unaudited and reported as corruption",
+          "model": "claude-opus-5-6"
+        }
+      ],
+      "target_file": "crates/ledger/src/lib.rs",
+      "target_symbol": "Ledger::define_fiscal_year",
+      "claim": "A fiscal-year definition refused by the schedule is unaudited and reported as MASTERDATA_CORRUPT instead of FISCAL_YEAR_CONFLICT.",
+      "suggested_fix": "Record the refusal with target fiscal:year-definition:<start> and return FISCAL_YEAR_CONFLICT.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "REGULAR",
+      "readability": "IMPROVES",
+      "architecture": "MINOR",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "clean",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "Confirmed: validate_selection_against_calendar returned MASTERDATA_CORRUPT before fiscal.define_fiscal_year and wrote no rejection. Fixed with audited FiscalYearConflict and test asserting rejection_count."
+    },
+    {
+      "id": "F4",
+      "cluster_key": "sha1:4b748128f57caf3692a74a75b5c566aa4b861ca3",
+      "title": "Command help and changelog do not match the new chart-date behaviour",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/chart-per-year-reads/review-opus.md",
+          "line": null,
+          "section": "CPY-3: Command help and the changelog do not match the new behaviour",
+          "model": "claude-opus-5-6"
+        }
+      ],
+      "target_file": "crates/cli/src/input_help.rs",
+      "target_symbol": "VOUCHER_DRAFT",
+      "claim": "Command help and the changelog do not match the new behaviour: help says active chart and bare chart list; changelog omits removed JSON fields.",
+      "suggested_fix": "Name the chart selected by posting_date and show chart list --at <posting_date>; document removed JSON fields and replacements in CHANGELOG.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "REGULAR",
+      "readability": "IMPROVES",
+      "architecture": "MINOR",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "clean",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "Confirmed by reading input_help.rs, home.rs, bank_import.rs and CHANGELOG.md; updated all named help strings and the changelog JSON note."
+    }
+  ]
+}

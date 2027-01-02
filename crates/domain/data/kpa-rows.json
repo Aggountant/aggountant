@@ -27,5 +27,22 @@
     { "row_id": "BS-VARAUKSET", "statement": "balance", "nature": "equity_liabilities", "order": 320, "label": "Pakolliset varaukset", "accounts": ["24"] },
     { "row_id": "BS-PITKA-VELKA", "statement": "balance", "nature": "equity_liabilities", "order": 400, "label": "Pitkäaikainen vieras pääoma", "accounts": ["25"] },
     { "row_id": "BS-LYHYT-VELKA", "statement": "balance", "nature": "equity_liabilities", "order": 410, "label": "Lyhytaikainen vieras pääoma", "accounts": ["26", "27", "29"] }
+  ],
+  "chart_policies": [
+    {
+      "charts": ["fi-general-2026@a739233152b83a864b5224b8e2f164d96c49a922bc0805bb400d2433c7ad3a06"],
+      "policy": "fi-kpa-rows",
+      "version": "2026-02",
+      "add_rows": [
+        { "row_id": "IS-2", "statement": "income", "nature": "revenue", "order": 101, "label": "Valmiiden ja keskeneräisten tuotteiden varastojen muutos", "accounts": ["4200"] },
+        { "row_id": "IS-3", "statement": "income", "nature": "revenue", "order": 102, "label": "Valmistus omaan käyttöön", "accounts": ["4300"] },
+        { "row_id": "IS-12c", "statement": "income", "nature": "expense", "order": 420, "label": "Konserniavustus", "accounts": ["8840"] }
+      ],
+      "add_accounts": [
+        { "row_id": "IS-RAHOITUS-TUOTOT", "accounts": ["8001", "8020", "8030", "8040", "8041", "8050"] },
+        { "row_id": "IS-RAHOITUS-KULUT", "accounts": ["8310", "8320", "8360", "8370"] },
+        { "row_id": "IS-TULOVEROT", "accounts": ["8910"] }
+      ]
+    }
   ]
 }

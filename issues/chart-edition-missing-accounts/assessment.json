@@ -1,0 +1,66 @@
+{
+  "schema_version": 1,
+  "source_review": "issues/chart-edition-missing-accounts/review.md",
+  "head_sha": "5e60abff1f8ae618a78b6c6b259a2f09773ae12c",
+  "generated_at": "2026-12-28T15:38:22Z",
+  "findings": [
+    {
+      "id": "F1",
+      "cluster_key": "sha1:f8e590c2df2890698a056b0d568fb1c492ecfbca",
+      "title": "Maturity notice wording drifted edition A's statement bytes",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/chart-edition-missing-accounts/review.md",
+          "line": 7,
+          "section": null,
+          "model": "gpt-6-astra"
+        }
+      ],
+      "target_file": "crates/domain/src/statements/pma.rs",
+      "target_symbol": "project",
+      "claim": "Changing the maturity notice sentence unconditionally makes an edition-A year with a maturity notice recompute to different canonical statement bytes and hash.",
+      "suggested_fix": "Keep edition A's exact previous notice text and use the new wording only for charts carrying the new long-term accounts; add an A regression test.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "OCCASIONAL",
+      "readability": "IMPROVES",
+      "architecture": "MINOR",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "clean",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "git show f86ba3f:crates/domain/src/statements/pma.rs confirms the previous sentence; fixed in 08d0314 and pinned by edition_a_maturity_notice_text_is_frozen."
+    },
+    {
+      "id": "F2",
+      "cluster_key": "sha1:cdbce10ac65749da7eebcb5342c3245c50ad9389",
+      "title": "Nonzero group memo could show without its zero-valued parent",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/chart-edition-missing-accounts/review.md",
+          "line": 23,
+          "section": null,
+          "model": "gpt-6-astra"
+        }
+      ],
+      "target_file": "crates/domain/src/statements/pma.rs",
+      "target_symbol": "project",
+      "claim": "A memo-row account adds to its parent but did not keep the parent visible, so offsetting balances could show a standalone 'of which' row without its zero-valued parent item.",
+      "suggested_fix": "Mark the memo parent visible when a nonzero memo contribution is added, without making it a subtotal or double counting; test the offsetting case.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "OCCASIONAL",
+      "readability": "IMPROVES",
+      "architecture": "MINOR",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "clean",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "Reading project/fold confirmed the visibility gap with 8000 and 8050 offsetting; fixed in 08d0314 and covered by b_memo_parent_stays_visible_when_its_balances_offset."
+    }
+  ]
+}

@@ -59,6 +59,7 @@ If you want to join early or help build it, read
 - [Export the books to hledger](tasks/export-journal.md) for other tools
 - [Back up and restore your books](tasks/back-up-and-restore.md)
 - [Upgrade aggountant](tasks/upgrade.md)
+- [Switch the chart edition for a fiscal year](tasks/select-chart-edition.md)
 
 ## At year end
 

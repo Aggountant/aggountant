@@ -145,6 +145,15 @@ impl SqlitePiiStore {
         Ok(())
     }
 
+    /// An in-memory empty view used by read-only chart planning. It creates no
+    /// file in the home and its PII methods are never called by planning.
+    pub(crate) fn in_memory_read_only() -> Result<Self, LedgerError> {
+        Ok(SqlitePiiStore {
+            conn: Mutex::new(Connection::open_in_memory()?),
+            cipher: IdentityCipher,
+        })
+    }
+
     /// Open (creating if absent) the separate, unencrypted PII store.
     /// The file is created lazily on first `open` of a home: employees are
     /// added after `init`.

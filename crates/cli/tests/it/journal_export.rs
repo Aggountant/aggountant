@@ -71,7 +71,8 @@ fn seal(home: &Path, key: &str, date: &str, description: &str, postings: &[Strin
 /// note, an export sale (an account name with a colon) and an April sale after
 /// the March range.
 fn esimerkki_home() -> tempfile::TempDir {
-    let home = common::initialized_home();
+    let home = tempfile::tempdir().unwrap();
+    crate::legacy_a_home::init_a_home(home.path());
     let h = home.path();
     seal(
         h,

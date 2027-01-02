@@ -212,16 +212,16 @@ tilikauden. Sinetöintiä ei voi perua. Vaiheet ovat sivulla
   senttijäännöksen. Sinetöity vuosi tallentaa hyödykkeet ja niiden
   menojäännöksen, ja seuraava tilinpäätösajo poistaa ne siitä eteenpäin.
   Hyödykerekisterin pitää täsmätä poistokelpoisten hyödykkeiden tilien
-  saldoihin (maa-alueet, ennakkomaksut ja sijoitukset `12xx` eivät kuulu
-  siihen) tai ajo kieltäytyy. Rekisterin ulkopuolisilla hyödyketileillä
-  olevista saldoista ja poistamattomasta siirtyneestä luokattomasta
-  hyödykkeestä ajo varoittaa.
+  saldoihin (maa-alueet, ennakkomaksut, sijoitukset ja pysyvien vastaavien
+  saamiset `12xx` eivät kuulu siihen) tai ajo kieltäytyy. Rekisterin
+  ulkopuolisilla hyödyketileillä olevista saldoista ja poistamattomasta
+  siirtyneestä luokattomasta hyödykkeestä ajo varoittaa.
 - Hyödyke, jonka poiston kirjaat itse (yritys poistaa jonakin vuonna
   vähemmän tai muulla suunnitelmalla, tai hyödykettä ei poisteta), annetaan
   silti ajolle, jos se on poistokelpoinen: ilman luokkaa ja vuoden lopun
   menojäännöksen kanssa (`book_value_end`), ja sen poisto oikaisuna. Maa-
-  alueita, ennakkomaksuja eikä sijoituksia (`1060`, `1100`, `1190`, `12xx`)
-  anneta `assets`-luettelossa. Rekisteri pitää hyödykkeen
+  alueita, ennakkomaksuja, sijoituksia eikä pysyvien vastaavien saamisia
+  (`1060`, `1100`, `1190`, `12xx`) anneta `assets`-luettelossa. Rekisteri pitää hyödykkeen
   tässä arvossa, eikä sille lasketa mitään sinä vuonna eikä myöhemmin. Anna
   se joka vuosi uudelleen uuden vuoden lopun menojäännöksen kanssa; jos
   haluat, että sen poisto lasketaan taas, merkitse se poistuneeksi ja anna
@@ -233,6 +233,30 @@ tilikauden. Sinetöintiä ei voi perua. Vaiheet ovat sivulla
   syötteen poistot, jaksotukset ja oikaisut on kirjattu, mukaan lukien tulos
   ennen veroja, verot, tilikauden tulos ja taseen loppusumma. Se ei kirjaa
   mitään, ja oikea ajo antaa samat laskelmat.
+- Tilinpäätöslaskelmat näyttävät jokaisen rivin ja välisumman vieressä
+  edellisen tilikauden luvun. Aiemmin sinetöidyn vuoden luvut lasketaan
+  kirjanpidosta nykyiselle kaavalle (ja ilmoitetaan uudelleenluokitelluiksi,
+  jos vuosi sinetöitiin vanhemmalla kaavalla); ensimmäisen tilinpäätöksen
+  edellisen vuoden rivit annetaan syötteessä ja tarkistetaan avaaviin
+  saldoihin, tai ensimmäinen tilikausi ilmoitetaan nimenomaisesti. Vertailu
+  kuuluu hyväksyttyihin ja arkistoituihin laskelmiin. Kuiva ajo, jolta
+  tarvittava vertailu puuttuu, näyttää silti muut esteet, varoitukset ja
+  kuluvan vuoden luonnoslaskelmat ilman vertailusaraketta, merkittynä kentällä
+  `comparison_missing` ja esteellä `comparison-required`; oikea ajo evää sen
+  yhä, eikä laskelmia ilman vertailua voi hyväksyä. Ensimmäisen tilikauden
+  ilmoitus, jonka avaavissa saldoissa on aiemman vuoden tulos tai edellisten
+  tilikausien voitto, varoittaa koodilla `CLOSE_YEAR_FIRST_YEAR_PRIOR_RESULT`
+  ja nimeää tilin estämättä ajoa; ensimmäisen tilikauden edellisenä päivänä
+  päivätty avaustosite varoittaa koodilla `CLOSE_YEAR_FIRST_YEAR_PRIOR_ACTIVITY`,
+  ja jos aiemmalla tilikaudella on muutakin kuin tämä avaus, ilmoitus evätään.
+  `entered`-vertailua verrataan avaaviin saldoihin myös silloin, kun avaustosite
+  on päivätty suljettavalle tilikaudelle, ja "siitä"-rivi ilman emoriviään tai
+  emoriviään suurempana evätään. Kun aiempia vuosia ei ole eikä avaustositetta
+  ole tällä tilikaudella, `entered`-vertailu tarkistaa silti omat rivinsä,
+  taseensa ja tuloksensa ja merkitsee, ettei avaavien saldojen tarkistus ollut
+  käytettävissä; sinetöity edellinen vuosi, jota nykyisellä kaavalla ei voi
+  näyttää, annetaan `entered`-riveinä, ja kuiva ajo nimeää tämän avun esteessä
+  `comparison-required`.
 - Negatiivinen oma pääoma ja ilmoittamattomat ALV-kaudet ovat varoituksia
   kuivassa ajossa ja hyväksynnöissä; ne eivät estä sulkua. Samalle
   tilikaudelle saa olla vain yksi avoin tilinpäätösajo, ja hylätyn ajon

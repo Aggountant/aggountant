@@ -54,13 +54,49 @@ tilitoimiston tai kirjanpitäjän kanssa tai itse.
    (lyhyempi tai pidempi), anna poisto oikaisuna ja anna hyödyke luokan
    sijasta vuoden lopun menojäännöksen kanssa. Jokainen kirjanpidossa oleva
    poistokelpoinen hyödyke annetaan kummassakin tapauksessa, koska ajo vertaa
-   hyödykkeitä kirjanpitoon; maa-alueet, ennakkomaksut ja sijoitukset
-   (`1060`, `1100`, `1190`, `12xx`) ovat rekisterin ulkopuolella, eikä niitä
+   hyödykkeitä kirjanpitoon; maa-alueet, ennakkomaksut, sijoitukset ja
+   muut pysyvien vastaavien saamiset (`1060`, `1100`, `1190`, `12xx`) ovat
+   rekisterin ulkopuolella, eikä niitä
    anneta `assets`-luettelossa. Jos hyödykettä ei poisteta lainkaan, sen ei tarvitse nimetä
    kulu- ja kertyneiden poistojen tiliä; muuten ne annetaan. Siirtyneelle
    luokattomalle hyödykkeelle, jolle ei kirjata poistoa, ajo antaa varoituksen
    `CLOSE_YEAR_ASSET_NOT_DEPRECIATED`. Tarkemmin sivulla
    [Mikä toimii ja mikä ei](../reference/status.md#tilinpäätös).
+
+   Tuloslaskelmassa ja taseessa näkyy jokaisen rivin ja välisumman vieressä
+   edellisen tilikauden luku. Jos edellinen vuosi on sinetöity aggountantissa,
+   sen luvut tulevat kirjanpidosta automaattisesti. Jos se sinetöitiin
+   vanhemmalla rivikaavalla, vertailu lasketaan tileittäin uudelle kaavalle ja
+   laskelmassa lukee, että vertailu on luokiteltu uudelleen; aiemmin sinetöityjä
+   laskelmia ei muuteta. Kun teet ensimmäisen tilinpäätöksesi aggountantilla,
+   anna edellisen vuoden hyväksytyn tilinpäätöksen rivit syötteen
+   `comparison`-kohdassa käyttäen laskelmien `row_id`-tunnuksia. Ohjelma
+   tarkistaa, että rivit summautuvat, tase täsmää avaaviin saldoihin kun
+   kirjanpidossa on aiempien vuosien toimintaa tai avaustosite on päivätty
+   suljettavalle tilikaudelle, ja tulos omaan pääomaan, ja kieltäytyy
+   nimeämällä rivin, jos jokin ei täsmää. "Siitä"-rivi ilman emoriviään tai
+   emoriviään suurempana evätään. Jos aiempien vuosien toimintaa ei ole eikä
+   avaustositetta ole tällä tilikaudella, rivi-, tase- ja tulos-tarkistukset
+   tehdään silti ja vertailuun merkitään, ettei sitä voitu tarkistaa avaavia
+   saldoja vasten. Jos
+   edellinen vuosi on sinetöity aggountantissa, mutta sen lukuja ei voi esittää
+   nykyisellä rivikaavalla (esimerkiksi kaava hylkää tilin), anna sen
+   hyväksytyt rivit sen sijaan `entered`-muodossa; kuiva ajo nimeää tilin
+   `comparison-required`-esteessä.
+   Yrityksen ensimmäisellä tilikaudella kerro nimenomaisesti, että vertailua ei
+   ole (`first_fiscal_year`); puuttuvaa `comparison`-tietoa ei tulkita
+   ensimmäiseksi tilikaudeksi. Järjestelmän vaihtaminen kesken ensimmäisen
+   tilikauden on sallittua: jos avaavissa saldoissa on aiemman vuoden tulos tai
+   edellisten tilikausien voitto, kuiva ajo ja hyväksynnät varoittavat koodilla
+   `CLOSE_YEAR_FIRST_YEAR_PRIOR_RESULT` ja nimeävät tilin, esimerkiksi `2250`,
+   estämättä ajoa. Ensimmäisen tilikauden edellisenä päivänä päivätty avaustosite
+   on dokumentoitu tapa aloittaa, ja siitä varoitetaan koodilla
+   `CLOSE_YEAR_FIRST_YEAR_PRIOR_ACTIVITY`; jos aiemmalla tilikaudella on muutakin
+   kuin tämä avaus, ilmoitus ensimmäisestä tilikaudesta on väärä ja evätään.
+   Jos edellinen tilikausi oli eri pituinen, sen päivämäärät
+   näkyvät vertailussa. Rivi, jota toinen vuosi ei näytä, on siltä vuodelta
+   nolla. Vertailu on osa hyväksyttäviä ja sinetöitäviä laskelmia, joten
+   muuttunut vertailu vaatii uuden hyväksynnän.
 
 5. **Tarkista esikatselu ennen ajoa.**
 
@@ -70,8 +106,9 @@ tilitoimiston tai kirjanpitäjän kanssa tai itse.
    Agentti näyttää hyödykkeet, menetelmän, prosentin ja poiston sekä
    tuloslaskelman ja taseen sellaisina kuin ne olisivat, kun syötteen poistot,
    jaksotukset ja oikaisut on kirjattu: tuloksen ennen veroja, verot,
-   tilikauden voiton tai tappion ja taseen loppusumman sekä samat
-   huomautukset, esteet ja varoitukset, jotka oikea ajo näyttäisi. Tarkista
+   tilikauden voiton tai tappion, taseen loppusumman ja edellisen vuoden
+   vertailuluvut sekä samat huomautukset, esteet ja varoitukset, jotka oikea
+   ajo näyttäisi. Tarkista
    nämä luvut tekijän kanssa ennen kuin aloitat ajon; oikea ajo samoilla
    kirjoilla ja syötteellä antaa samat laskelmat. Poisto pyöristetään alaspäin
    senttiin, jotta se ei ylitä veron enimmäismäärää, ja tasapoistosuunnitelman
@@ -81,12 +118,22 @@ tilitoimiston tai kirjanpitäjän kanssa tai itse.
    mutta ne eivät estä sinetöintiä. Samoin varoitetaan, jos siirtyneelle
    luokattomalle hyödykkeelle ei ole kirjattu poistoa
    (`CLOSE_YEAR_ASSET_NOT_DEPRECIATED`) tai jos poistorekisterin piiriin
-   kuulumattomilla hyödyketileillä (maa-alueet ja ennakkomaksut, sijoitukset)
-   on saldoja (`CLOSE_YEAR_ASSET_OUTSIDE_REGISTER`). Hyödykerekisterin pitää täsmätä
-   poistokelpoisten hyödykkeiden tilien saldoihin (maa-alueet,
-   ennakkomaksut ja sijoitukset eivät kuulu siihen); jos myyty tai romutettu hyödyke puuttuu
+   kuulumattomilla hyödyketileillä (maa-alueet ja ennakkomaksut, sijoitukset ja
+   pysyvien vastaavien saamiset) on saldoja (`CLOSE_YEAR_ASSET_OUTSIDE_REGISTER`).
+   Hyödykerekisterin pitää täsmätä poistokelpoisten hyödykkeiden tilien saldoihin
+   (maa-alueet, ennakkomaksut, sijoitukset ja pysyvien vastaavien saamiset eivät
+   kuulu siihen); jos myyty tai romutettu hyödyke puuttuu
    `removed_assets`-luettelosta, ajo kieltäytyy ja kertoo tilin, kirjanpidon
-   saldon, rekisterin arvon ja erotuksen.
+   saldon, rekisterin arvon ja erotuksen. Jos ajo tarvitsee edellisen vuoden
+   luvut eikä `comparison`-tietoa ole annettu, kuiva ajo näyttää silti muut
+   esteet, varoitukset ja kuluvan vuoden luonnoslaskelmat ilman
+   vertailusaraketta, kentällä `comparison_missing` merkittyinä, ja luettelee
+   nimetyn esteen `comparison-required`, joka kertoo mitä antaa (myös
+   `entered`-rivit sinetöidylle edelliselle vuodelle, jota nykyinen kaava ei
+   voi näyttää). Oikea ajo
+   evää syötteen yhä ennen mitään luomista, ja annettu mutta väärä vertailu
+   evätään rivittäin myös esikatselussa; laskelmia ilman vertailua ei voi
+   hyväksyä eikä sinetöidä.
 
 6. **Käynnistä ajo ja hyväksy sen vaiheet.**
 
@@ -110,12 +157,25 @@ tilitoimiston tai kirjanpitäjän kanssa tai itse.
    tuloksen tulostileiltä. ALV-saaminen näkyy saamisena myös silloin, kun
    se on ALV-velkatilillä, ja pankkitilin ylitys näkyy lyhytaikaisena velkana.
    Jos saldoa ei voi sijoittaa luotettavasti, ajo pysähtyy ja nimeää tilin.
-   Yleiset tilit, jotka eivät yksin kerro erän luonnetta, kuten `4100`
-   varaston muutos, `8010` osinkotuotot ja `6100` arvonalentumiset, evätään,
-   koska tilikartassa ei ole niiden tarkempaa erää vastaavaa tiliä: älä arvaa
-   erää, vaan selvitä tekijän kanssa, mihin erään saldo kuuluu, ja korjaa
-   kirjaus oikealle luonnetta osoittavalle tilille oikaisutositteella. Jos
-   tiliä ei ole, sovi erillisestä esittämisestä tekijän kanssa tai jätä kirjaus
+   Yleiset tilit, jotka eivät yksin kerro erän luonnetta, ovat edelleen
+   evättyjä: `4100` varaston muutos, `8010` osinkotuotot ja `6100`
+   arvonalentumiset. Evätessään ajo nimeää tilit, joita samaan erään tulee
+   käyttää. Valitse tili erän luonteen mukaan: aineiden, tarvikkeiden ja
+   tavaroiden varaston muutos on `4110`, valmiiden ja keskeneräisten tuotteiden
+   varaston muutos `4200` ja valmistus omaan käyttöön `4300`; pysyvien
+   vastaavien hyödykkeiden arvonalentumiset ovat `6110` ja vaihtuvien vastaavien
+   poikkeukselliset arvonalentumiset `6120`, kun taas sijoitusten ja
+   rahoitusarvopaperien arvonalentumiset ovat rahoituserissä (`8360` ja `8370`).
+   Muut rahoitustuotot, kuten vaihtuvien vastaavien sijoitusten osingot ja
+   kurssivoitot, ovat `8001`; tuotot muista pysyvien vastaavien sijoituksista
+   ovat `8040`, osuuksista omistusyhteysyrityksissä `8020` ja saman konsernin
+   yrityksissä `8030`; konserniyhtiöiden osuudet muista sijoituksista sekä
+   konsernin sisäiset korot ovat `8041`, `8050` ja `8320`, konserniavustus
+   `8840`, ja konsernisaamiset ja -velat ovat `1240`, `1722`/`1723`,
+   `2521`/`2731`. Älä arvaa erää: jos erän
+   luonne ei ole selvillä, selvitä se tekijän kanssa, ja korjaa väärälle
+   yleistilille kirjattu saldo oikealle tilille oikaisutositteella. Jos tiliä ei
+   ole, sovi erillisestä esittämisestä tekijän kanssa tai jätä kirjaus
    odottamaan tilikartan päivitystä. Myös saldo, joka on väärällä puolella eikä
    sille ole toisella puolella oikeaa riviä, evätään ja tili nimetään; korjaa
    se oikealle tilille ja puolelle oikaisutositteella ennen laskelmien
@@ -125,10 +185,16 @@ tilitoimiston tai kirjanpitäjän kanssa tai itse.
    lyhytaikaisen erän yli vuoden päästä erääntyvä osuus sopivalle saman
    luonteiselle pitkäaikaiselle tilille ja pitkäaikaisen erän vuoden kuluessa
    erääntyvä lyhennys lyhytaikaiselle tilille ennen hyväksyntää. Sijoitukset
-   `1800` ja `1810` eivät ole saamisia. Jos sopivaa tiliä ei ole (esimerkiksi
-   pitkäaikaisille myyntisaamisille), sovi erittelystä tilinpäätöksen tekijän
-   kanssa. Älä siirrä saldoa eri luonteiselle tilille. Uusi kaava ei muuta
-   aiemmin sinetöityjä laskelmia eikä yrityksen käytössä olevaa tilikarttaa.
+   `1800` ja `1810` eivät ole saamisia. Pitkäaikaisille myyntisaamisille on oma
+   tili `1701`, lainasaamisille `1711`, saaduille ennakoille `2522` ja
+   ostoveloille `2523`, ja pitkäaikaisille saamisille omistusyhteys- ja
+   konserniyhtiöiltä `1721`, `1723` ja `1240`; jos sopivaa tiliä ei ole, sovi erittelystä
+   tilinpäätöksen tekijän kanssa. Älä siirrä saldoa eri luonteiselle tilille. Uusi kaava ei muuta
+   aiemmin sinetöityjä laskelmia eikä yrityksen käytössä olevaa tilikarttaa. Tarkista myös
+   edellisen vuoden vertailu jokaiselta riviltä ja välisummalta. Vertailu
+   kuuluu hyväksymääsi sisältöön, ja se tallentuu arkistoon laskelmien
+   yhteyteen. Jos vertailu on luokiteltu uudelleen, tarkista että luvut
+   vastaavat edellistä tilinpäätöstä.
 
    Hyväksyntä koskee täsmälleen sitä sisältöä, jonka agentti näytti.
    Ensimmäinen hyväksyntä sinetöi poisto- ja jaksotustositteet pysyvästi
@@ -186,7 +252,8 @@ Tarkemmin: [Mitä on valmista ja mitä ei](../reference/status.md#tilinpäätös
   `year-not-ended`, joka nimeää ensimmäisen mahdollisen päivän.
 - `CLOSE_YEAR_BLOCKED` ja este `asset-register-mismatch`: hyödykerekisteri
   ei vastaa poistokelpoisten hyödykkeiden tilien saldoja (maa-alueet,
-  ennakkomaksut ja sijoitukset `12xx` eivät kuulu rekisteriin). Viesti antaa
+  ennakkomaksut, sijoitukset ja pysyvien vastaavien saamiset `12xx` eivät kuulu
+  rekisteriin). Viesti antaa
   tilit, kirjanpidon saldon, rekisterin arvon ja erotuksen. Tarkista, että
   jokainen kirjanpidon poistokelpoinen hyödyke on rekisterissä, jokainen
   rekisterin hyödyke kirjanpidossa ja että myynnit ja romutukset on kirjattu
@@ -202,13 +269,24 @@ Tarkemmin: [Mitä on valmista ja mitä ei](../reference/status.md#tilinpäätös
 - `ASSET_DEPRECIATION_ACCOUNTS_REQUIRED`: hyödykkeeltä, jolle ajo kirjaa
   poiston, puuttuu kulu- tai kertyneiden poistojen tili. Anna molemmat tai
   jätä luokka pois ja anna vuoden lopun menojäännös sekä poisto oikaisuna.
+- `STATEMENTS`: laskelmia ei voitu laskea tai vertailu ei täsmää. Viesti
+  nimeää rivin tai tilin. Tarkista ensimmäisen tilinpäätöksen
+  `comparison`-rivit, edellisen vuoden tili tai avaavat saldot ja korjaa
+  syöte tai kirjaus ennen hyväksyntää. Kuivassa ajossa puuttuva tarvittava
+  vertailu (myös sinetöidylle edelliselle vuodelle, jota nykyinen kaava ei voi
+  näyttää) näkyy esteenä `comparison-required` ja luonnoslaskelmat on merkitty
+  kentällä `comparison_missing`; oikea ajo evää sen yhä.
 - `CLOSE_YEAR_NEGATIVE_EQUITY`, `CLOSE_YEAR_VAT_UNFILED`,
-  `CLOSE_YEAR_ASSET_NOT_DEPRECIATED` ja
-  `CLOSE_YEAR_ASSET_OUTSIDE_REGISTER` ovat varoituksia: ne näkyvät kuivassa
+  `CLOSE_YEAR_ASSET_NOT_DEPRECIATED`,
+  `CLOSE_YEAR_ASSET_OUTSIDE_REGISTER`,
+  `CLOSE_YEAR_FIRST_YEAR_PRIOR_RESULT` ja
+  `CLOSE_YEAR_FIRST_YEAR_PRIOR_ACTIVITY` ovat varoituksia: ne näkyvät kuivassa
   ajossa ja hyväksynnöissä eivätkä estä sinetöintiä, jos luvut ovat oikein.
   Negatiivinen oma pääoma, ilmoittamattomat ALV-kaudet, poistamatta jäänyt
-  siirtynyt hyödyke ja rekisterin ulkopuolisten hyödyketilien saldot kannattaa
-  silti tarkistaa ennen viimeistä hyväksyntää.
+  siirtynyt hyödyke, rekisterin ulkopuolisten hyödyketilien saldot, ensimmäisen
+  tilikauden ilmoitus, jonka avaavissa saldoissa on aiempien tilikausien tulos
+  tai voitto, ja aiemmalla tilikaudella päivätty avaustosite kannattaa silti
+  tarkistaa ennen viimeistä hyväksyntää.
 - Samalle tilikaudelle saa olla vain yksi avoin tilinpäätösajo. Uuden
   aloittaminen evätään koodilla `CLOSE_YEAR_ALREADY_OPEN`, ja viesti nimeää
   olemassa olevan ajon sekä komennot sen jatkamiseen tai hylkäämiseen.

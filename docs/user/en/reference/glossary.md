@@ -58,7 +58,15 @@ The certificate is valid for two years. Its private key is secret.
 
 **Chart of accounts (tilikartta).** The list of accounts of a company's books.
 `init` creates a default chart of accounts, which you can see with
-`aggountant chart list`.
+`aggountant chart list`. If the home selects its chart by fiscal year from
+different versions, give the posting date: `aggountant chart list --at
+2026-03-31`.
+
+**Chart edition (tilikarttaversio).** One immutable version of the chart of
+accounts, identified by its full `name@digest` version. A fiscal year selects
+one edition from its start onward; each sealed voucher keeps the edition it was
+recorded under. `aggountant chart editions --year` shows the editions and the
+selection, and `chart activate` selects a reviewed additive successor.
 
 **Closed (`sealed`, suljettu).** The final state of a period or fiscal year.
 Nothing can be recorded in a closed period, and corrections go into the next

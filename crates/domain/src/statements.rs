@@ -30,6 +30,7 @@ use aggountant_model::{
 use crate::DomainError;
 
 mod pma;
+pub(crate) use pma::verify_chart_extension;
 pub use pma::{statutory_policy_version, PmaCurrentBalance, PmaMaturityNotice, PmaRowPresentation};
 
 /// Which statement a KPA row belongs to.
@@ -81,17 +82,97 @@ pub struct KpaPolicy {
 
 const KPA_ROWS_JSON: &str = include_str!("../data/kpa-rows.json");
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct KpaRowsDocument {
+    policy: String,
+    version: String,
+    rows: Vec<KpaRow>,
+    #[serde(default)]
+    chart_policies: Vec<KpaChartPolicy>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct KpaChartPolicy {
+    charts: Vec<String>,
+    policy: String,
+    version: String,
+    #[serde(default)]
+    add_rows: Vec<KpaRow>,
+    add_accounts: Vec<KpaAccountAddition>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct KpaAccountAddition {
+    row_id: String,
+    accounts: Vec<String>,
+}
+
+struct KpaPolicies {
+    legacy: KpaPolicy,
+    by_chart: Vec<(String, KpaPolicy)>,
+}
+
+fn kpa_policies() -> &'static KpaPolicies {
+    static POLICIES: OnceLock<KpaPolicies> = OnceLock::new();
+    POLICIES.get_or_init(|| {
+        let document: KpaRowsDocument =
+            serde_json::from_str(KPA_ROWS_JSON).expect("bundled kpa-rows.json parses");
+        let legacy = KpaPolicy {
+            policy: document.policy,
+            version: document.version,
+            rows: document.rows,
+        };
+        validate_kpa_policy(&legacy).expect("bundled kpa-rows.json is a valid policy");
+        let mut by_chart = Vec::new();
+        for extension in document.chart_policies {
+            let mut policy = legacy.clone();
+            policy.policy = extension.policy;
+            policy.version = extension.version;
+            for addition in extension.add_accounts {
+                let row = policy
+                    .rows
+                    .iter_mut()
+                    .find(|row| row.row_id == addition.row_id)
+                    .expect("KPA chart-policy addition names an existing row");
+                for account in addition.accounts {
+                    assert!(
+                        !row.accounts.contains(&account),
+                        "KPA chart-policy addition duplicates account {account} in row {}",
+                        row.row_id
+                    );
+                    row.accounts.push(account);
+                }
+            }
+            policy.rows.extend(extension.add_rows);
+            validate_kpa_policy(&policy).expect("derived KPA chart policy is valid");
+            for chart in extension.charts {
+                by_chart.push((chart, policy.clone()));
+            }
+        }
+        KpaPolicies { legacy, by_chart }
+    })
+}
+
 /// Parse + validate the bundled KPA policy once. Rejects duplicate `row_id`s and a
 /// prefix claimed by two different rows within the same statement (an ambiguous
 /// account→row mapping would make the projection order-dependent).
 pub fn kpa_policy() -> &'static KpaPolicy {
-    static POLICY: OnceLock<KpaPolicy> = OnceLock::new();
-    POLICY.get_or_init(|| {
-        let policy: KpaPolicy =
-            serde_json::from_str(KPA_ROWS_JSON).expect("bundled kpa-rows.json parses");
-        validate_kpa_policy(&policy).expect("bundled kpa-rows.json is a valid policy");
-        policy
-    })
+    &kpa_policies().legacy
+}
+
+/// The KPA policy for one exact chart version. A chart not named by an extension
+/// keeps the legacy policy, so a third-party chart sharing an account number never
+/// inherits another edition's added mapping.
+pub fn kpa_policy_for_chart(chart_version: &str) -> &'static KpaPolicy {
+    kpa_policies()
+        .by_chart
+        .iter()
+        .find(|(chart, _)| chart == chart_version)
+        .map(|(_, policy)| policy)
+        .unwrap_or(&kpa_policies().legacy)
 }
 
 /// The pinned KPA policy version identifier (stamped to statement provenance).
@@ -99,7 +180,12 @@ pub fn kpa_policy_version() -> &'static str {
     &kpa_policy().version
 }
 
-fn validate_kpa_policy(policy: &KpaPolicy) -> Result<(), DomainError> {
+/// The KPA policy version selected for an exact chart version.
+pub fn kpa_policy_version_for_chart(chart_version: &str) -> &'static str {
+    &kpa_policy_for_chart(chart_version).version
+}
+
+pub(crate) fn validate_kpa_policy(policy: &KpaPolicy) -> Result<(), DomainError> {
     let mut seen_ids = std::collections::BTreeSet::new();
     // (statement, prefix) → row_id, to catch a prefix owned by two rows.
     let mut prefix_owner: BTreeMap<(StatementKind, &str), &str> = BTreeMap::new();
@@ -177,6 +263,73 @@ pub struct MicroStatementRows<'a> {
     pub balance: Vec<&'a StatementRow>,
 }
 
+/// The previous fiscal year's figures shown beside a statement set.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ComparisonFigures {
+    pub fiscal_year: i32,
+    /// The previous year's dates when it was not a calendar year, so a year of
+    /// another length is shown as it was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub period: Option<StatementPeriod>,
+    pub income: Vec<StatementRow>,
+    pub balance: Vec<StatementRow>,
+    pub result: String,
+    pub assets_total: String,
+    pub equity_liabilities_total: String,
+    pub balanced: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+}
+
+/// How the comparison beside this year's statements was obtained.
+///
+/// This travels inside [`Statements`], so the approval and the year seal bind it
+/// with the figures themselves. Old sealed statements have no comparison field;
+/// deserializing them leaves it `None` and their canonical bytes stay unchanged.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum StatementComparison {
+    /// Recomputed from the sealed previous fiscal year under the current layout.
+    Sealed(ComparisonFigures),
+    /// The previous year was sealed with an earlier row layout; recomputed account
+    /// by account in the current layout without changing the sealed statements.
+    Reclassified(ComparisonFigures),
+    /// Entered from the adopted financial statements of a previous year kept
+    /// outside the program, and checked against the opening balances.
+    Entered(ComparisonFigures),
+    /// The company's first fiscal year, explicitly stated: no comparison exists.
+    FirstFiscalYear { message: String },
+}
+
+impl StatementComparison {
+    pub fn figures(&self) -> Option<&ComparisonFigures> {
+        match self {
+            Self::Sealed(figures) | Self::Reclassified(figures) | Self::Entered(figures) => {
+                Some(figures)
+            }
+            Self::FirstFiscalYear { .. } => None,
+        }
+    }
+}
+
+impl ComparisonFigures {
+    /// The comparison figures of an already computed statement set.
+    pub fn from_statements(statements: &Statements, message: Option<String>) -> Self {
+        Self {
+            fiscal_year: statements.fiscal_year,
+            period: statements.period,
+            income: statements.income.clone(),
+            balance: statements.balance.clone(),
+            result: statements.result.clone(),
+            assets_total: statements.assets_total.clone(),
+            equity_liabilities_total: statements.equity_liabilities_total.clone(),
+            balanced: statements.balanced,
+            message,
+        }
+    }
+}
+
 /// The full deterministic statement set for a fiscal year.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -211,6 +364,11 @@ pub struct Statements {
     /// A named disclosure of maturity inferred from how balances were booked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub maturity_notice: Option<PmaMaturityNotice>,
+    /// The previous fiscal year's figures beside every row and subtotal, or the
+    /// explicit statement that this is the company's first fiscal year. Absent on
+    /// statements sealed before comparisons existed, preserving their exact bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub comparison: Option<StatementComparison>,
 }
 
 /// The first and last day of a non-calendar fiscal year.
@@ -280,7 +438,7 @@ fn account_balance(kind: AccountKind, signed_sum: Decimal) -> Decimal {
 
 /// Find the KPA row for `account` within `statement`: the row whose listed prefix is
 /// the **longest** prefix of the account id. `None` if no row claims it.
-fn row_for_account<'a>(
+pub(crate) fn row_for_account<'a>(
     policy: &'a KpaPolicy,
     statement: StatementKind,
     account: &str,
@@ -416,6 +574,180 @@ fn signed_balances(
     Ok(signed)
 }
 
+fn kpa_row_for_account<'a>(
+    policy: &'a KpaPolicy,
+    kind: AccountKind,
+    account: &str,
+) -> Option<&'a KpaRow> {
+    let statement = match kind {
+        AccountKind::Income | AccountKind::Expense => StatementKind::Income,
+        _ => StatementKind::Balance,
+    };
+    row_for_account(policy, statement, account)
+}
+
+fn kpa_row_accepts(row: &KpaRow, kind: AccountKind) -> bool {
+    matches!(
+        (kind, row.nature),
+        (AccountKind::Income, RowNature::Revenue)
+            | (AccountKind::Expense, RowNature::Expense)
+            | (AccountKind::Asset, RowNature::Assets)
+            | (
+                AccountKind::Liability | AccountKind::Equity,
+                RowNature::EquityLiabilities
+            )
+    )
+}
+
+/// Prove that the destination KPA policy keeps every old account mapping and
+/// row definition while giving each added account one compatible destination.
+pub(crate) fn verify_kpa_extension(
+    source_policy: &KpaPolicy,
+    destination_policy: &KpaPolicy,
+    source_accounts: &[Account],
+    destination_accounts: &[Account],
+) -> Result<(), DomainError> {
+    validate_kpa_policy(source_policy)?;
+    validate_kpa_policy(destination_policy)?;
+    let additions: std::collections::BTreeSet<&str> = destination_accounts
+        .iter()
+        .map(|account| account.id.as_str())
+        .filter(|id| {
+            !source_accounts
+                .iter()
+                .any(|account| account.id.as_str() == *id)
+        })
+        .collect();
+    let source_rows: BTreeMap<&str, &KpaRow> = source_policy
+        .rows
+        .iter()
+        .map(|row| (row.row_id.as_str(), row))
+        .collect();
+    let destination_rows: BTreeMap<&str, &KpaRow> = destination_policy
+        .rows
+        .iter()
+        .map(|row| (row.row_id.as_str(), row))
+        .collect();
+    for source_row in &source_policy.rows {
+        let Some(destination_row) = destination_rows.get(source_row.row_id.as_str()) else {
+            return Err(DomainError::Statements(format!(
+                "KPA row {} is missing from the destination policy",
+                source_row.row_id
+            )));
+        };
+        if source_row.row_id != destination_row.row_id
+            || source_row.statement != destination_row.statement
+            || source_row.nature != destination_row.nature
+            || source_row.order != destination_row.order
+            || source_row.label != destination_row.label
+        {
+            return Err(DomainError::Statements(format!(
+                "KPA row definition changed for row {}",
+                source_row.row_id
+            )));
+        }
+        for prefix in &source_row.accounts {
+            if !destination_row.accounts.contains(prefix) {
+                return Err(DomainError::Statements(format!(
+                    "KPA row {} lost old account prefix {prefix}",
+                    source_row.row_id
+                )));
+            }
+        }
+        for account in &destination_row.accounts {
+            if source_row.accounts.contains(account) {
+                continue;
+            }
+            if !additions.contains(account.as_str()) {
+                return Err(DomainError::Statements(format!(
+                    "KPA row {} gained non-addition account {account}",
+                    destination_row.row_id
+                )));
+            }
+        }
+    }
+    for destination_row in &destination_policy.rows {
+        if source_rows.contains_key(destination_row.row_id.as_str()) {
+            continue;
+        }
+        for account in &destination_row.accounts {
+            if !additions.contains(account.as_str()) {
+                return Err(DomainError::Statements(format!(
+                    "KPA row {} gained non-addition account {account}",
+                    destination_row.row_id
+                )));
+            }
+        }
+    }
+    for account in source_accounts {
+        let id = account.id.as_str();
+        let source_row = kpa_row_for_account(source_policy, account.kind, id);
+        let destination_row = kpa_row_for_account(destination_policy, account.kind, id);
+        match (source_row, destination_row) {
+            (Some(old), Some(new)) => {
+                if old.row_id != new.row_id {
+                    return Err(DomainError::Statements(format!(
+                        "KPA mapping for old account {id} moved from {} to {}",
+                        old.row_id, new.row_id
+                    )));
+                }
+                if !kpa_row_accepts(new, account.kind) {
+                    return Err(DomainError::Statements(format!(
+                        "old account {id} ({:?}) is incompatible with KPA row {}",
+                        account.kind, new.row_id
+                    )));
+                }
+            }
+            (None, None) => {}
+            _ => {
+                return Err(DomainError::Statements(format!(
+                    "old account {id} gained or lost a KPA row"
+                )))
+            }
+        }
+    }
+    for account in destination_accounts {
+        let id = account.id.as_str();
+        if !additions.contains(id) {
+            continue;
+        }
+        let row = kpa_row_for_account(destination_policy, account.kind, id).ok_or_else(|| {
+            DomainError::Statements(format!("new account {id} maps to no KPA destination row"))
+        })?;
+        if !kpa_row_accepts(row, account.kind) {
+            return Err(DomainError::Statements(format!(
+                "new account {id} ({:?}) is incompatible with KPA row {}",
+                account.kind, row.row_id
+            )));
+        }
+        let matching_rows: std::collections::BTreeSet<&str> = destination_policy
+            .rows
+            .iter()
+            .filter(|candidate| {
+                candidate
+                    .accounts
+                    .iter()
+                    .any(|prefix| id.starts_with(prefix.as_str()))
+            })
+            .map(|candidate| candidate.row_id.as_str())
+            .collect();
+        if matching_rows.len() != 1 {
+            return Err(DomainError::Statements(format!(
+                "new account {id} matches KPA prefixes in more than one row: {matching_rows:?}"
+            )));
+        }
+        if let Some(source_row) = kpa_row_for_account(source_policy, account.kind, id) {
+            if source_row.row_id != row.row_id {
+                return Err(DomainError::Statements(format!(
+                    "new account {id} would move from legacy KPA row {} to {}",
+                    source_row.row_id, row.row_id
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Resolve the layout pinned in the statement provenance. The legacy policy
 /// argument is used only for the historical layout, whose wire format is frozen.
 pub fn compute_statements(
@@ -437,12 +769,17 @@ pub fn compute_statements(
     if provenance.kpa_policy_version == statutory_policy_version() {
         return pma::project(fiscal_year, opening_balance, &kind_of, &signed, provenance);
     }
-    if provenance.kpa_policy_version != policy.version {
+    let chart_policy = kpa_policy_for_chart(&provenance.chart_version);
+    let policy = if chart_policy.version == provenance.kpa_policy_version {
+        chart_policy
+    } else if policy.version == provenance.kpa_policy_version {
+        policy
+    } else {
         return Err(DomainError::Statements(format!(
             "unknown statement layout version {}",
             provenance.kpa_policy_version
         )));
-    }
+    };
     validate_kpa_policy(policy)?;
 
     // Fold each account's normal balance into its KPA row (per statement).
@@ -574,7 +911,281 @@ pub fn compute_statements(
         opening_balance_source: opening_balance.map(|o| o.source().clone()),
         provenance,
         maturity_notice: None,
+        comparison: None,
     })
+}
+
+/// As [`compute_statements`], attaching the previous year's comparison (or the
+/// explicit first-fiscal-year marker) so it is part of the bound statement bytes.
+pub fn compute_statements_with_comparison(
+    fiscal_year: &FiscalYear,
+    opening_balance: Option<&OpeningBalance>,
+    vouchers: &[VoucherBody],
+    chart: &[Account],
+    policy: &KpaPolicy,
+    provenance: StatementProvenance,
+    comparison: Option<StatementComparison>,
+) -> Result<Statements, DomainError> {
+    let mut statements = compute_statements(
+        fiscal_year,
+        opening_balance,
+        vouchers,
+        chart,
+        policy,
+        provenance,
+    )?;
+    statements.comparison = comparison;
+    align_comparison_rows(&mut statements);
+    Ok(statements)
+}
+
+/// Give every displayed row and subtotal an explicit counterpart on both sides:
+/// a row present only in the current year shows zero for the previous year, and
+/// a row present only in the previous year shows zero for the current year. The
+/// row order follows the pinned layout; no figure or total changes.
+fn align_comparison_rows(statements: &mut Statements) {
+    if statements.comparison.is_none() {
+        return;
+    }
+    let order = layout_order(statements);
+    let Some(comparison) = statements.comparison.as_mut() else {
+        return;
+    };
+    let (income_comparison, balance_comparison) = match comparison {
+        StatementComparison::Sealed(figures)
+        | StatementComparison::Reclassified(figures)
+        | StatementComparison::Entered(figures) => (&mut figures.income, &mut figures.balance),
+        StatementComparison::FirstFiscalYear { .. } => return,
+    };
+    align_rows(&mut statements.income, income_comparison, &order);
+    align_rows(&mut statements.balance, balance_comparison, &order);
+}
+
+fn layout_order(statements: &Statements) -> Vec<String> {
+    if statements.provenance.kpa_policy_version == statutory_policy_version() {
+        pma::row_ids_in_order()
+            .into_iter()
+            .map(str::to_string)
+            .collect()
+    } else {
+        let chart_policy = kpa_policy_for_chart(&statements.provenance.chart_version);
+        let policy = if chart_policy.version == statements.provenance.kpa_policy_version {
+            chart_policy
+        } else if kpa_policy_version() == statements.provenance.kpa_policy_version {
+            kpa_policy()
+        } else {
+            chart_policy
+        };
+        let mut rows: Vec<&KpaRow> = policy.rows.iter().collect();
+        rows.sort_by_key(|row| (row.order, row.row_id.clone()));
+        rows.into_iter().map(|row| row.row_id.clone()).collect()
+    }
+}
+
+/// Put back approved zero counterpart rows from a sealed previous year of the
+/// same layout into the recomputed statements, before the next comparison is
+/// built. Amounts of recomputed rows stay those from the ledger.
+pub fn retain_approved_zero_rows(recomputed: &mut Statements, approved: &Statements) {
+    if approved.fiscal_year != recomputed.fiscal_year
+        || approved.provenance.kpa_policy_version != recomputed.provenance.kpa_policy_version
+    {
+        return;
+    }
+    let order = layout_order(recomputed);
+    restore_rows(&mut recomputed.income, &approved.income, &order);
+    restore_rows(&mut recomputed.balance, &approved.balance, &order);
+}
+
+fn restore_rows(current: &mut Vec<StatementRow>, approved: &[StatementRow], order: &[String]) {
+    let mut by_id: BTreeMap<String, StatementRow> = current
+        .drain(..)
+        .map(|row| (row.row_id.clone(), row))
+        .collect();
+    for row in approved {
+        if row.amount == "0.00" && !by_id.contains_key(&row.row_id) {
+            by_id.insert(row.row_id.clone(), row.clone());
+        }
+    }
+    let known: std::collections::BTreeSet<String> = order.iter().cloned().collect();
+    let extra: Vec<String> = by_id
+        .keys()
+        .filter(|id| !known.contains(*id))
+        .cloned()
+        .collect();
+    for id in order.iter().cloned().chain(extra) {
+        if let Some(row) = by_id.remove(&id) {
+            current.push(row);
+        }
+    }
+}
+
+fn zero_counterpart(row: &StatementRow) -> StatementRow {
+    let mut zero = row.clone();
+    zero.amount = "0.00".to_string();
+    if let Some(presentation) = &mut zero.presentation {
+        presentation.long_term = None;
+        presentation.short_term = None;
+    }
+    zero
+}
+
+fn align_rows(
+    current: &mut Vec<StatementRow>,
+    comparison: &mut Vec<StatementRow>,
+    order: &[String],
+) {
+    let mut current_by: BTreeMap<String, StatementRow> = current
+        .drain(..)
+        .map(|row| (row.row_id.clone(), row))
+        .collect();
+    let mut comparison_by: BTreeMap<String, StatementRow> = comparison
+        .drain(..)
+        .map(|row| (row.row_id.clone(), row))
+        .collect();
+    let mut ids: Vec<String> = order
+        .iter()
+        .filter(|id| current_by.contains_key(*id) || comparison_by.contains_key(*id))
+        .cloned()
+        .collect();
+    let known: std::collections::BTreeSet<String> = ids.iter().cloned().collect();
+    let extra: Vec<String> = current_by
+        .keys()
+        .chain(comparison_by.keys())
+        .filter(|id| !known.contains(*id))
+        .cloned()
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    ids.extend(extra);
+    for id in ids {
+        match (current_by.remove(&id), comparison_by.remove(&id)) {
+            (Some(current_row), Some(comparison_row)) => {
+                current.push(current_row);
+                comparison.push(comparison_row);
+            }
+            (Some(current_row), None) => {
+                let zero = zero_counterpart(&current_row);
+                current.push(current_row);
+                comparison.push(zero);
+            }
+            (None, Some(comparison_row)) => {
+                let zero = zero_counterpart(&comparison_row);
+                comparison.push(comparison_row);
+                current.push(zero);
+            }
+            (None, None) => {}
+        }
+    }
+}
+
+/// Build a comparison from rows entered for an adopted prior-year statement.
+/// The rows must add up within the current PMA layout; a refusal names the row.
+pub fn entered_statement_comparison(
+    fiscal_year: i32,
+    period: Option<StatementPeriod>,
+    rows: &[(String, Decimal)],
+) -> Result<StatementComparison, DomainError> {
+    Ok(StatementComparison::Entered(pma::entered_statements(
+        fiscal_year,
+        period,
+        rows,
+    )?))
+}
+
+fn entered_comparison_figures(
+    entered: &StatementComparison,
+) -> Result<&ComparisonFigures, DomainError> {
+    entered.figures().ok_or_else(|| {
+        DomainError::Statements("the entered comparison carries no statement figures".into())
+    })
+}
+
+fn comparison_amount(value: &str) -> Result<Decimal, DomainError> {
+    value.parse::<Decimal>().map_err(|e| {
+        DomainError::Statements(format!("unreadable comparison amount {value:?}: {e}"))
+    })
+}
+
+/// Check the entered comparison's own result row against its balance-sheet
+/// result row, without comparing it to any opening position.
+pub fn check_entered_comparison_result(entered: &StatementComparison) -> Result<(), DomainError> {
+    let figures = entered_comparison_figures(entered)?;
+    let result = comparison_amount(&figures.result)?;
+    let result_row = figures
+        .balance
+        .iter()
+        .find(|row| row.row_id == "BS-LAVI")
+        .map(|row| comparison_amount(&row.amount))
+        .transpose()?
+        .unwrap_or(Decimal::ZERO);
+    if result_row != result {
+        return Err(DomainError::Statements(format!(
+            "comparison row BS-LAVI ({}) is {} but result row IS-15 ({}) is {}",
+            pma::row_label("BS-LAVI").unwrap_or("Tilikauden voitto (tappio)"),
+            statement_amount_str(result_row),
+            pma::row_label("IS-15").unwrap_or("Tilikauden voitto (tappio)"),
+            statement_amount_str(result),
+        )));
+    }
+    Ok(())
+}
+
+/// Check an entered comparison's balance sheet against the opening balances the
+/// current year actually carries. The previous year's result is transferred to
+/// retained earnings in the opening position, so it is checked through that roll.
+pub fn check_entered_comparison_against_opening(
+    entered: &StatementComparison,
+    expected_opening: &Statements,
+) -> Result<(), DomainError> {
+    check_entered_comparison_result(entered)?;
+    let figures = entered_comparison_figures(entered)?;
+    let mut expected: BTreeMap<String, Decimal> = BTreeMap::new();
+    for row in &expected_opening.balance {
+        expected.insert(row.row_id.clone(), comparison_amount(&row.amount)?);
+    }
+    let mut actual: BTreeMap<String, Decimal> = BTreeMap::new();
+    for row in &figures.balance {
+        actual.insert(row.row_id.clone(), comparison_amount(&row.amount)?);
+    }
+    let result = comparison_amount(&figures.result)?;
+    let mut row_ids: std::collections::BTreeSet<String> = expected.keys().cloned().collect();
+    row_ids.extend(actual.keys().cloned());
+    let mut mismatches = Vec::new();
+    for row_id in row_ids {
+        if row_id == "BS-LAVI" || row_id == "BS-LAV" || pma::is_memo_id(&row_id) {
+            continue;
+        }
+        let expected_amount = expected.get(&row_id).copied().unwrap_or(Decimal::ZERO);
+        let actual_amount = actual.get(&row_id).copied().unwrap_or(Decimal::ZERO);
+        if expected_amount != actual_amount {
+            let label = pma::row_label(&row_id).unwrap_or(&row_id);
+            mismatches.push(format!(
+                "row {row_id} ({label}) is {} but the opening balances give {}",
+                statement_amount_str(actual_amount),
+                statement_amount_str(expected_amount),
+            ));
+        }
+    }
+    let expected_retained = expected.get("BS-LAV").copied().unwrap_or(Decimal::ZERO);
+    let actual_retained = actual.get("BS-LAV").copied().unwrap_or(Decimal::ZERO);
+    if actual_retained + result != expected_retained {
+        let label = pma::row_label("BS-LAV").unwrap_or("Edellisten tilikausien voitto (tappio)");
+        mismatches.push(format!(
+            "row BS-LAV ({label}) with result row IS-15 is {} (retained earnings {} + result {}), \
+             but the opening balances carry {} in retained earnings",
+            statement_amount_str(actual_retained + result),
+            statement_amount_str(actual_retained),
+            statement_amount_str(result),
+            statement_amount_str(expected_retained),
+        ));
+    }
+    if !mismatches.is_empty() {
+        return Err(DomainError::Statements(format!(
+            "comparison does not agree with the opening balances: {}",
+            mismatches.join("; ")
+        )));
+    }
+    Ok(())
 }
 
 /// One line of `tase-erittelyt` (balance specifications): a balance-sheet account,

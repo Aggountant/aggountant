@@ -17,7 +17,7 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 
 use aggountant_domain::{
-    compute_derived_vat_filing, compute_statements, kpa_policy, kpa_policy_version, tase_erittelyt,
+    compute_derived_vat_filing, compute_statements, kpa_policy_for_chart, tase_erittelyt,
     PolicySet, StatementProvenance, StatementRow,
 };
 use aggountant_ledger::{Ledger, PeriodState};
@@ -202,29 +202,40 @@ impl ProcessEngine {
         // usually still open when its successor's first months are closed. The
         // close does not wait for the year-end close: the balances then show this
         // fiscal year's movements only, and the content says so.
-        let (opening_balance, vouchers, opening_note) =
+        let (opening_balance, vouchers, chart_version, chart, kpa_policy, opening_note) =
             match ledger.fiscal_year_data(fiscal_year.year()) {
-                Ok(data) => (data.opening_balance, data.vouchers, None),
+                Ok(data) => (
+                    data.opening_balance,
+                    data.vouchers,
+                    data.chart_version,
+                    data.chart,
+                    data.kpa_policy,
+                    None,
+                ),
                 Err(aggountant_ledger::LedgerError::PeriodNotSealed(reason)) => {
                     let reason = reason.trim_end_matches('.');
+                    let (chart_version, chart) = ledger.chart_for_year(fiscal_year.year())?;
+                    let kpa_policy = kpa_policy_for_chart(&chart_version);
                     (
                         None,
                         ledger.year_vouchers(fiscal_year.year())?,
+                        chart_version,
+                        chart,
+                        kpa_policy,
                         Some(format!(
                             "Balances exclude the opening position (movements of fiscal year {} \
                              only): {reason}. The receivable and payable balance sign check was \
-                             not made without the opening balances.",
+                              not made without the opening balances.",
                             fiscal_year.year()
                         )),
                     )
                 }
                 Err(e) => return Err(e.into()),
             };
-        let chart = ledger.chart_list(None)?;
         let provenance = StatementProvenance {
-            chart_version: ledger.chart_version()?,
+            chart_version,
             policy_set: PolicySet::default().id,
-            kpa_policy_version: kpa_policy_version().to_string(),
+            kpa_policy_version: kpa_policy.version.clone(),
         };
         let to_date: Vec<_> = vouchers
             .iter()
@@ -242,7 +253,7 @@ impl ProcessEngine {
             None,
             &in_period,
             &chart,
-            kpa_policy(),
+            kpa_policy,
             provenance.clone(),
         )
         .map_err(map_domain)?;
@@ -251,7 +262,7 @@ impl ProcessEngine {
             opening_balance.as_ref(),
             &to_date,
             &chart,
-            kpa_policy(),
+            kpa_policy,
             provenance.clone(),
         )
         .map_err(map_domain)?;

@@ -62,7 +62,8 @@ const SKILLS: &[BundledSkill] = &[
             "aggountant-init": "SKILL.md",
             "SOUL.md",
             "avaavat-saldot.md",
-            "aineistopyynto.md"
+            "aineistopyynto.md",
+            "tilikarttavaihdos.md"
         ),
         requires: &[],
         schema_version: 1,

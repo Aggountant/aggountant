@@ -356,6 +356,28 @@ impl ProcessEngine {
         own_run: Option<&str>,
     ) -> Result<Option<(String, Unresolved)>, ProcessError> {
         let ledger = Ledger::open(&self.home)?;
+        self.unresolved_filing_using(period, own_run, &ledger)
+    }
+
+    /// Whether an unresolved filing operation exists for `period`, using an
+    /// already-open (normally read-only) ledger so chart preflight creates no
+    /// store or journal.
+    pub(crate) fn unresolved_filing_run_with_ledger(
+        &self,
+        period: &PeriodId,
+        ledger: &Ledger,
+    ) -> Result<Option<String>, ProcessError> {
+        Ok(self
+            .unresolved_filing_using(period, None, ledger)?
+            .map(|(run_id, _)| run_id))
+    }
+
+    fn unresolved_filing_using(
+        &self,
+        period: &PeriodId,
+        own_run: Option<&str>,
+        ledger: &Ledger,
+    ) -> Result<Option<(String, Unresolved)>, ProcessError> {
         for run in self.file_vat_filing_runs(period)? {
             let Some(why) = super::unresolved_dispatch(run.status, run.rejected_code.as_deref())
             else {
@@ -364,7 +386,7 @@ impl ProcessEngine {
             // A filing recorded since the Run started settles it: the Run's own, or
             // a manual one, which is recorded over an unknown outcome only with
             // evidence that the outcome was resolved.
-            if filing_landed(&ledger, period, &self.read_file_vat_state(&run.run_id)?)? {
+            if filing_landed(ledger, period, &self.read_file_vat_state(&run.run_id)?)? {
                 continue;
             }
             // A Run resuming its own interrupted dispatch is the one allowed through:

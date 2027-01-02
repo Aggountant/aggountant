@@ -7,11 +7,15 @@
 
 mod adjustment_attribution;
 mod bank_event;
+mod chart_activate_command;
+mod chart_edition_data;
+mod chart_per_year_reads;
 mod close_package;
 mod employee;
 mod filing;
 mod fiscal_year;
 mod fiscal_year_definition;
+mod legacy_a_home;
 mod masterdata;
 mod masterdata_upgrade;
 mod monthly_reports;

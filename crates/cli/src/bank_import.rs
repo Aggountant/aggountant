@@ -45,7 +45,7 @@ use aggountant_process::{read_tax_payments, TaxPaymentDetails, TaxReferenceKind}
 
 struct PreparedImport<'a> {
     attachment: Hash,
-    chart_version: String,
+    chart_versions: Vec<String>,
     policy_set: String,
     preparation_hash: String,
     transactions: Vec<&'a BankTransaction>,
@@ -70,19 +70,23 @@ fn prepare<'a>(
         .collect::<Result<_, _>>()?;
 
     let attachment = ledger.artifact_address(raw);
-    let chart_version = ledger.chart_version()?;
     let policy_set = PolicySet::default().id;
     let mut transactions = Vec::with_capacity(booked.len());
     let mut entries = Vec::with_capacity(booked.len());
     let mut request_hashes = Vec::with_capacity(booked.len());
+    let mut chart_versions = Vec::with_capacity(booked.len());
     for (txn, booking) in booked {
-        let (bank_account, booking, request_hash) = match booking {
+        let (bank_account, booking, request_hash, chart_version) = match booking {
             EntryBooking::Assigned(assignment) => {
+                let entry_chart_version = match ledger.voucher_by_natural_key(&txn.natural_key)? {
+                    Some(existing) => existing.body.chart_version().to_string(),
+                    None => ledger.chart_on(txn.accounting_date)?.0,
+                };
                 let draft = project_voucher_with_role_table(
                     txn,
                     assignment,
                     Some(attachment),
-                    &chart_version,
+                    &entry_chart_version,
                     ledger.vat_role_table(),
                 )?;
                 let request_hash = ledger.draft_request_hash(&draft)?;
@@ -94,17 +98,27 @@ fn prepare<'a>(
                         not_imported_bank_accounts: assignment.not_imported_bank_accounts.clone(),
                     },
                     Some(request_hash),
+                    entry_chart_version,
                 )
             }
-            EntryBooking::Existing(existing) => (
-                &existing.bank_account,
-                BankEventBooking::Existing {
-                    voucher_number: existing.voucher_number,
-                },
-                None,
-            ),
+            EntryBooking::Existing(existing) => {
+                let pinned = ledger
+                    .voucher(existing.voucher_number)?
+                    .body
+                    .chart_version()
+                    .to_string();
+                (
+                    &existing.bank_account,
+                    BankEventBooking::Existing {
+                        voucher_number: existing.voucher_number,
+                    },
+                    None,
+                    pinned,
+                )
+            }
         };
         request_hashes.push(request_hash);
+        chart_versions.push(chart_version);
         transactions.push(txn);
         entries.push(BankEventEntry {
             event_key: txn.natural_key.clone(),
@@ -123,7 +137,8 @@ fn prepare<'a>(
     let bindings: Vec<PreparedEntryBinding> = entries
         .iter()
         .zip(&request_hashes)
-        .map(|(entry, request_hash)| {
+        .zip(&chart_versions)
+        .map(|((entry, request_hash), chart_version)| {
             let (existing_voucher, not_booked_by, not_imported_bank_accounts) = match &entry.booking
             {
                 BankEventBooking::New {
@@ -142,6 +157,7 @@ fn prepare<'a>(
             PreparedEntryBinding {
                 natural_key: &entry.event_key,
                 source_fingerprint: &entry.source_fingerprint,
+                chart_version,
                 draft_request_hash: request_hash.as_deref(),
                 existing_voucher,
                 not_booked_by,
@@ -149,16 +165,11 @@ fn prepare<'a>(
             }
         })
         .collect();
-    let preparation_hash = import_preparation_hash(
-        &input.actor,
-        &chart_version,
-        &policy_set,
-        &attachment,
-        &bindings,
-    );
+    let preparation_hash =
+        import_preparation_hash(&input.actor, &policy_set, &attachment, &bindings);
     Ok(PreparedImport {
         attachment,
-        chart_version,
+        chart_versions,
         policy_set,
         preparation_hash,
         transactions,
@@ -354,11 +365,13 @@ pub(crate) fn seal_camt(
             .transactions
             .iter()
             .zip(&prepared.entries)
+            .zip(&prepared.chart_versions)
             .zip(&preview.results)
-            .map(|((txn, entry), result)| {
+            .map(|(((txn, entry), chart_version), result)| {
                 let mut voucher = json!({
                     "bank_ref": txn.bank_ref,
                     "natural_key": entry.event_key,
+                    "chart_version": chart_version,
                     "source_fingerprint": entry.source_fingerprint,
                     "outcome": result.outcome,
                     "would_replay": result.outcome == BankEventOutcome::DuplicateSourceObservation,
@@ -389,7 +402,6 @@ pub(crate) fn seal_camt(
             "account_iban": statement.account_iban,
             "statements": statement.statements,
             "attachment_ref": prepared.attachment.to_hex(),
-            "chart_version": prepared.chart_version,
             "policy_set": prepared.policy_set,
             "actor": input.actor,
             "preparation_hash": prepared.preparation_hash,

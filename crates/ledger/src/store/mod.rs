@@ -17,8 +17,7 @@ pub(crate) mod sqlite_pii;
 
 use aggountant_domain::workplace::{ClaimantFact, FactChange, NewFact, Place};
 use aggountant_model::{
-    Account, AccountId, Date, FiscalCalendar, FiscalYear, Hash, Instant, Money, PeriodId,
-    VoucherBody,
+    Account, Date, FiscalCalendar, FiscalYear, Hash, Instant, Money, PeriodId, VoucherBody,
 };
 
 use crate::bank_event::BankEventConflictCode;
@@ -633,10 +632,7 @@ pub(crate) struct ClaimantRows {
 /// boundary (HETU/IBAN/employees → separate erasable encrypted SQLite, F7) is a
 /// distinct port and is not built in this slice.
 pub(crate) trait MasterDataRefStore {
-    fn chart_version(&self) -> Result<String, LedgerError>;
-    fn list_accounts(&self) -> Result<Vec<Account>, LedgerError>;
     /// Resolve an immutable chart snapshot by the exact content version pinned in a
     /// sealed voucher. Never substitutes the active chart for another version.
     fn list_accounts_at(&self, chart_version: &str) -> Result<Vec<Account>, LedgerError>;
-    fn account_exists(&self, id: &AccountId) -> Result<bool, LedgerError>;
 }

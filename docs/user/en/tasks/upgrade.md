@@ -51,11 +51,13 @@ progress.
    then the actual upgrade. The upgrade adds the missing files. If the VAT
    roles file has not been edited and the new version brings reverse-charge
    account pairs to it, the upgrade extends it. The old roles stay, so
-   vouchers sealed earlier verify as before. The upgrade does not switch the
-   chart of accounts in use. Any other file whose content in the home differs
-   from the one that comes with aggountant is left as it is, and the upgrade
-   says so. This happens, for example, when the company has imported its own
-   chart of accounts.
+   vouchers sealed earlier verify as before. The upgrade understands both one
+   chart version and a selection file that chooses the chart by fiscal year,
+   but it does not switch the chart selection or rewrite the selection file;
+   it reports the base version and the selected boundaries separately. Any
+   other file whose content in the home differs from the one that comes with
+   aggountant is left as it is, and the upgrade says so. This happens, for
+   example, when the company has imported its own chart of accounts.
 
 6. **Commit the changes.** The added and updated files show up in
    `git status`, and once committed they are the record of what the upgrade
@@ -81,7 +83,12 @@ the program from source and is needed only when there is no prebuilt package.
 `home upgrade --dry-run` lists what the upgrade would add and writes nothing.
 
 `home upgrade --apply` adds the missing files to `masterdata/reference/`. The
-settlement account roles are in `settlement-account-roles.json`. Of the
+settlement account roles are in `settlement-account-roles.json`. A newer
+bundled chart edition's frozen role metadata is added under
+`chart-roles/<digest>.json`, beside its chart snapshot; it does not change the
+chart in use or the per-fiscal-year selection. The output names the base chart
+(`base_chart_version`) and the selected boundaries (`chart_schedule`)
+separately. Of the
 existing files the upgrade changes only the VAT roles
 (`vat-account-roles.json`), and only when the file is byte for byte what an
 earlier aggountant version wrote and the new version adds reverse-charge

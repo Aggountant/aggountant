@@ -1,0 +1,37 @@
+{
+  "schema_version": 1,
+  "source_review": "issues/chart-per-year-reads/review.md",
+  "head_sha": "81059a513aa833a5b6176608443d6cf4e8b38a7e",
+  "generated_at": "2026-12-28T12:45:00Z",
+  "findings": [
+    {
+      "id": "F1",
+      "cluster_key": "sha1:34ee33a1ed0e27a35ad2a20141c3d7028eb524da",
+      "title": "Selected edges are not proved against the home's actual roles",
+      "kind": "CODE",
+      "sources": [
+        {
+          "file": "issues/chart-per-year-reads/review.md",
+          "line": null,
+          "section": "F1 — Selected edges are not proved against the home’s actual roles",
+          "model": "gpt-6-astra"
+        }
+      ],
+      "target_file": "crates/ledger/src/store/git_masterdata.rs",
+      "target_symbol": "GitMasterDataRefStore::open_unhinted",
+      "claim": "A selected successor must preserve the predecessor's actual account-role semantics, including company-approved root-table overrides, not merely the bundled predecessor's semantics.",
+      "suggested_fix": "Run verify_additive_edition for every selected edge using installed snapshots and effective source/destination role tables, including home overrides, on open and in upgrade planning.",
+      "confirmation": "CONFIRMED",
+      "likelihood": "REGULAR",
+      "readability": "IMPROVES",
+      "architecture": "MINOR",
+      "confidence": "HIGH",
+      "recommendation": "FIX",
+      "drop_rule": null,
+      "applicability": "clean",
+      "write_up": null,
+      "user_override": false,
+      "evidence": "Confirmed locally: verify_additive_edition was called with bundled A roles only, so an A root settlement override (1910,2740) could select B (1910,1920) without rejection. Fixed in verify_selected_edges with regression test."
+    }
+  ]
+}

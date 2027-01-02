@@ -6,6 +6,7 @@
 //! directory, panic hook) or rely on a fixed port or path.
 
 mod capture_receipt;
+mod chart_change;
 mod close_period;
 mod close_year;
 mod company_knowledge;
@@ -17,6 +18,7 @@ mod file_vat_status;
 mod file_wage;
 mod file_wage_correction;
 mod hunt_receipts;
+mod legacy_a_home;
 mod multi_line_receipt;
 mod structured_receipt;
 mod vat_reconciliation;

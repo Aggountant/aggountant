@@ -52,13 +52,51 @@ mitään, joten sen voi ajaa jo ennen kuin kuukaudet on suljettu ja niin monta k
 kuin tekijän kanssa sopiminen vaatii: se näyttää hyödykkeet, poistot, tuloslaskelman
 ja taseen sellaisina kuin ne olisivat syötteen poistojen, jaksotusten ja oikaisujen
 jälkeen (tulos ennen veroja, verot, tilikauden tulos ja taseen loppusumma) sekä sen,
-mikä käynnistystä vielä estää. Näytä esikatselu tekijälle ja tarkista luvut ennen kuin
+mikä käynnistystä vielä estää. Jos tarvittava edellisen vuoden vertailu puuttuu
+syötteestä, kuiva ajo näyttää silti muut esteet, varoitukset ja kuluvan vuoden
+luonnoslaskelmat ilman vertailusaraketta, merkittyinä kentällä `comparison_missing`,
+ja luettelee esteen `comparison-required` ja mitä siihen pitää antaa. Oikea
+`close-year start` evää sellaisen syötteen yhä ennen ajon luomista, ja väärä annettu
+vertailu evätään rivittäin myös kuivassa ajossa; laskelmia ilman vertailua ei voi
+hyväksyä eikä sinetöidä. Näytä esikatselu tekijälle ja tarkista luvut ennen kuin
 aloitat ajon; oikea ajo samoilla kirjoilla ja syötteellä antaa samat laskelmat. Kuiva
 ajo näyttää myös huomautukset ja varoitukset: negatiivinen oma pääoma ja
 ilmoittamattomat ALV-kaudet eivät estä sinetöintiä, mutta ne on syytä tarkistaa. Tilikausi täytyy olla päättynyt ennen kuin ajon voi aloittaa, ja samalle
 vuodelle saa olla vain yksi avoin ajo: jos sellainen on, käynnistys evätään ja
 viesti nimeää ajon ja sen jatkamisen tai hylkäämisen. Käynnistyskään ei vielä
 kirjaa mitään, ja ajon, joka ei ole sinetöinyt mitään, voi hylätä jälkiä jättämättä.
+
+**Edellisen vuoden vertailu.** Tuloslaskelma ja tase näyttävät jokaisen rivin ja
+välisumman vieressä edellisen tilikauden luvun. Jos edellinen vuosi on sinetöity
+aggountantissa, luvut tulevat kirjanpidosta eikä syötteeseen anneta
+`comparison`-tietoa. Jos edellinen vuosi sinetöitiin vanhemmalla rivikaavalla,
+vertailu lasketaan tileittäin nykyiselle kaavalle ja laskelmassa lukee, että se
+on luokiteltu uudelleen; älä muokkaa aiemmin sinetöityjä laskelmia. Kun teet
+ensimmäisen tilinpäätöksesi aggountantilla ja edellinen vuosi on ollut toisessa
+ohjelmassa, anna edellisen vuoden hyväksytyn tilinpäätöksen rivit syötteen
+`comparison`-kohdassa (`kind: "entered"`) nykyisin `row_id`-tunnuksin. Ohjelma
+tarkistaa, että rivit summautuvat, tase täsmää avaaviin saldoihin kun
+kirjanpidossa on aiempien vuosien toimintaa tai avaustosite on päivätty
+suljettavalle tilikaudelle, ja tulos omaan pääomaan, ja kieltäytyy nimeämällä
+rivin. "Siitä"-rivi ilman emoriviään tai emoriviään suurempana evätään. Jos
+aiempia vuosia ei ole eikä avaustositetta ole tällä tilikaudella, rivi-, tase-
+ja tulos-tarkistukset tehdään silti ja vertailuun merkitään, ettei sitä voitu
+tarkistaa avaavia saldoja vasten. Jos edellinen vuosi on sinetöity
+aggountantissa mutta sen lukuja ei voi esittää nykyisellä rivikaavalla, anna
+sen hyväksytyt rivit `entered`-muodossa; kuiva ajo nimeää esteen
+`comparison-required`, ja oikea ajo evää ilman niitä. Yrityksen ensimmäisellä tilikaudella
+kerro nimenomaisesti `{"kind": "first_fiscal_year"}`; puuttuvaa
+`comparison`-tietoa ei tulkita ensimmäiseksi tilikaudeksi. Kesken ensimmäisen
+tilikauden tapahtuva järjestelmän vaihto on sallittua: jos avaavissa saldoissa
+on aiemman vuoden tulos tai edellisten tilikausien voitto, kuiva ajo ja
+hyväksynnät varoittavat koodilla `CLOSE_YEAR_FIRST_YEAR_PRIOR_RESULT` ja
+nimeävät tilin (esimerkiksi `2250`) estämättä ajoa. Ensimmäisen tilikauden
+edellisenä päivänä päivätty avaustosite varoittaa koodilla
+`CLOSE_YEAR_FIRST_YEAR_PRIOR_ACTIVITY`; jos aiemmalla tilikaudella on muutakin
+kuin tämä avaus, ensimmäisen tilikauden ilmoitus evätään. Jos edellinen vuosi
+oli eri pituinen, vertailussa näkyvät sen päivämäärät. Rivi, jota toinen vuosi
+ei näytä, on siltä vuodelta nolla. Vertailu kuuluu hyväksyttäviin ja
+sinetöitäviin laskelmiin: sen muutos vaatii uuden hyväksynnän.
 
 **Poistot.** Ohjelma laskee poiston itse hyödykeluokan enimmäisprosentilla ja
 pyöristää sen alaspäin senttiin, eikä määrää voi antaa. Tasapoiston viimeinen
@@ -67,13 +105,13 @@ poistetuksi. Sinetöity vuosi tallentaa
 hyödykkeet ja niiden menojäännöksen vuoden lopussa, ja seuraavan vuoden ajo jatkaa
 niistä itse. Syötteeseen kuuluvat siksi vain uudet hankinnat ja pois lähteneet
 hyödykkeet (`removed_assets`). Rekisterin pitää täsmätä poistokelpoisten hyödykkeiden tilien
-saldoihin (maa-alueet, ennakkomaksut ja sijoitukset `12xx` eivät kuulu
-siihen, eikä niitä anneta `assets`-luettelossa); jos ajo kieltäytyy esteellä `asset-register-mismatch`, viesti antaa
+saldoihin (maa-alueet, ennakkomaksut, sijoitukset ja pysyvien vastaavien
+saamiset `12xx` eivät kuulu siihen, eikä niitä anneta `assets`-luettelossa); jos ajo kieltäytyy esteellä `asset-register-mismatch`, viesti antaa
 tilit, kirjanpidon saldon, rekisterin arvon ja erotuksen. Tarkista silloin, että
 myynnit ja romutukset on kirjattu ja nimetty `removed_assets`-luettelossa ja että
 kaikki kirjanpidon hyödykkeet ovat rekisterissä. Rekisterin ulkopuolisilla
-hyödyketileillä (maa-alueet ja ennakkomaksut, sijoitukset) olevista saldoista
-tulee varoitus `CLOSE_YEAR_ASSET_OUTSIDE_REGISTER`. Käsin annettu menojäännös voi olla
+hyödyketileillä (maa-alueet ja ennakkomaksut, sijoitukset ja pysyvien vastaavien
+saamiset) olevista saldoista tulee varoitus `CLOSE_YEAR_ASSET_OUTSIDE_REGISTER`. Käsin annettu menojäännös voi olla
 väärä lähinnä yhdessä kohdassa: ensimmäisessä tilinpäätöksessä, jonka koti tekee,
 koska silloin rekisteriä ei vielä ole ja jokainen hyödyke annetaan menojäännöksineen
 käsin. Ota luvut edellisestä allekirjoitetusta tilinpäätöksestä ja näytä ne
@@ -158,17 +196,33 @@ hyväksyntä sen sitoo; näytä se käyttäjälle, älä omaa yhteenvetoasi muis
    `1810` eivät ole saamisia. Tarkista eräpäivät ennen hyväksyntää; kirjaa
    lyhytaikaisen erän myöhemmin erääntyvä osa saman luonteiselle
    pitkäaikaiselle tilille ja pitkäaikaisen erän vuoden kuluessa erääntyvä
-   lyhennys lyhytaikaiselle tilille. Jollei sopivaa tiliä ole (esimerkiksi
-   pitkäaikaisille myyntisaamisille), sovi erittelystä tekijän kanssa, älä siirrä
-   saldoa eri luonteiselle tilille. Jos ajo antaa `STATEMENTS`-virheen eikä
-   tilille löydy perusteltua riviä, selvitä kirjauksen luonne tekijän kanssa.
-   Yleiset tilit `4100` (varaston muutos), `8010` (osinkotuotot) ja `6100`
-   (arvonalentumiset) evätään, koska tilikartassa ei ole niiden tarkempaa erää
-   vastaavaa tiliä: korjaa kirjaus oikealle luonnetta osoittavalle tilille
-   oikaisutositteella, tai sovi erillisestä esittämisestä tekijän kanssa. Myös
+   lyhennys lyhytaikaiselle tilille. Pitkäaikaisille myyntisaamisille on oma
+   tili `1701`, lainasaamisille `1711`, saaduille ennakoille `2522` ja
+   ostoveloille `2523`, ja pitkäaikaisille saamisille omistusyhteys- ja
+   konserniyhtiöiltä `1721`, `1723` ja `1240`; jollei sopivaa tiliä ole, sovi erittelystä tekijän
+   kanssa, älä siirrä saldoa eri luonteiselle tilille. Jos ajo antaa
+   `STATEMENTS`-virheen eikä tilille löydy perusteltua riviä, selvitä kirjauksen
+   luonne tekijän kanssa. Yleiset tilit `4100` (varaston muutos), `8010`
+   (osinkotuotot) ja `6100` (arvonalentumiset) evätään edelleen, ja evätessään
+   ajo nimeää tilin, jota erään tulee käyttää: varaston muutos aineista ja
+   tavaroista `4110`, valmiista ja keskeneräisistä tuotteista `4200`, valmistus
+   omaan käyttöön `4300`, pysyvien vastaavien hyödykkeiden arvonalentumiset
+   `6110`, vaihtuvien vastaavien poikkeukselliset arvonalentumiset `6120`,
+   sijoitusten ja rahoitusarvopaperien arvonalentumiset `8360`/`8370`, muut
+   rahoitustuotot kuten vaihtuvien vastaavien sijoitusten osingot `8001`, ja
+   tuotot muista pysyvien vastaavien sijoituksista `8040` (omistusyhteysyritykset
+   `8020`, saman konsernin yritykset `8030`, konsernin osuudet muista
+   sijoituksista `8041`); konsernin sisäiset korot ovat `8050`/`8320`,
+   konserniavustus `8840`, ja konsernisaamiset ja -velat `1240`,
+   `1722`/`1723`, `2521`/`2731`. Korjaa kirjaus oikealle luonnetta osoittavalle
+   tilille oikaisutositteella, tai sovi erillisestä esittämisestä tekijän kanssa. Myös
    saldo, joka on väärällä puolella eikä sille ole toisella puolella oikeaa
    riviä, evätään; korjaa se oikealle tilille ja puolelle oikaisutositteella.
    Älä korjaa lukua muuttamalla laskelmaa tai edellisen vuoden sinetöityä aineistoa.
+   Tarkista myös edellisen vuoden vertailu jokaiselta riviltä ja välisummalta;
+   ensimmäisen tilinpäätöksen vertailurivit tulevat tekijän hyväksymistä
+   tilinpäätöksestä, ja `STATEMENTS`-virhe nimeää rivin, jos ne eivät täsmää
+   avaaviin saldoihin, summiin tai omaan pääomaan.
 
 ## Hylkäys ei peru sinetöityä
 

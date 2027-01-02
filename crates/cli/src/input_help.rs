@@ -41,9 +41,9 @@ pub(crate) const VOUCHER_DRAFT: &str = concat!(
   non-empty description, and postings (at least two balanced entries).
   Each posting requires account, amount, and side. amount is exactly
   {"amount":"decimal string","currency":"EUR"}; side is "debit" or "credit".
-  Account IDs must come from the active chart; after initializing the example
-  home, inspect them with:
-    aggountant --home ./accounting --json chart list
+  Account IDs must come from the chart selected by posting_date; after
+  initializing the example home, inspect them with:
+    aggountant --home ./accounting --json chart list --at 2026-01-15
   Optional draft fields: attachment_ref (singular sha256 returned for an existing
   file by `aggountant --home ./accounting --json artifact attach --file ./receipt.pdf`),
   buyer_vat_id, corrects_vat_period.
@@ -64,7 +64,8 @@ Example JSON (input-shape demonstration only, not VAT or classification advice):
 ```json
 {"document_date":"2026-01-15","posting_date":"2026-01-15","description":"Fictional service transaction","postings":[{"account":"7690","amount":{"amount":"125.00","currency":"EUR"},"side":"debit"},{"account":"1910","amount":{"amount":"125.00","currency":"EUR"},"side":"credit"}]}
 ```
-Run the printed example after selecting account IDs from the active chart:
+Run the printed example after selecting account IDs from the chart selected by
+posting_date:
   aggountant --home ./accounting --json voucher draft < draft.json"#
 );
 
@@ -79,8 +80,8 @@ pub(crate) const VOUCHER_VALIDATE: &str = r#"INPUT (JSON on stdin), one of two s
      would refuse it.
   2. A bare draft, the object under "draft" above (see `voucher draft --help`).
      Checked against the chart and artifacts only, not period state.
-  Both shapes check that every posting account exists in the active chart, VAT
-  rate-class mistags, and that a referenced attachment is stored. Warnings do
+  Both shapes check that every posting account exists in the chart selected by
+  posting_date, VAT rate-class mistags, and that a referenced attachment is stored. Warnings do
   not stop a seal; each carries a code and a message.
 
 Example JSON (input-shape demonstration only, not VAT or classification advice):
@@ -99,9 +100,9 @@ pub(crate) const VOUCHER_SEAL: &str = concat!(
   Draft fields: document_date and posting_date (ISO YYYY-MM-DD), non-empty
   description, and at least two balanced postings. Each posting requires account,
   amount {"amount":"decimal string","currency":"EUR"}, and side "debit" or
-  "credit". Account IDs must come from the active chart; after initializing the
-  example home, inspect them with:
-    aggountant --home ./accounting --json chart list
+  "credit". Account IDs must come from the chart selected by posting_date; after
+  initializing the example home, inspect them with:
+    aggountant --home ./accounting --json chart list --at 2026-01-15
   Optional draft fields: attachment_ref (singular sha256 returned for an existing
   file by `aggountant --home ./accounting --json artifact attach --file ./receipt.pdf`),
   buyer_vat_id, corrects_vat_period.
@@ -123,7 +124,7 @@ Example JSON (input-shape demonstration only, not VAT or classification advice):
 {"draft":{"document_date":"2026-01-15","posting_date":"2026-01-15","description":"Fictional service transaction","postings":[{"account":"7690","amount":{"amount":"125.00","currency":"EUR"},"side":"debit"},{"account":"1910","amount":{"amount":"125.00","currency":"EUR"},"side":"credit"}]},"natural_key":"fictional-service-2026-01-15","actor":"example-agent"}
 ```
 Run the printed example after `aggountant --home ./accounting --json init` and
-after selecting account IDs from the active chart. Dry-run the same file with
+after selecting account IDs from the chart selected by posting_date. Dry-run the same file with
 `voucher validate` first; it accepts this envelope unchanged:
   aggountant --home ./accounting --json voucher validate < seal.json
   aggountant --home ./accounting --json voucher seal < seal.json"#
@@ -173,7 +174,7 @@ pub(crate) const CAPTURE_RECEIPT_RECORD: &str = r#"INPUT (JSON on stdin)
                     VAT return as it would as a receipt of its own.
   proposal        required object:
     posting_date    required, YYYY-MM-DD.
-    net_account     required without lines. The expense account (`chart list`).
+    net_account     required without lines. The expense account (`chart list --at <posting_date>`).
     contra_account  required. How the purchase was paid: a payable when the
                     company account or card paid it (the bank line later clears
                     it), a short-term liability when the owner paid, cash when
@@ -338,9 +339,9 @@ pub(crate) const CLOSE_YEAR_START: &str = r#"INPUT (JSON on stdin)
   year         required. The calendar year the fiscal year ends in.
   assets       optional list of depreciable fixed assets that the previous
                sealed year does not carry; the Domain computes every
-               depreciation amount. Land, advances and investments on
-               `1060`, `1100`, `1190` and `12xx` are outside the register and
-               are not given here.
+               depreciation amount. Land, advances, investments and
+               non-current receivables on `1060`, `1100`, `1190` and `12xx`
+               are outside the register and are not given here.
                Each requires asset_id, acquisition_cost (straight-line base) and
                book_value_start (reducing-balance base; equals the cost in the
                first year), both {"amount":"...","currency":"EUR"}; plus
@@ -371,11 +372,63 @@ pub(crate) const CLOSE_YEAR_START: &str = r#"INPUT (JSON on stdin)
                sealed on its own approval (`close-year seal-correction`) before
                ApproveAdjustments is approved. Each requires
                correction_id, description, debit_account, credit_account, amount.
+  comparison   the previous fiscal year's figures beside this year's statements.
+               Omit it when the previous year is sealed in aggountant: its
+               figures are recomputed from the ledger and, if it was sealed
+               with an earlier statement layout, reclassified account by
+               account in the current layout with a notice; its sealed
+               statements are unchanged. The comparison carries the previous
+               year's statement rows; a row that only one of the two years
+               shows is zero for the other year. When the previous year is
+               open with real activity, the existing
+               `previous-year-not-sealed` blocker applies instead. Otherwise
+               one of:
+                 {"kind": "first_fiscal_year"}
+                   the company's very first fiscal year, stated explicitly; it
+                   has no comparison and says so. This is refused when a
+                   previous year is sealed in aggountant, and when the ledger
+                   has earlier fiscal-year activity beyond the company's own
+                   opening balance at the start. A mid-year change of system in
+                   the first fiscal year is allowed; if its opening balances
+                   carry an earlier year's result or retained earnings, the
+                   warning CLOSE_YEAR_FIRST_YEAR_PRIOR_RESULT names the
+                   account, and an opening-only voucher dated the previous
+                   fiscal year's last day warns with
+                   CLOSE_YEAR_FIRST_YEAR_PRIOR_ACTIVITY. Missing `comparison`
+                   is never taken as a first year.
+                 {"kind": "entered", "fiscal_year": 2025,
+                  "start": "YYYY-MM-DD", "end": "YYYY-MM-DD",
+                  "rows": [{"row_id": "IS-1",
+                            "amount": {"amount": "10000.00", "currency": "EUR"}}]}
+                   the rows of the adopted financial statements of a previous
+                   year kept outside the program, in the current PMA row ids
+                   (the same `row_id`s the statements show). `start` and `end`
+                   may be omitted when the fiscal calendar gives the previous
+                   year's dates, and are required when it cannot; given dates
+                   must be that year's own dates. A previous year of another
+                   length keeps its dates in the comparison. Rows must add
+                   up, the balance sheet must agree with the opening balances
+                   when the ledger has earlier-year activity or an opening
+                   voucher dated in the closing year, and the result must agree
+                   with equity; an "of which" row without its parent or larger
+                   than its parent is refused, and a refusal names the row.
+                   When the ledger has neither earlier-year activity nor an
+                   opening voucher in the closing year, the row, balance and
+                   result checks still run and the comparison records that the
+                   opening cross-check was unavailable. If the
+                   previous year is sealed in aggountant but its figures cannot
+                   be shown in the current layout, give its adopted rows this
+                   way instead: without them the start refuses naming the
+                   account and the dry run reports the `comparison-required`
+                   blocker. The comparison is part of the statements approval
+                   and the year seal: a changed comparison needs a new
+                   approval.
 
 Example JSON (input-shape demonstration only, not accounting advice):
 ```json
 {
   "year": 2026,
+  "comparison": {"kind": "first_fiscal_year"},
   "assets": [{
     "asset_id": "machine-1", "asset_class": "koneet-ja-kalusto",
     "expense_account": "6000", "accumulated_account": "1160",
@@ -404,8 +457,8 @@ THE ASSET REGISTER
   `asset-register-mismatch`, giving the accounts, ledger balance, register
   value and difference. A company with fixed-asset balances but no register
   gets the same refusal with guidance. Balances on fixed-asset accounts
-  outside the register's scope (land and advances, and investments on 12xx)
-  are not compared; they give the warning
+  outside the register's scope (land and advances, and investments and
+  non-current receivables on 12xx) are not compared; they give the warning
   `CLOSE_YEAR_ASSET_OUTSIDE_REGISTER` naming each account and balance. A
   carried asset without a class for which nothing was booked this year gives
   `CLOSE_YEAR_ASSET_NOT_DEPRECIATED` (except a fully written-off asset at
@@ -464,10 +517,14 @@ BLOCKERS AND WARNINGS
   `warnings` lists non-blocking findings, also shown at the gates:
   `CLOSE_YEAR_NEGATIVE_EQUITY`, `CLOSE_YEAR_VAT_UNFILED`,
   `CLOSE_YEAR_ASSET_NOT_DEPRECIATED` (a carried asset without a class whose
-  depreciation was not booked this year) and
+  depreciation was not booked this year),
   `CLOSE_YEAR_ASSET_OUTSIDE_REGISTER` (balances on fixed-asset accounts the
-  register does not cover). They do not stop the close because the figures
-  can be correct.
+  register does not cover), `CLOSE_YEAR_FIRST_YEAR_PRIOR_RESULT` (a
+  `first_fiscal_year` declaration whose opening balances carry an earlier
+  year's result or retained earnings; the message names the account) and
+  `CLOSE_YEAR_FIRST_YEAR_PRIOR_ACTIVITY` (an opening-only voucher dated in an
+  earlier fiscal year; earlier activity beyond it is refused). They do not
+  stop the close because the figures can be correct.
 
 DRY RUN
   `close-year start --dry-run` takes the same input and writes nothing. It
@@ -476,12 +533,24 @@ DRY RUN
   depreciation yourself), `depreciation` (method and rate_percent per
   computed asset), `accruals`, `corrections`, `opening_register_year` (the sealed year
   the carried assets come from, null when there is none), `statements`,
-  `warnings`, `blockers` and `would_start`.
+  `comparison_missing`, `warnings`, `blockers` and `would_start`.
+  When the close needs a previous-year comparison and the input omits it, the
+  dry run still returns every other blocker, the warnings and the current
+  year's draft statements, with `comparison_missing` true and no comparison
+  column; `blockers` includes `comparison-required` saying what to give. This
+  includes a sealed previous year whose figures cannot be shown in the current
+  layout: the blocker names the account and asks for its adopted rows as
+  `entered`. The real start still refuses that input before creating a run,
+  and a comparison that is given but wrong is refused by row in the dry run
+  too. No statements without a comparison can be approved or sealed.
   `statements` is the income statement and balance sheet as they would be with
   this input's depreciation, accruals and corrections included, through the
   same projection the real run uses after sealing them: its `income` and
-  `balance` rows, `result` (profit for the year), `assets_total`, `balanced`
-  and `maturity_notice`. It is absent when the previous year is still open.
+  `balance` rows, `result` (profit for the year), `assets_total`, `balanced`,
+  `maturity_notice` and `comparison` (the previous year's rows beside the
+  current figures, `reclassified` when the previous layout differed, `entered`
+  when given from adopted statements, or `first_fiscal_year`). It is absent
+  when the previous year is still open.
   A figure the statement layout cannot classify is listed in `blockers` as
   `statements-refused`, naming the account, as the first approval would refuse
   it. `maturity_notice` (also inside `statements`) lists receivables and debt

@@ -19,6 +19,7 @@ use thiserror::Error;
 use aggountant_model::{ModelError, Posting, VoucherDraft};
 
 pub mod bank_days;
+pub mod chart_edition;
 pub mod closeyear;
 pub mod consult;
 pub mod eligibility;
@@ -31,6 +32,7 @@ pub mod travel;
 pub mod vat;
 pub mod workplace;
 
+pub use chart_edition::{verify_additive_edition, verify_equivalent_edition_roles};
 pub use closeyear::{
     accrual_voucher, compute_depreciation, depreciation_policy_version, depreciation_rate_table,
     depreciation_voucher, legacy_depreciation_line, legacy_depreciation_lines, plan_asset_year,
@@ -50,9 +52,12 @@ pub use payroll::{
     EmployeeIntent, PayrollIntent, Payslip, ResolvedRates, TaxCard, TulorekisteriReport,
 };
 pub use statements::{
-    compute_statements, kpa_policy, kpa_policy_version, statement_amount_str,
-    statutory_policy_version, tase_erittelyt, KpaPolicy, KpaRow, Liitetiedot, MicroStatementRows,
-    PmaCurrentBalance, PmaMaturityNotice, PmaRowPresentation, RowNature, StatementKind,
+    check_entered_comparison_against_opening, check_entered_comparison_result, compute_statements,
+    compute_statements_with_comparison, entered_statement_comparison, kpa_policy,
+    kpa_policy_for_chart, kpa_policy_version, kpa_policy_version_for_chart,
+    retain_approved_zero_rows, statement_amount_str, statutory_policy_version, tase_erittelyt,
+    ComparisonFigures, KpaPolicy, KpaRow, Liitetiedot, MicroStatementRows, PmaCurrentBalance,
+    PmaMaturityNotice, PmaRowPresentation, RowNature, StatementComparison, StatementKind,
     StatementPeriod, StatementProvenance, StatementRow, StatementSourceRef, Statements,
     TaseErittelyLine, TaseErittelyt,
 };

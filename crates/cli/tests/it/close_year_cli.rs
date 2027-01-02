@@ -118,7 +118,7 @@ fn start_and_answer_name_the_open_gate_and_the_next_command() {
         .stdin
         .take()
         .unwrap()
-        .write_all(br#"{"year": 2024}"#)
+        .write_all(br#"{"year": 2024, "comparison": {"kind": "first_fiscal_year"}}"#)
         .unwrap();
     let output = child.wait_with_output().unwrap();
     assert_eq!(
@@ -204,7 +204,7 @@ fn start_dry_run_shows_rates_and_depreciation_without_starting_a_run() {
     let home_dir = tempfile::tempdir().unwrap();
     let home = home_dir.path().to_str().unwrap();
     assert_eq!(invoke(&["--home", home, "init"]).status.code(), Some(0));
-    let input = r#"{"year": 2026, "assets": [{
+    let input = r#"{"year": 2026, "comparison": {"kind": "first_fiscal_year"}, "assets": [{
         "asset_id": "machine-1", "asset_class": "koneet-ja-kalusto",
         "expense_account": "6000", "accumulated_account": "1160",
         "acquisition_cost": {"amount": "10000.00", "currency": "EUR"},
@@ -263,8 +263,14 @@ fn start_help_explains_the_register_and_the_dry_run() {
         "statements",
         "CLOSE_YEAR_ASSET_NOT_DEPRECIATED",
         "CLOSE_YEAR_ASSET_OUTSIDE_REGISTER",
+        "CLOSE_YEAR_FIRST_YEAR_PRIOR_RESULT",
+        "CLOSE_YEAR_FIRST_YEAR_PRIOR_ACTIVITY",
         "ASSET_DEPRECIATION_ACCOUNTS_REQUIRED",
         "long_term_accounts",
+        "comparison",
+        "comparison_missing",
+        "comparison-required",
+        "first_fiscal_year",
     ] {
         assert!(
             help.contains(needle),
@@ -325,7 +331,7 @@ fn start_dry_run_prints_the_projected_statements_without_starting_a_run() {
             .unwrap();
         ledger.seal_period(&period, &auth, "test").unwrap();
     }
-    let input = r#"{"year": 2025, "accruals": [{
+    let input = r#"{"year": 2025, "comparison": {"kind": "first_fiscal_year"}, "accruals": [{
         "accrual_id": "electricity",
         "description": "Fictional electricity accrual",
         "debit_account": "7010",
@@ -344,6 +350,7 @@ fn start_dry_run_prints_the_projected_statements_without_starting_a_run() {
     );
     let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(value["dry_run"], true);
+    assert_eq!(value["comparison_missing"], false);
     assert_eq!(value["would_start"], true, "{:?}", value["blockers"]);
     let statements = &value["statements"];
     assert_eq!(statements["result"], "8700.00");
@@ -387,7 +394,7 @@ fn an_asset_without_class_or_stated_book_value_is_refused_with_an_explained_code
     };
     let asset = |extra: &str| {
         format!(
-            r#"{{"year": 2024, "assets": [{{"asset_id": "kone-1", "expense_account": "6000",
+            r#"{{"year": 2024, "comparison": {{"kind": "first_fiscal_year"}}, "assets": [{{"asset_id": "kone-1", "expense_account": "6000",
             "accumulated_account": "1160",
             "acquisition_cost": {{"amount": "10000.00", "currency": "EUR"}},
             "book_value_start": {{"amount": "10000.00", "currency": "EUR"}}{extra}}}]}}"#
@@ -431,7 +438,7 @@ fn an_asset_that_would_book_depreciation_needs_its_accounts_and_the_code_is_expl
     let home = tempfile::tempdir().unwrap();
     let home_str = home.path().to_str().unwrap();
     assert_eq!(invoke(&["--home", home_str, "init"]).status.code(), Some(0));
-    let input = r#"{"year": 2024, "assets": [{
+    let input = r#"{"year": 2024, "comparison": {"kind": "first_fiscal_year"}, "assets": [{
         "asset_id": "kone-1", "asset_class": "koneet-ja-kalusto",
         "acquisition_cost": {"amount": "10000.00", "currency": "EUR"},
         "book_value_start": {"amount": "10000.00", "currency": "EUR"}}]}"#;
@@ -469,4 +476,272 @@ fn an_asset_that_would_book_depreciation_needs_its_accounts_and_the_code_is_expl
     ] {
         assert!(help.contains(word), "help does not name {word}:\n{help}");
     }
+}
+
+#[test]
+fn a_synthetic_year_using_every_new_chart_edition_account_closes_on_the_built_binary() {
+    let home_dir = tempfile::tempdir().unwrap();
+    let home = home_dir.path().to_str().unwrap();
+    assert_eq!(invoke(&["--home", home, "init"]).status.code(), Some(0));
+
+    let seal = |date: &str, key: &str, postings: &[(&str, &str, &str)]| {
+        let postings: Vec<serde_json::Value> = postings
+            .iter()
+            .map(|(account, side, amount)| {
+                serde_json::json!({
+                    "account": account,
+                    "amount": {"amount": amount, "currency": "EUR"},
+                    "side": side
+                })
+            })
+            .collect();
+        let envelope = serde_json::json!({
+            "draft": {
+                "document_date": date,
+                "posting_date": date,
+                "description": format!("Synthetic {key}"),
+                "postings": postings
+            },
+            "natural_key": key,
+            "actor": "test"
+        });
+        let output = invoke_with_stdin(
+            &["--home", home, "--json", "voucher", "seal"],
+            &envelope.to_string(),
+        );
+        assert_eq!(
+            output.status.code(),
+            Some(0),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    };
+
+    // Opening balances and one year's activity covering all sixteen new
+    // accounts of edition B.
+    seal(
+        "2025-01-02",
+        "opening",
+        &[
+            ("1910", "debit", "1600.00"),
+            ("1500", "debit", "200.00"),
+            ("1150", "debit", "100.00"),
+            ("1530", "debit", "100.00"),
+            ("2000", "credit", "2000.00"),
+        ],
+    );
+    seal(
+        "2025-03-31",
+        "stock-production-impairment",
+        &[
+            ("4110", "debit", "100.00"),
+            ("1500", "credit", "100.00"),
+            ("1520", "debit", "250.00"),
+            ("4200", "credit", "250.00"),
+            ("1520", "debit", "120.00"),
+            ("4300", "credit", "120.00"),
+            ("6110", "debit", "40.00"),
+            ("1150", "credit", "40.00"),
+            ("6120", "debit", "15.00"),
+            ("1530", "credit", "15.00"),
+        ],
+    );
+    seal(
+        "2025-06-30",
+        "group-income-expense-contribution",
+        &[
+            ("1910", "debit", "450.00"),
+            ("8030", "credit", "300.00"),
+            ("8040", "credit", "80.00"),
+            ("8041", "credit", "20.00"),
+            ("8050", "credit", "50.00"),
+            ("8320", "debit", "10.00"),
+            ("1910", "credit", "10.00"),
+            ("8840", "debit", "60.00"),
+            ("1910", "credit", "60.00"),
+        ],
+    );
+    seal(
+        "2025-09-30",
+        "group-balances",
+        &[
+            ("1240", "debit", "400.00"),
+            ("1910", "credit", "400.00"),
+            ("1722", "debit", "200.00"),
+            ("1910", "credit", "200.00"),
+            ("1723", "debit", "150.00"),
+            ("1910", "credit", "150.00"),
+            ("1910", "debit", "500.00"),
+            ("2521", "credit", "500.00"),
+            ("1910", "debit", "100.00"),
+            ("2731", "credit", "100.00"),
+        ],
+    );
+
+    for quarter in 1..=4 {
+        let period = format!("2025-Q{quarter}");
+        let started = invoke(&[
+            "--home",
+            home,
+            "--json",
+            "run",
+            "start",
+            "close-period",
+            "--period",
+            &period,
+        ]);
+        assert_eq!(
+            started.status.code(),
+            Some(0),
+            "{}",
+            String::from_utf8_lossy(&started.stderr)
+        );
+        let run_id = serde_json::from_slice::<serde_json::Value>(&started.stdout).unwrap()
+            ["run_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let answered = invoke(&[
+            "--home",
+            home,
+            "--json",
+            "run",
+            "answer",
+            "--run-id",
+            &run_id,
+            "--gate",
+            "ApproveClose",
+            "--answer",
+            "approve",
+        ]);
+        assert_eq!(
+            answered.status.code(),
+            Some(0),
+            "{}",
+            String::from_utf8_lossy(&answered.stderr)
+        );
+    }
+
+    let input = r#"{"year": 2025, "comparison": {"kind": "first_fiscal_year"},
+        "assets": [{"asset_id": "kone-1",
+            "acquisition_cost": {"amount": "100.00", "currency": "EUR"},
+            "book_value_start": {"amount": "100.00", "currency": "EUR"},
+            "book_value_end": {"amount": "60.00", "currency": "EUR"}}],
+        "removed_assets": [], "accruals": [], "corrections": []}"#;
+    let dry = invoke_with_stdin(
+        &["--home", home, "--json", "close-year", "start", "--dry-run"],
+        input,
+    );
+    assert_eq!(
+        dry.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&dry.stderr)
+    );
+    let preview: serde_json::Value = serde_json::from_slice(&dry.stdout).unwrap();
+    assert_eq!(preview["would_start"], true, "{:?}", preview["blockers"]);
+    let statements = &preview["statements"];
+    let rows = |statement: &str| {
+        statements[statement]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| {
+                (
+                    row["row_id"].as_str().unwrap().to_string(),
+                    row["amount"].as_str().unwrap().to_string(),
+                )
+            })
+            .collect::<std::collections::BTreeMap<_, _>>()
+    };
+    let income = rows("income");
+    let balance = rows("balance");
+    for (row, amount) in [
+        ("IS-2", "250.00"),
+        ("IS-3", "120.00"),
+        ("IS-5ab", "100.00"),
+        ("IS-7b", "40.00"),
+        ("IS-7c", "15.00"),
+        ("IS-10a", "300.00"),
+        ("IS-10c", "100.00"),
+        ("IS-10c-group", "20.00"),
+        ("IS-10d-group", "50.00"),
+        ("IS-10g", "10.00"),
+        ("IS-10g-group", "10.00"),
+        ("IS-12c", "60.00"),
+        ("IS-15", "595.00"),
+    ] {
+        assert_eq!(income.get(row).map(String::as_str), Some(amount), "{row}");
+    }
+    for (row, amount) in [
+        ("BS-A-AIII2", "400.00"),
+        ("BS-A-BII2", "350.00"),
+        ("BS-LD8", "600.00"),
+        ("BS-A", "3195.00"),
+        ("BS-L", "3195.00"),
+    ] {
+        assert_eq!(balance.get(row).map(String::as_str), Some(amount), "{row}");
+    }
+    assert_eq!(statements["result"], "595.00");
+    let outside = preview["warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|warning| warning["code"] == "CLOSE_YEAR_ASSET_OUTSIDE_REGISTER")
+        .expect("new 12xx receivable warns on the outside-register check");
+    assert!(outside["message"].as_str().unwrap().contains("1240"));
+
+    let started = invoke_with_stdin(&["--home", home, "--json", "close-year", "start"], input);
+    assert_eq!(
+        started.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&started.stderr)
+    );
+    let run_id = serde_json::from_slice::<serde_json::Value>(&started.stdout).unwrap()["run_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    for gate in [
+        "ApproveAdjustments",
+        "ApproveTaseErittelyt",
+        "ApproveLiitetiedot",
+        "ApproveStatements",
+    ] {
+        let answered = invoke(&[
+            "--home",
+            home,
+            "--json",
+            "close-year",
+            "answer",
+            "--run-id",
+            &run_id,
+            "--gate",
+            gate,
+            "--answer",
+            "approve",
+        ]);
+        assert_eq!(
+            answered.status.code(),
+            Some(0),
+            "{gate}: {}",
+            String::from_utf8_lossy(&answered.stderr)
+        );
+    }
+
+    let archived: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(home_dir.path().join("archive/2025/tilinpaatos.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        archived["statements"]["provenance"]["chart_version"],
+        "fi-general-2026@a739233152b83a864b5224b8e2f164d96c49a922bc0805bb400d2433c7ad3a06"
+    );
+    assert_eq!(archived["statements"]["result"], "595.00");
+    assert_eq!(archived["statements"]["balanced"], true);
+
+    let verified = invoke(&["--home", home, "--json", "voucher", "verify"]);
+    assert_eq!(verified.status.code(), Some(0));
+    let report: serde_json::Value = serde_json::from_slice(&verified.stdout).unwrap();
+    assert_eq!(report["ok"], true);
 }

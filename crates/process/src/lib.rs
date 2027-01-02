@@ -24,6 +24,7 @@
 
 mod authority;
 mod capture_receipt;
+mod chart_change;
 mod close_notice;
 mod close_period;
 mod close_year;
@@ -47,6 +48,7 @@ pub use capture_receipt::{
     ReceiptSourceLine, ReceiptTreatmentProposal, ReceiptVatProposal, StructuredReceiptInput,
     ToolResult,
 };
+pub use chart_change::{ChartChangeMode, ChartPreflight, ChartPreflightBlocker, ChartRunState};
 pub use close_notice::CloseNotice;
 pub use close_period::{
     AccountBalance, ClosePeriodContent, ClosePeriodGate, ClosePeriodPreview, ClosePeriodRunView,
@@ -54,9 +56,11 @@ pub use close_period::{
 };
 pub use close_year::{
     AdjustmentsContent, CloseYearGateView, CloseYearInput, CloseYearNext, CloseYearNextFor,
-    CloseYearPreview, CloseYearShow, CloseYearStart, CloseYearWarning, CorrectionInput,
-    CorrectionStatus, GateContent, WARNING_ASSET_NOT_DEPRECIATED, WARNING_ASSET_OUTSIDE_REGISTER,
-    WARNING_NEGATIVE_EQUITY, WARNING_VAT_UNFILED,
+    CloseYearPreview, CloseYearShow, CloseYearStart, CloseYearWarning, ComparisonInput,
+    ComparisonRowInput, CorrectionInput, CorrectionStatus, GateContent,
+    WARNING_ASSET_NOT_DEPRECIATED, WARNING_ASSET_OUTSIDE_REGISTER,
+    WARNING_FIRST_YEAR_PRIOR_ACTIVITY, WARNING_FIRST_YEAR_PRIOR_RESULT, WARNING_NEGATIVE_EQUITY,
+    WARNING_VAT_UNFILED,
 };
 pub use company_knowledge::{
     AddCompanyKnowledge, CompanyKnowledgeDocument, CompanyKnowledgeItem, CompanyKnowledgeRevision,
@@ -1414,7 +1418,11 @@ impl ProcessEngine {
         content_hash: Option<&str>,
     ) -> Result<String, ProcessError> {
         let view = ledger.period_view(period)?;
-        let chart_version = ledger.chart_version()?;
+        let (first_month, _) = period.month_bounds();
+        let period_start =
+            aggountant_model::Date::from_ymd(period.year(), first_month.into(), 1)
+                .map_err(|error| ProcessError::Store(format!("bad period start: {error}")))?;
+        let chart_version = ledger.chart_on(period_start)?.0;
         let mut h = Sha256::new();
         for field in [
             view.period.as_str(),

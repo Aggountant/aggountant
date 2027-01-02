@@ -2183,3 +2183,95 @@ fn an_account_marked_by_a_mistaken_import_can_be_ruled_out_as_an_imported_bank_a
     assert_eq!(voucher_count(home), 2);
     assert_eq!(account_balance(home, "1730"), 100 + 50_000);
 }
+
+const EDITION_A: &str =
+    "fi-general-2026@dd5d3f339cebfbc670f55cbd0942c775904c58523d9b07ad8eb48b589c79b63b";
+const EDITION_B: &str =
+    "fi-general-2026@a739233152b83a864b5224b8e2f164d96c49a922bc0805bb400d2433c7ad3a06";
+
+#[test]
+fn a_statement_spanning_two_chart_editions_binds_each_entry_chart_and_replays_atomically() {
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    crate::legacy_a_home::init_a_home(home);
+    std::fs::write(
+        home.join("masterdata/reference/chart_version"),
+        serde_json::json!({
+            "schema_version": 2,
+            "base": EDITION_A,
+            "changes": [{"year": 2027, "start": "2027-01-01", "version": EDITION_B}]
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    let entries = [
+        entry("ED-1230-A", "2026-12-30", "10.00"),
+        entry("ED-0102-B", "2027-01-02", "40.00"),
+    ];
+    let input = r#"{"actor":"importer","assignments":[
+      {"bank_ref":"ED-1230-A","bank_account":"1910","contra_postings":[
+        {"account":"7690","amount":{"amount":"10.00","currency":"EUR"}}]},
+      {"bank_ref":"ED-0102-B","bank_account":"1910","contra_postings":[
+        {"account":"8910","amount":{"amount":"40.00","currency":"EUR"}}]}
+    ]}"#;
+    let file_a = write_export(home, "span-a.xml", &export("SPAN-A", &entries));
+    let (code, preview, stderr) = run(
+        home,
+        &["import", "camt", "seal", "--file", &file_a, "--dry-run"],
+        input,
+    );
+    assert_eq!(code, 0, "{stderr}");
+    let preview: Value = serde_json::from_str(&preview).unwrap();
+    assert_eq!(preview["new_voucher_count"], 2);
+    assert_eq!(preview["vouchers"][0]["chart_version"], EDITION_A);
+    assert_eq!(preview["vouchers"][1]["chart_version"], EDITION_B);
+    let hash = preview["preparation_hash"].as_str().unwrap().to_string();
+
+    let (code, sealed, stderr) = run(
+        home,
+        &[
+            "import",
+            "camt",
+            "seal",
+            "--file",
+            &file_a,
+            "--approved-preparation-hash",
+            &hash,
+        ],
+        input,
+    );
+    assert_eq!(code, 0, "{stderr}");
+    let sealed: Value = serde_json::from_str(&sealed).unwrap();
+    assert_eq!(sealed["created_count"], 2);
+    assert_eq!(sealed["sealed"][0]["chart_version"], EDITION_A);
+    assert_eq!(sealed["sealed"][1]["chart_version"], EDITION_B);
+
+    // An overlapping export carries one duplicate from 2026 and a new 2027
+    // entry; the whole batch is atomic and keeps each entry on its own edition.
+    let overlap = [
+        entries[0].clone(),
+        entry("ED-0103-B2", "2027-01-03", "5.00"),
+    ];
+    let input_overlap = r#"{"actor":"importer","assignments":[
+      {"bank_ref":"ED-1230-A","bank_account":"1910","contra_postings":[
+        {"account":"7690","amount":{"amount":"10.00","currency":"EUR"}}]},
+      {"bank_ref":"ED-0103-B2","bank_account":"1910","contra_postings":[
+        {"account":"8020","amount":{"amount":"5.00","currency":"EUR"}}]}
+    ]}"#;
+    let file_b = write_export(home, "span-b.xml", &export("SPAN-B", &overlap));
+    let (code, report, stderr) = seal(home, &file_b, input_overlap);
+    assert_eq!(code, 0, "{stderr}");
+    assert_eq!(report["created_count"], 1);
+    assert_eq!(report["duplicate_observation_count"], 1);
+    assert_eq!(report["sealed"][1]["chart_version"], EDITION_B);
+    assert_eq!(voucher_count(home), 3);
+
+    // Replaying the second export again writes no voucher.
+    let file_c = write_export(home, "span-c.xml", &export("SPAN-C", &overlap));
+    let (code, again, stderr) = seal(home, &file_c, input_overlap);
+    assert_eq!(code, 0, "{stderr}");
+    assert_eq!(again["created_count"], 0);
+    assert_eq!(again["duplicate_observation_count"], 2);
+    assert_eq!(voucher_count(home), 3);
+}
