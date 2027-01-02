@@ -1790,12 +1790,15 @@ impl ProcessEngine {
         let ledger = Ledger::open(&self.home)?;
         let fiscal_year = ledger.fiscal_year(input.year)?;
         let blockers = self.document_blockers(&fiscal_year, &preview.blockers)?;
+        let comparison_chart_version =
+            comparison_chart_version(&ledger, preview.statements.as_ref())?;
         let (document, warnings) = finish_document(
             &fiscal_year,
             preview.statements.as_ref(),
             preview.comparison_missing,
             blockers,
             &preview.warnings,
+            comparison_chart_version.as_deref(),
         )?;
         document::Projection::new(
             document,
@@ -1884,12 +1887,14 @@ impl ProcessEngine {
             state.income_tax.as_ref(),
         )?;
         let blockers = self.document_blockers(&fiscal_year, &raw_blockers)?;
+        let prior_chart_version = comparison_chart_version(&ledger, statements.as_ref())?;
         let (document, warnings) = finish_document(
             &fiscal_year,
             statements.as_ref(),
             comparison_missing,
             blockers,
             &warnings,
+            prior_chart_version.as_deref(),
         )?;
         document::Projection::new(
             document,
@@ -4292,12 +4297,31 @@ fn class_method_lines(
         .collect()
 }
 
+fn comparison_chart_version(
+    ledger: &Ledger,
+    statements: Option<&Statements>,
+) -> Result<Option<String>, ProcessError> {
+    let Some(prior_year) = statements
+        .and_then(|s| s.comparison.as_ref())
+        .and_then(|c| match c {
+            StatementComparison::Sealed(figures) | StatementComparison::Reclassified(figures) => {
+                Some(figures.fiscal_year)
+            }
+            _ => None,
+        })
+    else {
+        return Ok(None);
+    };
+    Ok(Some(ledger.fiscal_year_data(prior_year)?.chart_version))
+}
+
 fn finish_document(
     fiscal_year: &aggountant_model::FiscalYear,
     statements: Option<&Statements>,
     comparison_missing: bool,
     blockers: Vec<DocumentBlocker>,
     warnings: &[CloseYearWarning],
+    comparison_chart_version: Option<&str>,
 ) -> Result<(YearDocument, Vec<CloseYearWarning>), ProcessError> {
     let document_warnings: Vec<DocumentWarning> = warnings
         .iter()
@@ -4313,6 +4337,7 @@ fn finish_document(
         comparison_missing,
         blockers,
         document_warnings,
+        comparison_chart_version,
     )
     .map_err(map_document_domain)?;
     Ok((document, warnings.to_vec()))

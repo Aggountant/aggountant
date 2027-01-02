@@ -1414,7 +1414,8 @@ fn display_conversion_negates_expense_once_including_reversals() {
 fn short_example_matches_prototype_figures_and_sentences() {
     let fiscal_year = FiscalYear::calendar(2026).unwrap();
     let s = short_example();
-    let doc = build_year_document(&fiscal_year, Some(&s), false, Vec::new(), Vec::new()).unwrap();
+    let doc =
+        build_year_document(&fiscal_year, Some(&s), false, Vec::new(), Vec::new(), None).unwrap();
     assert_eq!(doc.comparison.kind, DocumentComparisonKind::Sealed);
     assert_eq!(doc.comparison.previous_year, Some(2025));
     assert_eq!(
@@ -1487,7 +1488,8 @@ fn short_example_matches_prototype_figures_and_sentences() {
 fn long_example_matches_prototype_with_the_classified_loan_split() {
     let fiscal_year = FiscalYear::calendar(2026).unwrap();
     let s = long_example();
-    let doc = build_year_document(&fiscal_year, Some(&s), false, Vec::new(), Vec::new()).unwrap();
+    let doc =
+        build_year_document(&fiscal_year, Some(&s), false, Vec::new(), Vec::new(), None).unwrap();
     assert_eq!(
         doc_row(&doc, "IS-1").current.as_deref(),
         Some("1\u{a0}124\u{a0}612,75")
@@ -1667,8 +1669,15 @@ fn sentences_hold_for_no_revenue_zero_tax_and_first_year() {
         }),
     );
     first.income_tax = Some(computed_zero_tax());
-    let doc =
-        build_year_document(&fiscal_year, Some(&first), false, Vec::new(), Vec::new()).unwrap();
+    let doc = build_year_document(
+        &fiscal_year,
+        Some(&first),
+        false,
+        Vec::new(),
+        Vec::new(),
+        None,
+    )
+    .unwrap();
     assert_eq!(doc.comparison.kind, DocumentComparisonKind::FirstFiscalYear);
     let summary = doc.summary.as_ref().unwrap();
     assert!(
@@ -1702,6 +1711,7 @@ fn sentences_hold_for_no_revenue_zero_tax_and_first_year() {
         false,
         Vec::new(),
         Vec::new(),
+        None,
     )
     .unwrap();
     let lead = normalize(&doc.summary.as_ref().unwrap().lead_text);
@@ -1790,6 +1800,7 @@ fn sentences_hold_for_no_revenue_zero_tax_and_first_year() {
         true,
         Vec::new(),
         Vec::new(),
+        None,
     )
     .unwrap();
     assert_eq!(doc.comparison.kind, DocumentComparisonKind::Missing);
@@ -1872,7 +1883,8 @@ fn non_calendar_dates_use_actual_period_labels() {
         balance,
         Some(comparison),
     );
-    let doc = build_year_document(&fiscal_year, Some(&s), false, Vec::new(), Vec::new()).unwrap();
+    let doc =
+        build_year_document(&fiscal_year, Some(&s), false, Vec::new(), Vec::new(), None).unwrap();
     assert_eq!(doc.comparison.current_income_label, "1.7.2026–30.6.2027");
     assert_eq!(doc.comparison.current_balance_label, "30.6.2027");
     assert_eq!(
@@ -1894,8 +1906,15 @@ fn entered_comparison_and_unavailable_statements_name_their_gaps() {
     };
     let mut entered = s.clone();
     entered.comparison = Some(StatementComparison::Entered(old));
-    let doc =
-        build_year_document(&fiscal_year, Some(&entered), false, Vec::new(), Vec::new()).unwrap();
+    let doc = build_year_document(
+        &fiscal_year,
+        Some(&entered),
+        false,
+        Vec::new(),
+        Vec::new(),
+        None,
+    )
+    .unwrap();
     assert_eq!(doc.comparison.kind, DocumentComparisonKind::Entered);
     assert!(
         doc.points
@@ -1925,6 +1944,7 @@ fn entered_comparison_and_unavailable_statements_name_their_gaps() {
             detail: "Avaavia saldoja ei voi laskea.".into(),
         }],
         Vec::new(),
+        None,
     )
     .unwrap();
     assert!(!doc.statements_available);
@@ -2023,7 +2043,8 @@ fn position_summary_keeps_appropriations_and_provisions_out_of_debt() {
         ),
     ];
     let s = statements(2026, None, income, balance, None);
-    let doc = build_year_document(&fiscal_year, Some(&s), true, Vec::new(), Vec::new()).unwrap();
+    let doc =
+        build_year_document(&fiscal_year, Some(&s), true, Vec::new(), Vec::new(), None).unwrap();
     let asema = normalize(&doc.summary.as_ref().unwrap().three[1].text);
     assert!(asema.contains("velkaa 5 000,00"), "{asema}");
     assert!(
@@ -2038,7 +2059,8 @@ fn render_escapes_labels_and_omits_scripts_and_network_use() {
     let fiscal_year = FiscalYear::calendar(2026).unwrap();
     let mut s = short_example();
     s.income[0].label = "A & <script>alert(1)</script>".into();
-    let doc = build_year_document(&fiscal_year, Some(&s), false, Vec::new(), Vec::new()).unwrap();
+    let doc =
+        build_year_document(&fiscal_year, Some(&s), false, Vec::new(), Vec::new(), None).unwrap();
     let html = doc.render_html();
     assert!(html.contains("A &amp; &lt;script&gt;alert(1)&lt;/script&gt;"));
     assert!(!html.contains("<script"));
@@ -2051,13 +2073,13 @@ fn legacy_layout_or_missing_presentation_is_refused_by_name() {
     let fiscal_year = FiscalYear::calendar(2026).unwrap();
     let mut s = short_example();
     s.provenance.kpa_policy_version = "2026-01".into();
-    let err =
-        build_year_document(&fiscal_year, Some(&s), false, Vec::new(), Vec::new()).unwrap_err();
+    let err = build_year_document(&fiscal_year, Some(&s), false, Vec::new(), Vec::new(), None)
+        .unwrap_err();
     assert_eq!(err.error_code(), "DOCUMENT_UNSUPPORTED");
     let mut s = short_example();
     s.income[0].presentation = None;
-    let err =
-        build_year_document(&fiscal_year, Some(&s), false, Vec::new(), Vec::new()).unwrap_err();
+    let err = build_year_document(&fiscal_year, Some(&s), false, Vec::new(), Vec::new(), None)
+        .unwrap_err();
     assert!(err.to_string().contains("IS-1"));
 }
 
@@ -2117,6 +2139,7 @@ fn long_example_places_parts_under_their_heading_and_totals_after_them() {
         false,
         Vec::new(),
         Vec::new(),
+        None,
     )
     .unwrap();
     assert_eq!(
@@ -2244,7 +2267,8 @@ fn an_of_which_row_is_not_shown_as_a_part_of_a_sum() {
     }
     s.comparison = None;
     let fiscal_year = FiscalYear::calendar(2026).unwrap();
-    let doc = build_year_document(&fiscal_year, Some(&s), true, Vec::new(), Vec::new()).unwrap();
+    let doc =
+        build_year_document(&fiscal_year, Some(&s), true, Vec::new(), Vec::new(), None).unwrap();
     let lines = shown(&doc.income);
     let at = lines
         .iter()
@@ -2365,6 +2389,7 @@ fn points_name_each_year_and_the_page_shows_no_codes() {
         false,
         Vec::new(),
         vec![warning],
+        None,
     )
     .unwrap();
     let split = doc

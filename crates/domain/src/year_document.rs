@@ -406,6 +406,7 @@ pub fn build_year_document(
     comparison_missing: bool,
     mut blockers: Vec<DocumentBlocker>,
     warnings: Vec<DocumentWarning>,
+    comparison_chart_version: Option<&str>,
 ) -> Result<YearDocument, DomainError> {
     let year = fiscal_year.year();
     let (current_income_label, current_balance_label, _) =
@@ -502,6 +503,7 @@ pub fn build_year_document(
         false,
         maturity,
         statements.provenance.chart_version.as_str(),
+        comparison_chart_version,
         &mut unresolved,
     )?;
     let mut balance = build_rows(
@@ -512,6 +514,7 @@ pub fn build_year_document(
         false,
         maturity,
         statements.provenance.chart_version.as_str(),
+        comparison_chart_version,
         &mut unresolved,
     )?;
 
@@ -819,6 +822,7 @@ fn build_rows(
     previous: bool,
     maturity: Option<&MaturitySupplement>,
     chart_version: &str,
+    comparison_chart_version: Option<&str>,
     unresolved: &mut Vec<UnknownDueDates>,
 ) -> Result<Vec<DocumentRow>, DomainError> {
     let scheduled_for = |period: MaturityPeriod| -> BTreeMap<&str, &str> {
@@ -873,6 +877,9 @@ fn build_rows(
         let subtotal = presentation.subtotal;
         let maturity_scope = balance && !subtotal && pma_row_is_maturity_item(&row_id);
         let needs_schedule = pma_row_maturity_needs_schedule_for_version(&row_id, chart_version);
+        let previous_needs_schedule = comparison_chart_version.map_or(needs_schedule, |version| {
+            pma_row_maturity_needs_schedule_for_version(&row_id, version)
+        });
         let current_long = if !subtotal {
             current_scheduled.get(row_id.as_str()).copied()
         } else {
@@ -904,7 +911,7 @@ fn build_rows(
                 row,
                 row_id.as_str(),
                 maturity_scope,
-                needs_schedule,
+                previous_needs_schedule,
                 comparison_kind,
                 true,
                 previous_long,

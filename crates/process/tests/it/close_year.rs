@@ -11024,6 +11024,104 @@ fn sealed_prior_year_without_supplement_accepts_an_entered_schedule() {
     );
 }
 
+/// An edition-A sealed year compared under edition B still asks the
+/// previous-year split that edition A's chart cannot express.
+#[test]
+fn chart_upgrade_keeps_the_first_edition_maturity_question_for_the_comparison() {
+    let home = init_legacy_a_home();
+    {
+        let ledger = Ledger::open(home.path()).unwrap();
+        seal_signed_table(
+            &ledger,
+            "2025-01-10",
+            "pääoma",
+            &[("1910", "10000.00"), ("2000", "-10000.00")],
+        );
+        seal_signed_table(
+            &ledger,
+            "2025-02-01",
+            "lainasaaminen",
+            &[("1710", "8000.00"), ("1910", "-8000.00")],
+        );
+        seal_signed_table(
+            &ledger,
+            "2025-03-31",
+            "myynti",
+            &[("1910", "1000000.00"), ("3020", "-1000000.00")],
+        );
+        seal_quarters(&ledger, 2025);
+    }
+    let engine = march_2027(home.path());
+    let mut prior = no_assets_input(2025);
+    prior.comparison = Some(ComparisonInput::FirstFiscalYear);
+    let started = engine
+        .start_close_year(&prior, &PolicySet::default())
+        .unwrap();
+    assert_eq!(
+        approve_all(&engine, &started.run.run_id).status,
+        RunStatus::Completed
+    );
+    write_edition_schedule(home.path(), &[(2026, "2026-01-01", EDITION_B)]);
+    {
+        let ledger = Ledger::open(home.path()).unwrap();
+        seal_signed_table(
+            &ledger,
+            "2026-02-01",
+            "takaisinmaksu",
+            &[("1910", "8000.00"), ("1710", "-8000.00")],
+        );
+        seal_quarters(&ledger, 2026);
+    }
+    let mut input = no_assets_input(2026);
+    input.comparison = None;
+    let shown = draft_of(&engine, &input);
+    assert!(
+        shown
+            .stable_keys
+            .contains(&"maturity-split:BS-A-BII4".into()),
+        "{:?}",
+        shown.stable_keys
+    );
+    let split = shown
+        .points
+        .iter()
+        .find(|p| p.key == "maturity-split:BS-A-BII4")
+        .unwrap();
+    assert!(
+        split.detail.contains("8\u{a0}000,00") && split.detail.contains("(31.12.2025)"),
+        "{}",
+        split.detail
+    );
+    assert!(!split.detail.contains("(31.12.2026)"), "{}", split.detail);
+    let mut scheduled = input.clone();
+    scheduled.maturity = Some(Box::new(aggountant_domain::MaturitySchedule {
+        version: aggountant_domain::MATURITY_SCHEDULE_VERSION,
+        entries: vec![aggountant_domain::MaturityScheduleEntry {
+            period: aggountant_domain::MaturityPeriod::Entered,
+            row_id: "BS-A-BII4".into(),
+            long_term: money("4000.00"),
+            source: "Synthetic edition-A loan agreement".into(),
+        }],
+    }));
+    let shown = draft_of(&engine, &scheduled);
+    assert!(!shown
+        .stable_keys
+        .iter()
+        .any(|key| key.starts_with("maturity-split:")));
+    assert_eq!(
+        document_row(&shown.document, "BS-A-BII4:long_term")
+            .previous
+            .as_deref(),
+        Some("4\u{a0}000,00")
+    );
+    assert_eq!(
+        document_row(&shown.document, "BS-A-BII4:short_term")
+            .previous
+            .as_deref(),
+        Some("4\u{a0}000,00")
+    );
+}
+
 /// A scheduled long-term payable enters the loans question and its repayment
 /// schedule, even though the chart classified no long-term debt.
 #[test]
