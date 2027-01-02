@@ -464,8 +464,11 @@ impl Fold {
         if code == "VAT_STATUS_UNKNOWN" {
             Some(RunNext {
                 message: "This run recorded approval but the pre-send status read failed \
-                    (VAT_STATUS_UNKNOWN); nothing was sent. Retry the approval when the status \
-                    read is available."
+                    (VAT_STATUS_UNKNOWN); this approval attempt sent nothing. Retry the approval \
+                    when the status read is available, only if the preview is still current and \
+                    there is no earlier filing to resolve. If the original home may have filed, \
+                    do not approve in the restored copy: check OmaVero first and allow for \
+                    processing delay."
                     .into(),
                 next_command: format!(
                     "aggountant file-vat approve-filing --run-id {run_id} --answer approve"

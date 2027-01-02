@@ -624,10 +624,9 @@ fn an_unreadable_period_status_can_retry_the_same_approval() {
         assert_eq!(entry["run_id"], run_id);
         assert_eq!(entry["status"], "needs_attention");
         assert_eq!(entry["next_command"], next);
-        assert!(entry["message"]
-            .as_str()
-            .unwrap()
-            .contains("status read failed"));
+        let message = entry["message"].as_str().unwrap();
+        assert!(message.contains("status read failed"), "{message}");
+        assert!(message.contains("restored copy"), "{message}");
         let text = bin().arg("--home").arg(home).args(&args).output().unwrap();
         assert!(text.status.success(), "{verb}: {:?}", text.stderr);
         let stdout = String::from_utf8(text.stdout).unwrap();
