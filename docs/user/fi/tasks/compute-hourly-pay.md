@@ -140,18 +140,29 @@ profiileista (`.aggountant/tulorekisteri.json` ja `vero-filing.json`), jos niit�
 ei anneta; älä anna niitä uudelleen, jos koti jo tietää ne. Anna
 `year_totals_before` ja `daily_allowance_applies`, sillä palkkalaskelma näyttää
 vuoden kertymän ja kertoo, sisältyykö ennakonpidätykseen päivärahamaksu.
-Puuttuva tieto hylätään sen kentän nimellä. Älä anna henkilötunnusta äläkä
-tilinumeroa: niitä ei hyväksytä eikä palkkalaskelmassa näytetä. Lomakorvaus on
-edelleen tuetun laskennan ulkopuolella, joten sen palkkalaskelma hylätään
-(`HOLIDAY_PAY_UNSUPPORTED`) eikä sitä arvioida.
+Korjatussa maksussa jätä korvattu maksu pois `year_totals_before`-kentästä,
+muuten vuoden kertymät lasketaan sivulla kahteen kertaan. Puuttuva tieto
+hylätään sen kentän nimellä. Jos kodiprofiilitiedosto on olemassa mutta sitä ei
+voi lukea tai se on virheellinen, komento hylkää ja nimeää tiedoston. Älä anna
+henkilötunnusta äläkä tilinumeroa: ne hylätään eikä niitä näytetä
+palkkalaskelmassa. Tarkistus hyväksyy pienet kirjaimet sekä välilyönnit ja
+yhdysviivat ryhmien välissä ja tunnistaa tilinumeron IBANin tarkistusnumerosta,
+joten pelkältä tilinumerolta näyttävä maksun viite hyväksytään, mutta oikea
+tilinumero hylätään nimettynä; tavallisia päivämääriä, puhelinnumeroita ja
+Y-tunnuksia ei hylätä. Lomakorvaus on edelleen tuetun laskennan ulkopuolella,
+joten sen palkkalaskelma hylätään (`HOLIDAY_PAY_UNSUPPORTED`) eikä sitä
+arvioida.
 
 Tiedosto kirjoitetaan yrityskodin kansioon `payslips/` nimellä
-`<maksun viite>-<laskelman tunniste>.html`. Kansio on vain omistajan luettavissa
-(0700) ja sen oma `.gitignore` pitää tiedostot poissa gitistä; tiedosto on vain
-omistajan luettavissa (0600). Tunniste lasketaan laskelman sisällöstä ja lukee
-sekä tiedostonimestä että laskelman jalustasta, joten korjattu palkka saa oman
-palkkalaskelmansa samalla viitteellä eikä kirjoita vanhan päälle. Avaa tiedosto
-selaimessa ja tulosta tai lähetä se työntekijälle itse; ohjelma ei lähetä mitään.
+`<maksun viite>-<laskelman tunniste>-<tietojen tunniste>.html`. Kansio on vain
+omistajan luettavissa (0700) ja sen oma `.gitignore` pitää tiedostot poissa
+gitistä; tiedosto on vain omistajan luettavissa (0600). Laskelman tunniste
+lasketaan laskelman sisällöstä ja lukee sekä tiedostonimestä että laskelman
+jalustasta, joten korjattu palkka saa oman palkkalaskelmansa samalla viitteellä.
+Tietojen tunniste lasketaan sivulla näytetyistä tiedoista, joten työntekijän tai
+muun näytetyn tiedon muutos säilyttää aiemman palkkalaskelman ja kirjoittaa
+uuden sen rinnalle; sama syöte antaa saman tiedoston. Avaa tiedosto selaimessa
+ja tulosta tai lähetä se työntekijälle itse; ohjelma ei lähetä mitään.
 
 ## Tuetut tilanteet
 

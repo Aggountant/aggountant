@@ -7,7 +7,7 @@
 
 use std::fmt::Write as _;
 
-use aggountant_model::{BusinessId, Date};
+use aggountant_model::{BusinessId, Date, FinnishPersonId, Iban};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
@@ -105,108 +105,307 @@ fn invalid(field: &str, what: &str) -> DomainError {
     refuse("PAYSLIP_INPUT_INVALID", format!("{field}: {what}"))
 }
 
-/// A personal identity code or bank account number must not reach a payslip,
-/// an output or an error. Refuse the field by name without echoing its value.
-fn contains_private_identifier(value: &str) -> bool {
-    let bytes = value.as_bytes();
-    if bytes.windows(11).any(|w| {
-        w[0..6].iter().all(u8::is_ascii_digit)
-            && matches!(
-                w[6],
-                b'+' | b'-'
-                    | b'A'
-                    | b'B'
-                    | b'C'
-                    | b'D'
-                    | b'E'
-                    | b'F'
-                    | b'X'
-                    | b'Y'
-                    | b'W'
-                    | b'V'
-                    | b'U'
-            )
-            && w[7..10].iter().all(u8::is_ascii_digit)
-            && (w[10].is_ascii_digit() || w[10].is_ascii_uppercase())
-    }) {
-        return true;
+#[derive(Clone, Copy)]
+enum PrivateIdentifier {
+    PersonalIdentityCode,
+    BankAccountNumber,
+}
+
+impl PrivateIdentifier {
+    fn description(self) -> &'static str {
+        match self {
+            Self::PersonalIdentityCode => "a personal identity code",
+            Self::BankAccountNumber => "a bank account number (a valid IBAN)",
+        }
     }
-    if bytes
-        .windows(18)
-        .any(|w| w[0] == b'F' && w[1] == b'I' && w[2..].iter().all(u8::is_ascii_digit))
+}
+
+fn is_group_separator(c: char) -> bool {
+    c.is_whitespace() || matches!(c, '-' | '\u{2010}'..='\u{2015}' | '\u{2212}')
+}
+
+fn skip_whitespace(chars: &[char], mut i: usize) -> usize {
+    while i < chars.len() && chars[i].is_whitespace() {
+        i += 1;
+    }
+    i
+}
+
+fn skip_group_separator(chars: &[char], mut i: usize) -> usize {
+    while i < chars.len() && is_group_separator(chars[i]) {
+        i += 1;
+    }
+    i
+}
+
+fn is_hetu_marker(c: char) -> bool {
+    matches!(
+        c.to_ascii_uppercase(),
+        '+' | '-' | 'A'..='F' | 'X' | 'Y' | 'W' | 'V' | 'U'
+    )
+}
+
+fn validate_hetu_at_marker(chars: &[char], date_start: usize, marker_pos: usize) -> bool {
+    if marker_pos >= chars.len() || !is_hetu_marker(chars[marker_pos]) {
+        return false;
+    }
+    let marker = chars[marker_pos].to_ascii_uppercase();
+    let serial_start = skip_group_separator(chars, marker_pos + 1);
+    if serial_start + 3 > chars.len()
+        || !chars[serial_start..serial_start + 3]
+            .iter()
+            .all(|c| c.is_ascii_digit())
     {
-        return true;
+        return false;
     }
-    // IBANs, contiguous or grouped with whitespace: inspect a run that starts
-    // with two uppercase letters and two check digits, allowing spaces between
-    // the groups (including non-breaking spaces). A run stops at lowercase or
-    // punctuation, so ordinary sentence words are not joined across the text.
+    let check_pos = serial_start + 3;
+    if check_pos >= chars.len() || !chars[check_pos].is_ascii_alphanumeric() {
+        return false;
+    }
+    let date: String = chars[date_start..date_start + 6].iter().collect();
+    let serial: String = chars[serial_start..serial_start + 3].iter().collect();
+    let check = chars[check_pos].to_ascii_uppercase();
+    FinnishPersonId::new(format!("{date}{marker}{serial}{check}")).is_ok()
+}
+
+/// A valid Finnish personal identity code, with lowercase letters and grouping
+/// spaces, hyphens or dashes accepted. The date and check character must hold,
+/// so ordinary dates, phone numbers and Business IDs are not refused.
+fn contains_personal_identity_code(value: &str) -> bool {
+    let chars: Vec<char> = value
+        .chars()
+        .map(|c| match c {
+            '\u{2010}'..='\u{2015}' | '\u{2212}' => '-',
+            c => c,
+        })
+        .collect();
+    for start in 0..chars.len() {
+        if start + 6 > chars.len() {
+            break;
+        }
+        if !chars[start..start + 6].iter().all(|c| c.is_ascii_digit()) {
+            continue;
+        }
+        let marker_pos = skip_whitespace(&chars, start + 6);
+        if marker_pos < chars.len() {
+            if validate_hetu_at_marker(&chars, start, marker_pos) {
+                return true;
+            }
+            // A hyphen before a letter marker is a grouping separator, not the
+            // century marker itself (010101-A-123N).
+            if chars[marker_pos] == '-' {
+                let next_marker = skip_group_separator(&chars, marker_pos + 1);
+                if next_marker < chars.len() && validate_hetu_at_marker(&chars, start, next_marker)
+                {
+                    return true;
+                }
+            }
+        }
+        // A code typed without its separator (for example 010190900P).
+        if start + 10 <= chars.len()
+            && chars[start..start + 9].iter().all(|c| c.is_ascii_digit())
+            && chars[start + 9].is_ascii_alphabetic()
+            && (start + 10 == chars.len() || !chars[start + 10].is_ascii_alphanumeric())
+        {
+            let date: String = chars[start..start + 6].iter().collect();
+            let serial: String = chars[start + 6..start + 9].iter().collect();
+            let check = chars[start + 9].to_ascii_uppercase();
+            if FinnishPersonId::new(format!("{date}-{serial}{check}")).is_ok() {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn iban_country_length(country: &str) -> Option<usize> {
+    Some(match country {
+        "AD" => 24,
+        "AE" => 23,
+        "AL" => 28,
+        "AT" => 20,
+        "AZ" => 28,
+        "BA" => 20,
+        "BE" => 16,
+        "BG" => 22,
+        "BH" => 22,
+        "BI" => 27,
+        "BR" => 29,
+        "BY" => 28,
+        "CH" => 21,
+        "CR" => 22,
+        "CY" => 28,
+        "CZ" => 24,
+        "DE" => 22,
+        "DJ" => 27,
+        "DK" => 18,
+        "DO" => 28,
+        "EE" => 20,
+        "EG" => 29,
+        "ES" => 24,
+        "FI" => 18,
+        "FK" => 18,
+        "FO" => 18,
+        "FR" => 27,
+        "GB" => 22,
+        "GE" => 22,
+        "GI" => 23,
+        "GL" => 18,
+        "GR" => 27,
+        "GT" => 28,
+        "HN" => 28,
+        "HR" => 21,
+        "HU" => 28,
+        "IE" => 22,
+        "IL" => 23,
+        "IQ" => 23,
+        "IS" => 26,
+        "IT" => 27,
+        "JO" => 30,
+        "KW" => 30,
+        "KZ" => 20,
+        "LB" => 28,
+        "LC" => 32,
+        "LI" => 21,
+        "LT" => 20,
+        "LU" => 20,
+        "LV" => 21,
+        "LY" => 25,
+        "MC" => 27,
+        "MD" => 24,
+        "ME" => 22,
+        "MK" => 19,
+        "MN" => 20,
+        "MR" => 27,
+        "MT" => 31,
+        "MU" => 30,
+        "NI" => 28,
+        "NL" => 18,
+        "NO" => 15,
+        "OM" => 23,
+        "PK" => 24,
+        "PL" => 28,
+        "PS" => 29,
+        "PT" => 25,
+        "QA" => 29,
+        "RO" => 24,
+        "RS" => 22,
+        "RU" => 33,
+        "SA" => 24,
+        "SC" => 31,
+        "SD" => 18,
+        "SE" => 24,
+        "SI" => 19,
+        "SK" => 24,
+        "SM" => 27,
+        "SO" => 23,
+        "ST" => 25,
+        "SV" => 28,
+        "TL" => 23,
+        "TN" => 24,
+        "TR" => 26,
+        "UA" => 29,
+        "VA" => 22,
+        "VG" => 24,
+        "XK" => 20,
+        "YE" => 30,
+        _ => return None,
+    })
+}
+
+/// Whether the text starts with a valid IBAN of a country that issues them, at
+/// that country's length. Other text that happens to pass mod 97 is not one.
+fn starts_with_iban(compact: &str) -> bool {
+    compact
+        .get(..2)
+        .and_then(iban_country_length)
+        .and_then(|length| compact.get(..length))
+        .is_some_and(|iban| Iban::new(iban).is_ok())
+}
+
+fn iban_header_at(chars: &[char], start: usize) -> bool {
+    let mut header = String::with_capacity(4);
+    let mut j = start;
+    while j < chars.len() && header.len() < 4 {
+        let c = chars[j];
+        if c.is_ascii_alphanumeric() {
+            header.push(c.to_ascii_uppercase());
+        } else if !is_group_separator(c) {
+            return false;
+        }
+        j += 1;
+    }
+    let bytes = header.as_bytes();
+    header.len() == 4
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1].is_ascii_alphabetic()
+        && bytes[2].is_ascii_digit()
+        && bytes[3].is_ascii_digit()
+}
+
+/// A bank account number as a valid IBAN (mod-97 check digits), contiguous or
+/// grouped with spaces or hyphens, in either letter case. An IBAN-shaped value
+/// whose check digits do not hold is not an account number and is allowed.
+fn contains_bank_account_number(value: &str) -> bool {
     let chars: Vec<char> = value.chars().collect();
     for i in 0..chars.len() {
-        if i + 3 >= chars.len()
-            || !(chars[i].is_ascii_uppercase()
-                && chars[i + 1].is_ascii_uppercase()
-                && chars[i + 2].is_ascii_digit()
-                && chars[i + 3].is_ascii_digit())
-        {
+        if !chars[i].is_ascii_alphabetic() || !iban_header_at(&chars, i) {
+            continue;
+        }
+        // The end of a word followed by a number is ordinary text, such as a
+        // street ending in "tie 26". Inside a word only an unbroken header counts.
+        let inside_word = i > 0 && chars[i - 1].is_alphabetic();
+        if inside_word && !chars[i..i + 4].iter().all(char::is_ascii_alphanumeric) {
             continue;
         }
         let mut compact = String::new();
         let mut j = i;
         while j < chars.len() {
             let c = chars[j];
-            if c.is_ascii_uppercase() || c.is_ascii_digit() {
-                compact.push(c);
-                if compact.len() >= 34 {
+            if c.is_ascii_alphanumeric() {
+                if compact.len() == 34 {
                     break;
                 }
+                compact.push(c.to_ascii_uppercase());
                 j += 1;
-            } else if c.is_whitespace() {
-                let mut k = j;
-                while k < chars.len() && chars[k].is_whitespace() {
-                    k += 1;
+            } else {
+                if starts_with_iban(&compact) {
+                    return true;
                 }
-                if k < chars.len() && (chars[k].is_ascii_uppercase() || chars[k].is_ascii_digit()) {
-                    j = k;
+                if is_group_separator(c) {
+                    j += 1;
                 } else {
                     break;
                 }
-            } else {
-                break;
             }
         }
-        let b = compact.as_bytes();
-        for length in 15..=b.len().min(34) {
-            let prefix = &compact[..length];
-            let pb = prefix.as_bytes();
-            if pb[0].is_ascii_uppercase()
-                && pb[1].is_ascii_uppercase()
-                && pb[2].is_ascii_digit()
-                && pb[3].is_ascii_digit()
-                && pb
-                    .iter()
-                    .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
-                && (aggountant_model::Iban::new(prefix).is_ok()
-                    || (prefix.starts_with("FI")
-                        && length == 18
-                        && pb[2..].iter().all(u8::is_ascii_digit)))
-            {
-                return true;
-            }
-        }
-        // Any IBAN-shaped contiguous token, even with an invalid checksum.
-        if (15..=34).contains(&b.len())
-            && b[0].is_ascii_uppercase()
-            && b[1].is_ascii_uppercase()
-            && b[2].is_ascii_digit()
-            && b[3].is_ascii_digit()
-            && b.iter()
-                .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
-        {
+        if starts_with_iban(&compact) {
             return true;
         }
     }
     false
+}
+
+/// A personal identity code or bank account number must not reach a payslip,
+/// an output or an error. Refuse the field by name without echoing its value.
+fn private_identifier(value: &str) -> Option<PrivateIdentifier> {
+    if contains_personal_identity_code(value) {
+        Some(PrivateIdentifier::PersonalIdentityCode)
+    } else if contains_bank_account_number(value) {
+        Some(PrivateIdentifier::BankAccountNumber)
+    } else {
+        None
+    }
+}
+
+fn invalid_private(field: &str, kind: PrivateIdentifier) -> DomainError {
+    invalid(
+        field,
+        &format!(
+            "must not contain {}; remove it from this field",
+            kind.description()
+        ),
+    )
 }
 
 fn text(value: &str, field: &str, max: usize) -> Result<String, DomainError> {
@@ -219,11 +418,8 @@ fn text(value: &str, field: &str, max: usize) -> Result<String, DomainError> {
             &format!("must be trimmed printable text of at most {max} characters"),
         ));
     }
-    if contains_private_identifier(value) {
-        return Err(invalid(
-            field,
-            "must not contain a personal identity code or bank account number",
-        ));
+    if let Some(kind) = private_identifier(value) {
+        return Err(invalid_private(field, kind));
     }
     Ok(value.to_string())
 }
@@ -234,11 +430,8 @@ fn optional_input_text(value: Option<&String>) -> Option<&str> {
 
 fn business_id(value: &str, field: &str) -> Result<String, DomainError> {
     let value = value.trim();
-    if contains_private_identifier(value) {
-        return Err(invalid(
-            field,
-            "must not contain a personal identity code or bank account number",
-        ));
+    if let Some(kind) = private_identifier(value) {
+        return Err(invalid_private(field, kind));
     }
     BusinessId::parse(value)
         .map(|id| id.as_str().to_string())
@@ -407,11 +600,8 @@ fn resolve_details(
             let Some(value) = optional_input_text(value) else {
                 return Ok(None);
             };
-            if contains_private_identifier(value) {
-                return Err(invalid(
-                    field,
-                    "must not contain a personal identity code or bank account number",
-                ));
+            if let Some(kind) = private_identifier(value) {
+                return Err(invalid_private(field, kind));
             }
             Date::parse(value)
                 .map(Some)
@@ -453,16 +643,16 @@ fn resolve_details(
             ));
         }
     }
-    if contains_private_identifier(calculation.employee_label) {
-        return Err(invalid(
-            "employee_label",
-            "must not contain a personal identity code or bank account number",
-        ));
+    if let Some(kind) = private_identifier(calculation.employee_label) {
+        return Err(invalid_private("employee_label", kind));
     }
-    if contains_private_identifier(calculation.pay_reference) {
+    if let Some(kind) = private_identifier(calculation.pay_reference) {
         return Err(invalid(
             "pay_reference",
-            "must not contain a personal identity code or bank account number",
+            &format!(
+                "contains {}; use a payment reference that is not an identity code or bank account number, so the payslip can be written under it",
+                kind.description()
+            ),
         ));
     }
 
@@ -1104,7 +1294,16 @@ pub fn render(
     let details = resolve_details(calculation, input, home)?;
     let calculation_id = calculation_id(calculation);
     let html = render_html(calculation, &details, &calculation_id)?;
-    let file_name = format!("{}-{}.html", calculation.pay_reference, calculation_id);
+    // The file name also carries a hash of the rendered facts, so changing the
+    // employee, employer or other shown fact keeps the earlier payslip rather
+    // than silently replacing it; the same facts still give the same file.
+    let mut facts_hasher = Sha256::new();
+    facts_hasher.update(html.as_bytes());
+    let facts_id = hex::encode(&facts_hasher.finalize()[..6]);
+    let file_name = format!(
+        "{}-{}-{}.html",
+        calculation.pay_reference, calculation_id, facts_id
+    );
     Ok(RenderedPayslip {
         calculation_id,
         file_name,
@@ -1138,11 +1337,74 @@ mod tests {
 
     #[test]
     fn private_identifiers_are_recognised_without_echoing_them() {
-        assert!(contains_private_identifier("131052-308T"));
-        assert!(contains_private_identifier("FI2112345600000785"));
-        assert!(contains_private_identifier("FI21 1234 5600 0007 85"));
-        assert!(contains_private_identifier("010101A123N"));
-        assert!(!contains_private_identifier("1234567-1"));
-        assert!(!contains_private_identifier("Aino Mallikas"));
+        for value in [
+            "010190\u{2013}900P",
+            "010190\u{2212}900P",
+            "131052-308T",
+            "010101A123N",
+            "010101-A-123N",
+            "010101 - A - 123N",
+            "010190-900P",
+            "010190-900p",
+            "010190900P",
+            "010190 - 900P",
+            "Aino 010190 - 900p",
+        ] {
+            assert!(
+                matches!(
+                    private_identifier(value),
+                    Some(PrivateIdentifier::PersonalIdentityCode)
+                ),
+                "{value}"
+            );
+        }
+        for value in [
+            "FI2112345600000785",
+            "FI21 1234 5600 0007 85",
+            "FI 21 1234 5600 0007 85",
+            "FI-21-1234-5600-0007-85",
+            "FI21-1234-5600-0007-85",
+            "tili fi21 1234 5600 0007 85",
+            "tili fi21-1234-5600-0007-85",
+            "FI2112345600000785202701",
+            "GB82WEST12345698765432",
+            "OM810180000001299123456",
+            "tiliFI2112345600000785",
+            "tiliFI21 1234 5600 0007 85",
+        ] {
+            assert!(
+                matches!(
+                    private_identifier(value),
+                    Some(PrivateIdentifier::BankAccountNumber)
+                ),
+                "{value}"
+            );
+        }
+        for value in [
+            "PR20270108AINO01",
+            // These pass mod 97 but are not account numbers.
+            "PR20270716AINO01",
+            "PR20270326AINO02",
+            "PR20270813AINO01",
+            "Esimerkkikatu 63 00100 Helsinki",
+            "Mallitie 16 00100 Helsinki",
+            "Mallitie 26 00100 Helsinki Suomi",
+            "FI2112345600000786",
+            "1234567-1",
+            "2026-12-01",
+            "1.12.2026",
+            "010190-9001",
+            "+358 40 1234567",
+            "040-123 4567",
+            "040123-4567",
+            "010 190 900 palkka-asiat",
+            "010190900 palkka-asiat",
+            "Aino Mallikas",
+        ] {
+            assert!(
+                private_identifier(value).is_none(),
+                "ordinary text refused: {value}"
+            );
+        }
     }
 }

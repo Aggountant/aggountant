@@ -1111,11 +1111,19 @@ fn payslip_writes_a_private_maksu_html_named_by_its_calculation() {
         .to_string();
     assert_eq!(id.len(), 12);
     let path = out["payslip"]["path"].as_str().unwrap().to_string();
-    let expected_name = format!("example-2027-01-{id}.html");
-    assert!(
-        path.ends_with(&format!("payslips/{expected_name}")),
-        "{path}"
-    );
+    let name = std::path::Path::new(&path)
+        .file_name()
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_string();
+    let prefix = format!("example-2027-01-{id}-");
+    assert!(name.starts_with(&prefix), "{path}");
+    assert!(name.ends_with(".html"), "{path}");
+    let facts_id = &name[prefix.len()..name.len() - ".html".len()];
+    assert_eq!(facts_id.len(), 12, "{path}");
+    assert!(facts_id.chars().all(|c| c.is_ascii_hexdigit()), "{path}");
+    assert!(path.ends_with(&format!("payslips/{name}")), "{path}");
     let file = std::path::Path::new(&path);
     assert!(file.is_file());
     let dir_path = home.join("payslips");
@@ -1208,12 +1216,53 @@ fn payslip_writes_a_private_maksu_html_named_by_its_calculation() {
     assert_ne!(changed_id, id);
     let changed_path = changed["payslip"]["path"].as_str().unwrap();
     assert_ne!(changed_path, path);
-    assert!(changed_path.ends_with(&format!("payslips/example-2027-01-{changed_id}.html")));
+    let changed_name = std::path::Path::new(changed_path)
+        .file_name()
+        .unwrap()
+        .to_str()
+        .unwrap();
+    assert!(changed_name.starts_with(&format!("example-2027-01-{changed_id}-")));
+    assert!(changed_name.ends_with(".html"));
     assert_eq!(count_html(home), 2);
     assert!(std::fs::read_to_string(file).unwrap().contains("794,60"));
     assert!(!std::fs::read_to_string(changed_path)
         .unwrap()
         .contains("794,60\u{a0}€</p>"));
+
+    // Changing a payslip fact keeps the earlier file and writes the new facts
+    // under a different file name; the same input is still the same file.
+    let mut facts_changed: Value = serde_json::from_str(EXAMPLE).unwrap();
+    facts_changed["payslip"]["employee"]["name"] = json!("Aino Virtanen");
+    facts_changed["payslip"]["employee"]["employment_start"] = json!("2026-11-15");
+    let facts_out = ok(run(
+        home,
+        &["payroll", "compute", "--payslip"],
+        &facts_changed.to_string(),
+        true,
+    ));
+    assert_eq!(
+        facts_out["payslip"]["calculation_id"],
+        out["payslip"]["calculation_id"]
+    );
+    let facts_path = facts_out["payslip"]["path"].as_str().unwrap();
+    assert_ne!(facts_path, path);
+    assert_ne!(facts_path, changed_path);
+    assert_eq!(count_html(home), 3);
+    let facts_again = ok(run(
+        home,
+        &["payroll", "compute", "--payslip"],
+        &facts_changed.to_string(),
+        true,
+    ));
+    assert_eq!(facts_again["payslip"]["path"], facts_path);
+    assert_eq!(count_html(home), 3);
+    let old_html = std::fs::read_to_string(file).unwrap();
+    let new_html = std::fs::read_to_string(facts_path).unwrap();
+    assert!(old_html.contains("Aino Mallikas"));
+    assert!(!old_html.contains("Aino Virtanen"));
+    assert!(new_html.contains("Aino Virtanen"));
+    assert!(new_html.contains("15.11.2026"));
+    assert!(!new_html.contains("Aino Mallikas"));
 
     // Without --payslip nothing is written and no payslip facts are required.
     let mut no_payslip: Value = serde_json::from_str(EXAMPLE).unwrap();
@@ -1225,7 +1274,47 @@ fn payslip_writes_a_private_maksu_html_named_by_its_calculation() {
         true,
     ));
     assert!(plain.get("payslip").is_none());
-    assert_eq!(count_html(home), 2);
+    assert_eq!(count_html(home), 3);
+}
+
+#[test]
+fn payslip_accepts_a_pay_reference_that_is_not_a_valid_account_number() {
+    let dir = practice_home();
+    let home = dir.path();
+    let mut input: Value = serde_json::from_str(EXAMPLE).unwrap();
+    input["pay_reference"] = json!("PR20270108AINO01");
+    let out = ok(run(
+        home,
+        &["payroll", "compute", "--payslip"],
+        &input.to_string(),
+        true,
+    ));
+    assert_eq!(out["calculation"]["pay_reference"], "PR20270108AINO01");
+    let path = out["payslip"]["path"].as_str().unwrap();
+    assert!(path.contains("/payslips/PR20270108AINO01-"), "{path}");
+    let html = std::fs::read_to_string(path).unwrap();
+    assert!(html.contains("PR20270108AINO01"));
+
+    // A reference that really is a valid IBAN, even with a month appended, is
+    // still refused, with the reason and what to do, without echoing the value.
+    for refused in ["FI2112345600000785", "FI2112345600000785202701"] {
+        input["pay_reference"] = json!(refused);
+        let out = run(
+            home,
+            &["payroll", "compute", "--payslip"],
+            &input.to_string(),
+            true,
+        );
+        assert_eq!(out.status.code(), Some(1));
+        let stderr = String::from_utf8_lossy(&out.stderr).to_string();
+        let error: Value = serde_json::from_str(stderr.trim()).unwrap();
+        assert_eq!(error["error_code"], "PAYSLIP_INPUT_INVALID", "{refused}");
+        let message = error["message"].as_str().unwrap();
+        assert!(message.contains("pay_reference"), "{message}");
+        assert!(message.contains("bank account number"), "{message}");
+        assert!(message.contains("use a payment reference"), "{message}");
+        assert!(!stderr.contains(refused), "{refused}: {stderr}");
+    }
 }
 
 fn prototype_example_three() -> Value {
@@ -1457,7 +1546,15 @@ fn payslip_refuses_missing_facts_and_sensitive_values_by_name() {
     for (pointer, sensitive) in [
         ("/payslip/employer/contact", "131052-308T"),
         ("/payslip/employer/contact", "FI21 1234 5600 0007 85"),
+        ("/payslip/employer/contact", "tili fi21 1234 5600 0007 85"),
+        ("/payslip/employer/contact", "FI21-1234-5600-0007-85"),
+        ("/payslip/employer/contact", "FI 21 1234 5600 0007 85"),
+        ("/payslip/employer/contact", "FI-21-1234-5600-0007-85"),
+        ("/payslip/employee/name", "Aino 010101-A-123N"),
         ("/payslip/employee/name", "FI2112345600000785"),
+        ("/payslip/employee/name", "Aino 010190-900p"),
+        ("/payslip/employee/name", "Aino 010190900P"),
+        ("/payslip/employee/name", "Aino 010190 - 900P"),
         ("/employee_label", "131052-308T"),
         ("/employee_label", "FI21 1234 5600 0007 85"),
         ("/payslip/employee/employment_start", "131052-308T"),
@@ -1540,6 +1637,32 @@ fn payslip_refuses_missing_facts_and_sensitive_values_by_name() {
     let error: Value = serde_json::from_str(stderr.trim()).unwrap();
     assert_eq!(error["error_code"], "PAYSLIP_INPUT_INVALID");
     assert!(!payslips.exists());
+}
+
+#[test]
+fn payslip_accepts_ordinary_text_with_dates_phone_numbers_and_business_ids() {
+    let dir = practice_home();
+    let home = dir.path();
+    let mut ordinary: Value = serde_json::from_str(EXAMPLE).unwrap();
+    ordinary["payslip"]["employee"]["name"] = json!("Aino 2026-12-01");
+    ordinary["payslip"]["employer"]["contact"] = json!("+358 40 1234567, 010 190 900 palkka-asiat");
+    ordinary["payslip"]["employer"]["address"] = json!("Esimerkkikatu 63 00100 Helsinki");
+    ordinary["employee_label"] = json!("Employee 1234567-1");
+    // Passes the IBAN checksum, but no country issues account numbers as PR.
+    ordinary["pay_reference"] = json!("PR20270716AINO01");
+    let ordinary_out = ok(run(
+        home,
+        &["payroll", "compute", "--payslip"],
+        &ordinary.to_string(),
+        true,
+    ));
+    let ordinary_html =
+        std::fs::read_to_string(ordinary_out["payslip"]["path"].as_str().unwrap()).unwrap();
+    assert!(ordinary_html.contains("Aino 2026-12-01"));
+    assert!(ordinary_html.contains("+358 40 1234567, 010 190 900 palkka-asiat"));
+    assert!(ordinary_html.contains("1234567-1"));
+    assert!(ordinary_html.contains("Esimerkkikatu 63 00100 Helsinki"));
+    assert!(ordinary_html.contains("PR20270716AINO01"));
 }
 
 #[test]
@@ -1643,6 +1766,53 @@ fn payslip_reads_employer_details_from_the_home_and_refuses_profile_conflict() {
     assert!(html.contains("Esimerkki Oy, <span class=\"num\">1572860-0</span>"));
     assert!(html.contains("Vero Contact, +358 40 9999999"));
     assert!(!html.contains("Maija Meikäläinen"));
+}
+
+#[test]
+fn payslip_refuses_an_unreadable_home_profile_by_file_name() {
+    let dir = practice_home();
+    let home = dir.path();
+    std::fs::create_dir_all(home.join(".aggountant")).unwrap();
+    std::fs::write(home.join(".aggountant/tulorekisteri.json"), "{broken").unwrap();
+    let mut input: Value = serde_json::from_str(EXAMPLE).unwrap();
+    input["payslip"]["employer"]
+        .as_object_mut()
+        .unwrap()
+        .remove("business_id");
+    input["payslip"]["employer"]
+        .as_object_mut()
+        .unwrap()
+        .remove("contact");
+    let error = refuse(run(
+        home,
+        &["payroll", "compute", "--payslip"],
+        &input.to_string(),
+        true,
+    ));
+    assert_eq!(error["error_code"], "PAYSLIP_PROFILE_INVALID");
+    let message = error["message"].as_str().unwrap();
+    assert!(
+        message.contains(".aggountant/tulorekisteri.json"),
+        "{message}"
+    );
+    assert!(!message.contains("Business ID"), "{message}");
+    assert_explained(home, "PAYSLIP_PROFILE_INVALID");
+    assert!(!home.join("payslips").exists());
+
+    // The same applies to an unreadable Vero profile.
+    std::fs::remove_file(home.join(".aggountant/tulorekisteri.json")).unwrap();
+    std::fs::write(home.join("vero-filing.json"), "{broken").unwrap();
+    let error = refuse(run(
+        home,
+        &["payroll", "compute", "--payslip"],
+        EXAMPLE,
+        true,
+    ));
+    assert_eq!(error["error_code"], "PAYSLIP_PROFILE_INVALID");
+    let message = error["message"].as_str().unwrap();
+    assert!(message.contains("vero-filing.json"), "{message}");
+    assert!(!message.contains("Business ID"), "{message}");
+    assert!(!home.join("payslips").exists());
 }
 
 #[test]

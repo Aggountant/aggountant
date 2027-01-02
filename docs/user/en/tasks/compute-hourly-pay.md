@@ -139,20 +139,30 @@ for questions are read from the home's profiles (`.aggountant/tulorekisteri.json
 and `vero-filing.json`) when they are not given; do not repeat them when the
 home already knows them. Give `year_totals_before` and `daily_allowance_applies`,
 because the payslip shows the year's totals and says whether the withholding
-includes the daily allowance contribution. A missing fact is refused by its
-field name. Do not give a personal identity code or bank account number: they
-are refused and never shown on the payslip. Holiday compensation is still
+includes the daily allowance contribution. For a corrected payment, leave the
+replaced payment out of `year_totals_before`, or the year's totals on the page
+will count it twice. A missing fact is refused by its field name. If a home
+profile file exists but cannot be read or is invalid, the command refuses and
+names the file. Do not give a personal identity code or bank account number:
+they are refused and never shown on the payslip. The check accepts lowercase
+letters and spaces or hyphens between groups, and recognizes a bank account by
+its IBAN check digits, so a pay reference that only looks like an account number
+is accepted, while a real account number is refused by name; ordinary dates,
+phone numbers and Business IDs are not refused. Holiday compensation is still
 outside the supported calculation, so its payslip is refused
 (`HOLIDAY_PAY_UNSUPPORTED`) instead of being approximated.
 
 The file is written into the company home's `payslips/` directory as
-`<pay reference>-<calculation id>.html`. The directory is readable only by its
-owner (0700) and has its own `.gitignore` keeping the files out of git; the
-file is readable only by its owner (0600). The id is calculated from the
-calculation's content and appears in both the file name and the payslip's
-footer, so a corrected wage gets its own payslip under the same reference
-instead of another one overwriting it. Open the file in a browser and print or
-send it to the employee yourself; the program sends nothing.
+`<pay reference>-<calculation id>-<facts id>.html`. The directory is readable
+only by its owner (0700) and has its own `.gitignore` keeping the files out of
+git; the file is readable only by its owner (0600). The calculation id is
+calculated from the calculation's content and appears in both the file name and
+the payslip's footer, so a corrected wage gets its own payslip under the same
+reference. The facts id is calculated from the facts shown on the page, so
+changing the employee or another shown fact keeps the earlier payslip and
+writes the new one beside it; the same input gives the same file. Open the file
+in a browser and print or send it to the employee yourself; the program sends
+nothing.
 
 ## Supported cases
 

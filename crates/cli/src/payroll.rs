@@ -3,8 +3,8 @@ use std::fs::{self, OpenOptions};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
-use aggountant_broker::read_vero_profile;
-use aggountant_broker::tulorekisteri::read_wage_profile;
+use aggountant_broker::tulorekisteri::load_wage_profile;
+use aggountant_broker::vero_filing::load_vero_profile;
 use aggountant_domain::{hourly_pay, payslip};
 use aggountant_ledger::{Ledger, LedgerError, VoucherProposalContext};
 use clap::Subcommand;
@@ -39,7 +39,7 @@ pub(crate) fn run(cmd: &PayrollCmd, home: &Path) -> Result<Value, CliError> {
             )?;
             check_proposals(&mut calculation, &context)?;
             let payslip_info = if *write_payslip {
-                let home_facts = home_employer_facts(home);
+                let home_facts = home_employer_facts(home)?;
                 let rendered = payslip::render(&calculation, input.payslip.as_ref(), &home_facts)?;
                 let path = write_payslip_file(home, &rendered)?;
                 Some(json!({
@@ -62,32 +62,52 @@ pub(crate) fn run(cmd: &PayrollCmd, home: &Path) -> Result<Value, CliError> {
     }
 }
 
-fn home_employer_facts(home: &Path) -> payslip::HomeEmployerFacts {
+fn home_employer_facts(home: &Path) -> Result<payslip::HomeEmployerFacts, CliError> {
     let mut facts = payslip::HomeEmployerFacts::default();
-    if let Ok(profile) = read_wage_profile(home) {
-        facts.profiles.push(payslip::HomeProfileFacts {
-            source: ".aggountant/tulorekisteri.json",
-            business_id: Some(profile.business_id.as_str().to_string()),
-            contact: profile.employer_report.map(|report| {
-                format!(
-                    "{}, {}",
-                    report.contact_name.as_str(),
-                    report.contact_phone.as_str()
-                )
-            }),
-        });
+    match load_wage_profile(home) {
+        Ok(Some(profile)) => {
+            facts.profiles.push(payslip::HomeProfileFacts {
+                source: ".aggountant/tulorekisteri.json",
+                business_id: Some(profile.business_id.as_str().to_string()),
+                contact: profile.employer_report.map(|report| {
+                    format!(
+                        "{}, {}",
+                        report.contact_name.as_str(),
+                        report.contact_phone.as_str()
+                    )
+                }),
+            });
+        }
+        Ok(None) => {}
+        Err(_) => {
+            return Err(CliError::user(
+                "PAYSLIP_PROFILE_INVALID",
+                ".aggountant/tulorekisteri.json could not be read or is not a valid Tulorekisteri profile; fix or remove the file, or write it with `aggountant tulorekisteri configure`, then try again",
+            ))
+        }
     }
-    if let Ok(profile) = read_vero_profile(home) {
-        facts.profiles.push(payslip::HomeProfileFacts {
-            source: "vero-filing.json",
-            business_id: profile.business_id.map(|id| id.as_str().to_string()),
-            contact: match (profile.contact_name, profile.contact_phone) {
-                (Some(name), Some(phone)) => Some(format!("{}, {}", name.as_str(), phone.as_str())),
-                _ => None,
-            },
-        });
+    match load_vero_profile(home) {
+        Ok(Some(profile)) => {
+            facts.profiles.push(payslip::HomeProfileFacts {
+                source: "vero-filing.json",
+                business_id: profile.business_id.map(|id| id.as_str().to_string()),
+                contact: match (profile.contact_name, profile.contact_phone) {
+                    (Some(name), Some(phone)) => {
+                        Some(format!("{}, {}", name.as_str(), phone.as_str()))
+                    }
+                    _ => None,
+                },
+            });
+        }
+        Ok(None) => {}
+        Err(_) => {
+            return Err(CliError::user(
+                "PAYSLIP_PROFILE_INVALID",
+                "vero-filing.json could not be read or is not a valid Vero filing profile; fix or remove the file, then try again",
+            ))
+        }
     }
-    facts
+    Ok(facts)
 }
 
 fn write_payslip_file(
