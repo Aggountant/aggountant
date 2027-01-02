@@ -451,7 +451,7 @@ fn a_leaf_row_that_carries_its_own_postings_is_not_a_subtotal_and_rows_sum() {
 const A_VERSION: &str =
     "fi-general-2026@dd5d3f339cebfbc670f55cbd0942c775904c58523d9b07ad8eb48b589c79b63b";
 const B_VERSION: &str =
-    "fi-general-2026@212addbd06cac86fc0f7600cd8d43de8317fa14aaf806e8a0544c6520e7e302e";
+    "fi-general-2026@a739233152b83a864b5224b8e2f164d96c49a922bc0805bb400d2433c7ad3a06";
 
 fn a_accounts() -> Vec<Account> {
     #[derive(Deserialize)]
@@ -614,6 +614,7 @@ fn proposed_additions_map_to_the_checked_rows_and_maturity_terms() {
         ("1220", "BS-A-AIII4", false),
         ("1240", "BS-A-AIII2", false),
         ("1701", "BS-A-BII1", true),
+        ("1711", "BS-A-BII4", true),
         ("1720", "BS-A-BII3", false),
         ("1721", "BS-A-BII3", true),
         ("1722", "BS-A-BII2", false),
@@ -623,6 +624,8 @@ fn proposed_additions_map_to_the_checked_rows_and_maturity_terms() {
         ("2510", "BS-LD-subordinated", true),
         ("2520", "BS-LD9", true),
         ("2521", "BS-LD8", true),
+        ("2522", "BS-LD5", true),
+        ("2523", "BS-LD6", true),
         ("2610", "BS-LD-subordinated", false),
         ("2730", "BS-LD9", false),
         ("2731", "BS-LD8", false),
@@ -635,6 +638,7 @@ fn proposed_additions_map_to_the_checked_rows_and_maturity_terms() {
         ("6120", "IS-7c", false),
         ("7791", "IS-8", false),
         ("7792", "IS-8", false),
+        ("8001", "IS-10d", false),
         ("8020", "IS-10b", false),
         ("8030", "IS-10a", false),
         ("8040", "IS-10c", false),
@@ -673,7 +677,7 @@ fn proposed_additions_map_to_the_checked_rows_and_maturity_terms() {
     );
     assert_eq!(
         p.refusal_alternatives["8010"],
-        ["8020", "8030", "8040", "8041"]
+        ["8001", "8020", "8030", "8040", "8041"]
     );
 }
 

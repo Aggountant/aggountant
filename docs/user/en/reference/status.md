@@ -247,12 +247,18 @@ steps are in [Prepare the financial statements](../tasks/year-end.md).
   still refuses it and no statements without a comparison can be approved.
   Declaring the first fiscal year while opening balances carry an earlier
   year's result or retained earnings warns with
-  `CLOSE_YEAR_FIRST_YEAR_PRIOR_RESULT` naming the account without blocking.
-  When the ledger has no earlier-year activity, an entered comparison still
-  checks its own rows, balance and result and records that the opening
-  cross-check was unavailable; a sealed previous year whose figures cannot be
-  shown in the current layout is given as entered rows instead, and the dry
-  run names that remedy in `comparison-required`.
+  `CLOSE_YEAR_FIRST_YEAR_PRIOR_RESULT` naming the account without blocking; an
+  opening voucher dated the last day before the first year warns with
+  `CLOSE_YEAR_FIRST_YEAR_PRIOR_ACTIVITY`, while earlier activity beyond that
+  opening balance refuses the declaration. Entered previous-year rows are
+  compared with the opening balances also when the opening voucher is dated in
+  the closing year, and an "of which" row without its parent or larger than its
+  parent is refused. When neither earlier activity nor an opening voucher in
+  the closing year exists, an entered comparison still checks its own rows,
+  balance and result and records that the opening cross-check was unavailable;
+  a sealed previous year whose figures cannot be shown in the current layout is
+  given as entered rows instead, and the dry run names that remedy in
+  `comparison-required`.
 - Negative equity and unfiled VAT periods are warnings in the dry run and at
   the gates; they do not stop the close. Only one year-end run may be open
   for a fiscal year, and a new run after a rejected one reuses the posting

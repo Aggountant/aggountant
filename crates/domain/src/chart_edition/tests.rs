@@ -13,7 +13,7 @@ use serde::Deserialize;
 const A_VERSION: &str =
     "fi-general-2026@dd5d3f339cebfbc670f55cbd0942c775904c58523d9b07ad8eb48b589c79b63b";
 const B_VERSION: &str =
-    "fi-general-2026@212addbd06cac86fc0f7600cd8d43de8317fa14aaf806e8a0544c6520e7e302e";
+    "fi-general-2026@a739233152b83a864b5224b8e2f164d96c49a922bc0805bb400d2433c7ad3a06";
 
 const A_JSON: &str = include_str!("../../../ledger/data/fi-general-2026.json");
 const B_JSON: &str = include_str!("../../../ledger/data/fi-general-2026-02.json");
@@ -100,7 +100,7 @@ fn baseline() -> (
 #[test]
 fn bundled_registry_proves_a_to_b_and_pins_the_versions() {
     assert_eq!(accounts(A_JSON).len(), 98);
-    assert_eq!(accounts(B_JSON).len(), 134);
+    assert_eq!(accounts(B_JSON).len(), 138);
     let (a, av, aset, b, bv, bset) = baseline();
     proof(&a, &av, &aset, &retained(), &b, &bv, &bset, &retained())
         .expect("registered pair proves");
@@ -348,8 +348,9 @@ fn kpa_b_policy_is_scoped_to_b_and_keeps_legacy_for_third_party_charts() {
     assert_eq!(kpa_policy_version_for_chart("third-party@1"), "2026-01");
 
     for (row_id, account) in [
-        ("IS-MUUT-TUOTOT", "4200"),
-        ("IS-MUUT-TUOTOT", "4300"),
+        ("IS-2", "4200"),
+        ("IS-3", "4300"),
+        ("IS-RAHOITUS-TUOTOT", "8001"),
         ("IS-RAHOITUS-TUOTOT", "8020"),
         ("IS-RAHOITUS-TUOTOT", "8030"),
         ("IS-RAHOITUS-TUOTOT", "8040"),
@@ -359,7 +360,7 @@ fn kpa_b_policy_is_scoped_to_b_and_keeps_legacy_for_third_party_charts() {
         ("IS-RAHOITUS-KULUT", "8320"),
         ("IS-RAHOITUS-KULUT", "8360"),
         ("IS-RAHOITUS-KULUT", "8370"),
-        ("IS-SATUNN-KULUT", "8840"),
+        ("IS-12c", "8840"),
         ("IS-TULOVEROT", "8910"),
     ] {
         let row = b_policy
@@ -678,7 +679,7 @@ fn b_refuses_generic_accounts_and_names_the_specific_accounts_in_its_chart() {
     for (account, expected) in [
         ("4100", "4110 or 4200"),
         ("6100", "6110 or 6120 or 8360 or 8370"),
-        ("8010", "8020 or 8030 or 8040 or 8041"),
+        ("8010", "8001 or 8020 or 8030 or 8040 or 8041"),
     ] {
         let error = b_statements_result(&[
             ("2000", 0, 1000),
@@ -815,6 +816,77 @@ fn b_statements_cover_stock_production_impairment_group_contribution_and_memo_ro
 }
 
 #[test]
+fn b_long_term_accounts_posted_alone_map_to_their_rows_side_and_split() {
+    for (id, name, kind, row_id, debit_legs) in [
+        (
+            "1711",
+            "Pitkäaikaiset lainasaamiset",
+            AccountKind::Asset,
+            "BS-A-BII4",
+            true,
+        ),
+        (
+            "2522",
+            "Pitkäaikaiset saadut ennakot",
+            AccountKind::Liability,
+            "BS-LD5",
+            false,
+        ),
+        (
+            "2523",
+            "Pitkäaikaiset ostovelat",
+            AccountKind::Liability,
+            "BS-LD6",
+            false,
+        ),
+    ] {
+        let chart = accounts(B_JSON);
+        let account = chart
+            .iter()
+            .find(|account| account.id.as_str() == id)
+            .unwrap_or_else(|| panic!("missing {id}"));
+        assert_eq!(account.name, name);
+        assert_eq!(account.kind, kind);
+        let amount = 500;
+        let legs: Vec<(&str, i64, i64)> = if debit_legs {
+            vec![(id, amount, 0), ("2000", 0, amount)]
+        } else {
+            vec![("1910", amount, 0), (id, 0, amount)]
+        };
+        let s = b_statements(&legs);
+        let row = s
+            .balance
+            .iter()
+            .find(|row| row.row_id == row_id)
+            .unwrap_or_else(|| panic!("missing row {row_id} for {id}"));
+        assert_eq!(row.amount, "500.00", "{id}");
+        let presentation = row.presentation.as_ref().unwrap();
+        assert_eq!(presentation.long_term.as_deref(), Some("500.00"), "{id}");
+        let notice = s.maturity_notice.as_ref().unwrap();
+        assert!(
+            !notice.accounts.iter().any(|item| item.account == id),
+            "{id} is long-term, not current"
+        );
+        assert!(
+            notice
+                .long_term_accounts
+                .iter()
+                .any(|item| item.account == id && item.row_id == row_id && item.amount == "500.00"),
+            "{id} missing from the notice's long-term list: {:?}",
+            notice.long_term_accounts
+        );
+        // Wrong-side posting is refused instead of silently reclassifying.
+        let reversed: Vec<(&str, i64, i64)> = legs
+            .into_iter()
+            .map(|(account, debit, credit)| (account, credit, debit))
+            .collect();
+        let error = b_statements_result(&reversed).unwrap_err().to_string();
+        assert!(error.contains(id), "{error}");
+        assert!(error.contains("opposite side"), "{error}");
+    }
+}
+
+#[test]
 fn b_stock_change_impairment_and_group_contribution_reversals_keep_their_signs() {
     let s = b_statements(&[
         ("2000", 0, 1000),
@@ -909,8 +981,12 @@ fn b_period_kpa_policy_maps_the_new_income_and_expense_accounts() {
                 ("1910", 1000, 0),
                 ("2000", 0, 552),
                 ("3020", 0, 500),
+                ("4200", 0, 25),
+                ("4300", 0, 12),
+                ("8001", 0, 9),
                 ("8020", 0, 30),
-                ("1910", 30, 0),
+                ("1910", 70, 0),
+                ("8840", 6, 0),
                 ("8310", 5, 0),
                 ("8360", 7, 0),
                 ("8370", 3, 0),
@@ -924,8 +1000,11 @@ fn b_period_kpa_policy_maps_the_new_income_and_expense_accounts() {
     )
     .unwrap();
     let rows = figures(&s.income);
-    assert!(rows.contains(&("IS-RAHOITUS-TUOTOT", "30.00")), "{rows:?}");
+    assert!(rows.contains(&("IS-2", "25.00")), "{rows:?}");
+    assert!(rows.contains(&("IS-3", "12.00")), "{rows:?}");
+    assert!(rows.contains(&("IS-RAHOITUS-TUOTOT", "39.00")), "{rows:?}");
     assert!(rows.contains(&("IS-RAHOITUS-KULUT", "15.00")), "{rows:?}");
+    assert!(rows.contains(&("IS-12c", "6.00")), "{rows:?}");
     assert!(rows.contains(&("IS-TULOVEROT", "11.00")), "{rows:?}");
 }
 

@@ -75,6 +75,11 @@ pub const WARNING_ASSET_OUTSIDE_REGISTER: &str = "CLOSE_YEAR_ASSET_OUTSIDE_REGIS
 /// year's result or retained earnings: a warning, not a blocker, so a mid-year
 /// change of system remains possible while a forgotten comparison is visible.
 pub const WARNING_FIRST_YEAR_PRIOR_RESULT: &str = "CLOSE_YEAR_FIRST_YEAR_PRIOR_RESULT";
+/// Declaring the first fiscal year while the ledger holds an opening-balance
+/// voucher dated in an earlier fiscal year: a warning because an opening
+/// voucher on the last day before the first year is a documented way to start,
+/// while non-opening earlier activity is refused as a false declaration.
+pub const WARNING_FIRST_YEAR_PRIOR_ACTIVITY: &str = "CLOSE_YEAR_FIRST_YEAR_PRIOR_ACTIVITY";
 
 /// Fixed-asset accounts that hold non-depreciable assets (advances and land);
 /// the depreciation register cannot represent them, so the register check leaves
@@ -824,6 +829,37 @@ impl ProcessEngine {
                             carried.join("; ")
                         ),
                     });
+                }
+            }
+            if !warnings
+                .iter()
+                .any(|warning| warning.code == WARNING_FIRST_YEAR_PRIOR_RESULT)
+            {
+                if let Ok(activity) = ledger.prior_fiscal_year_activity(plan.fiscal_year.year()) {
+                    if activity.vouchers > 0 && activity.opening_only {
+                        let earlier_year = activity
+                            .earliest_fiscal_year
+                            .map(|year| year.to_string())
+                            .unwrap_or_else(|| "an earlier fiscal year".to_string());
+                        let earlier_date = activity
+                            .earliest_posting_date
+                            .map(|date| date.to_string())
+                            .unwrap_or_else(|| "an earlier date".to_string());
+                        warnings.push(CloseYearWarning {
+                            code: WARNING_FIRST_YEAR_PRIOR_ACTIVITY.to_string(),
+                            message: format!(
+                                "`comparison` declares fiscal year {} the company's first fiscal \
+                                 year, but the ledger holds {} opening-balance voucher(s) dated \
+                                 {earlier_date} in fiscal year {earlier_year}; an opening voucher \
+                                 dated the last day before the first fiscal year is an allowed way \
+                                 to start, but confirm this is the company's first fiscal year, or \
+                                 give the previous year's adopted statement rows in `comparison` \
+                                 (kind `entered`) so the comparison column is not missing",
+                                plan.fiscal_year.year(),
+                                activity.vouchers
+                            ),
+                        });
+                    }
                 }
             }
         }
@@ -3339,16 +3375,24 @@ fn resolve_entered_comparison(
         policy_set: policy_set.to_string(),
         kpa_policy_version: statutory_policy_version().to_string(),
     };
+    let inline_opening = if opening_balance.is_none() {
+        ledger.opening_vouchers_inside_year(fiscal_year.year())?
+    } else {
+        Vec::new()
+    };
     let expected_opening = compute_statements(
         fiscal_year,
         opening_balance,
-        &[],
+        &inline_opening,
         &chart,
         policy,
         provenance,
     )
     .map_err(aggountant_ledger::LedgerError::from)?;
-    if opening_balance.is_some() || ledger.has_prior_activity(fiscal_year.year())? {
+    if opening_balance.is_some()
+        || !inline_opening.is_empty()
+        || ledger.has_prior_activity(fiscal_year.year())?
+    {
         check_entered_comparison_against_opening(&comparison, &expected_opening)
             .map_err(aggountant_ledger::LedgerError::from)?;
     } else {
@@ -3364,6 +3408,37 @@ fn resolve_entered_comparison(
         }
     }
     Ok(comparison)
+}
+
+/// A `first_fiscal_year` declaration is refused when the ledger holds earlier
+/// fiscal-year activity that is more than the company's own opening balance at
+/// the start. An earlier opening-only cut-over is allowed to pass (with a
+/// warning) because it is a documented way to start books.
+fn false_first_fiscal_year_message(
+    ledger: &Ledger,
+    fiscal_year: &aggountant_model::FiscalYear,
+) -> Result<Option<String>, ProcessError> {
+    let activity = ledger.prior_fiscal_year_activity(fiscal_year.year())?;
+    if activity.vouchers == 0 || activity.opening_only {
+        return Ok(None);
+    }
+    let earlier_year = activity
+        .earliest_fiscal_year
+        .map(|year| year.to_string())
+        .unwrap_or_else(|| "an earlier fiscal year".to_string());
+    let earlier_date = activity
+        .earliest_posting_date
+        .map(|date| date.to_string())
+        .unwrap_or_else(|| "an earlier date".to_string());
+    Ok(Some(format!(
+        "`comparison` declares fiscal year {} the company's first fiscal year, but the ledger \
+         holds {} voucher(s) in fiscal year {earlier_year}, earliest dated {earlier_date}, which \
+         is more than the company's own opening balance at the start; give the previous year's \
+         adopted statement rows in `comparison` (kind `entered`) instead, or close the earlier \
+         fiscal year first",
+        fiscal_year.year(),
+        activity.vouchers
+    )))
 }
 
 /// Validate the comparison input at start and in the dry run before a run is
@@ -3390,7 +3465,18 @@ fn validate_comparison_early(
             )?;
             Ok(())
         }
-        Err(aggountant_ledger::LedgerError::PeriodNotSealed(_)) => Ok(()),
+        Err(aggountant_ledger::LedgerError::PeriodNotSealed(_)) => {
+            if matches!(&input.comparison, Some(ComparisonInput::FirstFiscalYear)) {
+                if let Some(message) = false_first_fiscal_year_message(ledger, fiscal_year)? {
+                    return Err(ProcessError::Ledger(
+                        aggountant_ledger::LedgerError::Statements(
+                            aggountant_domain::DomainError::Statements(message),
+                        ),
+                    ));
+                }
+            }
+            Ok(())
+        }
         Err(error) => Err(error.into()),
     }
 }
@@ -3578,6 +3664,9 @@ fn resolve_comparison(
     match &input.comparison {
         None => Err(statement_error(missing_comparison_message(prior.as_ref()))),
         Some(ComparisonInput::FirstFiscalYear) => {
+            if let Some(message) = false_first_fiscal_year_message(ledger, fiscal_year)? {
+                return Err(statement_error(message));
+            }
             // A mid-year change of system can legitimately declare the first
             // fiscal year while its opening balances carry earlier equity; the
             // warning names those accounts without blocking the close.

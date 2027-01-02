@@ -8,9 +8,9 @@ A is frozen and B is prepared as an additive edition that nothing selects yet.
   openings for A.
 - `crates/ledger/data/fi-general-2026-02.json` is the second edition of
   `fi-general-2026`, with `chart_date` `2026-12-28` and the proposed
-  accounts (36 in all after `@chart-edition-missing-accounts` and
-  `@chart-edition-reserve-fund`). `data/PROVENANCE.md` records its origin and the full production
-  version `fi-general-2026@212addbd06cac86fc0f7600cd8d43de8317fa14aaf806e8a0544c6520e7e302e`.
+  accounts (40 in all after `@chart-edition-missing-accounts`,
+  `@chart-edition-reserve-fund` and `@year-close-review-fixes`). `data/PROVENANCE.md` records its origin and the full production
+  version `fi-general-2026@a739233152b83a864b5224b8e2f164d96c49a922bc0805bb400d2433c7ad3a06`.
 - The accounts are mapped in `crates/domain/data/pma-rows.json` and in the
   B-only period policy in `crates/domain/data/kpa-rows.json`. The legacy KPA
   policy and version stay unchanged for A and for any third-party chart sharing
@@ -20,7 +20,7 @@ A is frozen and B is prepared as an additive edition that nothing selects yet.
   successor. The bundled VAT and settlement registries carry exact B entries
   and keep emitting the A-only root tables for a home bootstrap. B's complete
   role metadata is frozen in
-  `crates/ledger/data/chart-roles/212addbd06cac86fc0f7600cd8d43de8317fa14aaf806e8a0544c6520e7e302e.json`
+  `crates/ledger/data/chart-roles/a739233152b83a864b5224b8e2f164d96c49a922bc0805bb400d2433c7ad3a06.json`
   (`schema_version`, `chart_version`, `vat`, `settlement`,
   `retained_earnings_account`), with retained earnings on 2250 and 2251 still
   refused and derived.

@@ -7,4 +7,4 @@
 
 FIX: 2   FIX (with care): 0   SPIN-OFF: 0   DISCUSS: 0   DROP: 0
 
-Both confirmed findings were fixed in `80a6ff5`; no issues were staged.
+Both confirmed findings were fixed in `70258823`; no issues were staged.

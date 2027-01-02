@@ -51,8 +51,8 @@ new edition as the default of a fresh home in a separate last commit.
   downgrade warning, old/new schedule and reviewed fiscal/run evidence. Help,
   error catalogue, guide (Finnish and English), glossary, command reference,
   bundled initiation skill reference and `CHANGELOG.md` describe the behaviour.
-- The separate last commit `89cb3d3` makes fresh `init` boot
-  `fi-general-2026-02` (134 accounts) through a strict v2 selector with base B
+- The separate last commit `2e9568c2` makes fresh `init` boot
+  `fi-general-2026-02` (138 accounts) through a strict v2 selector with base B
   and empty changes and B-only root VAT/settlement tables, staging both
   snapshots and B's sidecar; existing A homes and `home upgrade` keep
   choosing root tables by the home's bootstrap version. Tests that exercise old
@@ -61,7 +61,7 @@ new edition as the default of a fresh home in a separate last commit.
 
 ## How verified
 
-- Final tree `89cb3d3`: `scripts/ci-local.sh` passed through the shared build
+- Final tree `2e9568c2` (the fresh-init default commit `2e9568c2` is outside both reviews; this review checked it on the built binary): `scripts/ci-local.sh` passed through the shared build
   queue: fmt, clippy `-D warnings`, cargo-deny, stable and MSRV 1.89 builds and
   all tests, and the user-guide check including the site build and practice
   month.
@@ -85,8 +85,10 @@ new edition as the default of a fresh home in a separate last commit.
   confirmations F1-F3 and the continuation's two narrowing corrections.
   Independent second `/llm-review` with Claude Opus (`claude-opus-5-6`), call
   `a7107c44c9de4b9d9d948e55062f714f`, found dead-run preflight blocking and the
-  read-only schema-version guard; both fixed with tests in `80a6ff5`, and the
-  continuation corrections in `80a6ff5` too. Reports and assessments are in
+  read-only schema-version guard; both fixed with tests in `70258823`, together
+  with the continuation corrections; the first review findings were fixed in
+  `f7643d6e`. The separate fresh-init default commit `2e9568c2` is outside both
+  reviews and behaved correctly on the built binary. Reports and assessments are in
   `review.md`, `review-opus.md`, `assessment*.md` and `assessment*.json`.
   Model performance receipt: `2026-12-28-llm-review-chart-activate-command`
   (verified logged for all three call ids). One wrapper invocation

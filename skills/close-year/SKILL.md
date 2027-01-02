@@ -76,11 +76,12 @@ ensimmäisen tilinpäätöksesi aggountantilla ja edellinen vuosi on ollut toise
 ohjelmassa, anna edellisen vuoden hyväksytyn tilinpäätöksen rivit syötteen
 `comparison`-kohdassa (`kind: "entered"`) nykyisin `row_id`-tunnuksin. Ohjelma
 tarkistaa, että rivit summautuvat, tase täsmää avaaviin saldoihin kun
-kirjanpidossa on aiempien vuosien toimintaa, ja tulos omaan pääomaan, ja
-kieltäytyy nimeämällä rivin. Jos aiempien vuosien toimintaa ei ole (esimerkiksi
-kesken tilikauden siirtymä, jonka avaustosite on tällä tilikaudella), rivi-,
-tase- ja tulos-tarkistukset tehdään silti ja vertailuun merkitään, ettei sitä
-voitu tarkistaa avaavia saldoja vasten. Jos edellinen vuosi on sinetöity
+kirjanpidossa on aiempien vuosien toimintaa tai avaustosite on päivätty
+suljettavalle tilikaudelle, ja tulos omaan pääomaan, ja kieltäytyy nimeämällä
+rivin. "Siitä"-rivi ilman emoriviään tai emoriviään suurempana evätään. Jos
+aiempia vuosia ei ole eikä avaustositetta ole tällä tilikaudella, rivi-, tase-
+ja tulos-tarkistukset tehdään silti ja vertailuun merkitään, ettei sitä voitu
+tarkistaa avaavia saldoja vasten. Jos edellinen vuosi on sinetöity
 aggountantissa mutta sen lukuja ei voi esittää nykyisellä rivikaavalla, anna
 sen hyväksytyt rivit `entered`-muodossa; kuiva ajo nimeää esteen
 `comparison-required`, ja oikea ajo evää ilman niitä. Yrityksen ensimmäisellä tilikaudella
@@ -89,7 +90,10 @@ kerro nimenomaisesti `{"kind": "first_fiscal_year"}`; puuttuvaa
 tilikauden tapahtuva järjestelmän vaihto on sallittua: jos avaavissa saldoissa
 on aiemman vuoden tulos tai edellisten tilikausien voitto, kuiva ajo ja
 hyväksynnät varoittavat koodilla `CLOSE_YEAR_FIRST_YEAR_PRIOR_RESULT` ja
-nimeävät tilin (esimerkiksi `2250`) estämättä ajoa. Jos edellinen vuosi
+nimeävät tilin (esimerkiksi `2250`) estämättä ajoa. Ensimmäisen tilikauden
+edellisenä päivänä päivätty avaustosite varoittaa koodilla
+`CLOSE_YEAR_FIRST_YEAR_PRIOR_ACTIVITY`; jos aiemmalla tilikaudella on muutakin
+kuin tämä avaus, ensimmäisen tilikauden ilmoitus evätään. Jos edellinen vuosi
 oli eri pituinen, vertailussa näkyvät sen päivämäärät. Rivi, jota toinen vuosi
 ei näytä, on siltä vuodelta nolla. Vertailu kuuluu hyväksyttäviin ja
 sinetöitäviin laskelmiin: sen muutos vaatii uuden hyväksynnän.
@@ -193,8 +197,9 @@ hyväksyntä sen sitoo; näytä se käyttäjälle, älä omaa yhteenvetoasi muis
    lyhytaikaisen erän myöhemmin erääntyvä osa saman luonteiselle
    pitkäaikaiselle tilille ja pitkäaikaisen erän vuoden kuluessa erääntyvä
    lyhennys lyhytaikaiselle tilille. Pitkäaikaisille myyntisaamisille on oma
-   tili `1701` ja pitkäaikaisille saamisille omistusyhteys- ja konserniyhtiöiltä
-   `1721`, `1723` ja `1240`; jollei sopivaa tiliä ole, sovi erittelystä tekijän
+   tili `1701`, lainasaamisille `1711`, saaduille ennakoille `2522` ja
+   ostoveloille `2523`, ja pitkäaikaisille saamisille omistusyhteys- ja
+   konserniyhtiöiltä `1721`, `1723` ja `1240`; jollei sopivaa tiliä ole, sovi erittelystä tekijän
    kanssa, älä siirrä saldoa eri luonteiselle tilille. Jos ajo antaa
    `STATEMENTS`-virheen eikä tilille löydy perusteltua riviä, selvitä kirjauksen
    luonne tekijän kanssa. Yleiset tilit `4100` (varaston muutos), `8010`
@@ -203,7 +208,8 @@ hyväksyntä sen sitoo; näytä se käyttäjälle, älä omaa yhteenvetoasi muis
    tavaroista `4110`, valmiista ja keskeneräisistä tuotteista `4200`, valmistus
    omaan käyttöön `4300`, pysyvien vastaavien hyödykkeiden arvonalentumiset
    `6110`, vaihtuvien vastaavien poikkeukselliset arvonalentumiset `6120`,
-   sijoitusten ja rahoitusarvopaperien arvonalentumiset `8360`/`8370`, ja
+   sijoitusten ja rahoitusarvopaperien arvonalentumiset `8360`/`8370`, muut
+   rahoitustuotot kuten vaihtuvien vastaavien sijoitusten osingot `8001`, ja
    tuotot muista pysyvien vastaavien sijoituksista `8040` (omistusyhteysyritykset
    `8020`, saman konsernin yritykset `8030`, konsernin osuudet muista
    sijoituksista `8041`); konsernin sisäiset korot ovat `8050`/`8320`,

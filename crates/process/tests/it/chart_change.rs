@@ -15,7 +15,7 @@ use aggountant_process::{
 const A_VERSION: &str =
     "fi-general-2026@dd5d3f339cebfbc670f55cbd0942c775904c58523d9b07ad8eb48b589c79b63b";
 const B_VERSION: &str =
-    "fi-general-2026@212addbd06cac86fc0f7600cd8d43de8317fa14aaf806e8a0544c6520e7e302e";
+    "fi-general-2026@a739233152b83a864b5224b8e2f164d96c49a922bc0805bb400d2433c7ad3a06";
 
 fn eur() -> Currency {
     Currency::new("EUR").unwrap()

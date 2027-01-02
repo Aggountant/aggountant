@@ -29,7 +29,7 @@ Risk: production bookkeeping — a wrong selection or stale publication could ch
 
 ## Local checks and resolution
 
-All three findings were confirmed and fixed. The continuation's two corrections (F1 narrowing to the full cut-over predicate and F2 refusing a non-empty WAL) were also confirmed locally and fixed in `80a6ff5`. Focused tests run after the changes: `cargo test -p aggountant-ledger --test it chart_activate_command::`, `cargo test -p aggountant-process --test it chart_change::`, and `cargo test -p aggountant --test it chart_change_cli::`; all passed.
+All three findings were confirmed and fixed. The continuation's two corrections (F1 narrowing to the full cut-over predicate and F2 refusing a non-empty WAL) were also confirmed locally and fixed in `70258823`. Focused tests run after the changes: `cargo test -p aggountant-ledger --test it chart_activate_command::`, `cargo test -p aggountant-process --test it chart_change::`, and `cargo test -p aggountant --test it chart_change_cli::`; all passed.
 
 ## Dropped candidates
 

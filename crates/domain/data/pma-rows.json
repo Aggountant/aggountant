@@ -3,7 +3,7 @@
   "version": "pma-1",
   "charts": [
     "fi-general-2026@dd5d3f339cebfbc670f55cbd0942c775904c58523d9b07ad8eb48b589c79b63b",
-    "fi-general-2026@212addbd06cac86fc0f7600cd8d43de8317fa14aaf806e8a0544c6520e7e302e"
+    "fi-general-2026@a739233152b83a864b5224b8e2f164d96c49a922bc0805bb400d2433c7ad3a06"
   ],
   "opposite": {
     "1750": "BS-LD11",
@@ -19,12 +19,15 @@
   ],
   "long_term": [
     "1701",
+    "1711",
     "1721",
     "1723",
     "2500",
     "2510",
     "2520",
     "2521",
+    "2522",
+    "2523",
     "2560"
   ],
   "refused": {
@@ -40,7 +43,7 @@
   "refusal_alternatives": {
     "4100": ["4110", "4200"],
     "6100": ["6110", "6120", "8360", "8370"],
-    "8010": ["8020", "8030", "8040", "8041"]
+    "8010": ["8001", "8020", "8030", "8040", "8041"]
   },
   "rows": [
     {"id": "IS-1", "label": "Liikevaihto", "nature": "revenue", "accounts": ["3000", "3010", "3020", "3200", "3300"], "required": true},
@@ -68,7 +71,7 @@
     {"id": "IS-10b", "label": "Tuotot osuuksista omistusyhteysyrityksissä", "nature": "revenue", "parent": "IS-10", "accounts": ["8020"]},
     {"id": "IS-10c", "label": "Tuotot muista pysyvien vastaavien sijoituksista", "nature": "revenue", "parent": "IS-10", "accounts": ["8040"]},
     {"id": "IS-10c-group", "label": "Siitä samaan konserniin kuuluvilta yrityksiltä", "nature": "revenue", "parent": "IS-10c", "accounts": ["8041"]},
-    {"id": "IS-10d", "label": "Muut korko- ja rahoitustuotot", "nature": "revenue", "parent": "IS-10", "accounts": ["8000"]},
+    {"id": "IS-10d", "label": "Muut korko- ja rahoitustuotot", "nature": "revenue", "parent": "IS-10", "accounts": ["8000", "8001"]},
     {"id": "IS-10d-group", "label": "Siitä samaan konserniin kuuluvilta yrityksiltä", "nature": "revenue", "parent": "IS-10d", "accounts": ["8050"]},
     {"id": "IS-10e", "label": "Arvonalentumiset pysyvien vastaavien sijoituksista", "nature": "expense", "parent": "IS-10", "accounts": ["8360"]},
     {"id": "IS-10f", "label": "Arvonalentumiset vaihtuvien vastaavien rahoitusarvopapereista", "nature": "expense", "parent": "IS-10", "accounts": ["8370"]},
@@ -116,7 +119,7 @@
     {"id": "BS-A-BII1", "label": "Myyntisaamiset", "nature": "assets", "parent": "BS-A-BII", "accounts": ["1700", "1701"], "detail": true},
     {"id": "BS-A-BII2", "label": "Saamiset saman konsernin yrityksiltä", "nature": "assets", "parent": "BS-A-BII", "accounts": ["1722", "1723"], "detail": true},
     {"id": "BS-A-BII3", "label": "Saamiset omistusyhteysyrityksiltä", "nature": "assets", "parent": "BS-A-BII", "accounts": ["1720", "1721"], "detail": true},
-    {"id": "BS-A-BII4", "label": "Lainasaamiset", "nature": "assets", "parent": "BS-A-BII", "accounts": ["1710"], "detail": true},
+    {"id": "BS-A-BII4", "label": "Lainasaamiset", "nature": "assets", "parent": "BS-A-BII", "accounts": ["1710", "1711"], "detail": true},
     {"id": "BS-A-BII5", "label": "Muut saamiset", "nature": "assets", "parent": "BS-A-BII", "accounts": ["1730", "1763"], "detail": true},
     {"id": "BS-A-BII6", "label": "Maksamattomat osakkeet/osuudet", "nature": "assets", "parent": "BS-A-BII", "detail": true},
     {"id": "BS-A-BII7", "label": "Siirtosaamiset", "nature": "assets", "parent": "BS-A-BII", "accounts": ["1750", "1751"], "detail": true},
@@ -151,8 +154,8 @@
     {"id": "BS-LD2", "label": "Vaihtovelkakirjalainat", "nature": "equity_liabilities", "parent": "BS-LD", "detail": true},
     {"id": "BS-LD3", "label": "Lainat rahoituslaitoksilta", "nature": "equity_liabilities", "parent": "BS-LD", "accounts": ["2500", "2600"], "detail": true},
     {"id": "BS-LD4", "label": "Takaisinlainat työeläkevakuutuslaitoksilta", "nature": "equity_liabilities", "parent": "BS-LD", "detail": true},
-    {"id": "BS-LD5", "label": "Saadut ennakot", "nature": "equity_liabilities", "parent": "BS-LD", "accounts": ["2620"], "detail": true},
-    {"id": "BS-LD6", "label": "Ostovelat", "nature": "equity_liabilities", "parent": "BS-LD", "accounts": ["2700"], "detail": true},
+    {"id": "BS-LD5", "label": "Saadut ennakot", "nature": "equity_liabilities", "parent": "BS-LD", "accounts": ["2522", "2620"], "detail": true},
+    {"id": "BS-LD6", "label": "Ostovelat", "nature": "equity_liabilities", "parent": "BS-LD", "accounts": ["2523", "2700"], "detail": true},
     {"id": "BS-LD7", "label": "Rahoitusvekselit", "nature": "equity_liabilities", "parent": "BS-LD", "detail": true},
     {"id": "BS-LD8", "label": "Velat saman konsernin yrityksille", "nature": "equity_liabilities", "parent": "BS-LD", "accounts": ["2521", "2731"], "detail": true},
     {"id": "BS-LD9", "label": "Velat omistusyhteysyrityksille", "nature": "equity_liabilities", "parent": "BS-LD", "accounts": ["2520", "2730"], "detail": true},

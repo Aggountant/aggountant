@@ -386,12 +386,16 @@ pub(crate) const CLOSE_YEAR_START: &str = r#"INPUT (JSON on stdin)
                  {"kind": "first_fiscal_year"}
                    the company's very first fiscal year, stated explicitly; it
                    has no comparison and says so. This is refused when a
-                   previous year is sealed in aggountant. A mid-year change of
-                   system in the first fiscal year is allowed; if its opening
-                   balances carry an earlier year's result or retained
-                   earnings, the warning CLOSE_YEAR_FIRST_YEAR_PRIOR_RESULT
-                   names the account. Missing `comparison` is never taken as a
-                   first year.
+                   previous year is sealed in aggountant, and when the ledger
+                   has earlier fiscal-year activity beyond the company's own
+                   opening balance at the start. A mid-year change of system in
+                   the first fiscal year is allowed; if its opening balances
+                   carry an earlier year's result or retained earnings, the
+                   warning CLOSE_YEAR_FIRST_YEAR_PRIOR_RESULT names the
+                   account, and an opening-only voucher dated the previous
+                   fiscal year's last day warns with
+                   CLOSE_YEAR_FIRST_YEAR_PRIOR_ACTIVITY. Missing `comparison`
+                   is never taken as a first year.
                  {"kind": "entered", "fiscal_year": 2025,
                   "start": "YYYY-MM-DD", "end": "YYYY-MM-DD",
                   "rows": [{"row_id": "IS-1",
@@ -404,12 +408,14 @@ pub(crate) const CLOSE_YEAR_START: &str = r#"INPUT (JSON on stdin)
                    must be that year's own dates. A previous year of another
                    length keeps its dates in the comparison. Rows must add
                    up, the balance sheet must agree with the opening balances
-                   when the ledger has earlier-year activity, and the result
-                   must agree with equity; a refusal names the row. When the
-                   ledger has no earlier-year activity (for example a mid-year
-                   change whose opening voucher lies in the closing year), the
-                   row, balance and result checks still run and the comparison
-                   records that the opening cross-check was unavailable. If the
+                   when the ledger has earlier-year activity or an opening
+                   voucher dated in the closing year, and the result must agree
+                   with equity; an "of which" row without its parent or larger
+                   than its parent is refused, and a refusal names the row.
+                   When the ledger has neither earlier-year activity nor an
+                   opening voucher in the closing year, the row, balance and
+                   result checks still run and the comparison records that the
+                   opening cross-check was unavailable. If the
                    previous year is sealed in aggountant but its figures cannot
                    be shown in the current layout, give its adopted rows this
                    way instead: without them the start refuses naming the
@@ -513,10 +519,12 @@ BLOCKERS AND WARNINGS
   `CLOSE_YEAR_ASSET_NOT_DEPRECIATED` (a carried asset without a class whose
   depreciation was not booked this year),
   `CLOSE_YEAR_ASSET_OUTSIDE_REGISTER` (balances on fixed-asset accounts the
-  register does not cover) and `CLOSE_YEAR_FIRST_YEAR_PRIOR_RESULT` (a
+  register does not cover), `CLOSE_YEAR_FIRST_YEAR_PRIOR_RESULT` (a
   `first_fiscal_year` declaration whose opening balances carry an earlier
-  year's result or retained earnings; the message names the account). They do
-  not stop the close because the figures can be correct.
+  year's result or retained earnings; the message names the account) and
+  `CLOSE_YEAR_FIRST_YEAR_PRIOR_ACTIVITY` (an opening-only voucher dated in an
+  earlier fiscal year; earlier activity beyond it is refused). They do not
+  stop the close because the figures can be correct.
 
 DRY RUN
   `close-year start --dry-run` takes the same input and writes nothing. It

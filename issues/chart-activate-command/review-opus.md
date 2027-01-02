@@ -20,13 +20,13 @@ Risk: production bookkeeping — selector changes must not silently change figur
 
 ## Re-check of the first review's fixes
 
-- F1 (opening-only source year): confirmed fixed, later narrowed in `80a6ff5` to the full cut-over predicate after the GPT-6.3 continuation found the earlier-year activity case.
-- F2 (read-only planning): confirmed fixed, later narrowed in `80a6ff5` to refuse a non-empty WAL instead of opening it through ordinary read-only mode.
+- F1 (opening-only source year): confirmed fixed, later narrowed in `70258823` to the full cut-over predicate after the GPT-6.3 continuation found the earlier-year activity case.
+- F2 (read-only planning): confirmed fixed, later narrowed in `70258823` to refuse a non-empty WAL instead of opening it through ordinary read-only mode.
 - F3 (editions eligibility under blockers): confirmed fixed.
 
 ## Local verification and resolution
 
-Both findings were confirmed locally and fixed in `80a6ff5`. Focused tests run: `cargo test -p aggountant-process --test it chart_change::`, `cargo test -p aggountant-process --test it file_vat::a_definitely_rejected_filing_run_does_not_block_chart_preflight`, `cargo test -p aggountant-ledger --test it chart_activate_command::`, and `cargo test -p aggountant --test it chart_change_cli::`; all passed.
+Both findings were confirmed locally and fixed in `70258823`. Focused tests run: `cargo test -p aggountant-process --test it chart_change::`, `cargo test -p aggountant-process --test it file_vat::a_definitely_rejected_filing_run_does_not_block_chart_preflight`, `cargo test -p aggountant-ledger --test it chart_activate_command::`, and `cargo test -p aggountant --test it chart_change_cli::`; all passed.
 
 ## Dropped candidates
 

@@ -380,6 +380,22 @@ pub struct FiscalYearData {
     pub kpa_policy: &'static KpaPolicy,
 }
 
+/// What the ledger holds in fiscal years earlier than a requested year.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PriorFiscalYearActivity {
+    /// Sealed vouchers whose statement year precedes the requested year.
+    pub vouchers: usize,
+    /// True when every earlier voucher is only the company's own opening
+    /// balance at the start of the requested year (dated the previous fiscal
+    /// year's last day, balance-sheet only, no earlier voucher and no kept
+    /// period), as for a documented external cut-over.
+    pub opening_only: bool,
+    /// Earliest posting date among the earlier vouchers.
+    pub earliest_posting_date: Option<Date>,
+    /// Earliest statement year among the earlier vouchers.
+    pub earliest_fiscal_year: Option<i32>,
+}
+
 /// Result of `verify` — a full chain walk.
 #[derive(Debug, Clone, Serialize)]
 pub struct VerifyReport {
@@ -2019,6 +2035,158 @@ impl Ledger {
         Ok(false)
     }
 
+    /// What the ledger holds in fiscal years earlier than `year`, and whether
+    /// it is only the documented opening balance at the start of the first
+    /// year (a balance-sheet-only cut-over dated the previous fiscal year's
+    /// last day, with no earlier voucher and no kept period).
+    pub fn prior_fiscal_year_activity(
+        &self,
+        year: i32,
+    ) -> Result<PriorFiscalYearActivity, LedgerError> {
+        let snapshot = self.fiscal.verification_snapshot()?;
+        let calendar = &snapshot.calendar;
+        let fiscal_year = calendar.year(year)?;
+        let prior_fiscal_year = match calendar.previous(&fiscal_year) {
+            Ok(prior) => Some(prior),
+            Err(aggountant_model::ModelError::FiscalYearUndefined(_)) => None,
+            Err(error) => return Err(LedgerError::from(error)),
+        };
+        let effective_of: BTreeMap<u64, i32> = snapshot
+            .attributions
+            .iter()
+            .map(|a| (a.voucher_number, a.effective_year))
+            .collect();
+        let mut kinds_by_version: BTreeMap<String, BTreeMap<String, AccountKind>> = BTreeMap::new();
+        let mut prior_vouchers = Vec::new();
+        let mut earliest_posting_date: Option<Date> = None;
+        let mut earliest_fiscal_year: Option<i32> = None;
+        for stored in &snapshot.vouchers {
+            let body = aggountant_wire::decode_voucher_body(&stored.canonical)?;
+            let posting_year = calendar.year_of(body.posting_date())?.year();
+            let statement_year = effective_of
+                .get(&stored.number)
+                .copied()
+                .unwrap_or(posting_year);
+            if statement_year >= year {
+                continue;
+            }
+            if !kinds_by_version.contains_key(body.chart_version()) {
+                let accounts = self.masterdata.list_accounts_at(body.chart_version())?;
+                kinds_by_version.insert(
+                    body.chart_version().to_string(),
+                    accounts
+                        .into_iter()
+                        .map(|account| (account.id.as_str().to_string(), account.kind))
+                        .collect(),
+                );
+            }
+            let pinned = &kinds_by_version[body.chart_version()];
+            let mut balance_sheet_only = true;
+            for posting in body.postings() {
+                let account = posting.account.as_str();
+                let kind = pinned.get(account).ok_or_else(|| {
+                    LedgerError::AccountNotFound(format!(
+                        "account {account} from chart_version {} cannot be resolved",
+                        body.chart_version()
+                    ))
+                })?;
+                if matches!(kind, AccountKind::Income | AccountKind::Expense) {
+                    balance_sheet_only = false;
+                }
+            }
+            let date = body.posting_date();
+            earliest_posting_date = Some(match earliest_posting_date {
+                Some(current) if current <= date => current,
+                _ => date,
+            });
+            earliest_fiscal_year = Some(match earliest_fiscal_year {
+                Some(current) if current <= statement_year => current,
+                _ => statement_year,
+            });
+            prior_vouchers.push(PriorVoucher {
+                stored,
+                accounts: body
+                    .postings()
+                    .iter()
+                    .map(|posting| posting.account.as_str().to_string())
+                    .collect(),
+                posting_date: date,
+                attributed: statement_year != posting_year,
+                balance_sheet_only,
+            });
+        }
+        let opening_only = match &prior_fiscal_year {
+            Some(prior) => {
+                !prior_vouchers.is_empty()
+                    && prior_is_opening_only(&snapshot.periods, prior, &prior_vouchers)?
+            }
+            None => false,
+        };
+        Ok(PriorFiscalYearActivity {
+            vouchers: prior_vouchers.len(),
+            opening_only,
+            earliest_posting_date,
+            earliest_fiscal_year,
+        })
+    }
+
+    /// Balance-sheet-only sealed vouchers dated on the first day of `year`,
+    /// which is where a company whose first fiscal year does not start on
+    /// 1 January dates its opening balances (the previous day has no fiscal
+    /// year in the calendar). They are the opening position inside the year.
+    pub fn opening_vouchers_inside_year(&self, year: i32) -> Result<Vec<VoucherBody>, LedgerError> {
+        let snapshot = self.fiscal.verification_snapshot()?;
+        let calendar = &snapshot.calendar;
+        let fiscal_year = calendar.year(year)?;
+        let effective_of: BTreeMap<u64, i32> = snapshot
+            .attributions
+            .iter()
+            .map(|a| (a.voucher_number, a.effective_year))
+            .collect();
+        let mut kinds_by_version: BTreeMap<String, BTreeMap<String, AccountKind>> = BTreeMap::new();
+        let mut vouchers = Vec::new();
+        for stored in &snapshot.vouchers {
+            let body = aggountant_wire::decode_voucher_body(&stored.canonical)?;
+            let posting_year = calendar.year_of(body.posting_date())?.year();
+            let statement_year = effective_of
+                .get(&stored.number)
+                .copied()
+                .unwrap_or(posting_year);
+            if statement_year != year || body.posting_date() != fiscal_year.start() {
+                continue;
+            }
+            if !kinds_by_version.contains_key(body.chart_version()) {
+                let accounts = self.masterdata.list_accounts_at(body.chart_version())?;
+                kinds_by_version.insert(
+                    body.chart_version().to_string(),
+                    accounts
+                        .into_iter()
+                        .map(|account| (account.id.as_str().to_string(), account.kind))
+                        .collect(),
+                );
+            }
+            let pinned = &kinds_by_version[body.chart_version()];
+            let mut balance_sheet_only = true;
+            for posting in body.postings() {
+                let account = posting.account.as_str();
+                let kind = pinned.get(account).ok_or_else(|| {
+                    LedgerError::AccountNotFound(format!(
+                        "account {account} from chart_version {} cannot be resolved",
+                        body.chart_version()
+                    ))
+                })?;
+                if matches!(kind, AccountKind::Income | AccountKind::Expense) {
+                    balance_sheet_only = false;
+                    break;
+                }
+            }
+            if balance_sheet_only {
+                vouchers.push(body);
+            }
+        }
+        Ok(vouchers)
+    }
+
     /// Sealed vouchers whose statement year is `year`. Opening balances are no
     /// longer spoofed into this collection; call [`Ledger::fiscal_year_data`] when
     /// building statements.
@@ -3262,20 +3430,18 @@ struct PriorVoucher<'a> {
 /// chart and the identity mapping of the accounts they touch (their kinds were checked
 /// equal under both charts by the caller), and the first month of `year` as the live
 /// period.
-fn boundary_cutover(
+fn prior_is_opening_only(
     periods: &[PeriodRow],
     prior_year: &FiscalYear,
-    year: &FiscalYear,
     prior_vouchers: &[PriorVoucher<'_>],
-    target_chart_version: &str,
-) -> Result<Option<OpeningBalanceSource>, LedgerError> {
+) -> Result<bool, LedgerError> {
     let opening_only = prior_vouchers.iter().all(|voucher| {
         !voucher.attributed
             && voucher.balance_sheet_only
             && voucher.posting_date == prior_year.end()
     });
     if !opening_only {
-        return Ok(None);
+        return Ok(false);
     }
     for row in periods {
         let period = PeriodId::parse(&row.period_id).map_err(|error| {
@@ -3290,8 +3456,21 @@ fn boundary_cutover(
         // was operated here.
         let kept_here = row.head_seq > 0 || row.state != PeriodState::Open || row.vat_filed;
         if kept_here && period_start <= prior_year.end() {
-            return Ok(None);
+            return Ok(false);
         }
+    }
+    Ok(true)
+}
+
+fn boundary_cutover(
+    periods: &[PeriodRow],
+    prior_year: &FiscalYear,
+    year: &FiscalYear,
+    prior_vouchers: &[PriorVoucher<'_>],
+    target_chart_version: &str,
+) -> Result<Option<OpeningBalanceSource>, LedgerError> {
+    if !prior_is_opening_only(periods, prior_year, prior_vouchers)? {
+        return Ok(None);
     }
     let Some(last) = prior_vouchers
         .iter()

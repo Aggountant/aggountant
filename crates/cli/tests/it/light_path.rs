@@ -202,7 +202,7 @@ fn init_writes_a_git_diffable_masterdata_tree() {
     assert_eq!(version["schema_version"], 2);
     assert_eq!(
         version["base"],
-        "fi-general-2026@212addbd06cac86fc0f7600cd8d43de8317fa14aaf806e8a0544c6520e7e302e"
+        "fi-general-2026@a739233152b83a864b5224b8e2f164d96c49a922bc0805bb400d2433c7ad3a06"
     );
     assert_eq!(version["changes"], serde_json::json!([]));
     assert!(reference.join("README.md").exists());
@@ -278,7 +278,7 @@ fn chart_list_at_selects_by_posting_date_and_bare_list_requires_at_on_a_schedule
     const A: &str =
         "fi-general-2026@dd5d3f339cebfbc670f55cbd0942c775904c58523d9b07ad8eb48b589c79b63b";
     const B: &str =
-        "fi-general-2026@212addbd06cac86fc0f7600cd8d43de8317fa14aaf806e8a0544c6520e7e302e";
+        "fi-general-2026@a739233152b83a864b5224b8e2f164d96c49a922bc0805bb400d2433c7ad3a06";
     let home = tempfile::tempdir().unwrap();
     let home = home.path();
     crate::legacy_a_home::init_a_home(home);
@@ -307,7 +307,7 @@ fn chart_list_at_selects_by_posting_date_and_bare_list_requires_at_on_a_schedule
     assert_eq!(code, 0, "{stderr}");
     let new: Value = serde_json::from_str(&stdout).unwrap();
     assert_eq!(new["chart_version"], B);
-    assert_eq!(new["accounts"].as_array().unwrap().len(), 134);
+    assert_eq!(new["accounts"].as_array().unwrap().len(), 138);
     assert!(new["accounts"]
         .as_array()
         .unwrap()

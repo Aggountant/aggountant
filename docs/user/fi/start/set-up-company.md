@@ -31,7 +31,7 @@ uudelleen.
    > hakemistoon ~/kirjanpito/esimerkki-oy.
 
 2. **Agentti perustaa kodin.** Se luo hakemiston, tositevaraston,
-   oletustilikartan (`fi-general-2026`, 134 tiliä) ja `.gitignore`-tiedoston.
+   oletustilikartan (`fi-general-2026`, 138 tiliä) ja `.gitignore`-tiedoston.
    Agentti suosittelee tekemään kodista git-repositorion ja asettamaan sen
    oletuskodiksi, jotta komennot löytävät sen ilman polkua. Sivu
    [Yrityskoti: mitä tallentuu minne](../concepts/company-home.md) kertoo,

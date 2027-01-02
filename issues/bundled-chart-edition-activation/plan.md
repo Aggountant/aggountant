@@ -64,7 +64,7 @@ List installed/available versions, selection, boundaries and eligibility. For ei
 
 ## B's additions over A
 
-Edition B adds 36 accounts over edition A. Numbers are local choices that follow
+Edition B adds 40 accounts over edition A. Numbers are local choices that follow
 the chart's grouping; row suffixes correspond to the annex items, not statutory
 account numbers. `L` adds the id to `long_term` (over one year at closing); other
 receivables and debts below are short unless fixed investments. No new contra or
@@ -76,6 +76,7 @@ opposite mapping: reclassify wrong-side balances explicitly.
 | 1220 | Pysyvien vastaavien saamiset omistusyhteysyrityksiltä | asset | BS-A-AIII4 | | Non-current receivables from participating-interest companies. |
 | 1240 | Pysyvien vastaavien saamiset saman konsernin yrityksiltä | asset | BS-A-AIII2 | | Non-current receivables from group companies. |
 | 1701 | Pitkäaikaiset myyntisaamiset | asset | BS-A-BII1 | L | Trade receivables due after one year, split from 1700 by maturity. |
+| 1711 | Pitkäaikaiset lainasaamiset | asset | BS-A-BII4 | L | Long-term loan receivables, split from the short-term `1710` by maturity. |
 | 1720 | Lyhytaikaiset saamiset omistusyhteysyrityksiltä | asset | BS-A-BII3 | | Current receivables from participating-interest companies. |
 | 1721 | Pitkäaikaiset saamiset omistusyhteysyrityksiltä (vaihtuvat vastaavat) | asset | BS-A-BII3 | L | Long-term portion of receivables from participating-interest companies. |
 | 1722 | Lyhytaikaiset saamiset saman konsernin yrityksiltä | asset | BS-A-BII2 | | Current receivables from group companies. |
@@ -85,6 +86,8 @@ opposite mapping: reclassify wrong-side balances explicitly.
 | 2510 | Pitkäaikaiset pääomalainat | liability | BS-LD-subordinated | L | Long-term subordinated debt (OYL 624/2006 ch. 12 §2; KPL ch. 5 §5c). |
 | 2520 | Pitkäaikaiset velat omistusyhteysyrityksille | liability | BS-LD9 | L | Long-term debts to participating-interest companies. |
 | 2521 | Pitkäaikaiset velat saman konsernin yrityksille | liability | BS-LD8 | L | Long-term debts to group companies. |
+| 2522 | Pitkäaikaiset saadut ennakot | liability | BS-LD5 | L | Long-term advances received, split from the short-term `2620` by maturity. |
+| 2523 | Pitkäaikaiset ostovelat | liability | BS-LD6 | L | Long-term trade payables, split from the short-term `2700` by maturity. |
 | 2610 | Lyhytaikaiset pääomalainat | liability | BS-LD-subordinated | | Short-term subordinated debt, split from 2510 by maturity. |
 | 2730 | Lyhytaikaiset velat omistusyhteysyrityksille | liability | BS-LD9 | | Current debts to participating-interest companies. |
 | 2731 | Lyhytaikaiset velat saman konsernin yrityksille | liability | BS-LD8 | | Current debts to group companies. |
@@ -97,6 +100,7 @@ opposite mapping: reclassify wrong-side balances explicitly.
 | 6120 | Vaihtuvien vastaavien poikkeukselliset arvonalentumiset | expense | IS-7c | | Exceptional impairment of current assets; refused 6100 names it. |
 | 7791 | Vähennyskelvottomat sakot | expense | IS-8 | | Non-deductible fines are an operating cost. |
 | 7792 | Veronkorotukset ja verotuksen seuraamusmaksut | expense | IS-8 | | Tax surcharges are an operating cost, kept separate for later tax adjustment. |
+| 8001 | Muut rahoitustuotot | income | IS-10d | | Other financial income such as dividends on current-asset investments and exchange gains; refused 8010 names it. |
 | 8020 | Tuotot osuuksista omistusyhteysyrityksissä | income | IS-10b | | Income from holdings in participating-interest companies. |
 | 8030 | Tuotot osuuksista saman konsernin yrityksissä | income | IS-10a | | Income from holdings in group companies; refused 8010 names it. |
 | 8040 | Tuotot muista pysyvien vastaavien sijoituksista | income | IS-10c | | Dividends and other income from non-current investments outside group and participating interests; refused 8010 names it. |
@@ -109,10 +113,10 @@ opposite mapping: reclassify wrong-side balances explicitly.
 | 8840 | Konserniavustus | expense | IS-12c | | Group contribution given (debit) or received (credit balance) between group companies. |
 | 8910 | Aikaisempien tilikausien tuloverot | expense | IS-13 | | Prior-year tax recognized through current income, not a rule to expense prior-period errors; 8900 stays current-year tax. |
 
-The earlier rules still hold: generic `4100`, `6100` and `8010` stay refused in
+The "other liabilities" row (`BS-LD10`, `Muut velat`) already has the long-term account `2560 Muut pitkäaikaiset velat` from edition A, so it gets no second long-term account. The earlier rules still hold: generic `4100`, `6100` and `8010` stay refused in
 both editions; in edition B the refusal names the specific mapped accounts the
 selected chart contains (`4110`/`4200`; `6110`/`6120`/`8360`/`8370`;
-`8020`/`8030`/`8040`/`8041`), while edition A has none of those accounts and its
+`8001`/`8020`/`8030`/`8040`/`8041`), while edition A has none of those accounts and its
 message is unchanged. `1751`/`2761` are closing accruals, not VAT or generic tax
 clearing accounts. Annex V D has no numbered capital-loan line: capital loans
 use the existing separate detail under D for debt only, and equity-classified

@@ -98,6 +98,8 @@ struct KpaChartPolicy {
     charts: Vec<String>,
     policy: String,
     version: String,
+    #[serde(default)]
+    add_rows: Vec<KpaRow>,
     add_accounts: Vec<KpaAccountAddition>,
 }
 
@@ -144,6 +146,7 @@ fn kpa_policies() -> &'static KpaPolicies {
                     row.accounts.push(account);
                 }
             }
+            policy.rows.extend(extension.add_rows);
             validate_kpa_policy(&policy).expect("derived KPA chart policy is valid");
             for chart in extension.charts {
                 by_chart.push((chart, policy.clone()));
@@ -606,11 +609,6 @@ pub(crate) fn verify_kpa_extension(
 ) -> Result<(), DomainError> {
     validate_kpa_policy(source_policy)?;
     validate_kpa_policy(destination_policy)?;
-    if source_policy.rows.len() != destination_policy.rows.len() {
-        return Err(DomainError::Statements(
-            "KPA row set changed between policy editions".into(),
-        ));
-    }
     let additions: std::collections::BTreeSet<&str> = destination_accounts
         .iter()
         .map(|account| account.id.as_str())
@@ -620,7 +618,23 @@ pub(crate) fn verify_kpa_extension(
                 .any(|account| account.id.as_str() == *id)
         })
         .collect();
-    for (source_row, destination_row) in source_policy.rows.iter().zip(&destination_policy.rows) {
+    let source_rows: BTreeMap<&str, &KpaRow> = source_policy
+        .rows
+        .iter()
+        .map(|row| (row.row_id.as_str(), row))
+        .collect();
+    let destination_rows: BTreeMap<&str, &KpaRow> = destination_policy
+        .rows
+        .iter()
+        .map(|row| (row.row_id.as_str(), row))
+        .collect();
+    for source_row in &source_policy.rows {
+        let Some(destination_row) = destination_rows.get(source_row.row_id.as_str()) else {
+            return Err(DomainError::Statements(format!(
+                "KPA row {} is missing from the destination policy",
+                source_row.row_id
+            )));
+        };
         if source_row.row_id != destination_row.row_id
             || source_row.statement != destination_row.statement
             || source_row.nature != destination_row.nature
@@ -644,6 +658,19 @@ pub(crate) fn verify_kpa_extension(
             if source_row.accounts.contains(account) {
                 continue;
             }
+            if !additions.contains(account.as_str()) {
+                return Err(DomainError::Statements(format!(
+                    "KPA row {} gained non-addition account {account}",
+                    destination_row.row_id
+                )));
+            }
+        }
+    }
+    for destination_row in &destination_policy.rows {
+        if source_rows.contains_key(destination_row.row_id.as_str()) {
+            continue;
+        }
+        for account in &destination_row.accounts {
             if !additions.contains(account.as_str()) {
                 return Err(DomainError::Statements(format!(
                     "KPA row {} gained non-addition account {account}",

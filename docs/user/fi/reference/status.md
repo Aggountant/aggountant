@@ -246,11 +246,16 @@ tilikauden. Sinetöintiä ei voi perua. Vaiheet ovat sivulla
   yhä, eikä laskelmia ilman vertailua voi hyväksyä. Ensimmäisen tilikauden
   ilmoitus, jonka avaavissa saldoissa on aiemman vuoden tulos tai edellisten
   tilikausien voitto, varoittaa koodilla `CLOSE_YEAR_FIRST_YEAR_PRIOR_RESULT`
-  ja nimeää tilin estämättä ajoa. Kun aiempien vuosien toimintaa ei ole,
-  `entered`-vertailu tarkistaa silti omat rivinsä, taseensa ja tuloksensa ja
-  merkitsee, ettei avaavien saldojen tarkistus ollut käytettävissä; sinetöity
-  edellinen vuosi, jota nykyisellä kaavalla ei voi näyttää, annetaan
-  `entered`-riveinä, ja kuiva ajo nimeää tämän avun esteessä
+  ja nimeää tilin estämättä ajoa; ensimmäisen tilikauden edellisenä päivänä
+  päivätty avaustosite varoittaa koodilla `CLOSE_YEAR_FIRST_YEAR_PRIOR_ACTIVITY`,
+  ja jos aiemmalla tilikaudella on muutakin kuin tämä avaus, ilmoitus evätään.
+  `entered`-vertailua verrataan avaaviin saldoihin myös silloin, kun avaustosite
+  on päivätty suljettavalle tilikaudelle, ja "siitä"-rivi ilman emoriviään tai
+  emoriviään suurempana evätään. Kun aiempia vuosia ei ole eikä avaustositetta
+  ole tällä tilikaudella, `entered`-vertailu tarkistaa silti omat rivinsä,
+  taseensa ja tuloksensa ja merkitsee, ettei avaavien saldojen tarkistus ollut
+  käytettävissä; sinetöity edellinen vuosi, jota nykyisellä kaavalla ei voi
+  näyttää, annetaan `entered`-riveinä, ja kuiva ajo nimeää tämän avun esteessä
   `comparison-required`.
 - Negatiivinen oma pääoma ja ilmoittamattomat ALV-kaudet ovat varoituksia
   kuivassa ajossa ja hyväksynnöissä; ne eivät estä sulkua. Samalle

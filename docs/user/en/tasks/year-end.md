@@ -77,21 +77,26 @@ with an accounting firm or a bookkeeper, or by yourself.
    rows of the previous year in the `comparison` input using the statements'
    `row_id` codes. The program checks that the rows add up, that the balance
    sheet agrees with the opening balances when the ledger has earlier-year
-   activity, and that the result agrees with equity, and refuses naming the row
-   when something does not agree. If the ledger has no earlier-year activity
-   (for example a mid-year change whose opening voucher lies in this year), the
-   row, balance and result checks still run, and the comparison records that it
-   could not be checked against opening balances. If the previous year is
-   sealed in aggountant but its figures cannot be shown in the current
-   statement layout (for example an account the new layout refuses), give its
-   adopted rows as `entered` instead; the dry run names the account under the
-   `comparison-required` blocker. State
-   explicitly that a company's very first fiscal year has no comparison
-   (`first_fiscal_year`); missing `comparison` input is never taken as a first
-   year. A mid-year change of system in the first fiscal year is allowed: if
-   its opening balances contain an earlier year's result or retained earnings,
-   the dry run and the gates warn with `CLOSE_YEAR_FIRST_YEAR_PRIOR_RESULT`
-   naming the account, such as `2250`, without blocking the close. A previous
+   activity or an opening voucher dated in the closing year, and that the
+   result agrees with equity, and refuses naming the row when something does
+   not agree. An "of which" row without its parent or larger than its parent is
+   refused. If neither earlier-year activity nor an opening voucher in the
+   closing year exists, the row, balance and result checks still run, and the
+   comparison records that it could not be checked against opening balances.
+   If the previous year is sealed in aggountant but its figures cannot be
+   shown in the current statement layout (for example an account the new layout
+   refuses), give its adopted rows as `entered` instead; the dry run names the
+   account under the `comparison-required` blocker. State explicitly that a
+   company's very first fiscal year has no comparison (`first_fiscal_year`);
+   missing `comparison` input is never taken as a first year. A mid-year
+   change of system in the first fiscal year is allowed: if its opening
+   balances contain an earlier year's result or retained earnings, the dry run
+   and the gates warn with `CLOSE_YEAR_FIRST_YEAR_PRIOR_RESULT` naming the
+   account, such as `2250`, without blocking the close. An opening voucher
+   dated the last day before the first fiscal year is a documented way to
+   start and warns with `CLOSE_YEAR_FIRST_YEAR_PRIOR_ACTIVITY`; a voucher in
+   an earlier fiscal year that is more than that opening balance makes the
+   declaration false and is refused. A previous
    year of another length keeps its dates in the comparison. A row that either
    year does not show is zero for that year. The comparison is part of the
    statements you approve and that are sealed, so a changed comparison needs a
@@ -165,11 +170,13 @@ with an accounting firm or a bookkeeper, or by yourself.
    production for own use `4300`; impairment of non-current operating assets is
    `6110` and exceptional impairment of current assets `6120`, while impairment
    of investments and financial securities is a financial item (`8360` and
-   `8370`). Income from other non-current investments is `8040`, from
-   participating interests `8020` and from group companies `8030`; the group
-   portions of other investment income and interest, and interest to group
-   companies, are `8041`, `8050` and `8320`, the group contribution is `8840`,
-   and group receivables and debts are `1240`, `1722`/`1723`, `2521`/`2731`.
+   `8370`). Other financial income such as dividends on current-asset
+   investments and exchange gains is `8001`; income from other non-current
+   investments is `8040`, from participating interests `8020` and from group
+   companies `8030`; the group portions of other investment income and interest,
+   and interest to group companies, are `8041`, `8050` and `8320`, the group
+   contribution is `8840`, and group receivables and debts are `1240`,
+   `1722`/`1723`, `2521`/`2731`.
    Do not guess the row: if the item's nature is unclear, settle with the
    preparer, and correct a balance booked to the wrong generic account with a
    correction voucher to the account that identifies its nature. If there is
@@ -183,7 +190,8 @@ with an accounting firm or a bookkeeper, or by yourself.
    balance due later to a suitable long-term account of the same nature, and
    the instalment of a long-term balance due within one year to a short-term
    account before approval. Investments `1800` and `1810` are not receivables.
-   Long-term trade receivables have their own account `1701`, and long-term
+   Long-term trade receivables have their own account `1701`, loan receivables
+   `1711`, advances received `2522` and trade payables `2523`, and long-term
    receivables from associated and group companies have `1721`, `1723` and
    `1240`; if there is no suitable account, arrange the separate disclosure
    with the preparer; do not move the balance to an unrelated account. The new layout does not change
@@ -279,13 +287,15 @@ More detail: [What is ready and what is not](../reference/status.md#year-end-fin
   the real run still refuses it.
 - `CLOSE_YEAR_NEGATIVE_EQUITY`, `CLOSE_YEAR_VAT_UNFILED`,
   `CLOSE_YEAR_ASSET_NOT_DEPRECIATED`,
-  `CLOSE_YEAR_ASSET_OUTSIDE_REGISTER` and
-  `CLOSE_YEAR_FIRST_YEAR_PRIOR_RESULT` are warnings: they appear in the dry run
-  and at the gates and do not stop the seal when the figures are correct.
+  `CLOSE_YEAR_ASSET_OUTSIDE_REGISTER`,
+  `CLOSE_YEAR_FIRST_YEAR_PRIOR_RESULT` and
+  `CLOSE_YEAR_FIRST_YEAR_PRIOR_ACTIVITY` are warnings: they appear in the dry
+  run and at the gates and do not stop the seal when the figures are correct.
   Check the negative equity, the unfiled VAT periods, an undepreciated carried
   asset, balances on fixed-asset accounts outside the register and a
   first-fiscal-year declaration whose opening balances name an earlier result
-  or retained earnings before the final approval anyway.
+  or an opening voucher dated in an earlier fiscal year before the final
+  approval anyway.
 - Only one close-year run may be open for a fiscal year. Starting another is
   refused with `CLOSE_YEAR_ALREADY_OPEN`, and the message names the existing
   run and the commands to continue or reject it.

@@ -13,7 +13,7 @@ use aggountant_model::{AccountId, Currency, Date, Money, PeriodId, Posting, Side
 const A_VERSION: &str =
     "fi-general-2026@dd5d3f339cebfbc670f55cbd0942c775904c58523d9b07ad8eb48b589c79b63b";
 const B_VERSION: &str =
-    "fi-general-2026@212addbd06cac86fc0f7600cd8d43de8317fa14aaf806e8a0544c6520e7e302e";
+    "fi-general-2026@a739233152b83a864b5224b8e2f164d96c49a922bc0805bb400d2433c7ad3a06";
 
 fn reference(home: &Path) -> PathBuf {
     home.join("masterdata").join("reference")
@@ -106,10 +106,10 @@ fn activation_plans_applies_republishes_and_rolls_back_before_use() {
         Date::parse("2027-01-01").unwrap()
     );
     assert_eq!(plan.new_schedule.changes[0].version, B_VERSION);
-    assert_eq!(plan.account_diff.added.len(), 36);
+    assert_eq!(plan.account_diff.added.len(), 40);
     assert!(plan.account_diff.removed.is_empty());
     assert_eq!(plan.proof.status, "verified");
-    assert_eq!(plan.proof.added, 36);
+    assert_eq!(plan.proof.added, 40);
     assert_eq!(
         plan.resolved_dates.start,
         Date::parse("2027-01-01").unwrap()
@@ -130,7 +130,7 @@ fn activation_plans_applies_republishes_and_rolls_back_before_use() {
     let reopened = Ledger::open(home.path()).unwrap();
     assert_eq!(reopened.chart_for_year(2026).unwrap().0, A_VERSION);
     assert_eq!(reopened.chart_for_year(2027).unwrap().0, B_VERSION);
-    assert_eq!(reopened.chart_for_year(2027).unwrap().1.len(), 134);
+    assert_eq!(reopened.chart_for_year(2027).unwrap().1.len(), 138);
     let retry = reopened
         .plan_chart_change(ChartChangeAction::Activate, 2027, B_VERSION)
         .unwrap();

@@ -240,7 +240,7 @@ fn a_golden_close_package_hash_is_pinned() {
     // (a real golden — update deliberately if the change is intended). The chart_version
     // is content-addressed from the bundled default chart, so it is stable across runs.
     assert_eq!(
-        got, "63f8f92853903a2bab2a0809f25a27e714e401347457360b532961cb80fb95b1",
+        got, "286e9a43e5c2b2134f7efa094af0acc4c96d310850de9e569d23d17c07a33ea7",
         "golden close-package hash drifted — update deliberately if the change is intended"
     );
 }

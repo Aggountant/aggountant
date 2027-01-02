@@ -31,7 +31,7 @@
       "applicability": "manual",
       "write_up": null,
       "user_override": false,
-      "evidence": "Confirmed locally with duplicate close and a definite rejected VAT filing test; fixed in 80a6ff5. close-year SUPERSEDED_BY_ANOTHER_CLOSE with no gate is also treated as dead work."
+      "evidence": "Confirmed locally with duplicate close and a definite rejected VAT filing test; fixed in 70258823. close-year SUPERSEDED_BY_ANOTHER_CLOSE with no gate is also treated as dead work."
     },
     {
       "id": "F2",

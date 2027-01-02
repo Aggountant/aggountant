@@ -71,7 +71,7 @@ While the version is 0.x, a minor version bump may contain breaking changes.
   unchanged; no store migration.
 
 - **A fresh `init` starts on the second chart edition.** New homes use
-  `fi-general-2026-02` (134 accounts) as their bootstrap, with a strict v2
+  `fi-general-2026-02` (138 accounts) as their bootstrap, with a strict v2
   selector of base B and empty changes so older binaries still refuse the home
   rather than read it as legacy A, and B-only root VAT and settlement role
   tables beside B's frozen sidecar. Both bundled snapshots and the sidecar are
@@ -103,17 +103,18 @@ While the version is 0.x, a minor version bump may contain breaking changes.
   glossary and the initiation skill. No fiscal write or store migration.
 
 - **A second bundled chart edition is prepared for additive selection.**
-  `fi-general-2026-02` adds 36 accounts: 19 for associated-company holdings,
-  long-term receivables and liabilities, accrual tax accounts, dividend
-  payable, non-deductible fines and tax penalties, associate income, late-tax
-  interest, investment and financial-security impairments, and prior-year
-  taxes, 16 for stock changes of materials, goods and finished or unfinished
+  `fi-general-2026-02` adds 40 accounts: 22 for associated-company holdings,
+  long-term receivables, loan receivables, advances received, trade payables
+  and other liabilities, accrual tax accounts, dividend payable,
+  non-deductible fines and tax penalties, associate income, late-tax interest,
+  investment and financial-security impairments, and prior-year taxes, 16 for stock changes of materials, goods and finished or unfinished
   products, production for own use, operating and current-asset impairments,
   income from other non-current investments, and income, receivables, debts and
-  the group contribution between group companies, and one for the reserve fund
-  (`Vararahasto`), with their PMA rows and identity-preserving role metadata. The generic refused
-  accounts `4100`, `6100` and `8010` stay refused and name the specific
-  account to use in edition B.
+  the group contribution between group companies, one for the reserve fund
+  (`Vararahasto`), and one for other financial income (`Muut rahoitustuotot`,
+  `8001`, on IS-10d), with their PMA rows and identity-preserving role
+  metadata. The generic refused accounts `4100`, `6100` and `8010` stay refused
+  and name the specific account to use in edition B.
   `home upgrade` stages its immutable snapshot and frozen
   `chart-roles/<digest>.json` sidecar while leaving the active chart, `init`
   default, existing root role files and every report/hash unchanged. A new
@@ -166,12 +167,17 @@ While the version is 0.x, a minor version bump may contain breaking changes.
   or retained earnings now gives the non-blocking warning
   `CLOSE_YEAR_FIRST_YEAR_PRIOR_RESULT` naming the account in the dry run and
   at the gates, because a mid-year change of system in the first fiscal year
-  is legitimate. An entered comparison with no earlier-year activity still
-  checks its own rows, balance and result and records that the opening
-  cross-check was unavailable; a sealed previous year whose figures cannot be
-  shown in the current layout takes entered adopted rows instead, named by the
-  `comparison-required` blocker with the account. Help, guide and skill
-  describe these paths.
+  is legitimate; an opening-only voucher dated the previous day warns with
+  `CLOSE_YEAR_FIRST_YEAR_PRIOR_ACTIVITY`, while earlier activity beyond that
+  opening balance refuses the declaration. Entered previous-year figures are
+  compared with the opening balances also when the opening voucher is dated in
+  the closing year, and an "of which" row without its parent or larger than its
+  parent is refused. An entered comparison with neither earlier activity nor
+  an opening voucher in the closing year still checks its own rows, balance and
+  result and records that the opening cross-check was unavailable; a sealed
+  previous year whose figures cannot be shown in the current layout takes
+  entered adopted rows instead, named by the `comparison-required` blocker with
+  the account. Help, guide and skill describe these paths.
 - **The year-end dry run shows the financial statements before anything is
   sealed.** `close-year start --dry-run` now includes `statements`: the income
   statement and balance sheet as they would be with the input's depreciation,

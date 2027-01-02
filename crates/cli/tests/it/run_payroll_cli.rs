@@ -1098,7 +1098,7 @@ fn separate_report_due_date_rolls_from_a_saturday() {
 #[test]
 fn payroll_selects_the_chart_of_the_payment_date_and_checks_each_proposal_date() {
     const EDITION_B: &str =
-        "fi-general-2026@212addbd06cac86fc0f7600cd8d43de8317fa14aaf806e8a0544c6520e7e302e";
+        "fi-general-2026@a739233152b83a864b5224b8e2f164d96c49a922bc0805bb400d2433c7ad3a06";
     let dir = tempfile::tempdir().unwrap();
     crate::legacy_a_home::init_a_home(dir.path());
     let schedule = json!({

@@ -75,7 +75,7 @@ const SECOND_CHART_JSON: &str = include_str!("../../data/fi-general-2026-02.json
 /// The frozen role sidecar of the second edition, installed at
 /// `reference/chart-roles/<digest>.json`.
 const SECOND_CHART_ROLES_SIDECAR_JSON: &str = include_str!(
-    "../../data/chart-roles/212addbd06cac86fc0f7600cd8d43de8317fa14aaf806e8a0544c6520e7e302e.json"
+    "../../data/chart-roles/a739233152b83a864b5224b8e2f164d96c49a922bc0805bb400d2433c7ad3a06.json"
 );
 
 /// Every chart edition this binary bundles, with its reviewed successor edge.
@@ -2515,10 +2515,10 @@ mod tests {
         );
         assert_eq!(
             editions[1].chart_version,
-            "fi-general-2026@212addbd06cac86fc0f7600cd8d43de8317fa14aaf806e8a0544c6520e7e302e"
+            "fi-general-2026@a739233152b83a864b5224b8e2f164d96c49a922bc0805bb400d2433c7ad3a06"
         );
         assert_eq!(editions[0].accounts.len(), 98);
-        assert_eq!(editions[1].accounts.len(), 134);
+        assert_eq!(editions[1].accounts.len(), 138);
         let sidecars = bundled_sidecars().unwrap();
         assert_eq!(sidecars.len(), 1);
         assert_eq!(sidecars[0].sidecar.chart_version, editions[1].chart_version);

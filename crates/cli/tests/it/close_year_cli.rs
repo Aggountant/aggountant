@@ -264,6 +264,7 @@ fn start_help_explains_the_register_and_the_dry_run() {
         "CLOSE_YEAR_ASSET_NOT_DEPRECIATED",
         "CLOSE_YEAR_ASSET_OUTSIDE_REGISTER",
         "CLOSE_YEAR_FIRST_YEAR_PRIOR_RESULT",
+        "CLOSE_YEAR_FIRST_YEAR_PRIOR_ACTIVITY",
         "ASSET_DEPRECIATION_ACCOUNTS_REQUIRED",
         "long_term_accounts",
         "comparison",
@@ -734,7 +735,7 @@ fn a_synthetic_year_using_every_new_chart_edition_account_closes_on_the_built_bi
     .unwrap();
     assert_eq!(
         archived["statements"]["provenance"]["chart_version"],
-        "fi-general-2026@212addbd06cac86fc0f7600cd8d43de8317fa14aaf806e8a0544c6520e7e302e"
+        "fi-general-2026@a739233152b83a864b5224b8e2f164d96c49a922bc0805bb400d2433c7ad3a06"
     );
     assert_eq!(archived["statements"]["result"], "595.00");
     assert_eq!(archived["statements"]["balanced"], true);

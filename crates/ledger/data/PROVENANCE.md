@@ -161,7 +161,7 @@ findings, both dispositioned:
 ## 6. Second edition — `fi-general-2026-02.json`
 
 The second edition of the same authored family (`fi-general-2026`, `chart_date`
-`2026-12-28`, 134 accounts) adds the accounts proposed in
+`2026-12-28`, 138 accounts) adds the accounts proposed in
 `issues/bundled-chart-edition-activation/plan.md`: the earlier 19 for
 associated-company holdings, long-term receivables and liabilities, accrual
 tax accounts, dividend payable, non-deductible fines and tax penalties,
@@ -169,7 +169,7 @@ associate income, late-tax interest, investment and financial-security
 impairments and prior-year taxes, 16 more for stock changes, production for
 own use, operating and current-asset impairments, other non-current investment
 income and income, receivables, debts and group contribution between group
-companies, and one for the reserve fund (`Vararahasto`) under equity. Its decimal-free account records (`id`, `name`, `kind`) are
+companies, one for the reserve fund (`Vararahasto`) under equity, one for other financial income (`Muut rahoitustuotot`) under IS-10d, and three long-term balance-sheet accounts (`Pitkäaikaiset lainasaamiset`, `Pitkäaikaiset saadut ennakot`, `Pitkäaikaiset ostovelat`) under B II.4, D5 and D6. Its decimal-free account records (`id`, `name`, `kind`) are
 author-written Finnish general-chart terms; no third-party compilation was
 copied. The row destinations and maturity terms were checked against the same
 Raportointikoodisto/PMA basis and Government Decree 1753/2015 (Finlex) Annexes
@@ -184,6 +184,6 @@ financial-security impairments under IS-10, and taxes under IS-13. The
 than being omitted from them. Capital loans use the existing separate detail
 under D for debt only; the Annex has no numbered capital-loan line. The full
 content hash
-`fi-general-2026@212addbd06cac86fc0f7600cd8d43de8317fa14aaf806e8a0544c6520e7e302e`
+`fi-general-2026@a739233152b83a864b5224b8e2f164d96c49a922bc0805bb400d2433c7ad3a06`
 is computed by the production function; its frozen role sidecar is in
-`crates/ledger/data/chart-roles/212addbd06cac86fc0f7600cd8d43de8317fa14aaf806e8a0544c6520e7e302e.json`.
+`crates/ledger/data/chart-roles/a739233152b83a864b5224b8e2f164d96c49a922bc0805bb400d2433c7ad3a06.json`.

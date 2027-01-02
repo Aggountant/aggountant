@@ -680,7 +680,7 @@ fn a_committed_receipt_replays_on_its_original_pin_while_an_uncommitted_approval
     const A: &str =
         "fi-general-2026@dd5d3f339cebfbc670f55cbd0942c775904c58523d9b07ad8eb48b589c79b63b";
     const B: &str =
-        "fi-general-2026@212addbd06cac86fc0f7600cd8d43de8317fa14aaf806e8a0544c6520e7e302e";
+        "fi-general-2026@a739233152b83a864b5224b8e2f164d96c49a922bc0805bb400d2433c7ad3a06";
     let home = init_home();
     let ledger = Ledger::open(home.path()).unwrap();
     let committed = attached(&ledger, input(json!({"type": "no-vat"})));

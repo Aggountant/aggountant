@@ -31,7 +31,7 @@
       "applicability": "manual",
       "write_up": null,
       "user_override": false,
-      "evidence": "Confirmed locally and narrowed by continuation call c77c670238c24a92a516892f368aa594: the guard must apply the full cut-over predicate including no earlier-year activity. Fixed in 80a6ff5 with regression tests."
+      "evidence": "Confirmed locally and narrowed by continuation call c77c670238c24a92a516892f368aa594: the guard must apply the full cut-over predicate including no earlier-year activity. Fixed in 70258823 with regression tests."
     },
     {
       "id": "F2",

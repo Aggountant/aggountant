@@ -58,8 +58,9 @@ pub use close_year::{
     AdjustmentsContent, CloseYearGateView, CloseYearInput, CloseYearNext, CloseYearNextFor,
     CloseYearPreview, CloseYearShow, CloseYearStart, CloseYearWarning, ComparisonInput,
     ComparisonRowInput, CorrectionInput, CorrectionStatus, GateContent,
-    WARNING_ASSET_NOT_DEPRECIATED, WARNING_ASSET_OUTSIDE_REGISTER, WARNING_FIRST_YEAR_PRIOR_RESULT,
-    WARNING_NEGATIVE_EQUITY, WARNING_VAT_UNFILED,
+    WARNING_ASSET_NOT_DEPRECIATED, WARNING_ASSET_OUTSIDE_REGISTER,
+    WARNING_FIRST_YEAR_PRIOR_ACTIVITY, WARNING_FIRST_YEAR_PRIOR_RESULT, WARNING_NEGATIVE_EQUITY,
+    WARNING_VAT_UNFILED,
 };
 pub use company_knowledge::{
     AddCompanyKnowledge, CompanyKnowledgeDocument, CompanyKnowledgeItem, CompanyKnowledgeRevision,

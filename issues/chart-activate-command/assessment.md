@@ -8,4 +8,4 @@
 
 FIX: 2   FIX (with care): 1   SPIN-OFF: 0   DISCUSS: 0   DROP: 0
 
-All confirmed findings were fixed before the independent second review; the continuation's two refinements were fixed in `80a6ff5`. No issues were staged.
+All confirmed findings were fixed before the independent second review; the continuation's two refinements were fixed in `70258823`. No issues were staged.

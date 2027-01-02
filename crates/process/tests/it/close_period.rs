@@ -7,7 +7,7 @@ use aggountant_domain::PolicySet;
 use aggountant_ledger::{Ledger, PeriodState, SealRequest};
 use aggountant_model::{AccountId, Currency, Date, Money, PeriodId, Posting, Side, VoucherDraft};
 use aggountant_process::{
-    current_workflow_version, EffectStatus, FixedClock, ProcessEngine, RunStatus, Seam,
+    current_workflow_version, CloseNotice, EffectStatus, FixedClock, ProcessEngine, RunStatus, Seam,
 };
 
 fn q1() -> PeriodId {
@@ -952,4 +952,80 @@ fn a_month_cannot_close_on_or_before_its_last_day() {
     assert!(next_day
         .start_close_period(&period, &PolicySet::default())
         .is_ok());
+}
+
+#[test]
+fn wrong_sign_balance_notices_work_for_a_fiscal_year_on_the_second_edition() {
+    const EDITION_B: &str =
+        "fi-general-2026@a739233152b83a864b5224b8e2f164d96c49a922bc0805bb400d2433c7ad3a06";
+    let home = init_home();
+    let ledger = Ledger::open(home.path()).unwrap();
+    assert_eq!(ledger.chart_for_year(2025).unwrap().0, EDITION_B);
+    let eur = Currency::new("EUR").unwrap();
+    let seal = |date: &str, debit: &str, credit: &str, amount: &str, key: &str| {
+        let day = Date::parse(date).unwrap();
+        let posting = |acc: &str, side| Posting {
+            account: AccountId::new(acc).unwrap(),
+            amount: Money::parse(amount, eur.clone()).unwrap(),
+            side,
+            vat_code: None,
+        };
+        let draft = VoucherDraft::new(
+            day,
+            day,
+            format!("Synthetic {key}"),
+            vec![posting(debit, Side::Debit), posting(credit, Side::Credit)],
+            None,
+        )
+        .unwrap();
+        ledger
+            .seal(
+                &draft,
+                &SealRequest {
+                    natural_key: key.into(),
+                    actor: "test".into(),
+                    policy_set: PolicySet::default(),
+                },
+            )
+            .unwrap();
+    };
+    seal("2025-12-10", "4000", "2700", "627.50", "purchase-invoice");
+    seal("2025-12-11", "2700", "1910", "627.50", "first-payment");
+    seal("2025-12-12", "2700", "1910", "627.50", "duplicate-payment");
+    seal(
+        "2025-12-13",
+        "1910",
+        "1700",
+        "45.00",
+        "customer-overpayment",
+    );
+    seal("2025-12-14", "1910", "1250", "50.00", "credit-long-term");
+    seal(
+        "2025-12-15",
+        "6000",
+        "1130",
+        "100.00",
+        "accumulated-depreciation",
+    );
+
+    let engine = open_engine(home.path());
+    let preview = engine
+        .preview_close_period(&PeriodId::parse("2025-12").unwrap())
+        .unwrap();
+    assert!(preview.ready, "{:?}", preview.blockers);
+    let notices: Vec<_> = preview
+        .content
+        .notices
+        .iter()
+        .map(|notice| match notice {
+            CloseNotice::WrongSignBalance {
+                account, amount, ..
+            } => (account.as_str(), amount.as_str()),
+            other => panic!("unexpected notice: {other:?}"),
+        })
+        .collect();
+    assert_eq!(
+        notices,
+        vec![("1250", "-50.00"), ("1700", "-45.00"), ("2700", "-627.50")]
+    );
 }

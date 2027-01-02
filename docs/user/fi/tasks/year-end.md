@@ -72,11 +72,13 @@ tilitoimiston tai kirjanpitäjän kanssa tai itse.
    anna edellisen vuoden hyväksytyn tilinpäätöksen rivit syötteen
    `comparison`-kohdassa käyttäen laskelmien `row_id`-tunnuksia. Ohjelma
    tarkistaa, että rivit summautuvat, tase täsmää avaaviin saldoihin kun
-   kirjanpidossa on aiempien vuosien toimintaa, ja tulos omaan pääomaan, ja
-   kieltäytyy nimeämällä rivin, jos jokin ei täsmää. Jos aiempien vuosien
-   toimintaa ei ole (esimerkiksi kesken tilikauden siirtymä, jonka avaustosite
-   on tällä tilikaudella), rivi-, tase- ja tulos-tarkistukset tehdään silti ja
-   vertailuun merkitään, ettei sitä voitu tarkistaa avaavia saldoja vasten. Jos
+   kirjanpidossa on aiempien vuosien toimintaa tai avaustosite on päivätty
+   suljettavalle tilikaudelle, ja tulos omaan pääomaan, ja kieltäytyy
+   nimeämällä rivin, jos jokin ei täsmää. "Siitä"-rivi ilman emoriviään tai
+   emoriviään suurempana evätään. Jos aiempien vuosien toimintaa ei ole eikä
+   avaustositetta ole tällä tilikaudella, rivi-, tase- ja tulos-tarkistukset
+   tehdään silti ja vertailuun merkitään, ettei sitä voitu tarkistaa avaavia
+   saldoja vasten. Jos
    edellinen vuosi on sinetöity aggountantissa, mutta sen lukuja ei voi esittää
    nykyisellä rivikaavalla (esimerkiksi kaava hylkää tilin), anna sen
    hyväksytyt rivit sen sijaan `entered`-muodossa; kuiva ajo nimeää tilin
@@ -87,7 +89,11 @@ tilitoimiston tai kirjanpitäjän kanssa tai itse.
    tilikauden on sallittua: jos avaavissa saldoissa on aiemman vuoden tulos tai
    edellisten tilikausien voitto, kuiva ajo ja hyväksynnät varoittavat koodilla
    `CLOSE_YEAR_FIRST_YEAR_PRIOR_RESULT` ja nimeävät tilin, esimerkiksi `2250`,
-   estämättä ajoa. Jos edellinen tilikausi oli eri pituinen, sen päivämäärät
+   estämättä ajoa. Ensimmäisen tilikauden edellisenä päivänä päivätty avaustosite
+   on dokumentoitu tapa aloittaa, ja siitä varoitetaan koodilla
+   `CLOSE_YEAR_FIRST_YEAR_PRIOR_ACTIVITY`; jos aiemmalla tilikaudella on muutakin
+   kuin tämä avaus, ilmoitus ensimmäisestä tilikaudesta on väärä ja evätään.
+   Jos edellinen tilikausi oli eri pituinen, sen päivämäärät
    näkyvät vertailussa. Rivi, jota toinen vuosi ei näytä, on siltä vuodelta
    nolla. Vertailu on osa hyväksyttäviä ja sinetöitäviä laskelmia, joten
    muuttunut vertailu vaatii uuden hyväksynnän.
@@ -160,11 +166,13 @@ tilitoimiston tai kirjanpitäjän kanssa tai itse.
    vastaavien hyödykkeiden arvonalentumiset ovat `6110` ja vaihtuvien vastaavien
    poikkeukselliset arvonalentumiset `6120`, kun taas sijoitusten ja
    rahoitusarvopaperien arvonalentumiset ovat rahoituserissä (`8360` ja `8370`).
-   Tuotot muista pysyvien vastaavien sijoituksista ovat `8040`, osuuksista
-   omistusyhteysyrityksissä `8020` ja saman konsernin yrityksissä `8030`;
-   konserniyhtiöiden osuudet muista sijoituksista sekä konsernin sisäiset korot
-   ovat `8041`, `8050` ja `8320`, konserniavustus `8840`, ja konsernisaamiset ja
-   -velat ovat `1240`, `1722`/`1723`, `2521`/`2731`. Älä arvaa erää: jos erän
+   Muut rahoitustuotot, kuten vaihtuvien vastaavien sijoitusten osingot ja
+   kurssivoitot, ovat `8001`; tuotot muista pysyvien vastaavien sijoituksista
+   ovat `8040`, osuuksista omistusyhteysyrityksissä `8020` ja saman konsernin
+   yrityksissä `8030`; konserniyhtiöiden osuudet muista sijoituksista sekä
+   konsernin sisäiset korot ovat `8041`, `8050` ja `8320`, konserniavustus
+   `8840`, ja konsernisaamiset ja -velat ovat `1240`, `1722`/`1723`,
+   `2521`/`2731`. Älä arvaa erää: jos erän
    luonne ei ole selvillä, selvitä se tekijän kanssa, ja korjaa väärälle
    yleistilille kirjattu saldo oikealle tilille oikaisutositteella. Jos tiliä ei
    ole, sovi erillisestä esittämisestä tekijän kanssa tai jätä kirjaus
@@ -178,8 +186,9 @@ tilitoimiston tai kirjanpitäjän kanssa tai itse.
    luonteiselle pitkäaikaiselle tilille ja pitkäaikaisen erän vuoden kuluessa
    erääntyvä lyhennys lyhytaikaiselle tilille ennen hyväksyntää. Sijoitukset
    `1800` ja `1810` eivät ole saamisia. Pitkäaikaisille myyntisaamisille on oma
-   tili `1701` ja pitkäaikaisille saamisille omistusyhteys- ja konserniyhtiöiltä
-   `1721`, `1723` ja `1240`; jos sopivaa tiliä ei ole, sovi erittelystä
+   tili `1701`, lainasaamisille `1711`, saaduille ennakoille `2522` ja
+   ostoveloille `2523`, ja pitkäaikaisille saamisille omistusyhteys- ja
+   konserniyhtiöiltä `1721`, `1723` ja `1240`; jos sopivaa tiliä ei ole, sovi erittelystä
    tilinpäätöksen tekijän kanssa. Älä siirrä saldoa eri luonteiselle tilille. Uusi kaava ei muuta
    aiemmin sinetöityjä laskelmia eikä yrityksen käytössä olevaa tilikarttaa. Tarkista myös
    edellisen vuoden vertailu jokaiselta riviltä ja välisummalta. Vertailu
@@ -269,14 +278,15 @@ Tarkemmin: [Mitä on valmista ja mitä ei](../reference/status.md#tilinpäätös
   kentällä `comparison_missing`; oikea ajo evää sen yhä.
 - `CLOSE_YEAR_NEGATIVE_EQUITY`, `CLOSE_YEAR_VAT_UNFILED`,
   `CLOSE_YEAR_ASSET_NOT_DEPRECIATED`,
-  `CLOSE_YEAR_ASSET_OUTSIDE_REGISTER` ja
-  `CLOSE_YEAR_FIRST_YEAR_PRIOR_RESULT` ovat varoituksia: ne näkyvät kuivassa
+  `CLOSE_YEAR_ASSET_OUTSIDE_REGISTER`,
+  `CLOSE_YEAR_FIRST_YEAR_PRIOR_RESULT` ja
+  `CLOSE_YEAR_FIRST_YEAR_PRIOR_ACTIVITY` ovat varoituksia: ne näkyvät kuivassa
   ajossa ja hyväksynnöissä eivätkä estä sinetöintiä, jos luvut ovat oikein.
   Negatiivinen oma pääoma, ilmoittamattomat ALV-kaudet, poistamatta jäänyt
-  siirtynyt hyödyke, rekisterin ulkopuolisten hyödyketilien saldot ja
-  ensimmäisen tilikauden ilmoitus, jonka avaavissa saldoissa on aiempien
-  tilikausien tulos tai voitto, kannattaa silti tarkistaa ennen viimeistä
-  hyväksyntää.
+  siirtynyt hyödyke, rekisterin ulkopuolisten hyödyketilien saldot, ensimmäisen
+  tilikauden ilmoitus, jonka avaavissa saldoissa on aiempien tilikausien tulos
+  tai voitto, ja aiemmalla tilikaudella päivätty avaustosite kannattaa silti
+  tarkistaa ennen viimeistä hyväksyntää.
 - Samalle tilikaudelle saa olla vain yksi avoin tilinpäätösajo. Uuden
   aloittaminen evätään koodilla `CLOSE_YEAR_ALREADY_OPEN`, ja viesti nimeää
   olemassa olevan ajon sekä komennot sen jatkamiseen tai hylkäämiseen.

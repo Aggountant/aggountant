@@ -9,7 +9,7 @@ use std::process::{Command, Stdio};
 use serde_json::Value;
 
 const B_VERSION: &str =
-    "fi-general-2026@212addbd06cac86fc0f7600cd8d43de8317fa14aaf806e8a0544c6520e7e302e";
+    "fi-general-2026@a739233152b83a864b5224b8e2f164d96c49a922bc0805bb400d2433c7ad3a06";
 
 fn run(home: &Path, args: &[&str], stdin: &str) -> (i32, Value, String) {
     let mut child = Command::new(env!("CARGO_BIN_EXE_aggountant"))
@@ -144,7 +144,7 @@ fn activate_dry_run_writes_nothing_apply_retries_and_rollback_converges() {
     assert_eq!(dry["would_change"], true);
     assert!(dry["would"].is_array());
     assert_eq!(dry["resolved_dates"]["start"], "2027-01-01");
-    assert_eq!(dry["account_diff"]["added"].as_array().unwrap().len(), 36);
+    assert_eq!(dry["account_diff"]["added"].as_array().unwrap().len(), 40);
     assert_eq!(dry["proof"]["status"], "verified");
     assert_eq!(dry["boundary"]["year"], 2027);
     assert!(dry["evidence"]["fiscal_heads"].is_array());

@@ -613,6 +613,29 @@ pub(super) fn entered_statements(
             )));
         }
     }
+    for row in policy.rows.iter().filter(|row| is_memo(row)) {
+        let Some(memo_amount) = given.get(row.id.as_str()).copied() else {
+            continue;
+        };
+        let parent_id = row.parent.as_deref().expect("memo row has a parent");
+        let Some(parent_amount) = given.get(parent_id).copied() else {
+            return Err(DomainError::Statements(format!(
+                "comparison row {} ({}) is an \"of which\" row and needs its parent row {} in the input",
+                row.id, row.label, parent_id
+            )));
+        };
+        if memo_amount.abs() > parent_amount.abs() {
+            return Err(DomainError::Statements(format!(
+                "comparison row {} ({}) is {} but its parent row {} ({}) is only {}; an \"of which\" row cannot exceed its parent",
+                row.id,
+                row.label,
+                statement_amount_str(memo_amount),
+                parent_id,
+                row_label(parent_id).unwrap_or(parent_id),
+                statement_amount_str(parent_amount),
+            )));
+        }
+    }
     let additive_parents: std::collections::BTreeSet<&str> = policy
         .rows
         .iter()
@@ -941,7 +964,7 @@ pub(super) fn project(
             // Charts that carry the long-term accounts added by edition B get
             // wording that names them.
             let message = if chart.contains_key("1701") && chart.contains_key("1723") {
-                "The listed current balances are presented as due within one year of fiscal year-end based on their accounts, and the listed long-term balances as due after one year. Check the due dates before approving. Reclassify any long-term portion of a current balance to a suitable long-term account of the same nature, and reclassify the instalment of a long-term balance due within one year to a suitable short-term account. Long-term trade receivables, and long-term receivables from associated and group companies, have their own accounts (1701, 1721, 1723, 1240). If the chart still lacks a suitable account for the item, arrange its separate statutory presentation with the preparer; do not move it to an unrelated account."
+                "The listed current balances are presented as due within one year of fiscal year-end based on their accounts, and the listed long-term balances as due after one year. Check the due dates before approving. Reclassify any long-term portion of a current balance to a suitable long-term account of the same nature, and reclassify the instalment of a long-term balance due within one year to a suitable short-term account. Long-term trade receivables, loan receivables, advances received, trade payables, and long-term receivables from associated and group companies, have their own accounts (1701, 1711, 1721, 1723, 1240, 2522, 2523). If the chart still lacks a suitable account for the item, arrange its separate statutory presentation with the preparer; do not move it to an unrelated account."
             } else {
                 "The listed current balances are presented as due within one year of fiscal year-end based on their accounts, and the listed long-term balances as due after one year. Check the due dates before approving. Reclassify any long-term portion of a current balance to a suitable long-term account of the same nature, and reclassify the instalment of a long-term balance due within one year to a suitable short-term account. If the chart lacks a suitable account (for example for long-term trade receivables), arrange its separate statutory presentation with the preparer; do not move it to an unrelated account."
             };

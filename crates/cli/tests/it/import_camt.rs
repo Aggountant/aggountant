@@ -2187,7 +2187,7 @@ fn an_account_marked_by_a_mistaken_import_can_be_ruled_out_as_an_imported_bank_a
 const EDITION_A: &str =
     "fi-general-2026@dd5d3f339cebfbc670f55cbd0942c775904c58523d9b07ad8eb48b589c79b63b";
 const EDITION_B: &str =
-    "fi-general-2026@212addbd06cac86fc0f7600cd8d43de8317fa14aaf806e8a0544c6520e7e302e";
+    "fi-general-2026@a739233152b83a864b5224b8e2f164d96c49a922bc0805bb400d2433c7ad3a06";
 
 #[test]
 fn a_statement_spanning_two_chart_editions_binds_each_entry_chart_and_replays_atomically() {
