@@ -566,13 +566,19 @@ impl Projection {
             {
                 continue;
             }
+            let (mut voucher_debit, mut voucher_credit) = (Decimal::ZERO, Decimal::ZERO);
             for posting in voucher.postings().iter().filter(|p| loan(&p.account)) {
                 movements.push((voucher.number(), posting));
                 match posting.side {
-                    Side::Debit => debit += posting.amount.amount(),
-                    Side::Credit => credit += posting.amount.amount(),
+                    Side::Debit => voucher_debit += posting.amount.amount(),
+                    Side::Credit => voucher_credit += posting.amount.amount(),
                 }
             }
+            // A move between two loan-receivable accounts is a reclassification,
+            // not a new advance and repayment.
+            let internal = voucher_debit.min(voucher_credit);
+            debit += voucher_debit - internal;
+            credit += voucher_credit - internal;
         }
         let corrections: Vec<_> = self
             .input
@@ -601,11 +607,11 @@ impl Projection {
                     .map(|a| (&a.debit_account, &a.credit_account, &a.amount)),
             )
         {
-            if loan(dr) {
-                debit += amount.amount();
-            }
-            if loan(cr) {
-                credit += amount.amount();
+            match (loan(dr), loan(cr)) {
+                (true, true) => {}
+                (true, false) => debit += amount.amount(),
+                (false, true) => credit += amount.amount(),
+                (false, false) => {}
             }
         }
         let loan_activity = LoanActivity {

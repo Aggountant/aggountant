@@ -9678,6 +9678,91 @@ fn short_term_accounts_keep_the_draft_due_date_check_and_notice() {
 }
 
 #[test]
+fn loan_reclassification_does_not_count_as_advances_or_repayments() {
+    use serde_json::json;
+    for pending_correction in [false, true] {
+        let home = init_home();
+        {
+            let ledger = Ledger::open(home.path()).unwrap();
+            seal_signed_table(
+                &ledger,
+                "2026-01-10",
+                "pääoma",
+                &[("1910", "10000.00"), ("2000", "-10000.00")],
+            );
+            seal_signed_table(
+                &ledger,
+                "2026-02-01",
+                "lainasaaminen",
+                &[("1710", "8000.00"), ("1910", "-8000.00")],
+            );
+            if !pending_correction {
+                seal_signed_table(
+                    &ledger,
+                    "2026-03-01",
+                    "uudelleenluokittelu",
+                    &[("1711", "4000.00"), ("1710", "-4000.00")],
+                );
+            }
+            seal_quarters(&ledger, 2026);
+        }
+        let engine = march_2027(home.path());
+        let mut input = no_assets_input(2026);
+        input.comparison = Some(ComparisonInput::FirstFiscalYear);
+        if pending_correction {
+            input.corrections.push(CorrectionInput {
+                correction_id: "reclass".into(),
+                description: "Synthetic maturity reclassification".into(),
+                debit_account: acct("1711"),
+                credit_account: acct("1710"),
+                amount: money("4000.00"),
+            });
+        }
+        try_answer(
+            &engine,
+            &input,
+            answer("opening_balances", json!({"vouchers":[]})),
+        )
+        .unwrap();
+        let shown = draft_of(&engine, &input);
+        let management = shown
+            .points
+            .iter()
+            .find(|p| p.key == "management")
+            .expect("loan receivable opens management");
+        let known = management
+            .interview
+            .as_ref()
+            .and_then(|c| c.known.as_deref())
+            .unwrap_or("")
+            .replace('\u{a0}', " ");
+        assert!(
+            known.contains("lainaa annettiin 8 000,00 €"),
+            "pending={pending_correction}: {known}"
+        );
+        assert!(
+            known.contains("maksettiin takaisin 0,00 €"),
+            "pending={pending_correction}: {known}"
+        );
+        let saved = try_answer(
+            &engine,
+            &input,
+            answer(
+                "management",
+                json!({"loans":[{"body":"board","opening":"0.00","increases":"8000.00",
+                    "repayments":"0.00","closing":"8000.00","terms":"Korkoton laina."}],
+                    "other_borrowers":false,"guarantees_and_pensions":{"kind":"none"}}),
+            ),
+        )
+        .unwrap();
+        let note = note_text(&saved);
+        assert!(note.contains("lisäykset 8 000,00 €"), "{note}");
+        assert!(note.contains("vähennykset 0,00 €"), "{note}");
+        assert!(note.contains("tilikauden lopussa 8 000,00 €"), "{note}");
+    }
+}
+
+#[test]
 fn all_current_short_term_accounts_keep_due_date_guidance_in_the_draft() {
     let home = init_home();
     {
