@@ -95,7 +95,15 @@ received, a fixed asset, a payable or equity, the program does not treat the
 posting as a payment and checks it.
 
 `file-vat complete-manual` sends and pays nothing. The channel is `omavero` or
-`ilmoitin`. If an uncertain direct submission was left for the same month, the
+`ilmoitin`. Read `outcome` in the answer: `recorded` means a new filing was
+recorded, `settled` means an uncertain direct send was tied to the filing
+already in the books, and `already_recorded` means nothing was recorded. Each
+replacement needs its own evidence reference: repeating a replacement with an
+earlier one's reference records nothing and leaves the filing in force
+unchanged. If a repeat gives a different `--remote-status-evidence-ref`, the
+answer says in `notice` that the new reference was not stored.
+
+If an uncertain direct submission was left for the same month, the
 command also requires `--remote-status-evidence-ref` with evidence of the Tax
 Administration's status. If the return was already recorded by hand before an
 upgrade and status now reports `outcome_unknown`, repeat the command with the

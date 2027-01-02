@@ -1,8 +1,8 @@
 ---
 created: 2026-12-29
-updated: 2026-12-29
+updated: 2027-01-02
 type: bug
-status: open
+status: in-progress
 priority: normal
 collision: [crates/process/src/file_vat.rs]
 preparation: ready

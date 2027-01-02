@@ -375,6 +375,9 @@ struct Fold {
     notes: std::collections::HashMap<String, String>,
     /// `effect_key → error_code` of the effect's latest rejection.
     error_codes: std::collections::HashMap<String, String>,
+    /// `effect_key → error_code` of a pre-send authority refusal since the effect
+    /// last began executing.
+    filing_refusals: std::collections::HashMap<String, String>,
 }
 
 impl Fold {
@@ -441,8 +444,12 @@ impl Fold {
         RunStatus::Running
     }
     fn next(&self, status: RunStatus) -> Option<RunNext> {
-        (status == RunStatus::NeedsAttention && file_vat::approved_filing_pending(self)).then(
-            || RunNext {
+        if status != RunStatus::NeedsAttention || !file_vat::approved_filing_pending(self) {
+            return None;
+        }
+        let run_id = &self.run_id;
+        let Some(code) = file_vat::filing_refusal_code(self) else {
+            return Some(RunNext {
                 message: "This run recorded approval but has not attempted to send. Approve \
                     again only if the preview is still current and there is no earlier filing to \
                     resolve. If the original home may have filed, do not approve in the restored \
@@ -450,11 +457,32 @@ impl Fold {
                     run without sending."
                     .into(),
                 next_command: format!(
-                    "aggountant file-vat approve-filing --run-id {} --answer '<approve|reject>'",
-                    self.run_id
+                    "aggountant file-vat approve-filing --run-id {run_id} --answer '<approve|reject>'"
                 ),
-            },
-        )
+            });
+        };
+        if code == "VAT_STATUS_UNKNOWN" {
+            Some(RunNext {
+                message: "This run recorded approval but the pre-send status read failed \
+                    (VAT_STATUS_UNKNOWN); nothing was sent. Retry the approval when the status \
+                    read is available."
+                    .into(),
+                next_command: format!(
+                    "aggountant file-vat approve-filing --run-id {run_id} --answer approve"
+                ),
+            })
+        } else {
+            Some(RunNext {
+                message: format!(
+                    "This run recorded approval but the pre-send authority check refused it \
+                     ({code}); nothing was sent. Reject this run, check OmaVero, and start a new \
+                     preview only if a filing is still needed."
+                ),
+                next_command: format!(
+                    "aggountant file-vat approve-filing --run-id {run_id} --answer reject"
+                ),
+            })
+        }
     }
     fn summary(&self) -> RunSummary {
         let status = self.status();
@@ -501,6 +529,7 @@ fn fold(run_id: &str, events: &[JournalEvent]) -> Result<Fold, ProcessError> {
         disclosure_bindings: Vec::new(),
         notes: std::collections::HashMap::new(),
         error_codes: std::collections::HashMap::new(),
+        filing_refusals: std::collections::HashMap::new(),
     };
     for event in events {
         match &event.payload {
@@ -528,6 +557,7 @@ fn fold(run_id: &str, events: &[JournalEvent]) -> Result<Fold, ProcessError> {
                 payment: None,
             }),
             EventPayload::EffectExecuting { effect_key } => {
+                f.filing_refusals.remove(effect_key);
                 set_effect(&mut f, effect_key, EffectStatus::Executing)?
             }
             EventPayload::EffectSucceeded { effect_key, note }
@@ -555,6 +585,13 @@ fn fold(run_id: &str, events: &[JournalEvent]) -> Result<Fold, ProcessError> {
             } => {
                 set_effect(&mut f, effect_key, EffectStatus::Waiting)?;
                 f.waits.insert(effect_key.clone(), *resume_after_epoch_secs);
+            }
+            EventPayload::FilingRefusedBeforeSend {
+                effect_key,
+                error_code,
+            } => {
+                f.filing_refusals
+                    .insert(effect_key.clone(), error_code.clone());
             }
             EventPayload::DisclosureBound { sent_hash, .. } => {
                 f.disclosure_bindings.push(sent_hash.clone());

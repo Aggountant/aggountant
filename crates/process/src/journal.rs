@@ -69,6 +69,13 @@ pub enum EventPayload {
         resume_after_epoch_secs: u64,
         reason: String,
     },
+    /// A pre-send authority check refused an approved proposal before any
+    /// dispatch attempt. The effect remains planned: a failed read can be retried
+    /// with the same approval, while a definitive refusal needs the Run rejected.
+    FilingRefusedBeforeSend {
+        effect_key: String,
+        error_code: String,
+    },
     /// One outbound `consult-llm` turn re-projected + re-bound its disclosure (S5/RF1).
     /// Recorded per outbound message so a multi-turn consult proves each re-disclosure
     /// binds to the exact projected bytes that leave (`redaction-strategy-options.md`
@@ -109,6 +116,7 @@ impl EventPayload {
             EventPayload::EffectRejected { .. } => "effect_rejected",
             EventPayload::EffectSkipped { .. } => "effect_skipped",
             EventPayload::EffectWaiting { .. } => "effect_waiting",
+            EventPayload::FilingRefusedBeforeSend { .. } => "filing_refused_before_send",
             EventPayload::DisclosureBound { .. } => "disclosure_bound",
             EventPayload::EffectReconciled { .. } => "effect_reconciled",
             EventPayload::GateOpened { .. } => "gate_opened",

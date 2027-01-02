@@ -84,6 +84,15 @@ pub(crate) fn approved_filing_pending(f: &Fold) -> bool {
         && f.effect(EFFECT_SUBMIT_FILING).map(|e| e.status) == Some(EffectStatus::Planned)
 }
 
+/// The error code of the latest pre-send authority refusal while the approved
+/// filing has not been attempted. Absent on journals written before refusals
+/// were recorded.
+pub(crate) fn filing_refusal_code(f: &Fold) -> Option<&str> {
+    f.filing_refusals
+        .get(EFFECT_SUBMIT_FILING)
+        .map(String::as_str)
+}
+
 /// The journal shows nothing after the reconcile: no gate was opened, and the
 /// filing and payment effects are still planned (or not yet planned). This is
 /// what proves that no filing of the Run can have left the machine. The outbox
@@ -313,6 +322,10 @@ pub enum ManualVatOutcome {
 #[derive(Debug, Clone, Serialize)]
 pub struct ManualVatCompletion {
     pub outcome: ManualVatOutcome,
+    /// Present when part of the request was not stored, such as a repeat giving a
+    /// different remote-status evidence reference than the recorded filing holds.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub notice: Option<String>,
     #[serde(flatten)]
     pub period: PeriodView,
     pub manual_filing: ManualVatFilingEvidence,
@@ -639,8 +652,22 @@ impl ProcessEngine {
                 .manual
                 .clone()
                 .ok_or_else(|| ProcessError::Store("manual VAT filing evidence missing".into()))?;
+            let notice = remote_status_evidence_ref.and_then(|supplied| {
+                (manual_filing.remote_status_evidence_ref.as_deref() != Some(supplied)).then(|| {
+                    let kept = match manual_filing.remote_status_evidence_ref.as_deref() {
+                        Some(recorded) => format!("the recorded filing keeps {recorded}"),
+                        None => "the recorded filing has no remote-status evidence reference"
+                            .to_string(),
+                    };
+                    format!(
+                        "the new remote-status evidence reference {supplied} was not stored; \
+                         {kept}"
+                    )
+                })
+            });
             return Ok(ManualVatCompletion {
                 outcome: ManualVatOutcome::AlreadyRecorded,
+                notice,
                 period: ledger.period_view(period)?,
                 manual_filing,
             });
@@ -710,6 +737,7 @@ impl ProcessEngine {
             } else {
                 ManualVatOutcome::Recorded
             },
+            notice: None,
             period: period_view,
             manual_filing,
         })
@@ -1477,7 +1505,13 @@ impl ProcessEngine {
                 )));
             }
             self.refuse_superseded_payment_details(run_id, state)?;
-            check_authority_before_filing(run_id, period, state, broker)?;
+            if let Err(error) = check_authority_before_filing(run_id, period, state, broker) {
+                journal.append(EventPayload::FilingRefusedBeforeSend {
+                    effect_key: EFFECT_SUBMIT_FILING.to_string(),
+                    error_code: error.error_code().to_string(),
+                })?;
+                return Err(error);
+            }
         }
         journal.append(EventPayload::EffectExecuting {
             effect_key: EFFECT_SUBMIT_FILING.to_string(),
@@ -2557,9 +2591,16 @@ fn check_authority_before_filing(
                      preview with `aggountant file-vat replace` only if still needed and fileable"
                 ))
             }
-            "VERO_VAT_PERIOD_MISSING"
-            | "VERO_VAT_PERIOD_NOT_FILEABLE"
-            | "VAT_REPLACEMENT_CHANGES_NOTHING" => {
+            "VERO_VAT_PERIOD_MISSING" | "VERO_VAT_PERIOD_NOT_FILEABLE" if replacement.is_none() => {
+                ProcessError::VatFilingNotFileable(format!(
+                    "{code}: {detail}; nothing was sent. Stop this Run (`{approve} reject`), \
+                     check the period in OmaVero, and if the return was filed there, confirm \
+                     it and record it with `aggountant file-vat complete-manual`. \
+                     `aggountant file-vat status --period {period}` shows only what \
+                     aggountant has recorded, not what the Tax Administration has"
+                ))
+            }
+            "VERO_VAT_PERIOD_MISSING" | "VAT_REPLACEMENT_CHANGES_NOTHING" => {
                 let manual = if replacement.is_some() {
                     "aggountant file-vat complete-manual --replacement"
                 } else {
@@ -2591,7 +2632,8 @@ fn check_authority_before_filing(
                 code: "VAT_REPLACEMENT_BASE_CHANGED",
                 detail: format!(
                     "the status of {period} changed from {} to {} since preview",
-                    state.vero_period["Status"], fresh_period["Status"]
+                    state.vero_period["Status"].as_str().unwrap_or("(none)"),
+                    fresh_period["Status"].as_str().unwrap_or("(none)")
                 ),
             }));
         }
